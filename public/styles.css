@@ -417,3 +417,6 @@ summary { cursor: pointer; color: var(--water); }
   .hero-code { font-size: 36px; }
   .hero-mid { min-width: 70px; }
 }
+
+.filters { padding: 12px 14px; }
+.filters .chips { margin-bottom: 4px; }

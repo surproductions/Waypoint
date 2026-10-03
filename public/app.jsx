@@ -442,6 +442,8 @@ function DeparturesTab({ settings, onOpenFlight }) {
   const [airline, setAirline] = useState(settings.homeAirline || 'DL');
   const [date, setDate] = useState(todayISO());
   const [filter, setFilter] = useState('');
+  const [after, setAfter] = useState('');
+  const [before, setBefore] = useState('');
   const [state, setState] = useState({ status: 'idle' });
 
   async function load(e) {
@@ -462,8 +464,14 @@ function DeparturesTab({ settings, onOpenFlight }) {
   const groups = useMemo(() => {
     if (state.status !== 'done') return [];
     const f = filter.trim().toUpperCase();
+    const inWindow = t => {
+      if (!after && !before) return true;
+      if (after && before && before < after) return t >= after || t <= before; // overnight window
+      return (!after || t >= after) && (!before || t <= before);
+    };
     const rows = state.data.flights.filter(x =>
-      !f || x.arr.includes(f) || x.flight.replace(/\s/g, '').includes(f.replace(/\s/g, '')));
+      inWindow(x.depTime) &&
+      (!f || x.arr.includes(f) || x.flight.replace(/\s/g, '').includes(f.replace(/\s/g, ''))));
     const map = new Map();
     rows.forEach(r => {
       const h = r.depTime.slice(0, 2);
@@ -471,9 +479,12 @@ function DeparturesTab({ settings, onOpenFlight }) {
       map.get(h).push(r);
     });
     return [...map.entries()];
-  }, [state, filter]);
+  }, [state, filter, after, before]);
 
   const total = state.status === 'done' ? state.data.flights.length : 0;
+  const shownCount = groups.reduce((n, [, rows]) => n + rows.length, 0);
+  const setWindow = (a, b) => { setAfter(a); setBefore(b); };
+  const isWindow = (a, b) => after === a && before === b;
   const q = state.query;
 
   return (
@@ -514,12 +525,55 @@ function DeparturesTab({ settings, onOpenFlight }) {
             {state.data.live ? ', with live status for today' : ''}
           </p>
           <Stats stats={state.data.stats} truncated={state.data.truncated} />
+          {state.data.truncated && (
+            <div className="error" role="alert">
+              AirLabs stopped sending results partway through
+              {state.data.reachedDest ? ` (destinations up to ${state.data.reachedDest})` : ''}, so some
+              flights are missing. Pick a single airline, or raise MAX_PAGES on the server.
+            </div>
+          )}
           {total > 0 && (
-            <label className="field" style={{ marginBottom: 6 }}>
-              <span>Filter by destination or flight</span>
-              <input value={filter} autoCapitalize="characters" autoCorrect="off" spellCheck="false"
-                placeholder="e.g. LAX or DL1234" onChange={e => setFilter(e.target.value)} />
-            </label>
+            <div className="panel filters">
+              <span className="lbl" id="time-label">Departure time</span>
+              <div className="chips" role="group" aria-labelledby="time-label">
+                {[
+                  ['All day', '', ''],
+                  ['Morning', '05:00', '11:59'],
+                  ['Afternoon', '12:00', '16:59'],
+                  ['Evening', '17:00', '20:59'],
+                  ['Night', '21:00', '04:59'],
+                ].map(([label, a, b]) => (
+                  <button type="button" key={label} className="chip" aria-pressed={isWindow(a, b)}
+                    onClick={() => setWindow(a, b)}>{label}</button>
+                ))}
+              </div>
+              <div className="row">
+                <label className="field">
+                  <span>Leaving after</span>
+                  <input type="time" value={after} onChange={e => setAfter(e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>Leaving before</span>
+                  <input type="time" value={before} onChange={e => setBefore(e.target.value)} />
+                </label>
+              </div>
+              <label className="field block">
+                <span>Destination or flight</span>
+                <input value={filter} autoCapitalize="characters" autoCorrect="off" spellCheck="false"
+                  placeholder="e.g. LAX or DL1234" onChange={e => setFilter(e.target.value)} />
+              </label>
+              <p className="hint">
+                Showing {shownCount} of {total}.{' '}
+                {(after || before || filter) && (
+                  <button type="button" className="link" onClick={() => { setWindow('', ''); setFilter(''); }}>
+                    Clear filters
+                  </button>
+                )}
+              </p>
+            </div>
+          )}
+          {total > 0 && shownCount === 0 && (
+            <div className="empty">No departures match these filters.</div>
           )}
           {total === 0 && (
             <div className="empty">
