@@ -165,6 +165,8 @@ app.get('/api/search', wrap(async (req, res) => {
     maxLayover: num(req.query.maxLayover, 12, 1, 36),
     breadth: num(req.query.breadth, 12, 2, 40),
     airline: airlineCode(req.query.airline),
+    connect: ['airline', 'alliance', 'any'].includes(req.query.connect) ? req.query.connect : 'alliance',
+    notBefore: req.query.hideDeparted === '1' ? Date.now() : 0,
   };
   const started = Date.now();
   const result = await findItineraries(opts, p => getRoutes(p, apiKey, stats));
@@ -184,7 +186,7 @@ app.get('/api/departures', wrap(async (req, res) => {
 
   const { rows, complete } = await getRoutes({ dep_iata: airport, airline_iata: airline }, apiKey, stats);
   if (!complete) stats.truncated = true;
-  const flights = departuresForDay(rows, airport, date);
+  const flights = departuresForDay(rows, airport, date, airline);
 
   // On the current local day, layer in live status from the schedules API.
   let live = false;
