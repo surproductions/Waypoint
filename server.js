@@ -9,6 +9,9 @@ const weather = require('./lib/weather');
 const adb = require('./lib/aerodatabox');
 const { buildSchedule, verifyItineraries } = require('./lib/verify');
 const store = require('./lib/store');
+const places = require('./lib/places');
+const fares = require('./lib/fares');
+const crypto = require('crypto');
 adb.onRequest(key => store.countRequest('adb', key));
 const cabins = require('./lib/cabins.json');
 
@@ -24,9 +27,10 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.10';
+const VERSION = '2026-10-03.12';
 
 // Always revalidate app files so phones pick up new versions right away.
+app.use(express.json({ limit: '200kb' }));
 app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders: res => res.setHeader('Cache-Control', 'no-cache'),
 }));
@@ -296,6 +300,93 @@ app.get('/api/departures', wrap(async (req, res) => {
     reachedDest,
     stats: { calls: stats.calls, cached: stats.cached },
   });
+}));
+
+
+/* ---------- starting prices (Travelpayouts) ---------- */
+app.get('/api/fares', wrap(async (req, res) => {
+  const token = (req.get('x-tp-token') || process.env.TRAVELPAYOUTS_TOKEN || '').trim();
+  if (!token) throw new HttpError('Add a Travelpayouts token in Settings to see prices.', 401);
+  const from = airportCode(req.query.from, 'From');
+  const to = airportCode(req.query.to, 'To');
+  const date = isoDate(req.query.date);
+  const ret = req.query.ret ? isoDate(req.query.ret) : '';
+  const stats = { calls: 0, cached: 0 };
+  const result = await cached(`fares:${from}:${to}:${date}:${ret}`, 3 * 3600e3, stats,
+    () => fares.prices({ from, to, date, ret, token }));
+  res.json({ ...result, fromCache: stats.cached > 0 });
+}));
+
+/* ---------- airports: nearby alternatives and names ---------- */
+app.get('/api/nearby', (req, res) => {
+  const code = String(req.query.code || '').toUpperCase();
+  const radius = num(req.query.miles, 150, 25, 400);
+  res.json({ airport: places.info(code), nearby: places.nearby(code, radius, 4) });
+});
+
+app.get('/api/airport', (req, res) => {
+  const codes = String(req.query.codes || '').toUpperCase().split(',').filter(c => /^[A-Z]{3}$/.test(c)).slice(0, 20);
+  res.json(Object.fromEntries(codes.map(c => [c, places.info(c)])));
+});
+
+/* ---------- weather risk at connection airports (free, no key) ---------- */
+function riskFrom(now, fc) {
+  const reasons = [];
+  let level = 0;
+  const wx = `${now?.wx || ''}`;
+  if (/TS/.test(wx) || /Thunder/i.test(fc?.condition || '')) { level = 2; reasons.push('thunderstorms'); }
+  if (/SN|FZ|PL/.test(wx) || /snow|freezing/i.test(fc?.condition || '')) { level = Math.max(level, 2); reasons.push('snow or ice'); }
+  if (now?.category === 'LIFR' || now?.category === 'IFR') { level = Math.max(level, now.category === 'LIFR' ? 2 : 1); reasons.push('low clouds or poor visibility'); }
+  const gust = Math.max(now?.gustKt || 0, fc?.gustKt || 0);
+  if (gust >= 35) { level = Math.max(level, 2); reasons.push(`gusts to ${gust} kt`); }
+  else if (gust >= 25) { level = Math.max(level, 1); reasons.push(`gusts to ${gust} kt`); }
+  if (fc?.precipChance >= 70 && level === 0) { level = 1; reasons.push(`${fc.precipChance}% chance of rain`); }
+  return { level, reasons: [...new Set(reasons)] };
+}
+
+app.get('/api/wxrisk', wrap(async (req, res) => {
+  const items = String(req.query.at || '').split(',').map(x => x.split('@')).filter(x => /^[A-Z0-9]{4}$/.test(x[0])).slice(0, 12);
+  const icaos = [...new Set(items.map(x => x[0]))];
+  const obs = await cached(`metar:${icaos.sort().join(',')}`, 10 * 60e3, noStats(), () => weather.metars(icaos)).catch(() => ({}));
+  const out = {};
+  await Promise.all(items.map(async ([icao, ms]) => {
+    const now = obs[icao] || null;
+    const t = Number(ms);
+    let fc = null;
+    if (now && Number.isFinite(t) && t - Date.now() > 2 * 3600e3) {
+      fc = await cached(`fc:${icao}:${Math.round(t / 3600e3)}`, 30 * 60e3, noStats(),
+        () => weather.forecastAt(now.lat, now.lon, t)).catch(() => null);
+    }
+    out[`${icao}@${ms}`] = { ...riskFrom(Number.isFinite(t) && t - Date.now() > 6 * 3600e3 ? null : now, fc), category: now?.category || null };
+  }));
+  res.json(out);
+}));
+
+/* ---------- share a plan with family (read-only) ---------- */
+const shares = new Map();
+const SHARE_TTL = 30 * 86400;
+app.post('/api/share', wrap(async (req, res) => {
+  const plan = req.body?.plan;
+  if (!plan || !Array.isArray(plan.options)) throw new HttpError('Nothing to share.');
+  let id = String(req.body.id || '');
+  const editKey = String(req.body.editKey || '');
+  if (id) {
+    const existing = shares.get(id) || await store.get('share:' + id);
+    if (!existing || existing.editKey !== editKey) id = '';
+  }
+  const newId = id || crypto.randomBytes(6).toString('base64url');
+  const key = editKey && id ? editKey : crypto.randomBytes(12).toString('base64url');
+  const entry = { plan: { title: plan.title, options: plan.options }, editKey: key, updated: Date.now() };
+  shares.set(newId, entry);
+  await store.set('share:' + newId, entry, SHARE_TTL);
+  res.json({ id: newId, editKey: key, persistent: store.enabled });
+}));
+
+app.get('/api/share/:id', wrap(async (req, res) => {
+  const id = String(req.params.id || '');
+  const entry = shares.get(id) || await store.get('share:' + id);
+  if (!entry) throw new HttpError('This shared trip has expired or was not found.', 404);
+  res.json({ plan: entry.plan, updated: entry.updated, liveAvailable: Boolean(process.env.AIRLABS_API_KEY) });
 }));
 
 /* ---------- flight details ---------- */

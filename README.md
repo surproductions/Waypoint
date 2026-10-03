@@ -100,3 +100,31 @@ Settings then shows "Shared cache is on".
   calendar reminders, backup flights, and Google Flights fares.
 - Plan keeps your first choice and backups for each trip in order, with live
   status, times and gates on demand.
+
+## Prices (free Travelpayouts token)
+Sign up at travelpayouts.com, join the Aviasales program, and copy your API
+token (Tools → API). Paste it in Settings, or set TRAVELPAYOUTS_TOKEN on Render.
+Routes then show a starting price, one way or round trip. Prices come from
+recent Aviasales searches, so they can be a day or two old.
+
+## Built-in data (no requests used)
+- lib/airports.json: airports with airline service, for nearby-airport search
+  and city names (from Travelpayouts' free data files).
+- public/lounges.json: US Priority Pass lounges, from Upgraded Points' guide
+  updated Sep 25, 2026. Edit it on GitHub to correct or add lounges.
+
+## Other features
+- If I miss it: each trip shows how many later options remain that day.
+- Nearby airports: optionally search airports within 150 miles of the
+  destination too.
+- By destination: on Departures, see every destination with flight counts and
+  tap one to search it.
+- Connection weather: layovers are flagged for storms, snow, low visibility
+  or strong gusts (NOAA and Open-Meteo, free).
+- Trip card: hotels and car rentals at the destination (Booking.com and Kayak,
+  cheapest first), a check for flights home, and lounges on long layovers.
+- Delay rescue: in Plan, a late flight that breaks the next connection is
+  flagged with other ways onward.
+- Family link: share a plan read-only. Needs the shared cache to keep working
+  after the server sleeps; set AIRLABS_API_KEY (and optionally
+  AERODATABOX_KEY) on Render for live status in the family view.
