@@ -1,0 +1,749 @@
+{
+"_source": "Upgraded Points Priority Pass guide, updated Sep 25, 2026. US airports only.",
+"_checked": "2026-10-03",
+"airports": {
+"BWI": [
+{
+"name": "The Club BWI",
+"type": "lounge",
+"where": "Concourse D, upper level near gate D10",
+"hours": "4:15am–10:30pm"
+},
+{
+"name": "Minute Suites",
+"type": "experience",
+"where": "Concourse C, between C3 and C5"
+}
+],
+"BOS": [
+{
+"name": "Air France Lounge",
+"type": "lounge",
+"where": "Terminal E, upstairs toward gate 4",
+"hours": "About 9:30am–10:30pm"
+},
+{
+"name": "The Lounge",
+"type": "lounge",
+"where": "Terminal C, across from C19 (not reachable from C40–42)",
+"hours": "6am–about 10pm",
+"note": "Often restricted 2:30–8pm when full"
+}
+],
+"BDL": [
+{
+"name": "Escape Lounge",
+"type": "lounge",
+"where": "Terminal A, before gate 1",
+"hours": "5am–8pm"
+}
+],
+"BUF": [
+{
+"name": "The Club",
+"type": "lounge",
+"where": "Between gates 6 and 7",
+"hours": "4am–7pm"
+}
+],
+"CHS": [
+{
+"name": "The Club CHS",
+"type": "lounge",
+"where": "Concourse B, third floor past Chick-fil-A",
+"hours": "4:10am–8:30pm"
+}
+],
+"CLT": [
+{
+"name": "The Club CLT",
+"type": "lounge",
+"where": "Concourse A, near A21–A22",
+"hours": "5am–9:30pm"
+},
+{
+"name": "Gameway",
+"type": "experience",
+"where": "Concourse E, opposite E36"
+},
+{
+"name": "Minute Suites",
+"type": "experience",
+"where": "Main atrium and D/E connector"
+}
+],
+"MDW": [
+{
+"name": "The Club MDW",
+"type": "lounge",
+"where": "Central Market, before Concourse B",
+"hours": "4am–10pm"
+}
+],
+"ORD": [
+{
+"name": "Air France Lounge",
+"type": "lounge",
+"where": "Terminal 5, near M17",
+"hours": "5am–11:30pm",
+"note": "No Priority Pass entry 12–5pm"
+},
+{
+"name": "Swissport Lounge",
+"type": "lounge",
+"where": "Terminal 5, next to M13",
+"hours": "7am–9pm"
+}
+],
+"CVG": [
+{
+"name": "The Club CVG",
+"type": "lounge",
+"where": "Concourse A, between A8 and A10",
+"hours": "5 or 6am–8:30pm"
+},
+{
+"name": "Escape Lounge",
+"type": "lounge",
+"where": "Concourse B, between B21 and B23",
+"hours": "5am–9:30pm"
+}
+],
+"CLE": [
+{
+"name": "The Club CLE",
+"type": "lounge",
+"where": "Toward Concourse B",
+"hours": "4:30am–9pm"
+}
+],
+"DFW": [
+{
+"name": "The Club at DFW",
+"type": "lounge",
+"where": "Terminal D, near D27",
+"hours": "4am–10:30pm"
+},
+{
+"name": "Plaza Premium Lounge",
+"type": "lounge",
+"where": "Terminal D, opposite D16",
+"hours": "7am–11pm",
+"note": "Discounted entry fee, not free"
+},
+{
+"name": "Plaza Premium First",
+"type": "lounge",
+"where": "Terminal D, opposite D15",
+"hours": "7am–10pm",
+"note": "Discounted entry fee, not free"
+},
+{
+"name": "Plaza Premium Lounge",
+"type": "lounge",
+"where": "Terminal E, near E31",
+"hours": "6am–8pm"
+},
+{
+"name": "Be Relax Spa",
+"type": "experience",
+"where": "Terminal B (B28) and D (D21)"
+},
+{
+"name": "The Chiroport",
+"type": "experience",
+"where": "Terminal A, near A29"
+},
+{
+"name": "Gameway",
+"type": "experience",
+"where": "Terminal B (B42) and E (E16)"
+},
+{
+"name": "Minute Suites",
+"type": "experience",
+"where": "Terminal A (A38) and D (D23)"
+},
+{
+"name": "XpresSpa",
+"type": "experience",
+"where": "Terminal A, near A24"
+}
+],
+"HNL": [
+{
+"name": "IASS Hawaii Lounge",
+"type": "lounge",
+"where": "Overseas Terminal, ground level",
+"hours": "7:30am–1:30pm, 2–6pm"
+}
+],
+"DEN": [
+{
+"name": "Golf DEN",
+"type": "experience",
+"where": "Concourse A mezzanine"
+}
+],
+"DTW": [
+{
+"name": "Lufthansa Business Lounge",
+"type": "lounge",
+"where": "Evans Terminal, next to D8",
+"hours": "Limited morning and evening hours"
+},
+{
+"name": "Be Relax Spa",
+"type": "experience",
+"where": "McNamara Terminal, near A46"
+},
+{
+"name": "Minute Suites",
+"type": "experience",
+"where": "McNamara Terminal, near A66"
+}
+],
+"IAH": [
+{
+"name": "Air France Lounge",
+"type": "lounge",
+"where": "Terminal D, opposite D18B",
+"hours": "11am–7pm"
+},
+{
+"name": "KLM Crown Lounge",
+"type": "lounge",
+"where": "Terminal D, near D16",
+"hours": "6am–9pm"
+},
+{
+"name": "Be Relax Spa",
+"type": "experience",
+"where": "Terminal D, near D1"
+},
+{
+"name": "Minute Suites",
+"type": "experience",
+"where": "Terminal C, near C14"
+}
+],
+"GRR": [
+{
+"name": "The Club GRR",
+"type": "lounge",
+"where": "Concourse A, level 2",
+"hours": "5am–7:30pm"
+}
+],
+"GSP": [
+{
+"name": "Escape Lounge",
+"type": "lounge",
+"where": "Concourse B, under gate B1",
+"hours": "4:30am–7:30pm"
+}
+],
+"LAS": [
+{
+"name": "The Club LAS",
+"type": "lounge",
+"where": "Terminal 1, Concourse D, second level toward D33",
+"hours": "5am–11:30pm"
+},
+{
+"name": "The Club LAS",
+"type": "lounge",
+"where": "Terminal 3, across from E2",
+"hours": "5am–midnight"
+},
+{
+"name": "The Chiroport",
+"type": "experience",
+"where": "Terminal 1, near C24"
+},
+{
+"name": "XpresSpa",
+"type": "experience",
+"where": "Terminal 1 (B and D32) and Terminal 3 (E3)"
+}
+],
+"ATL": [
+{
+"name": "The Club ATL",
+"type": "lounge",
+"where": "Concourse F, mezzanine next to the chapel",
+"hours": "6am–10pm"
+},
+{
+"name": "Poppin Lounge",
+"type": "lounge",
+"where": "Concourse F, mezzanine next to The Club ATL",
+"hours": "11am–10pm",
+"note": "Grab-and-go, limited seating"
+},
+{
+"name": "Be Relax Spa",
+"type": "experience",
+"where": "Concourse B, near B22"
+},
+{
+"name": "The Chiroport",
+"type": "experience",
+"where": "Concourse A, near the rotunda"
+},
+{
+"name": "Minute Suites",
+"type": "experience",
+"where": "Concourse B (B16, B24), E (atrium) and F (F2–F4)"
+},
+{
+"name": "XpresSpa",
+"type": "experience",
+"where": "Concourses A, C, D and E"
+}
+],
+"JFK": [
+{
+"name": "Air France Lounge",
+"type": "lounge",
+"where": "Terminal 1, near gate 1",
+"hours": "7am–9pm"
+},
+{
+"name": "Air India Maharaja Lounge",
+"type": "lounge",
+"where": "Terminal 4, near gate 5",
+"hours": "10:30am–9:45pm"
+},
+{
+"name": "HelloSky",
+"type": "lounge",
+"where": "Terminal 4, next to A2",
+"hours": "24 hours"
+},
+{
+"name": "Korean Air Lounge",
+"type": "lounge",
+"where": "Terminal 1, across from gate 3",
+"hours": "9:30pm–12:50am",
+"note": "Terminal 1 passengers only"
+},
+{
+"name": "Lufthansa Business Lounge",
+"type": "lounge",
+"where": "Terminal 1",
+"hours": "Tue and Wed evenings only"
+},
+{
+"name": "Primeclass Lounge",
+"type": "lounge",
+"where": "Terminal 1, gates 8–9",
+"hours": "Varies by day",
+"note": "International flights only"
+},
+{
+"name": "Turkish Airlines Lounge",
+"type": "lounge",
+"where": "Terminal 1, between gates 2 and 3",
+"hours": "9am–12:10am"
+},
+{
+"name": "VIPOne Lounge",
+"type": "lounge",
+"where": "Terminal 1, behind counters E and F",
+"hours": "8am–midnight",
+"note": "International flights only"
+},
+{
+"name": "Virgin Atlantic Clubhouse",
+"type": "lounge",
+"where": "Terminal 4, above A4–A5",
+"hours": "5am–1:30pm"
+},
+{
+"name": "Be Relax Spa",
+"type": "experience",
+"where": "Terminal 1, near gate 5"
+},
+{
+"name": "Gameway",
+"type": "experience",
+"where": "Terminal 8, near gate 8"
+},
+{
+"name": "Minute Suites",
+"type": "experience",
+"where": "Terminal 4 (B39) and Terminal 8 (C36)"
+},
+{
+"name": "XpresSpa",
+"type": "experience",
+"where": "Terminal 4, near B22"
+}
+],
+"CMH": [
+{
+"name": "Escape Lounge",
+"type": "lounge",
+"where": "Concourse B, next to 32B",
+"hours": "5am–8pm"
+}
+],
+"OGG": [
+{
+"name": "Hawaiian Airlines South Premier Club",
+"type": "lounge",
+"where": "Second floor, opposite gate 15",
+"hours": "9:30am–3:30pm",
+"note": "Domestic flights only"
+},
+{
+"name": "Premier Club",
+"type": "lounge",
+"where": "Second floor, opposite gate 17",
+"hours": "6am–8:30pm"
+}
+],
+"LGA": [
+{
+"name": "Be Relax Spa",
+"type": "experience",
+"where": "Terminal B"
+}
+],
+"LAX": [
+{
+"name": "Virgin Atlantic Clubhouse",
+"type": "lounge",
+"where": "Tom Bradley International, 6th floor",
+"hours": "8am–11pm",
+"note": "Upgrade fee may apply"
+},
+{
+"name": "Be Relax Spa",
+"type": "experience",
+"where": "Terminal 1 and Tom Bradley (gate 154)"
+},
+{
+"name": "Gameway",
+"type": "experience",
+"where": "Terminal 3 (30B) and Terminal 6 (65A)"
+}
+],
+"SJU": [
+{
+"name": "The Lounge San Juan",
+"type": "lounge",
+"where": "Terminal A, through duty-free; Terminal C, third floor",
+"hours": "6am–8pm"
+}
+],
+"MLB": [
+{
+"name": "MLB Premium Lounge",
+"type": "lounge",
+"where": "After security, follow signs",
+"hours": "Noon–6pm"
+}
+],
+"MIA": [
+{
+"name": "Avianca-TAP VIP Lounge",
+"type": "lounge",
+"where": "South Terminal, opposite J6",
+"hours": "24 hours"
+},
+{
+"name": "Turkish Airlines Lounge",
+"type": "lounge",
+"where": "Concourse E level 2 (5am–10pm); between H and J (24 hours)",
+"hours": "Varies"
+},
+{
+"name": "XpresSpa",
+"type": "experience",
+"where": "North Terminal, near D11"
+}
+],
+"MSY": [
+{
+"name": "The Club MSY",
+"type": "lounge",
+"where": "Toward Concourse A, third floor past Café Du Monde",
+"hours": "4am–9pm"
+}
+],
+"MSP": [
+{
+"name": "Escape Lounge",
+"type": "lounge",
+"where": "Terminal 1, above the Concourse E entrance",
+"hours": "4am–9pm"
+},
+{
+"name": "PGA MSP Lounge",
+"type": "lounge",
+"where": "Terminal 1, north end of the mall, upper level",
+"hours": "8am–7 or 8pm",
+"note": "Gives a food or golf credit"
+},
+{
+"name": "The Chiroport",
+"type": "experience",
+"where": "Terminal 1 (G9, F7, C12)"
+},
+{
+"name": "XpresSpa",
+"type": "experience",
+"where": "Terminal 1, C/D connector"
+}
+],
+"BNA": [
+{
+"name": "Minute Suites",
+"type": "experience",
+"where": "Concourse D, near D3"
+}
+],
+"SJC": [
+{
+"name": "The Club SJC",
+"type": "lounge",
+"where": "Terminal A, across from gate 8",
+"hours": "5am–6:30pm"
+},
+{
+"name": "The Club SJC",
+"type": "lounge",
+"where": "Terminal A, third level across from gate 15",
+"hours": "5am–10pm"
+}
+],
+"OAK": [
+{
+"name": "Escape Lounge",
+"type": "lounge",
+"where": "Terminal 1, between gates 8 and 8A",
+"hours": "5am–8pm"
+}
+],
+"ONT": [
+{
+"name": "Aspire Lounge",
+"type": "lounge",
+"where": "Terminal 2, between 209 and 210",
+"hours": "5am–midnight"
+},
+{
+"name": "Aspire Lounge",
+"type": "lounge",
+"where": "Terminal 4, between 410 and 411",
+"hours": "4am–5 or 6pm",
+"note": "Domestic flights only"
+}
+],
+"MCO": [
+{
+"name": "The Club MCO",
+"type": "lounge",
+"where": "Terminal A, gates 1–29",
+"hours": "5am–10pm"
+},
+{
+"name": "The Club MCO",
+"type": "lounge",
+"where": "Terminal B, near gate 91",
+"hours": "5am–9pm"
+},
+{
+"name": "Plaza Premium Lounge",
+"type": "lounge",
+"where": "Terminal C, level 2 near gate 241",
+"hours": "7am–9pm"
+},
+{
+"name": "XpresSpa",
+"type": "experience",
+"where": "Terminals A and B"
+}
+],
+"PHL": [
+{
+"name": "Be Relax Spa",
+"type": "experience",
+"where": "Terminal C, near C18"
+},
+{
+"name": "Minute Suites",
+"type": "experience",
+"where": "A/B connector"
+},
+{
+"name": "XpresSpa",
+"type": "experience",
+"where": "Terminal B, near B2"
+}
+],
+"PHX": [
+{
+"name": "Escape Lounge",
+"type": "lounge",
+"where": "Terminal 3, between E and F gates",
+"hours": "4:30am–10pm"
+}
+],
+"PIT": [
+{
+"name": "The Club",
+"type": "lounge",
+"where": "Concourse C, near C51",
+"hours": "4:30am–8pm"
+}
+],
+"PDX": [
+{
+"name": "Escape Lounge",
+"type": "lounge",
+"where": "Concourse D, between D8 and D10",
+"hours": "3:30am–11:30pm"
+}
+],
+"SLC": [
+{
+"name": "Minute Suites",
+"type": "experience",
+"where": "Concourse A, near A33"
+},
+{
+"name": "XpresSpa",
+"type": "experience",
+"where": "Concourse A, near A15"
+}
+],
+"SAN": [
+{
+"name": "Aspire Lounge",
+"type": "lounge",
+"where": "Terminal 2, near gate 33",
+"hours": "5am–10pm"
+},
+{
+"name": "Be Relax Spa",
+"type": "experience",
+"where": "Terminal 2, near gate 27"
+}
+],
+"SFO": [
+{
+"name": "The Club SFO",
+"type": "lounge",
+"where": "Terminal 1, before B4",
+"hours": "4:30am–11:30pm"
+},
+{
+"name": "Alaska Lounge",
+"type": "lounge",
+"where": "Terminal 1, across from B6",
+"hours": "5am–midnight",
+"note": "Must fly Alaska or a partner; small fee"
+},
+{
+"name": "China Airlines Lounge",
+"type": "lounge",
+"where": "International A, level 4 near A1",
+"hours": "9am–11pm"
+},
+{
+"name": "Golden Gate Lounge",
+"type": "lounge",
+"where": "International Terminal, first left after security",
+"hours": "7am–11:30pm",
+"note": "Concourse A flights only; often restricted at busy times"
+},
+{
+"name": "Virgin Atlantic Clubhouse",
+"type": "lounge",
+"where": "International A, level 5",
+"hours": "Limited hours"
+}
+],
+"SEA": [
+{
+"name": "The Club SEA",
+"type": "lounge",
+"where": "Concourse A, across from A11",
+"hours": "5am–midnight"
+},
+{
+"name": "The Club SEA",
+"type": "lounge",
+"where": "South Satellite, next to S9",
+"hours": "6am–1:30am"
+}
+],
+"STL": [
+{
+"name": "Wingtips Lounge",
+"type": "lounge",
+"where": "Terminal 2, opposite E29",
+"hours": "Varies; closed Saturday",
+"note": "Domestic flights only"
+}
+],
+"SYR": [
+{
+"name": "Escape Lounge",
+"type": "lounge",
+"where": "Terminal A, near gate 1",
+"hours": "4:30am–8:30pm"
+}
+],
+"PVD": [
+{
+"name": "Escape Lounge",
+"type": "lounge",
+"where": "Between gates 18 and 20",
+"hours": "6am–7pm"
+}
+],
+"IAD": [
+{
+"name": "Air France-KLM Lounge",
+"type": "lounge",
+"where": "Concourse A, opposite A22",
+"hours": "7:30am–9pm"
+},
+{
+"name": "Etihad Lounge",
+"type": "lounge",
+"where": "Concourse A, near A14",
+"hours": "6am–10pm"
+},
+{
+"name": "Turkish Airlines Lounge",
+"type": "lounge",
+"where": "Concourse B, near B43",
+"hours": "7:15am–9:15pm"
+},
+{
+"name": "Virgin Atlantic Clubhouse",
+"type": "lounge",
+"where": "Concourse A, opposite A32",
+"hours": "Limited hours"
+},
+{
+"name": "Lufthansa Business Lounge",
+"type": "lounge",
+"where": "Concourse B, near B50",
+"hours": "Closed for renovation until end of 2026"
+}
+],
+"HOU": [
+{
+"name": "Gameway",
+"type": "experience",
+"where": "Near gate 1"
+}
+]
+}
+}

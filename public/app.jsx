@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.10';
+const APP_VERSION = '2026-10-03.12';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -19,6 +19,8 @@ const DEFAULTS = {
   verifyRoutes: true,
   loadsUrl: '',
   saver: false,
+  tpToken: '',
+  nights: 2,
   v: 2,
 };
 function loadSettings() {
@@ -239,7 +241,7 @@ const STOP_OPTIONS = [
 ];
 const PAGE = 40;
 
-function ItinCard({ it, onOpenFlight, onLoads }) {
+function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, showDest }) {
   const marks = React.useContext(MarksContext);
   const first = it.legs[0];
   const last = it.legs[it.legs.length - 1];
@@ -249,6 +251,8 @@ function ItinCard({ it, onOpenFlight, onLoads }) {
       <div className="itin-head">
         <div className="itin-total">{fmtDur(it.totalMin)}</div>
         <div className="itin-stops">
+          {price != null && <span className="price-tag">${price}</span>}
+          {showDest && <span className="tag">to {showDest}</span>}
           {stopsLabel(it.stops)}
           {it.stops > 0 && ` via ${it.airports.slice(1, -1).join(', ')}`}
         </div>
@@ -258,6 +262,12 @@ function ItinCard({ it, onOpenFlight, onLoads }) {
         {last.arrUtc && ' UTC'}
         {totalDays > 0 && <sup>+{totalDays}</sup>}
       </div>
+      {later != null && (
+        <div className={later === 0 ? 'later warn-text' : 'later'}>
+          {later === 0 ? 'Last option today. If you miss it, you wait until tomorrow.'
+            : `If you miss it: ${later} later option${later === 1 ? '' : 's'} today`}
+        </div>
+      )}
       <ol className="airway">
         {it.legs.map((l, i) => {
           const plus = dayDiff(first.depDate, l.arrDate);
@@ -298,6 +308,12 @@ function ItinCard({ it, onOpenFlight, onLoads }) {
               {lay && (
                 <li className="layover">
                   {fmtDur(lay.minutes)} connection in {lay.airport}
+                  {(() => {
+                    const r = risk && risk(l.arrIcao, l.arrAbs);
+                    return r && r.level > 0
+                      ? <span className={r.level > 1 ? 'tag warn' : 'tag'}>Weather: {r.reasons.join(', ')}</span>
+                      : null;
+                  })()}
                   {lay.minutes < 60 && <span className="tag warn">Tight</span>}
                   {overnight && <span className="tag">Overnight</span>}
                   {!overnight && lay.minutes >= 360 && <span className="tag">Long</span>}
@@ -312,17 +328,25 @@ function ItinCard({ it, onOpenFlight, onLoads }) {
   );
 }
 
-function ResultList({ data, stops, sort, query, onOpenFlight, onLoads }) {
+function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilter, fares }) {
   const [shown, setShown] = useState(PAGE);
   const list = useMemo(() => {
     const filtered = data.itineraries.filter(it =>
-      stops.includes(Math.min(it.stops, 3)));
+      stops.includes(Math.min(it.stops, 3)) && (!destFilter || it.dest === destFilter));
     const sorted = [...filtered];
     if (sort === 'depart') sorted.sort((a, b) => a.depAbs - b.depAbs);
     else if (sort === 'stops') sorted.sort((a, b) => a.stops - b.stops || a.totalMin - b.totalMin);
     else sorted.sort((a, b) => a.totalMin - b.totalMin);
     return sorted;
-  }, [data, stops, sort]);
+  }, [data, stops, sort, destFilter]);
+
+  // "If I miss it": later options to the same airport that day.
+  const laterCount = it => data.itineraries.filter(o => o.dest === it.dest && o.depAbs > it.depAbs).length;
+  const priceFor = it => {
+    const t = fares?.list?.find(f => f.flight && f.flight === it.legs[0].flight && f.stops === it.stops);
+    return t ? t.price : null;
+  };
+  const risk = useConnectionWeather(list.slice(0, shown));
 
   return (
     <>
@@ -353,7 +377,10 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads }) {
         </div>
       ) : (
         <>
-          {list.slice(0, shown).map(it => <ItinCard key={it.id} it={it} onOpenFlight={onOpenFlight} onLoads={onLoads} />)}
+          {list.slice(0, shown).map(it => (
+            <ItinCard key={it.id} it={it} onOpenFlight={onOpenFlight} onLoads={onLoads}
+              later={laterCount(it)} price={priceFor(it)} risk={risk} showDest={query.to !== it.dest ? it.dest : null} />
+          ))}
           {shown < list.length && (
             <button className="secondary more" onClick={() => setShown(s => s + PAGE)}>
               Show {Math.min(PAGE, list.length - shown)} more of {list.length - shown}
@@ -365,7 +392,7 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads }) {
   );
 }
 
-function RoutesTab({ settings, onOpenFlight, onLoads }) {
+function RoutesTab({ settings, onOpenFlight, onLoads, request }) {
   const [from, setFrom] = usePersisted('r.from', settings.homeAirport || '');
   const [to, setTo] = usePersisted('r.to', '');
   const [depart, setDepart] = usePersisted('r.depart', todayISO());
@@ -379,6 +406,12 @@ function RoutesTab({ settings, onOpenFlight, onLoads }) {
   useOnChange(() => { if (settings.homeAirport) setFrom(settings.homeAirport); }, [settings.homeAirport]);
   const [state, setState] = usePersisted('r.state', { status: 'idle' });
   const [direction, setDirection] = usePersisted('r.dir', 'out');
+  const [nearbyOn, setNearbyOn] = usePersisted('r.nearby', false);
+  useOnChange(() => {
+    if (!request) return;
+    setFrom(request.from); setTo(request.to); setDepart(request.date); setRoundTrip(false);
+  }, [request]);
+  const [destFilter, setDestFilter] = usePersisted('r.destFilter', '');
 
   const toggleStop = v =>
     setStops(s => (s.includes(v) ? (s.length > 1 ? s.filter(x => x !== v) : s) : [...s, v].sort()));
@@ -422,12 +455,39 @@ function RoutesTab({ settings, onOpenFlight, onLoads }) {
         : 'Searching routes…',
     });
     try {
-      const [out, back] = await Promise.all([
-        apiCached('/api/search', { ...common, from, to, date: depart }, settings, ttl),
-        roundTrip ? apiCached('/api/search', { ...common, from: to, to: from, date: ret }, settings, 6 * 3600e3) : null,
+      // Nearby destination airports, searched alongside the main one.
+      let alts = [];
+      if (nearbyOn) {
+        try {
+          const nb = await fetch(`/api/nearby?code=${to}&miles=${settings.nearbyMiles || 150}`).then(r => r.json());
+          alts = (nb.nearby || []).slice(0, 2).map(a => a.code).filter(c => c !== from);
+        } catch {}
+      }
+      const tag = (d, dest) => ({ ...d, itineraries: d.itineraries.map(it => ({ ...it, dest })) });
+      const merge = list => list.filter(Boolean).reduce((acc, d) => ({
+        ...acc,
+        itineraries: [...acc.itineraries, ...d.itineraries],
+        stats: { calls: (acc.stats?.calls || 0) + (d.stats?.calls || 0), cached: (acc.stats?.cached || 0) + (d.stats?.cached || 0) },
+        fromPhone: acc.fromPhone && d.fromPhone,
+      }));
+      const [out, back, ...altRes] = await Promise.all([
+        apiCached('/api/search', { ...common, from, to, date: depart }, settings, ttl).then(d => tag(d, to)),
+        roundTrip ? apiCached('/api/search', { ...common, from: to, to: from, date: ret }, settings, 6 * 3600e3).then(d => tag(d, from)) : null,
+        ...alts.map(a => apiCached('/api/search', { ...common, from, to: a, date: depart }, settings, ttl).then(d => tag(d, a)).catch(() => null)),
       ]);
       setDirection('out');
-      setState({ status: 'done', out, back, query: { from, to, depart, ret, roundTrip, maxHours: settings.maxHours, maxAgeDays: settings.maxAgeDays } });
+      setDestFilter('');
+      setState({
+        status: 'done', out: merge([out, ...altRes]), back, alts,
+        query: { from, to, depart, ret, roundTrip, maxHours: settings.maxHours, maxAgeDays: settings.maxAgeDays },
+      });
+      // Starting prices load afterwards so results show right away.
+      if (settings.tpToken) {
+        const params = { from, to, date: depart, ...(roundTrip ? { ret } : {}) };
+        api('/api/fares', params, '', 'GET', { 'X-TP-Token': settings.tpToken })
+          .then(f => setState(st => (st.status === 'done' ? { ...st, fares: f } : st)))
+          .catch(err => setState(st => (st.status === 'done' ? { ...st, fares: { error: err.message } } : st)));
+      }
     } catch (err) {
       setState({ status: 'error', message: err.message });
     }
@@ -466,6 +526,10 @@ function RoutesTab({ settings, onOpenFlight, onLoads }) {
         <label className="check">
           <input type="checkbox" checked={roundTrip} onChange={e => setRoundTrip(e.target.checked)} />
           Round trip
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={nearbyOn} onChange={e => setNearbyOn(e.target.checked)} />
+          Also try airports near {to || 'the destination'}
         </label>
 
         <div className={roundTrip ? 'row' : 'row single'}>
@@ -537,7 +601,19 @@ function RoutesTab({ settings, onOpenFlight, onLoads }) {
             <h2>{currentQuery.from} to {currentQuery.to}</h2>
             <span className="meta-line">{fmtDay(currentQuery.date)}</span>
           </div>
-          <ResultList key={direction + current.stats?.ms} data={current} stops={stops} sort={sort} query={currentQuery} onOpenFlight={onOpenFlight} onLoads={onLoads} />
+          <FareBanner fares={state.fares} settings={settings} />
+          {direction === 'out' && state.alts?.length > 0 && (
+            <div className="chips" role="group" aria-label="Destination airport">
+              {['', q.to, ...state.alts].map(c => (
+                <button type="button" key={c || 'all'} className="chip" aria-pressed={destFilter === c}
+                  onClick={() => setDestFilter(c)}>
+                  {c ? `${c} ${current.itineraries.filter(i => i.dest === c).length}` : 'All airports'}
+                </button>
+              ))}
+            </div>
+          )}
+          <ResultList key={direction + current.stats?.ms} data={current} stops={stops} sort={sort} query={currentQuery} onOpenFlight={onOpenFlight} onLoads={onLoads}
+            destFilter={direction === 'out' ? destFilter : ''} fares={direction === 'out' && !q.roundTrip ? state.fares : null} />
         </section>
       )}
     </>
@@ -563,7 +639,7 @@ const TIME_WINDOWS = [
   ['Night', '21:00', '04:59'],
 ];
 
-function DeparturesTab({ settings, onOpenFlight, onLoads }) {
+function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
   const marks = React.useContext(MarksContext);
   const [airport, setAirport] = usePersisted('d.airport', settings.homeAirport || 'ATL');
   const [airline, setAirline] = usePersisted('d.airline', settings.homeAirline || 'DL');
@@ -572,6 +648,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads }) {
   const [after, setAfter] = usePersisted('d.after', '');
   const [before, setBefore] = usePersisted('d.before', '');
   const [state, setState] = usePersisted('d.state', { status: 'idle' });
+  const [view, setView] = usePersisted('d.view', 'time');
 
   async function load(e) {
     e.preventDefault();
@@ -721,6 +798,15 @@ function DeparturesTab({ settings, onOpenFlight, onLoads }) {
               </p>
             </div>
           )}
+          {total > 0 && (
+            <div className="segmented" role="tablist">
+              <button role="tab" aria-selected={view === 'time'} onClick={() => setView('time')}>By time</button>
+              <button role="tab" aria-selected={view === 'dest'} onClick={() => setView('dest')}>By destination</button>
+            </div>
+          )}
+          {view === 'dest' && total > 0 && (
+            <Destinations flights={groups.flatMap(([, r]) => r)} from={q.airport} date={q.date} onExplore={onExplore} />
+          )}
           {total > 0 && shownCount === 0 && (
             <div className="empty">No departures match these filters.</div>
           )}
@@ -729,7 +815,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads }) {
               No {q.airline ? airlineName(q.airline) + ' ' : ''}departures from {q.airport} are scheduled on {fmtDay(q.date)}. Check the airport code, or choose All airlines to see every carrier.
             </div>
           )}
-          {groups.map(([hour, rows]) => (
+          {view === 'time' && groups.map(([hour, rows]) => (
             <div key={hour}>
               <h3 className="hour">{hour}:00</h3>
               {rows.map(f => {
@@ -989,6 +1075,12 @@ function LegDetail({ e, checked }) {
       </section>
 
       <section className="sub">
+        <h3>Priority Pass lounges</h3>
+        <LoungeList code={e.dep} title={`${e.dep} (departure)`} />
+        <LoungeList code={e.arr} title={`${e.arr} (arrival)`} />
+      </section>
+
+      <section className="sub">
         <h3>Weather</h3>
         <div className="wx-grid">
           <WeatherBlock title={e.dep} w={e.weather?.dep} when="departure" />
@@ -1093,6 +1185,213 @@ function FlightTab({ settings, request, onLoads }) {
   );
 }
 
+/* ---------- lounges (built-in Priority Pass list) ---------- */
+let loungesPromise = null;
+function useLounges() {
+  const [data, setData] = useState(null);
+  useEffect(() => {
+    loungesPromise = loungesPromise || fetch('/lounges.json').then(r => r.json()).catch(() => ({ airports: {} }));
+    let alive = true;
+    loungesPromise.then(d => alive && setData(d));
+    return () => { alive = false; };
+  }, []);
+  return data;
+}
+
+function LoungeList({ code, title }) {
+  const data = useLounges();
+  if (!data) return null;
+  const list = data.airports?.[code];
+  const lounges = (list || []).filter(l => l.type === 'lounge');
+  const extras = (list || []).filter(l => l.type !== 'lounge');
+  return (
+    <div className="lounges">
+      <h4>{title || code}</h4>
+      {!list && (
+        <p className="meta-line">
+          No Priority Pass lounges listed here. The built-in list covers US airports; check the Priority Pass app elsewhere.
+        </p>
+      )}
+      {list && !lounges.length && <p className="meta-line">No Priority Pass lounges, only the extras below.</p>}
+      {lounges.map((l, i) => (
+        <div key={i} className="lounge">
+          <b>{l.name}</b>
+          <div className="meta-line">{l.where}{l.hours ? `. ${l.hours}` : ''}</div>
+          {l.note && <div className="meta-line warn-text">{l.note}</div>}
+        </div>
+      ))}
+      {extras.length > 0 && (
+        <details>
+          <summary>{extras.length} spa, suite or game room option{extras.length === 1 ? '' : 's'}</summary>
+          <p className="hint">Not lounges. US Amex and Capital One Venture X Priority Pass memberships don't include these.</p>
+          {extras.map((l, i) => <div key={i} className="meta-line">{l.name}: {l.where}</div>)}
+        </details>
+      )}
+    </div>
+  );
+}
+
+/* ---------- airport names (free, built in on the server) ---------- */
+const airportCache = {};
+function useAirports(codes) {
+  const key = [...new Set(codes.filter(Boolean))].sort().join(',');
+  const [, force] = useState(0);
+  useEffect(() => {
+    const missing = key.split(',').filter(c => c && !(c in airportCache));
+    if (!missing.length) return;
+    fetch(`/api/airport?codes=${missing.join(',')}`).then(r => r.json()).then(d => {
+      Object.assign(airportCache, d);
+      force(n => n + 1);
+    }).catch(() => {});
+  }, [key]);
+  return airportCache;
+}
+
+/* ---------- hotels and cars at the destination ---------- */
+const addDays = (iso, n) => {
+  const d = new Date(iso + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+function hotelsUrl(airport, checkin, checkout) {
+  const where = airport?.city ? `${airport.city}` : airport?.name || '';
+  const q = new URLSearchParams({ ss: where, checkin, checkout, group_adults: '1', no_rooms: '1', order: 'price' });
+  return `https://www.booking.com/searchresults.html?${q}`;
+}
+function carsUrl(code, pickup, dropoff) {
+  return `https://www.kayak.com/cars/${code}/${pickup}/${dropoff}?sort=price_a`;
+}
+
+function StayAndCar({ code, arriveDate, nights }) {
+  const ap = useAirports([code])[code];
+  const out = addDays(arriveDate, nights);
+  return (
+    <div className="stay">
+      <h4>At {ap?.city || code}</h4>
+      <p className="meta-line">{fmtDay(arriveDate)} to {fmtDay(out)}, cheapest first.</p>
+      <div className="actions">
+        <a className="secondary as-link" href={hotelsUrl(ap, arriveDate, out)} target="_blank" rel="noopener">Hotels</a>
+        <a className="secondary as-link" href={carsUrl(code, arriveDate, out)} target="_blank" rel="noopener">Car rental</a>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- make it home ---------- */
+function HomeCheck({ trip, settings }) {
+  const segs = trip.segments;
+  const home = segs[0].dep;
+  const away = segs[segs.length - 1].arr;
+  const [date, setDate] = useState(addDays(segs[0].date, Math.max(1, settings.nights || 2)));
+  const [state, setState] = useState({ status: 'idle' });
+  async function check() {
+    setState({ status: 'loading' });
+    try {
+      const d = await apiCached('/api/search', {
+        from: away, to: home, date, maxStops: settings.saver ? 0 : 1, maxHours: settings.maxHours,
+        minConnect: settings.minConnect, maxLayover: settings.maxLayover, breadth: settings.breadth,
+        connect: settings.connect, maxAgeDays: settings.maxAgeDays, verify: settings.saver ? '0' : '1',
+      }, settings, 6 * 3600e3);
+      const its = d.itineraries;
+      const last = its.reduce((m, it) => (it.depAbs > (m?.depAbs || 0) ? it : m), null);
+      setState({ status: 'done', total: its.length, nonstop: its.filter(i => i.stops === 0).length, last });
+    } catch (e) {
+      setState({ status: 'error', message: e.message });
+    }
+  }
+  return (
+    <div className="homecheck">
+      <h4>Make it home</h4>
+      <div className="row">
+        <label className="field">
+          <span>Coming back</span>
+          <input type="date" value={date} min={segs[0].date} onChange={e => { setDate(e.target.value); setState({ status: 'idle' }); }} />
+        </label>
+        <button type="button" className="secondary" onClick={check} disabled={state.status === 'loading'}>
+          {state.status === 'loading' ? 'Checking…' : `Check ${away} to ${home}`}
+        </button>
+      </div>
+      {state.status === 'error' && <p className="meta-line warn-text">{state.message}</p>}
+      {state.status === 'done' && (
+        <p className={state.total < 3 ? 'meta-line warn-text' : 'meta-line ok-text'}>
+          {state.total ? `${state.total} ways home on ${fmtDay(date)}, ${state.nonstop} nonstop. Last one leaves ${state.last.legs[0].depTime}.`
+            : `No ways home found on ${fmtDay(date)} within 1 stop.`}
+          {state.total > 0 && state.total < 3 && ' Few options; consider a backup day.'}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/* ---------- starting prices ---------- */
+function FareBanner({ fares, settings }) {
+  if (!fares) return null;
+  if (fares.error) return <p className="meta-line warn-text">Prices unavailable: {fares.error}</p>;
+  if (!fares.cheapest) return <p className="meta-line">No recent prices found for this route and date.</p>;
+  const al = settings.homeAirline && fares.byAirline?.[settings.homeAirline];
+  return (
+    <div className="fares">
+      <span className="fare-big">${fares.cheapest.price}</span>
+      <span>
+        {fares.roundTrip ? 'round trip' : 'one way'}, starting price
+        {fares.cheapest.airline ? ` (${airlineName(fares.cheapest.airline)}${fares.cheapest.stops ? `, ${stopsLabel(fares.cheapest.stops).toLowerCase()}` : ', nonstop'})` : ''}
+        {fares.cheapestNonstop && fares.cheapestNonstop !== fares.cheapest ? `. Nonstop from $${fares.cheapestNonstop.price}` : ''}
+        {al ? `. ${airlineName(settings.homeAirline)} from $${al}` : ''}.
+      </span>
+      <span className="hint">From recent searches on Aviasales, so it can be a day or two old.</span>
+    </div>
+  );
+}
+
+/* ---------- connection weather ---------- */
+function useConnectionWeather(itineraries) {
+  const items = [];
+  for (const it of itineraries.slice(0, 40)) {
+    it.legs.slice(0, -1).forEach(l => { if (l.arrIcao && l.arrAbs) items.push(`${l.arrIcao}@${Math.round(l.arrAbs / 3600e3) * 3600e3}`); });
+  }
+  const key = [...new Set(items)].sort().join(',');
+  const [risk, setRisk] = useState({});
+  useEffect(() => {
+    if (!key) return;
+    let alive = true;
+    fetch(`/api/wxrisk?at=${encodeURIComponent(key)}`).then(r => r.json()).then(d => alive && setRisk(d)).catch(() => {});
+    return () => { alive = false; };
+  }, [key]);
+  return (icao, ms) => (icao && ms ? risk[`${icao}@${Math.round(ms / 3600e3) * 3600e3}`] : null);
+}
+
+
+/* ---------- explore: departures grouped by destination ---------- */
+function Destinations({ flights, from, date, onExplore }) {
+  const byDest = new Map();
+  for (const f of flights) {
+    if (!byDest.has(f.arr)) byDest.set(f.arr, []);
+    byDest.get(f.arr).push(f);
+  }
+  const rows = [...byDest.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  const names = useAirports(rows.map(([c]) => c));
+  return (
+    <>
+      <p className="meta-line">{rows.length} destinations. More flights a day means more chances on standby. Tap one to search routes.</p>
+      <ul className="dests">
+        {rows.map(([code, list]) => {
+          const times = list.map(f => f.depTime).sort();
+          return (
+            <li key={code}>
+              <button type="button" onClick={() => onExplore({ from, to: code, date })}>
+                <span className="dep-dest">{code}</span>
+                <span className="dest-city">{names[code]?.city || ''}</span>
+                <span className="dest-count">{list.length} flight{list.length === 1 ? '' : 's'}</span>
+                <span className="meta-line">{times[0]}{times.length > 1 ? ` to ${times[times.length - 1]}` : ''}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 /* ---------- trips: TravelNet card, checklist, backups, fares, reminders ---------- */
 const TRAVELNET_DEFAULT = 'https://travelnet.delta.com/user';
 const segKey = s => `${s.flight}|${s.date}`;
@@ -1101,7 +1400,8 @@ const RATING_LABEL = Object.fromEntries(RATINGS);
 
 const toSeg = l => ({
   flight: l.flight, airline: l.airline, dep: l.dep, arr: l.arr,
-  date: l.depDate, time: l.depTime, arrTime: l.arrTime, depAbs: l.depAbs,
+  date: l.depDate, time: l.depTime, arrTime: l.arrTime, depAbs: l.depAbs, arrAbs: l.arrAbs,
+  arrDate: l.arrDate,
 });
 
 function tripTitle(t) {
@@ -1220,7 +1520,7 @@ function BackupList({ trip, settings, onAddPlan, plans }) {
 }
 
 function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTravelNet, onClose }) {
-  const [view, setView] = useState('check');
+  const [view, setView] = useState(trip.view || 'check');
   const segs = trip.segments;
   const from = segs[0].dep;
   const to = segs[segs.length - 1].arr;
@@ -1236,6 +1536,7 @@ function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTra
         <div className="segmented" role="tablist">
           <button role="tab" aria-selected={view === 'check'} onClick={() => setView('check')}>Check loads</button>
           <button role="tab" aria-selected={view === 'backups'} onClick={() => setView('backups')}>Backups</button>
+          <button role="tab" aria-selected={view === 'trip'} onClick={() => setView('trip')}>Trip</button>
         </div>
         {view === 'check' && (
           <>
@@ -1262,13 +1563,28 @@ function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTra
         {view === 'backups' && (
           <BackupList trip={trip} settings={settings} plans={plans} onAddPlan={onAddPlan} />
         )}
+        {view === 'trip' && (
+          <div className="trip-extras">
+            <StayAndCar code={to} arriveDate={segs[segs.length - 1].arrDate || segs[segs.length - 1].date}
+              nights={settings.nights || 2} />
+            <HomeCheck trip={trip} settings={settings} />
+            {segs.slice(0, -1).map((s, i) => {
+              const next = segs[i + 1];
+              const mins = s.arrAbs && next.depAbs ? Math.round((next.depAbs - s.arrAbs) / 60000) : null;
+              if (mins != null && mins < 60) return null;
+              return <LoungeList key={s.arr + i} code={s.arr}
+                title={`Lounges in ${s.arr}${mins ? ` (${fmtDur(mins)} connection)` : ''}`} />;
+            })}
+            <LoungeList code={from} title={`Lounges in ${from} before you leave`} />
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
 /* ---------- standby plan ---------- */
-function PlanTab({ settings, plans, setPlans, marks, onLoads }) {
+function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, readOnly }) {
   const [status, setStatus] = useState({});
   const [busy, setBusy] = useState('');
 
@@ -1328,7 +1644,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads }) {
         <section className="panel" key={p.key}>
           <div className="sheet-head">
             <h2>{p.title}</h2>
-            <button type="button" className="link" onClick={() => removePlan(pi)}>Delete</button>
+            {!readOnly && <button type="button" className="link" onClick={() => removePlan(pi)}>Delete</button>}
           </div>
           <ol className="plan-opts">
             {p.options.map((o, oi) => (
@@ -1341,6 +1657,28 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads }) {
                       <div key={segKey(s)} className="plan-seg">
                         <b>{s.flight}</b> {s.dep} {s.time} to {s.arr} {s.arrTime || ''}
                         <RatingTag mark={marks[segKey(s)]} />
+                        {(() => {
+                          // Delay rescue: does a late flight break the next connection?
+                          const k = o.segments.indexOf(s);
+                          const next = o.segments[k + 1];
+                          if (!st || !st.delay || !next || !s.arrAbs || !next.depAbs) return null;
+                          const spare = (next.depAbs - (s.arrAbs + st.delay * 60000)) / 60000;
+                          if (spare >= (settings.minConnect || 45)) return null;
+                          const rest = o.segments.slice(k + 1);
+                          return (
+                            <div className="rescue">
+                              <span className="warn-text">
+                                {spare < 0 ? 'Connection will be missed' : `Only ${Math.round(spare)} minutes to connect`} in {s.arr}.
+                              </span>
+                              {!readOnly && (
+                                <button type="button" className="loads-btn compact"
+                                  onClick={() => onLoads({ segments: [{ ...rest[0], dep: s.arr }, ...rest.slice(1)], view: 'backups' })}>
+                                  Other ways from {s.arr}
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                         {st && (
                           <div className={st.missing || st.error || st.delay ? 'meta-line warn-text' : 'meta-line ok-text'}>
                             {st.error ? `Couldn't update: ${st.error}`
@@ -1357,23 +1695,64 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads }) {
                       </div>
                     );
                   })}
-                  <div className="plan-actions">
+                  {!readOnly && <div className="plan-actions">
                     <button type="button" className="loads-btn compact" onClick={() => onLoads({ segments: o.segments })}>Loads</button>
                     <button type="button" className="link" onClick={() => move(pi, oi, -1)} disabled={oi === 0}>Move up</button>
                     <button type="button" className="link" onClick={() => move(pi, oi, 1)} disabled={oi === p.options.length - 1}>Move down</button>
                     <button type="button" className="link" onClick={() => removeOption(pi, oi)}>Remove</button>
-                  </div>
+                  </div>}
                 </div>
               </li>
             ))}
           </ol>
-          <button type="button" className="secondary" disabled={busy === p.key} onClick={() => refresh(p)}>
-            {busy === p.key ? 'Updating…' : 'Refresh live status'}
-          </button>
-          <p className="hint">Uses about one AirLabs and one AeroDataBox request per flight.</p>
+          <div className="actions">
+            <button type="button" className="secondary" disabled={busy === p.key} onClick={() => refresh(p)}>
+              {busy === p.key ? 'Updating…' : 'Refresh live status'}
+            </button>
+            {!readOnly && (
+              <button type="button" className="secondary" onClick={() => onShare(p)}>
+                {p.share ? 'Copy family link' : 'Share with family'}
+              </button>
+            )}
+          </div>
+          <p className="hint">
+            {readOnly ? 'Shared from Waypoint. Refresh shows live times and gates.'
+              : 'Refresh uses about one AirLabs and one AeroDataBox request per flight.'}
+            {p.share && !readOnly ? ' The family link updates when you change this plan.' : ''}
+          </p>
         </section>
       ))}
     </>
+  );
+}
+
+
+/* ---------- family view of a shared plan ---------- */
+function SharedView({ id }) {
+  const [state, setState] = useState({ status: 'loading' });
+  useEffect(() => {
+    fetch(`/api/share/${encodeURIComponent(id)}`).then(async r => {
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Not found');
+      setState({ status: 'done', data: d });
+    }).catch(e => setState({ status: 'error', message: e.message }));
+  }, [id]);
+  const plans = state.data ? [{ key: id, title: state.data.plan.title, options: state.data.plan.options }] : [];
+  return (
+    <div className="app">
+      <header className="top"><h1>Waypoint</h1><p>Shared trip</p></header>
+      <main>
+        {state.status === 'loading' && <Loading text="Loading trip…" />}
+        {state.status === 'error' && <div className="error">{state.message}</div>}
+        {state.status === 'done' && (
+          <>
+            <p className="meta-line">Updated {new Date(state.data.updated).toLocaleString()}. Plan A is the first choice; B and C are backups.</p>
+            <PlanTab settings={{ minConnect: 45 }} plans={plans} setPlans={() => {}} marks={{}} onLoads={() => {}} readOnly />
+            {!state.data.liveAvailable && <p className="hint">Live status isn't set up for shared links on this server.</p>}
+          </>
+        )}
+      </main>
+    </div>
   );
 }
 
@@ -1458,6 +1837,21 @@ function SettingsTab({ settings, update, active }) {
           spellCheck="false" placeholder="Paste your RapidAPI key" aria-label="AeroDataBox RapidAPI key"
           onChange={e => update({ adbKey: e.target.value.trim() })} />
         <p className="hint">The free plan includes 600 units a month. A full day at one airport is two requests.</p>
+      </section>
+
+      <section className="panel">
+        <h2>Prices (Travelpayouts token)</h2>
+        <p>
+          Free. Sign up at travelpayouts.com, join the Aviasales program, then copy your API token from the
+          Tools → API section. Routes then show starting prices, one way or round trip.
+        </p>
+        <input type="password" value={settings.tpToken} autoCapitalize="off" autoCorrect="off" spellCheck="false"
+          placeholder="Paste your Travelpayouts token" aria-label="Travelpayouts token"
+          onChange={e => update({ tpToken: e.target.value.trim() })} />
+        <div className="row">
+          <NumberField label="Hotel nights to check" min={1} max={14} value={settings.nights}
+            onChange={v => update({ nights: v })} />
+        </div>
       </section>
 
       <section className="panel">
@@ -1625,6 +2019,41 @@ function App() {
   const setMark = (key, patch) => setMarks(m => ({ ...m, [key]: { ...(m[key] || {}), ...patch } }));
 
   const openTrip = trip => setSheet(trip);
+  const [routesRequest, setRoutesRequest] = useState(null);
+  const openExplore = ({ from, to, date }) => {
+    setRoutesRequest({ from, to, date, n: Date.now() });
+    setTab('routes');
+    window.scrollTo(0, 0);
+    setToast(`Set up ${from} to ${to}. Tap Search routes.`);
+  };
+
+  // Family links: create once, then keep them in step with plan changes.
+  const shareNow = async plan => {
+    try {
+      const res = await fetch('/api/share', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plan, id: plan.share?.id, editKey: plan.share?.editKey }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'Share failed');
+      setPlans(ps => ps.map(p => (p.key === plan.key ? { ...p, share: { id: d.id, editKey: d.editKey } } : p)));
+      const link = `${location.origin}/?share=${d.id}`;
+      try { await navigator.clipboard?.writeText(link); } catch {}
+      setToast(d.persistent ? 'Family link copied. Paste it into a text.'
+        : 'Family link copied. Turn on the shared cache so it keeps working after the server sleeps.');
+    } catch (e) {
+      setToast(`Couldn't share: ${e.message}`);
+    }
+  };
+  const sharedSig = JSON.stringify(plans.filter(p => p.share).map(p => [p.key, p.options]));
+  useOnChange(() => {
+    plans.filter(p => p.share).forEach(p => {
+      fetch('/api/share', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plan: p, id: p.share.id, editKey: p.share.editKey }),
+      }).catch(() => {});
+    });
+  }, [sharedSig]);
 
   const addToPlan = trip => {
     const segs = trip.segments;
@@ -1674,11 +2103,11 @@ function App() {
             Add your AirLabs API key in <button className="link" onClick={() => setTab('settings')}>Settings</button> to start searching.
           </div>
         )}
-        <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} /></div>
-        <div hidden={tab !== 'departures'}><DeparturesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} /></div>
+        <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} request={routesRequest} /></div>
+        <div hidden={tab !== 'departures'}><DeparturesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
         <div hidden={tab !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} /></div>
         <div hidden={tab !== 'plan'}>
-          <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} />
+          <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow} />
         </div>
         <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} active={tab === 'settings'} /></div>
       </main>
@@ -1702,4 +2131,5 @@ function App() {
   );
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+const shareId = new URLSearchParams(location.search).get('share');
+ReactDOM.createRoot(document.getElementById('root')).render(shareId ? <SharedView id={shareId} /> : <App />);

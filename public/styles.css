@@ -516,3 +516,34 @@ summary { cursor: pointer; color: var(--water); }
 .plan-actions { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: 4px; font-size: 14px; }
 .plan-actions .link:disabled { opacity: 0.4; text-decoration: none; }
 .seats small { font-family: var(--text); font-size: 13px; color: var(--ink-2); font-weight: 400; }
+
+/* ---------- prices, later options, lounges, explore ---------- */
+.segmented { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.fares {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
+  background: var(--sheet); border: 1px solid var(--rule); border-left: 4px solid var(--ok);
+  border-radius: 10px; padding: 10px 12px; margin: 6px 0 10px; font-size: 15px;
+}
+.fares .hint { width: 100%; margin: 0; }
+.fare-big { font-family: var(--display); font-size: 30px; font-weight: 700; line-height: 1; color: var(--ok); }
+.price-tag {
+  display: inline-block; margin-right: 8px; padding: 0 7px; border-radius: 6px;
+  font-family: var(--display); font-weight: 700; font-size: 17px;
+  background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok);
+}
+.later { font-size: 13px; color: var(--ink-2); margin-top: 6px; }
+.lounges { margin-top: 10px; }
+.lounges h4, .stay h4, .homecheck h4 { font-family: var(--display); font-size: 20px; font-weight: 600; margin: 12px 0 4px; }
+.lounge { padding: 6px 0; border-bottom: 1px solid var(--rule); }
+.trip-extras .row { align-items: end; }
+.rescue { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; margin: 2px 0; }
+.dests { list-style: none; margin: 0; padding: 0; }
+.dests button {
+  width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--rule);
+  color: inherit; font: inherit; padding: 10px 0; cursor: pointer;
+  display: grid; grid-template-columns: 64px 1fr auto; grid-template-areas: "code city count" "code times times"; gap: 0 10px; align-items: center;
+}
+.dests .dep-dest { grid-area: code; }
+.dest-city { grid-area: city; }
+.dest-count { grid-area: count; font-weight: 600; color: var(--airway); }
+.dests .meta-line { grid-area: times; margin: 0; }
