@@ -67,3 +67,11 @@ don't need to enter it on each device.
   Airlines often run more than one layout per aircraft type, so the exact plane
   can differ. Edit the file on GitHub to correct or add airlines (use the
   2-letter airline code and 4-character ICAO aircraft type, e.g. "A359").
+
+## Departures board and the AirLabs free plan
+AirLabs free keys return at most 50 results per search, which isn't enough
+for a busy airport's departures. Add a free AeroDataBox key in Settings
+(rapidapi.com, AeroDataBox API, Basic plan) and the Departures tab uses it
+instead: it returns every flight in the chosen time window. Each 12 hours of
+window is one request; the free plan includes 600 units a month. You can also
+set it on the server as the `AERODATABOX_KEY` environment variable.

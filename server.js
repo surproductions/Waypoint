@@ -6,6 +6,7 @@ const {
   normalizeRoute, operatesOn, instanceOn, DAYS,
 } = require('./lib/engine');
 const weather = require('./lib/weather');
+const adb = require('./lib/aerodatabox');
 const cabins = require('./lib/cabins.json');
 
 const app = express();
@@ -132,6 +133,9 @@ function getRoutes(params, apiKey, stats) {
       }
       offset += batch * size;
     }
+    // Exactly one full free-plan page and nothing after it means AirLabs
+    // capped the answer at 50 rows, so treat the list as incomplete.
+    if (all.length === 50 && size === 50) complete = false;
     return { rows: all, complete };
   });
 }
@@ -188,13 +192,27 @@ app.get('/api/search', wrap(async (req, res) => {
   });
 }));
 
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 app.get('/api/departures', wrap(async (req, res) => {
-  const apiKey = apiKeyFrom(req);
-  const stats = { calls: 0, cached: 0, truncated: false };
   const airport = airportCode(req.query.airport, 'Airport');
   const airline = airlineCode(req.query.airline);
   const date = isoDate(req.query.date);
+  const after = HHMM.test(req.query.after || '') ? req.query.after : '';
+  const before = HHMM.test(req.query.before || '') ? req.query.before : '';
 
+  // Preferred: AeroDataBox returns every flight in the chosen time window.
+  const adbKey = (req.get('x-adb-key') || process.env.AERODATABOX_KEY || '').trim();
+  if (adbKey) {
+    const stats = { calls: 0, cached: 0, adb: 0 };
+    const ck = `adb:${airport}:${airline}:${date}:${after}:${before}`;
+    const flights = await cached(ck, 5 * 60e3, stats,
+      () => adb.departures({ airport, date, after, before, airline, key: adbKey }, stats));
+    return res.json({ provider: 'AeroDataBox', flights, live: true, truncated: false, stats });
+  }
+
+  const apiKey = apiKeyFrom(req);
+  const stats = { calls: 0, cached: 0, truncated: false };
   const { rows, complete } = await getRoutes({ dep_iata: airport, airline_iata: airline }, apiKey, stats);
   if (!complete) stats.truncated = true;
   const flights = departuresForDay(rows, airport, date, airline);
@@ -225,7 +243,15 @@ app.get('/api/departures', wrap(async (req, res) => {
       if (e.status === 401) throw e;
     }
   }
-  res.json({ flights, live, truncated: stats.truncated, reachedDest, stats: { calls: stats.calls, cached: stats.cached } });
+  res.json({
+    provider: 'AirLabs',
+    flights,
+    live,
+    truncated: stats.truncated,
+    freeCap: !complete && rows.length === 50,
+    reachedDest,
+    stats: { calls: stats.calls, cached: stats.cached },
+  });
 }));
 
 /* ---------- flight details ---------- */
