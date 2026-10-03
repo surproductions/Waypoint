@@ -1,0 +1,15 @@
+{
+  "name": "waypoint-flight-routes",
+  "version": "1.0.0",
+  "description": "Flight route and airline departure explorer powered by the AirLabs API",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

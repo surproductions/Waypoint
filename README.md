@@ -1,2 +1,50 @@
-# Waypoint
-Flight Route Search website
+# Waypoint: flight routes and airline departures (AirLabs)
+
+A Node.js + React web app you open in Safari on your iPhone.
+
+- **Routes**: from/to airports, departing date, optional return date, and stop
+  filters (nonstop, 1, 2, 3+). Finds connections up to 48 hours total trip time,
+  with minimum connection and maximum layover rules. Optional airline filter.
+- **Departures**: every departure for one airline (or all airlines) from any
+  airport on any date. On today's date it adds live status, delays and gates.
+- **Settings**: your AirLabs API key (stored only in your browser), connection
+  rules, home airport/airline defaults, and a cache reset.
+
+## Why there's a server
+Your iPhone runs the page; a small Node server talks to AirLabs. It caches route
+data for 12 hours so repeat searches don't burn your AirLabs request quota, and
+it does the connection math so your phone doesn't have to.
+
+## Option A: host it free and use it anywhere (recommended)
+1. Put this folder in a GitHub repo.
+2. On https://render.com create a **Web Service** from the repo.
+   Build command: `npm install`   Start command: `npm start`
+3. Open the Render URL in Safari on your iPhone, tap Share, then
+   **Add to Home Screen**. It launches full screen like an app.
+4. Open Settings in the app and paste your AirLabs key.
+
+(Replit, Railway or Fly.io work the same way. Free Render services sleep when
+idle, so the first load after a while can take ~30 seconds.)
+
+## Option B: run on your computer, use from your iPhone at home
+```
+npm install
+npm start
+```
+Then on your iPhone (same Wi-Fi) open `http://<your-computer's-IP>:3000`.
+
+Optional: set `AIRLABS_API_KEY` as an environment variable on the server so you
+don't need to enter it on each device.
+
+## How the data works (worth knowing)
+- Route searches and the departures board use the AirLabs **Routes database**:
+  each airline's weekly schedule (times plus days of week). The app projects it
+  onto your chosen date. It is not a date-specific timetable, so seasonal
+  schedule changes or one-off cancellations may not show for future dates.
+- Today's departures also merge AirLabs **live schedules** for status.
+- 2+ stop searches check the busiest connecting airports at each end (setting:
+  "Connecting airports to check"). Raising it finds more options but uses more
+  API requests the first time. Adding an airline filter makes searches faster
+  and more complete.
+- If your plan rejects large page sizes the server automatically falls back.
+  `MAX_PAGES` and `ROUTES_PAGE_LIMIT` environment variables tune paging.
