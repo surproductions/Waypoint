@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.8';
+const APP_VERSION = '2026-10-03.9';
 
 /* ---------- settings storage ---------- */
 const STORE_KEY = 'waypoint.settings.v1';
@@ -16,6 +16,7 @@ const DEFAULTS = {
   hideDeparted: true,
   maxAgeDays: 60,
   verifyRoutes: true,
+  loadsUrl: '',
   v: 2,
 };
 function loadSettings() {
@@ -30,6 +31,50 @@ function loadSettings() {
 }
 function saveSettings(s) {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch {}
+}
+
+/* ---------- remembered screen state ----------
+ * Each tab keeps its form and results in localStorage, so switching to
+ * Delta's tool and back (even if iOS reloads the page) lands you where you were.
+ */
+const STATE_KEY = 'waypoint.screen.';
+function usePersisted(key, initial) {
+  const [value, setValue] = useState(() => {
+    try {
+      const raw = localStorage.getItem(STATE_KEY + key);
+      if (raw == null) return typeof initial === 'function' ? initial() : initial;
+      const v = JSON.parse(raw);
+      // Never come back to a spinner; a search in flight is lost on reload.
+      return v && v.status === 'loading' ? { status: 'idle' } : v;
+    } catch {
+      return typeof initial === 'function' ? initial() : initial;
+    }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(STATE_KEY + key, JSON.stringify(value)); } catch {}
+  }, [key, value]);
+  return [value, setValue];
+}
+
+// Runs an effect when a value changes, but not on first render.
+function useOnChange(fn, deps) {
+  const first = React.useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    fn();
+  }, deps);
+}
+
+/* ---------- Delta loads shortcut ---------- */
+const legKey = (flight, date) => `leg-${flight}-${date}`;
+function LoadsButton({ flight, date, onLoads, compact }) {
+  return (
+    <button type="button" className={compact ? 'loads-btn compact' : 'loads-btn'}
+      onClick={ev => { ev.stopPropagation(); onLoads(); }}
+      aria-label={`Check loads for ${flight} in Delta's tool`}>
+      Loads
+    </button>
+  );
 }
 
 /* ---------- helpers ---------- */
@@ -164,7 +209,7 @@ const STOP_OPTIONS = [
 ];
 const PAGE = 40;
 
-function ItinCard({ it, onOpenFlight }) {
+function ItinCard({ it, onOpenFlight, onLoads, lastLoads }) {
   const first = it.legs[0];
   const last = it.legs[it.legs.length - 1];
   const totalDays = dayDiff(first.depDate, last.arrDate);
@@ -190,7 +235,7 @@ function ItinCard({ it, onOpenFlight }) {
           const overnight = nextLeg && nextLeg.depDate !== l.arrDate;
           return (
             <React.Fragment key={i}>
-              <li className="leg">
+              <li className="leg" id={legKey(l.flight, l.depDate)}>
                 <div className="leg-route">
                   <b>{l.dep}</b> {l.depTime}
                   <span className="to">to</span>
@@ -201,6 +246,11 @@ function ItinCard({ it, onOpenFlight }) {
                   <button type="button" className="flight-link" onClick={() => onOpenFlight(l.flight, l.depDate)}>
                     {AIRLINE_NAMES[l.airline] ? `${airlineName(l.airline)} ` : ''}{l.flight}
                   </button>
+                  <LoadsButton flight={l.flight} date={l.depDate} compact
+                    onLoads={() => onLoads({ flight: l.flight, date: l.depDate, dep: l.dep, arr: l.arr, time: l.depTime })} />
+                  {lastLoads && lastLoads.flight === l.flight && lastLoads.date === l.depDate && (
+                    <span className="ok-text">Loads checked</span>
+                  )}
                   <span>{fmtDur(l.duration)}</span>
                   {l.aircraft && <span>{l.aircraft}</span>}
                   {l.depTerminal && <span>Terminal {l.depTerminal}</span>}
@@ -232,7 +282,7 @@ function ItinCard({ it, onOpenFlight }) {
   );
 }
 
-function ResultList({ data, stops, sort, query, onOpenFlight }) {
+function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, lastLoads }) {
   const [shown, setShown] = useState(PAGE);
   const list = useMemo(() => {
     const filtered = data.itineraries.filter(it =>
@@ -273,7 +323,7 @@ function ResultList({ data, stops, sort, query, onOpenFlight }) {
         </div>
       ) : (
         <>
-          {list.slice(0, shown).map(it => <ItinCard key={it.id} it={it} onOpenFlight={onOpenFlight} />)}
+          {list.slice(0, shown).map(it => <ItinCard key={it.id} it={it} onOpenFlight={onOpenFlight} onLoads={onLoads} lastLoads={lastLoads} />)}
           {shown < list.length && (
             <button className="secondary more" onClick={() => setShown(s => s + PAGE)}>
               Show {Math.min(PAGE, list.length - shown)} more of {list.length - shown}
@@ -285,20 +335,20 @@ function ResultList({ data, stops, sort, query, onOpenFlight }) {
   );
 }
 
-function RoutesTab({ settings, onOpenFlight }) {
-  const [from, setFrom] = useState(settings.homeAirport || '');
-  const [to, setTo] = useState('');
-  const [depart, setDepart] = useState(todayISO());
-  const [roundTrip, setRoundTrip] = useState(false);
-  const [ret, setRet] = useState(todayISO(7));
-  const [stops, setStops] = useState([0, 1]);
-  const [airline, setAirline] = useState(settings.homeAirline || '');
-  const [sort, setSort] = useState('depart');
+function RoutesTab({ settings, onOpenFlight, onLoads, lastLoads }) {
+  const [from, setFrom] = usePersisted('r.from', settings.homeAirport || '');
+  const [to, setTo] = usePersisted('r.to', '');
+  const [depart, setDepart] = usePersisted('r.depart', todayISO());
+  const [roundTrip, setRoundTrip] = usePersisted('r.round', false);
+  const [ret, setRet] = usePersisted('r.ret', todayISO(7));
+  const [stops, setStops] = usePersisted('r.stops', [0, 1]);
+  const [airline, setAirline] = usePersisted('r.airline', settings.homeAirline || '');
+  const [sort, setSort] = usePersisted('r.sort', 'depart');
   // Follow the defaults when they change in Settings.
-  useEffect(() => { setAirline(settings.homeAirline || ''); }, [settings.homeAirline]);
-  useEffect(() => { if (settings.homeAirport) setFrom(settings.homeAirport); }, [settings.homeAirport]);
-  const [state, setState] = useState({ status: 'idle' });
-  const [direction, setDirection] = useState('out');
+  useOnChange(() => setAirline(settings.homeAirline || ''), [settings.homeAirline]);
+  useOnChange(() => { if (settings.homeAirport) setFrom(settings.homeAirport); }, [settings.homeAirport]);
+  const [state, setState] = usePersisted('r.state', { status: 'idle' });
+  const [direction, setDirection] = usePersisted('r.dir', 'out');
 
   const toggleStop = v =>
     setStops(s => (s.includes(v) ? (s.length > 1 ? s.filter(x => x !== v) : s) : [...s, v].sort()));
@@ -456,7 +506,7 @@ function RoutesTab({ settings, onOpenFlight }) {
             <h2>{currentQuery.from} to {currentQuery.to}</h2>
             <span className="meta-line">{fmtDay(currentQuery.date)}</span>
           </div>
-          <ResultList key={direction + current.stats?.ms} data={current} stops={stops} sort={sort} query={currentQuery} onOpenFlight={onOpenFlight} />
+          <ResultList key={direction + current.stats?.ms} data={current} stops={stops} sort={sort} query={currentQuery} onOpenFlight={onOpenFlight} onLoads={onLoads} lastLoads={lastLoads} />
         </section>
       )}
     </>
@@ -482,14 +532,14 @@ const TIME_WINDOWS = [
   ['Night', '21:00', '04:59'],
 ];
 
-function DeparturesTab({ settings, onOpenFlight }) {
-  const [airport, setAirport] = useState(settings.homeAirport || 'ATL');
-  const [airline, setAirline] = useState(settings.homeAirline || 'DL');
-  const [date, setDate] = useState(todayISO());
-  const [filter, setFilter] = useState('');
-  const [after, setAfter] = useState('');
-  const [before, setBefore] = useState('');
-  const [state, setState] = useState({ status: 'idle' });
+function DeparturesTab({ settings, onOpenFlight, onLoads, lastLoads }) {
+  const [airport, setAirport] = usePersisted('d.airport', settings.homeAirport || 'ATL');
+  const [airline, setAirline] = usePersisted('d.airline', settings.homeAirline || 'DL');
+  const [date, setDate] = usePersisted('d.date', todayISO());
+  const [filter, setFilter] = usePersisted('d.filter', '');
+  const [after, setAfter] = usePersisted('d.after', '');
+  const [before, setBefore] = usePersisted('d.before', '');
+  const [state, setState] = usePersisted('d.state', { status: 'idle' });
 
   async function load(e) {
     e.preventDefault();
@@ -653,7 +703,8 @@ function DeparturesTab({ settings, onOpenFlight }) {
               {rows.map(f => {
                 const st = statusText(f.live);
                 return (
-                  <button type="button" className="dep-row" key={f.flight + f.depTime}
+                  <div className="dep-item" key={f.flight + f.depTime} id={legKey(f.flight, q.date)}>
+                  <button type="button" className="dep-row"
                     onClick={() => onOpenFlight(f.flight, q.date)}>
                     <div className="dep-time">{f.depTime}</div>
                     <div>
@@ -676,6 +727,14 @@ function DeparturesTab({ settings, onOpenFlight }) {
                       {fmtDur(f.duration)}
                     </div>
                   </button>
+                  <div className="dep-loads">
+                    <LoadsButton flight={f.flight} date={q.date}
+                      onLoads={() => onLoads({ flight: f.flight, date: q.date, dep: q.airport, arr: f.arr, time: f.depTime })} />
+                    {lastLoads && lastLoads.flight === f.flight && lastLoads.date === q.date && (
+                      <span className="ok-text">Checked</span>
+                    )}
+                  </div>
+                  </div>
                 );
               })}
             </div>
@@ -908,11 +967,11 @@ function LegDetail({ e, checked }) {
   );
 }
 
-function FlightTab({ settings, request }) {
-  const [airline, setAirline] = useState(settings.homeAirline || 'DL');
-  const [number, setNumber] = useState('');
-  const [date, setDate] = useState(todayISO());
-  const [state, setState] = useState({ status: 'idle' });
+function FlightTab({ settings, request, onLoads }) {
+  const [airline, setAirline] = usePersisted('f.airline', settings.homeAirline || 'DL');
+  const [number, setNumber] = usePersisted('f.number', '');
+  const [date, setDate] = usePersisted('f.date', todayISO());
+  const [state, setState] = usePersisted('f.state', { status: 'idle' });
 
   async function load(al, num, d) {
     if (!al || !num) {
@@ -972,6 +1031,13 @@ function FlightTab({ settings, request }) {
             <h2>{airlineName(d.flight.slice(0, 2))} {d.flight}</h2>
             <span className="meta-line">{fmtDay(d.date)}</span>
           </div>
+          {d.legs.length > 0 && (
+            <button type="button" className="primary loads-primary"
+              onClick={() => onLoads({ flight: d.flight, date: d.date, dep: d.legs[0].dep,
+                arr: d.legs[d.legs.length - 1].arr, time: d.legs[0].times.schedDep?.time })}>
+              Check loads in Delta's tool
+            </button>
+          )}
           {d.message && <div className="empty">{d.message}</div>}
           {d.liveNote && <p className="meta-line">{d.liveNote}</p>}
           {d.adbCheck?.found === false && (
@@ -1071,6 +1137,22 @@ function SettingsTab({ settings, update }) {
       </section>
 
       <section className="panel">
+        <h2>Delta loads shortcut</h2>
+        <p>
+          Paste the address of the Delta employee travel page you use to check loads. Open it in Safari,
+          tap the address bar, and copy. The Loads buttons copy the flight details and open this page, so you
+          just paste. Waypoint never sees your login or the loads.
+        </p>
+        <input type="url" value={settings.loadsUrl} autoCapitalize="off" autoCorrect="off" spellCheck="false"
+          placeholder="https://…" aria-label="Delta travel tool address"
+          onChange={e => update({ loadsUrl: e.target.value.trim() })} />
+        <p className="hint">
+          If the page accepts flight details in its address, you can include {'{flight}'}, {'{number}'},
+          {' '}{'{date}'}, {'{from}'} or {'{to}'} and Waypoint fills them in.
+        </p>
+      </section>
+
+      <section className="panel">
         <h2>Connections</h2>
         <p>Used by route searches.</p>
         <div className="row">
@@ -1167,7 +1249,52 @@ const TABS = [
 
 function App() {
   const [settings, setSettings] = useState(loadSettings);
-  const [tab, setTab] = useState(() => (loadSettings().apiKey ? 'routes' : 'settings'));
+  const [tab, setTab] = usePersisted('tab', () => (loadSettings().apiKey ? 'routes' : 'settings'));
+  const [lastLoads, setLastLoads] = usePersisted('lastLoads', null);
+  const [toast, setToast] = useState('');
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Coming back from Delta's tool: scroll to the flight you were checking.
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState !== 'visible' || !lastLoads) return;
+      if (Date.now() - lastLoads.at > 60 * 60 * 1000) return;
+      setTimeout(() => {
+        const el = [...document.querySelectorAll(`[id="${legKey(lastLoads.flight, lastLoads.date)}"]`)]
+          .find(n => n.offsetParent !== null);
+        if (el) el.scrollIntoView({ block: 'center' });
+      }, 150);
+    };
+    back();
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, [lastLoads, tab]);
+
+  const openLoads = ({ flight, date, dep, arr, time }) => {
+    if (!settings.loadsUrl) {
+      setTab('settings');
+      setToast("Add your Delta travel tool's address under Delta loads shortcut first.");
+      return;
+    }
+    const number = flight.replace(/^[A-Z0-9]{2}/, '');
+    const details = `${flight} ${dep || ''}-${arr || ''} ${fmtDay(date)}${time ? ' ' + time : ''}`.replace(/\s+/g, ' ').trim();
+    const url = settings.loadsUrl
+      .replace(/\{flight\}/g, encodeURIComponent(flight))
+      .replace(/\{number\}/g, encodeURIComponent(number))
+      .replace(/\{date\}/g, encodeURIComponent(date))
+      .replace(/\{from\}/g, encodeURIComponent(dep || ''))
+      .replace(/\{to\}/g, encodeURIComponent(arr || ''));
+    // Copy first, then open, both inside the tap so iOS allows them.
+    try { navigator.clipboard?.writeText(details); } catch {}
+    window.open(url, '_blank', 'noopener');
+    setLastLoads({ flight, date, at: Date.now() });
+    setToast(`Copied "${details}". Paste it into Delta's tool.`);
+  };
   const update = patch => setSettings(s => {
     const next = { ...s, ...patch };
     saveSettings(next);
@@ -1193,11 +1320,12 @@ function App() {
             Add your AirLabs API key in <button className="link" onClick={() => setTab('settings')}>Settings</button> to start searching.
           </div>
         )}
-        <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} /></div>
-        <div hidden={tab !== 'departures'}><DeparturesTab settings={settings} onOpenFlight={openFlight} /></div>
-        <div hidden={tab !== 'flight'}><FlightTab settings={settings} request={flightRequest} /></div>
+        <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openLoads} lastLoads={lastLoads} /></div>
+        <div hidden={tab !== 'departures'}><DeparturesTab settings={settings} onOpenFlight={openFlight} onLoads={openLoads} lastLoads={lastLoads} /></div>
+        <div hidden={tab !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openLoads} /></div>
         <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} /></div>
       </main>
+      {toast && <div className="toast" role="status">{toast}</div>}
       <nav className="tabbar" aria-label="Sections">
         {TABS.map(t => (
           <button key={t.id} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
