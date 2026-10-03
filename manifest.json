@@ -1,8 +1,0 @@
-{
-  "name": "Waypoint",
-  "short_name": "Waypoint",
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#E8EEE9",
-  "theme_color": "#1B2A47"
-}
