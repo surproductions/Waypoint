@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.7';
+const APP_VERSION = '2026-10-03.8';
 
 /* ---------- settings storage ---------- */
 const STORE_KEY = 'waypoint.settings.v1';
@@ -15,6 +15,7 @@ const DEFAULTS = {
   connect: 'any',
   hideDeparted: true,
   maxAgeDays: 60,
+  verifyRoutes: true,
   v: 2,
 };
 function loadSettings() {
@@ -205,6 +206,10 @@ function ItinCard({ it, onOpenFlight }) {
                   {l.depTerminal && <span>Terminal {l.depTerminal}</span>}
                   {l.codeshareOf && <span>Operated as {l.codeshareOf}</span>}
                   {l.alsoSoldAs?.length > 0 && <span>Also sold as {l.alsoSoldAs.slice(0, 3).join(', ')}</span>}
+                  {l.verified === 'corrected' && (
+                    <span className="warn-text">Time corrected from airline schedule (AirLabs had {l.airlabsDep})</span>
+                  )}
+                  {l.verified === 'match' && <span className="ok-text">On airline schedule</span>}
                   {l.updated && Date.now() - Date.parse(l.updated) > 30 * 86400000 && (
                     <span className="warn-text">Schedule data from {fmtDay(l.updated)}</span>
                   )}
@@ -242,6 +247,16 @@ function ResultList({ data, stops, sort, query, onOpenFlight }) {
   return (
     <>
       <Stats stats={data.stats} truncated={data.truncated} />
+      {data.verify && !data.verify.error && (
+        <p className="meta-line ok-text">
+          Checked against the airline's schedule for this date
+          {data.verify.corrected ? `, corrected ${data.verify.corrected} time${data.verify.corrected === 1 ? '' : 's'}` : ''}
+          {data.verify.removed ? `, removed ${data.verify.removed} trip${data.verify.removed === 1 ? '' : 's'} with flights that don't operate that day` : ''}.
+        </p>
+      )}
+      {data.verify?.error && (
+        <p className="meta-line warn-text">Couldn't check the airline's schedule: {data.verify.error}</p>
+      )}
       {data.staleSkipped > 0 && (
         <p className="meta-line">
           Hid {data.staleSkipped} flight{data.staleSkipped === 1 ? '' : 's'} whose schedule AirLabs hasn't updated
@@ -307,6 +322,7 @@ function RoutesTab({ settings, onOpenFlight }) {
       return;
     }
     const maxStops = Math.max(...stops);
+    const adbHeader = settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {};
     const common = {
       maxStops,
       maxHours: settings.maxHours,
@@ -317,6 +333,7 @@ function RoutesTab({ settings, onOpenFlight }) {
       connect: settings.connect,
       hideDeparted: settings.hideDeparted ? '1' : '0',
       maxAgeDays: settings.maxAgeDays,
+      verify: settings.verifyRoutes ? '1' : '0',
     };
     setState({
       status: 'loading',
@@ -326,8 +343,8 @@ function RoutesTab({ settings, onOpenFlight }) {
     });
     try {
       const [out, back] = await Promise.all([
-        api('/api/search', { ...common, from, to, date: depart }, settings.apiKey),
-        roundTrip ? api('/api/search', { ...common, from: to, to: from, date: ret }, settings.apiKey) : null,
+        api('/api/search', { ...common, from, to, date: depart }, settings.apiKey, 'GET', adbHeader),
+        roundTrip ? api('/api/search', { ...common, from: to, to: from, date: ret }, settings.apiKey, 'GET', adbHeader) : null,
       ]);
       setDirection('out');
       setState({ status: 'done', out, back, query: { from, to, depart, ret, roundTrip, maxHours: settings.maxHours, maxAgeDays: settings.maxAgeDays } });
@@ -1082,6 +1099,11 @@ function SettingsTab({ settings, update }) {
           <input type="checkbox" checked={settings.hideDeparted}
             onChange={e => update({ hideDeparted: e.target.checked })} />
           Hide flights that have already left when searching today
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={settings.verifyRoutes}
+            onChange={e => update({ verifyRoutes: e.target.checked })} />
+          Check route results against the airline's schedule (uses your AeroDataBox key, about 2 requests per new airport and date)
         </label>
         <div className="row">
           <NumberField label="Max total trip (hours)" min={1} max={48} value={settings.maxHours}
