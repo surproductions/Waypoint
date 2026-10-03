@@ -7,6 +7,7 @@ const {
 } = require('./lib/engine');
 const weather = require('./lib/weather');
 const adb = require('./lib/aerodatabox');
+const { buildSchedule, verifyItineraries } = require('./lib/verify');
 const cabins = require('./lib/cabins.json');
 
 const app = express();
@@ -21,7 +22,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.7';
+const VERSION = '2026-10-03.8';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.static(path.join(__dirname, 'public'), {
@@ -193,8 +194,30 @@ app.get('/api/search', wrap(async (req, res) => {
   };
   const started = Date.now();
   const result = await findItineraries(opts, p => getRoutes(p, apiKey, stats));
+
+  // Check first flights against the airline's real schedule for that date.
+  const adbKey = (req.get('x-adb-key') || process.env.AERODATABOX_KEY || '').trim();
+  let verify = null;
+  if (adbKey && req.query.verify !== '0' && result.itineraries.length) {
+    try {
+      const st = { adb: 0, calls: 0, cached: 0 };
+      const day = await cached(`adbday:${from}:${opts.date}`, 30 * 60e3, st,
+        () => adb.departures({ airport: from, date: opts.date, after: '', before: '', airline: '', key: adbKey }, st));
+      if (day.length >= 5) {
+        const v = verifyItineraries(result.itineraries, buildSchedule(day), opts);
+        result.itineraries = v.itineraries;
+        verify = { corrected: v.corrected, removed: v.removed, requests: st.adb };
+      } else {
+        verify = { error: 'The airline schedule for that date isn\'t available yet.' };
+      }
+    } catch (e) {
+      verify = { error: e.message };
+    }
+  }
+
   res.json({
     ...result,
+    verify,
     truncated: result.truncated || stats.truncated,
     stats: { calls: stats.calls, cached: stats.cached, ms: Date.now() - started },
   });
