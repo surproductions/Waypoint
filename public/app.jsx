@@ -4,6 +4,7 @@ const { useState, useMemo, useEffect } = React;
 const STORE_KEY = 'waypoint.settings.v1';
 const DEFAULTS = {
   apiKey: '',
+  adbKey: '',
   minConnect: 45,
   maxLayover: 12,
   maxHours: 48,
@@ -47,13 +48,13 @@ function dayDiff(a, b) {
 const upper = v => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
 const stopsLabel = n => (n === 0 ? 'Nonstop' : `${n} stop${n > 1 ? 's' : ''}`);
 
-async function api(path, params, apiKey, method = 'GET') {
+async function api(path, params, apiKey, method = 'GET', extraHeaders = {}) {
   const qs = new URLSearchParams(
     Object.entries(params || {}).filter(([, v]) => v !== '' && v != null)
   ).toString();
   const res = await fetch(`${path}${qs ? '?' + qs : ''}`, {
     method,
-    headers: apiKey ? { 'X-AirLabs-Key': apiKey } : {},
+    headers: { ...(apiKey ? { 'X-AirLabs-Key': apiKey } : {}), ...extraHeaders },
   });
   let data = {};
   try { data = await res.json(); } catch {}
@@ -437,6 +438,14 @@ function statusText(live) {
   return { text: 'On time', cls: 'ok-text' };
 }
 
+const TIME_WINDOWS = [
+  ['All day', '', ''],
+  ['Morning', '05:00', '11:59'],
+  ['Afternoon', '12:00', '16:59'],
+  ['Evening', '17:00', '20:59'],
+  ['Night', '21:00', '04:59'],
+];
+
 function DeparturesTab({ settings, onOpenFlight }) {
   const [airport, setAirport] = useState(settings.homeAirport || 'ATL');
   const [airline, setAirline] = useState(settings.homeAirline || 'DL');
@@ -454,8 +463,9 @@ function DeparturesTab({ settings, onOpenFlight }) {
     }
     setState({ status: 'loading' });
     try {
-      const data = await api('/api/departures', { airport, airline, date }, settings.apiKey);
-      setState({ status: 'done', data, query: { airport, airline, date } });
+      const data = await api('/api/departures', { airport, airline, date, after, before }, settings.apiKey, 'GET',
+        settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {});
+      setState({ status: 'done', data, query: { airport, airline, date, after, before } });
     } catch (err) {
       setState({ status: 'error', message: err.message });
     }
@@ -464,10 +474,11 @@ function DeparturesTab({ settings, onOpenFlight }) {
   const groups = useMemo(() => {
     if (state.status !== 'done') return [];
     const f = filter.trim().toUpperCase();
+    const { after: a, before: b } = state.query;
     const inWindow = t => {
-      if (!after && !before) return true;
-      if (after && before && before < after) return t >= after || t <= before; // overnight window
-      return (!after || t >= after) && (!before || t <= before);
+      if (!t || (!a && !b)) return true;
+      if (a && b && b < a) return t >= a || t <= b; // overnight window
+      return (!a || t >= a) && (!b || t <= b);
     };
     const rows = state.data.flights.filter(x =>
       inWindow(x.depTime) &&
@@ -479,7 +490,7 @@ function DeparturesTab({ settings, onOpenFlight }) {
       map.get(h).push(r);
     });
     return [...map.entries()];
-  }, [state, filter, after, before]);
+  }, [state, filter]);
 
   const total = state.status === 'done' ? state.data.flights.length : 0;
   const shownCount = groups.reduce((n, [, rows]) => n + rows.length, 0);
@@ -505,8 +516,32 @@ function DeparturesTab({ settings, onOpenFlight }) {
             <input type="date" value={date} onChange={e => setDate(e.target.value)} />
           </label>
         </div>
-        <p className="hint">Choose All airlines to see every carrier. At busy airports that uses more AirLabs requests.</p>
-        <button className="primary" type="submit" disabled={state.status === 'loading' || !settings.apiKey}>
+        <div className="block">
+          <span className="lbl" id="time-label">Departure time</span>
+          <div className="chips" role="group" aria-labelledby="time-label">
+            {TIME_WINDOWS.map(([label, a, b]) => (
+              <button type="button" key={label} className="chip" aria-pressed={isWindow(a, b)}
+                onClick={() => setWindow(a, b)}>{label}</button>
+            ))}
+          </div>
+        </div>
+        <div className="row">
+          <label className="field">
+            <span>Leaving after</span>
+            <input type="time" value={after} onChange={e => setAfter(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>Leaving before</span>
+            <input type="time" value={before} onChange={e => setBefore(e.target.value)} />
+          </label>
+        </div>
+        <p className="hint">
+          {settings.adbKey
+            ? 'Times are local to the airport. Each 12 hours of the window uses one AeroDataBox request.'
+            : 'Times are local to the airport.'}
+        </p>
+        <button className="primary" type="submit"
+          disabled={state.status === 'loading' || (!settings.apiKey && !settings.adbKey)}>
           {state.status === 'loading' ? 'Loading…' : 'Show departures'}
         </button>
       </form>
@@ -518,56 +553,46 @@ function DeparturesTab({ settings, onOpenFlight }) {
         <section aria-live="polite">
           <div className="results-head">
             <h2>{q.airline ? airlineName(q.airline) : 'All airlines'} from {q.airport}</h2>
-            <span className="meta-line">{fmtDay(q.date)}</span>
+            <span className="meta-line">
+              {fmtDay(q.date)}{(q.after || q.before) && `, ${q.after || '00:00'} to ${q.before || '23:59'}`}
+            </span>
           </div>
           <p className="meta-line">
             Tap a flight for details. {total} scheduled departure{total === 1 ? '' : 's'}
             {state.data.live ? ', with live status for today' : ''}
           </p>
-          <Stats stats={state.data.stats} truncated={state.data.truncated} />
-          {state.data.truncated && (
+          {state.data.provider === 'AeroDataBox' ? (
+            <p className="meta-line">
+              From AeroDataBox: {state.data.stats.adb || 0} new request{state.data.stats.adb === 1 ? '' : 's'}
+              {state.data.stats.cached ? ', from cache' : ''}
+            </p>
+          ) : (
+            <Stats stats={state.data.stats} />
+          )}
+          {state.data.freeCap && (
+            <div className="error" role="alert">
+              AirLabs' free plan only returns 50 flights per search, so this list is incomplete.
+              Add a free AeroDataBox key in Settings to see every departure.
+            </div>
+          )}
+          {state.data.truncated && !state.data.freeCap && (
             <div className="error" role="alert">
               AirLabs stopped sending results partway through
               {state.data.reachedDest ? ` (destinations up to ${state.data.reachedDest})` : ''}, so some
-              flights are missing. Pick a single airline, or raise MAX_PAGES on the server.
+              flights are missing. Add an AeroDataBox key in Settings to see every departure.
             </div>
           )}
           {total > 0 && (
             <div className="panel filters">
-              <span className="lbl" id="time-label">Departure time</span>
-              <div className="chips" role="group" aria-labelledby="time-label">
-                {[
-                  ['All day', '', ''],
-                  ['Morning', '05:00', '11:59'],
-                  ['Afternoon', '12:00', '16:59'],
-                  ['Evening', '17:00', '20:59'],
-                  ['Night', '21:00', '04:59'],
-                ].map(([label, a, b]) => (
-                  <button type="button" key={label} className="chip" aria-pressed={isWindow(a, b)}
-                    onClick={() => setWindow(a, b)}>{label}</button>
-                ))}
-              </div>
-              <div className="row">
-                <label className="field">
-                  <span>Leaving after</span>
-                  <input type="time" value={after} onChange={e => setAfter(e.target.value)} />
-                </label>
-                <label className="field">
-                  <span>Leaving before</span>
-                  <input type="time" value={before} onChange={e => setBefore(e.target.value)} />
-                </label>
-              </div>
-              <label className="field block">
-                <span>Destination or flight</span>
+              <label className="field">
+                <span>Filter by destination or flight</span>
                 <input value={filter} autoCapitalize="characters" autoCorrect="off" spellCheck="false"
                   placeholder="e.g. LAX or DL1234" onChange={e => setFilter(e.target.value)} />
               </label>
               <p className="hint">
                 Showing {shownCount} of {total}.{' '}
-                {(after || before || filter) && (
-                  <button type="button" className="link" onClick={() => { setWindow('', ''); setFilter(''); }}>
-                    Clear filters
-                  </button>
+                {filter && (
+                  <button type="button" className="link" onClick={() => setFilter('')}>Clear filter</button>
                 )}
               </p>
             </div>
@@ -955,6 +980,19 @@ function SettingsTab({ settings, update }) {
       </section>
 
       <section className="panel">
+        <h2>AeroDataBox key (for Departures)</h2>
+        <p>
+          Optional, but needed to see every departure at a busy airport. AirLabs' free plan stops at 50 flights.
+          To get a free key, sign up at rapidapi.com, open the AeroDataBox API, subscribe to the free Basic plan,
+          and copy your X-RapidAPI-Key here.
+        </p>
+        <input type="password" value={settings.adbKey} autoCapitalize="off" autoCorrect="off"
+          spellCheck="false" placeholder="Paste your RapidAPI key" aria-label="AeroDataBox RapidAPI key"
+          onChange={e => update({ adbKey: e.target.value.trim() })} />
+        <p className="hint">The free plan includes 600 units a month. A full day at one airport is two requests.</p>
+      </section>
+
+      <section className="panel">
         <h2>Connections</h2>
         <p>Used by route searches.</p>
         <div className="row">
@@ -1058,7 +1096,7 @@ function App() {
         <p>{active.title}</p>
       </header>
       <main>
-        {!settings.apiKey && tab !== 'settings' && (
+        {!settings.apiKey && !settings.adbKey && tab !== 'settings' && (
           <div className="notice">
             Add your AirLabs API key in <button className="link" onClick={() => setTab('settings')}>Settings</button> to start searching.
           </div>
