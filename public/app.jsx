@@ -11,12 +11,17 @@ const DEFAULTS = {
   breadth: 12,
   homeAirport: 'ATL',
   homeAirline: 'DL',
-  connect: 'alliance',
+  connect: 'any',
   hideDeparted: true,
+  maxAgeDays: 60,
+  v: 2,
 };
 function loadSettings() {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE_KEY) || '{}') };
+    const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+    // v2: "Any airlines" became the default for connections.
+    if ((saved.v || 1) < 2) { saved.connect = 'any'; saved.v = 2; }
+    return { ...DEFAULTS, ...saved };
   } catch {
     return { ...DEFAULTS };
   }
@@ -199,6 +204,9 @@ function ItinCard({ it, onOpenFlight }) {
                   {l.depTerminal && <span>Terminal {l.depTerminal}</span>}
                   {l.codeshareOf && <span>Operated as {l.codeshareOf}</span>}
                   {l.alsoSoldAs?.length > 0 && <span>Also sold as {l.alsoSoldAs.slice(0, 3).join(', ')}</span>}
+                  {l.updated && Date.now() - Date.parse(l.updated) > 30 * 86400000 && (
+                    <span className="warn-text">Schedule data from {fmtDay(l.updated)}</span>
+                  )}
                 </div>
               </li>
               {lay && (
@@ -233,6 +241,12 @@ function ResultList({ data, stops, sort, query, onOpenFlight }) {
   return (
     <>
       <Stats stats={data.stats} truncated={data.truncated} />
+      {data.staleSkipped > 0 && (
+        <p className="meta-line">
+          Hid {data.staleSkipped} flight{data.staleSkipped === 1 ? '' : 's'} whose schedule AirLabs hasn't updated
+          in {query.maxAgeDays}+ days. These are often retimed or discontinued. Change this in Settings.
+        </p>
+      )}
       {data.warnings?.length > 0 && (
         <p className="meta-line warn-text">{data.warnings.length} connecting airport lookup(s) failed and were skipped.</p>
       )}
@@ -298,6 +312,7 @@ function RoutesTab({ settings, onOpenFlight }) {
       airline,
       connect: settings.connect,
       hideDeparted: settings.hideDeparted ? '1' : '0',
+      maxAgeDays: settings.maxAgeDays,
     };
     setState({
       status: 'loading',
@@ -311,7 +326,7 @@ function RoutesTab({ settings, onOpenFlight }) {
         roundTrip ? api('/api/search', { ...common, from: to, to: from, date: ret }, settings.apiKey) : null,
       ]);
       setDirection('out');
-      setState({ status: 'done', out, back, query: { from, to, depart, ret, roundTrip, maxHours: settings.maxHours } });
+      setState({ status: 'done', out, back, query: { from, to, depart, ret, roundTrip, maxHours: settings.maxHours, maxAgeDays: settings.maxAgeDays } });
     } catch (err) {
       setState({ status: 'error', message: err.message });
     }
@@ -320,8 +335,8 @@ function RoutesTab({ settings, onOpenFlight }) {
   const q = state.query;
   const current = state.status === 'done' ? (direction === 'out' ? state.out : state.back) : null;
   const currentQuery = q && (direction === 'out'
-    ? { from: q.from, to: q.to, date: q.depart, maxHours: q.maxHours }
-    : { from: q.to, to: q.from, date: q.ret, maxHours: q.maxHours });
+    ? { from: q.from, to: q.to, date: q.depart, maxHours: q.maxHours, maxAgeDays: q.maxAgeDays }
+    : { from: q.to, to: q.from, date: q.ret, maxHours: q.maxHours, maxAgeDays: q.maxAgeDays });
 
   return (
     <>
@@ -463,7 +478,7 @@ function DeparturesTab({ settings, onOpenFlight }) {
     }
     setState({ status: 'loading' });
     try {
-      const data = await api('/api/departures', { airport, airline, date, after, before }, settings.apiKey, 'GET',
+      const data = await api('/api/departures', { airport, airline, date, after, before, maxAgeDays: settings.maxAgeDays }, settings.apiKey, 'GET',
         settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {});
       setState({ status: 'done', data, query: { airport, airline, date, after, before } });
     } catch (err) {
@@ -568,6 +583,12 @@ function DeparturesTab({ settings, onOpenFlight }) {
             </p>
           ) : (
             <Stats stats={state.data.stats} />
+          )}
+          {state.data.staleSkipped > 0 && (
+            <p className="meta-line">
+              Hid {state.data.staleSkipped} flight{state.data.staleSkipped === 1 ? '' : 's'} with outdated AirLabs
+              schedules (not updated in {settings.maxAgeDays}+ days).
+            </p>
           )}
           {state.data.freeCap && (
             <div className="error" role="alert">
@@ -775,6 +796,7 @@ function LegDetail({ e }) {
         ['Arrival gate', e.gates.arrGate],
         ['Baggage claim', e.gates.baggage],
         ['Operated as', e.codeshareOf],
+        ['Schedule data updated', e.scheduleUpdated ? fmtDay(e.scheduleUpdated) : null],
       ]} />
 
       {e.position && (
@@ -1011,6 +1033,11 @@ function SettingsTab({ settings, update }) {
             </select>
             <span className="hint">Same airline counts regional partners, like Delta Connection on Delta.</span>
           </label>
+        </div>
+        <div className="row single">
+          <NumberField label="Hide schedules not updated in (days)" min={0} max={3650} value={settings.maxAgeDays}
+            hint="AirLabs schedules that haven't been refreshed recently are often flights the airline has retimed or dropped. 0 shows everything."
+            onChange={v => update({ maxAgeDays: v })} />
         </div>
         <label className="check">
           <input type="checkbox" checked={settings.hideDeparted}
