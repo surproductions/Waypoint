@@ -8,7 +8,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const BASE = 'https://airlabs.co/api/v9';
 const ROUTES_TTL_MS = 12 * 60 * 60 * 1000; // route patterns barely change
 const LIVE_TTL_MS = 2 * 60 * 1000;
-const MAX_PAGES = Number(process.env.MAX_PAGES) || 20;
+const MAX_PAGES = Number(process.env.MAX_PAGES) || 25;
 let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 
 const cache = new Map();
@@ -100,15 +100,18 @@ function getRoutes(params, apiKey, stats) {
     const all = [];
     let pageSize = null;
     let offset = 0;
+    let complete = false;
     for (let page = 0; page < MAX_PAGES; page++) {
       const rows = await routesPage(clean, offset, apiKey, stats);
       all.push(...rows);
       if (pageSize === null) pageSize = rows.length;
-      if (rows.length === 0 || rows.length < pageSize || pageSize < 50) break;
+      if (rows.length === 0 || rows.length < pageSize || pageSize < 50) {
+        complete = true;
+        break;
+      }
       offset += rows.length;
-      if (page === MAX_PAGES - 1) stats.truncated = true;
     }
-    return all;
+    return { rows: all, complete };
   });
 }
 
@@ -169,8 +172,9 @@ app.get('/api/departures', wrap(async (req, res) => {
   const airline = airlineCode(req.query.airline);
   const date = isoDate(req.query.date);
 
-  const rows = await getRoutes({ dep_iata: airport, airline_iata: airline }, apiKey, stats);
-  const flights = departuresForDay(rows, airport, date, { dropCodeshares: !airline });
+  const { rows, complete } = await getRoutes({ dep_iata: airport, airline_iata: airline }, apiKey, stats);
+  if (!complete) stats.truncated = true;
+  const flights = departuresForDay(rows, airport, date);
 
   // On the current local day, layer in live status from the schedules API.
   let live = false;
