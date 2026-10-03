@@ -22,7 +22,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.8';
+const VERSION = '2026-10-03.9';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.static(path.join(__dirname, 'public'), {
