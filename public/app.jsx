@@ -10,6 +10,8 @@ const DEFAULTS = {
   breadth: 12,
   homeAirport: 'ATL',
   homeAirline: 'DL',
+  connect: 'alliance',
+  hideDeparted: true,
 };
 function loadSettings() {
   try {
@@ -194,7 +196,7 @@ function ItinCard({ it, onOpenFlight }) {
                   <span>{fmtDur(l.duration)}</span>
                   {l.aircraft && <span>{l.aircraft}</span>}
                   {l.depTerminal && <span>Terminal {l.depTerminal}</span>}
-                  {l.codeshareOf && <span>Codeshare of {l.codeshareOf}</span>}
+                  {l.codeshareOf && <span>Operated as {l.codeshareOf}</span>}
                   {l.alsoSoldAs?.length > 0 && <span>Also sold as {l.alsoSoldAs.slice(0, 3).join(', ')}</span>}
                 </div>
               </li>
@@ -293,6 +295,8 @@ function RoutesTab({ settings, onOpenFlight }) {
       maxLayover: settings.maxLayover,
       breadth: settings.breadth,
       airline,
+      connect: settings.connect,
+      hideDeparted: settings.hideDeparted ? '1' : '0',
     };
     setState({
       status: 'loading',
@@ -371,7 +375,12 @@ function RoutesTab({ settings, onOpenFlight }) {
               </button>
             ))}
           </div>
-          <p className="hint">3+ searches up to 3 connections. Total trip time is capped at {settings.maxHours} hours.</p>
+          <p className="hint">
+            3+ searches up to 3 connections, {settings.maxHours} hours max.{' '}
+            {settings.connect === 'airline' ? 'Connections stay on one airline.'
+              : settings.connect === 'alliance' ? 'Connections stay within one alliance and its partners.'
+              : 'Connections can mix any airlines.'}
+          </p>
         </div>
 
         <div className="row">
@@ -534,7 +543,7 @@ function DeparturesTab({ settings, onOpenFlight }) {
                         {f.aircraft && `, ${f.aircraft}`}
                         {f.live?.gate && `, gate ${f.live.gate}`}
                         {!f.live?.gate && f.depTerminal && `, terminal ${f.depTerminal}`}
-                        {f.codeshareOf && `, codeshare of ${f.codeshareOf}`}
+                        {f.codeshareOf && `, operated as ${f.codeshareOf}`}
                         {f.alsoSoldAs?.length > 0 && `, also ${f.alsoSoldAs.slice(0, 2).join(', ')}`}
                       </div>
                       {st && <div className={`status ${st.cls}`}>{st.text}</div>}
@@ -686,7 +695,7 @@ function LegDetail({ e }) {
         ['Arrival terminal', e.gates.arrTerminal],
         ['Arrival gate', e.gates.arrGate],
         ['Baggage claim', e.gates.baggage],
-        ['Codeshare of', e.codeshareOf],
+        ['Operated as', e.codeshareOf],
       ]} />
 
       {e.position && (
@@ -900,6 +909,22 @@ function SettingsTab({ settings, update }) {
           <NumberField label="Maximum layover (hours)" min={1} max={36} value={settings.maxLayover}
             onChange={v => update({ maxLayover: v })} />
         </div>
+        <div className="row single">
+          <label className="field">
+            <span>Connecting between airlines</span>
+            <select value={settings.connect} onChange={e => update({ connect: e.target.value })}>
+              <option value="airline">Same airline only</option>
+              <option value="alliance">Same alliance and partners</option>
+              <option value="any">Any airlines</option>
+            </select>
+            <span className="hint">Same airline counts regional partners, like Delta Connection on Delta.</span>
+          </label>
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={settings.hideDeparted}
+            onChange={e => update({ hideDeparted: e.target.checked })} />
+          Hide flights that have already left when searching today
+        </label>
         <div className="row">
           <NumberField label="Max total trip (hours)" min={1} max={48} value={settings.maxHours}
             onChange={v => update({ maxHours: v })} />
