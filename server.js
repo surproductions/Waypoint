@@ -180,7 +180,8 @@ app.get('/api/search', wrap(async (req, res) => {
     maxLayover: num(req.query.maxLayover, 12, 1, 36),
     breadth: num(req.query.breadth, 12, 2, 40),
     airline: airlineCode(req.query.airline),
-    connect: ['airline', 'alliance', 'any'].includes(req.query.connect) ? req.query.connect : 'alliance',
+    connect: ['airline', 'alliance', 'any'].includes(req.query.connect) ? req.query.connect : 'any',
+    maxAgeDays: num(req.query.maxAgeDays, 60, 0, 3650),
     notBefore: req.query.hideDeparted === '1' ? Date.now() : 0,
   };
   const started = Date.now();
@@ -215,7 +216,7 @@ app.get('/api/departures', wrap(async (req, res) => {
   const stats = { calls: 0, cached: 0, truncated: false };
   const { rows, complete } = await getRoutes({ dep_iata: airport, airline_iata: airline }, apiKey, stats);
   if (!complete) stats.truncated = true;
-  const flights = departuresForDay(rows, airport, date, airline);
+  const { flights, stale } = departuresForDay(rows, airport, date, airline, num(req.query.maxAgeDays, 60, 0, 3650));
   const reachedDest = complete ? null : rows.reduce((m, r) => (r.arr_iata > m ? r.arr_iata : m), '');
 
   // On the current local day, layer in live status from the schedules API.
@@ -249,6 +250,7 @@ app.get('/api/departures', wrap(async (req, res) => {
     live,
     truncated: stats.truncated,
     freeCap: !complete && rows.length === 50,
+    staleSkipped: stale,
     reachedDest,
     stats: { calls: stats.calls, cached: stats.cached },
   });
@@ -365,6 +367,7 @@ app.get('/api/flight', wrap(async (req, res) => {
       },
       cabin: cabinFor(airline, type),
       codeshareOf: l?.codeshareOf || lv?.cs_flight_iata || null,
+      scheduleUpdated: l?.updated ? new Date(l.updated).toISOString().slice(0, 10) : null,
     };
   });
 
