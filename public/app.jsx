@@ -1,4 +1,4 @@
-const { useState, useMemo } = React;
+const { useState, useMemo, useEffect } = React;
 
 /* ---------- settings storage ---------- */
 const STORE_KEY = 'waypoint.settings.v1';
@@ -95,7 +95,8 @@ const AIRLINE_NAMES = Object.fromEntries(AIRLINES.flatMap(g => g.list));
 const airlineName = code => AIRLINE_NAMES[code] || code;
 
 function AirlinePicker({ label, value, onChange, emptyLabel = 'Any airline' }) {
-  const [other, setOther] = useState(Boolean(value) && !AIRLINE_NAMES[value]);
+  const [otherMode, setOther] = useState(false);
+  const other = otherMode || (Boolean(value) && !AIRLINE_NAMES[value]);
   return (
     <div className="field">
       <label className="field">
@@ -153,7 +154,7 @@ const STOP_OPTIONS = [
 ];
 const PAGE = 40;
 
-function ItinCard({ it }) {
+function ItinCard({ it, onOpenFlight }) {
   const first = it.legs[0];
   const last = it.legs[it.legs.length - 1];
   const totalDays = dayDiff(first.depDate, last.arrDate);
@@ -187,7 +188,9 @@ function ItinCard({ it }) {
                   {plus > 0 && <sup>+{plus}</sup>}
                 </div>
                 <div className="leg-meta">
-                  <span className="flight">{AIRLINE_NAMES[l.airline] ? `${airlineName(l.airline)} ` : ''}{l.flight}</span>
+                  <button type="button" className="flight-link" onClick={() => onOpenFlight(l.flight, l.depDate)}>
+                    {AIRLINE_NAMES[l.airline] ? `${airlineName(l.airline)} ` : ''}{l.flight}
+                  </button>
                   <span>{fmtDur(l.duration)}</span>
                   {l.aircraft && <span>{l.aircraft}</span>}
                   {l.depTerminal && <span>Terminal {l.depTerminal}</span>}
@@ -212,7 +215,7 @@ function ItinCard({ it }) {
   );
 }
 
-function ResultList({ data, stops, sort, query }) {
+function ResultList({ data, stops, sort, query, onOpenFlight }) {
   const [shown, setShown] = useState(PAGE);
   const list = useMemo(() => {
     const filtered = data.itineraries.filter(it =>
@@ -237,7 +240,7 @@ function ResultList({ data, stops, sort, query }) {
         </div>
       ) : (
         <>
-          {list.slice(0, shown).map(it => <ItinCard key={it.id} it={it} />)}
+          {list.slice(0, shown).map(it => <ItinCard key={it.id} it={it} onOpenFlight={onOpenFlight} />)}
           {shown < list.length && (
             <button className="secondary more" onClick={() => setShown(s => s + PAGE)}>
               Show {Math.min(PAGE, list.length - shown)} more of {list.length - shown}
@@ -249,7 +252,7 @@ function ResultList({ data, stops, sort, query }) {
   );
 }
 
-function RoutesTab({ settings }) {
+function RoutesTab({ settings, onOpenFlight }) {
   const [from, setFrom] = useState(settings.homeAirport || '');
   const [to, setTo] = useState('');
   const [depart, setDepart] = useState(todayISO());
@@ -407,7 +410,7 @@ function RoutesTab({ settings }) {
             <h2>{currentQuery.from} to {currentQuery.to}</h2>
             <span className="meta-line">{fmtDay(currentQuery.date)}</span>
           </div>
-          <ResultList key={direction + current.stats?.ms} data={current} stops={stops} sort={sort} query={currentQuery} />
+          <ResultList key={direction + current.stats?.ms} data={current} stops={stops} sort={sort} query={currentQuery} onOpenFlight={onOpenFlight} />
         </section>
       )}
     </>
@@ -425,7 +428,7 @@ function statusText(live) {
   return { text: 'On time', cls: 'ok-text' };
 }
 
-function DeparturesTab({ settings }) {
+function DeparturesTab({ settings, onOpenFlight }) {
   const [airport, setAirport] = useState(settings.homeAirport || 'ATL');
   const [airline, setAirline] = useState(settings.homeAirline || 'DL');
   const [date, setDate] = useState(todayISO());
@@ -498,7 +501,7 @@ function DeparturesTab({ settings }) {
             <span className="meta-line">{fmtDay(q.date)}</span>
           </div>
           <p className="meta-line">
-            {total} scheduled departure{total === 1 ? '' : 's'}
+            Tap a flight for details. {total} scheduled departure{total === 1 ? '' : 's'}
             {state.data.live ? ', with live status for today' : ''}
           </p>
           <Stats stats={state.data.stats} truncated={state.data.truncated} />
@@ -520,7 +523,8 @@ function DeparturesTab({ settings }) {
               {rows.map(f => {
                 const st = statusText(f.live);
                 return (
-                  <div className="dep-row" key={f.flight + f.depTime}>
+                  <button type="button" className="dep-row" key={f.flight + f.depTime}
+                    onClick={() => onOpenFlight(f.flight, q.date)}>
                     <div className="dep-time">{f.depTime}</div>
                     <div>
                       <div className="dep-dest">{f.arr}</div>
@@ -541,11 +545,285 @@ function DeparturesTab({ settings }) {
                       </div>
                       {fmtDur(f.duration)}
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
           ))}
+        </section>
+      )}
+    </>
+  );
+}
+
+/* ---------- flight details ---------- */
+const STATUS = {
+  scheduled: 'Scheduled', active: 'In the air', 'en-route': 'In the air', landed: 'Landed',
+  cancelled: 'Cancelled', diverted: 'Diverted', incident: 'Incident',
+};
+const CAT_HINT = {
+  VFR: 'Good visibility',
+  MVFR: 'Somewhat reduced visibility or low clouds',
+  IFR: 'Low clouds or poor visibility',
+  LIFR: 'Very low clouds or very poor visibility',
+};
+
+function fmtWind(dir, kt, gust, variable) {
+  if (kt == null) return null;
+  if (kt === 0) return 'Calm';
+  const from = variable ? 'Variable' : dir != null ? `${pad(dir).padStart(3, '0')}°` : '';
+  return `${from} at ${kt} kt${gust ? `, gusts ${gust}` : ''}`.trim();
+}
+function fmtClouds(clouds) {
+  if (!clouds || !clouds.length) return null;
+  return clouds.map(c => (c.base != null ? `${c.cover} ${c.base.toLocaleString()} ft` : c.cover)).join(', ');
+}
+const fmtTime = p => (p ? p.time : null);
+
+function KV({ rows }) {
+  const shown = rows.filter(([, v]) => v != null && v !== '');
+  if (!shown.length) return null;
+  return (
+    <dl className="kv">
+      {shown.map(([k, v]) => (
+        <React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>
+      ))}
+    </dl>
+  );
+}
+
+function WeatherBlock({ title, w, when }) {
+  const now = w?.now;
+  const fc = w?.forecast;
+  return (
+    <div className="wx">
+      <h4>{title}</h4>
+      {!now && !fc && <p className="meta-line">No weather report available for this airport.</p>}
+      {now && (
+        <>
+          <p className="wx-now">
+            {now.category && <span className={`cat cat-${now.category}`}>{now.category}</span>}
+            {now.tempF != null && <span className="wx-temp">{now.tempF}°F</span>}
+          </p>
+          {now.category && <p className="meta-line">{CAT_HINT[now.category]}</p>}
+          <KV rows={[
+            ['Wind', fmtWind(now.windDir, now.windKt, now.gustKt, now.windVariable)],
+            ['Visibility', now.visibility != null ? `${now.visibility} mi` : null],
+            ['Clouds', fmtClouds(now.clouds)],
+            ['Weather', now.wx],
+            ['Observed', now.time ? new Date(now.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null],
+          ]} />
+          {now.raw && (
+            <details>
+              <summary>Raw METAR</summary>
+              <code className="raw">{now.raw}</code>
+            </details>
+          )}
+        </>
+      )}
+      {fc && (
+        <div className="wx-fc">
+          <p className="lbl">Forecast at {when}</p>
+          <KV rows={[
+            ['Conditions', fc.condition],
+            ['Temperature', fc.tempF != null ? `${fc.tempF}°F` : null],
+            ['Wind', fmtWind(fc.windDir, fc.windKt, fc.gustKt)],
+            ['Chance of rain', fc.precipChance != null ? `${fc.precipChance}%` : null],
+          ]} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LegDetail({ e }) {
+  const t = e.times;
+  const depBest = t.actDep || t.estDep;
+  const arrBest = t.actArr || t.estArr;
+  const statusLabel = e.status ? STATUS[e.status] || e.status : null;
+  const cab = e.cabin;
+  const ac = e.aircraft;
+  return (
+    <article className="panel detail">
+      <div className="route-hero">
+        <div>
+          <div className="hero-code">{e.dep}</div>
+          <div className="meta-line">{e.airportNames?.dep || ''}</div>
+        </div>
+        <div className="hero-mid">
+          {e.duration && <span>{fmtDur(e.duration)}</span>}
+          <span className="hero-line" aria-hidden="true" />
+          {statusLabel && <span className={`status-pill s-${e.status}`}>{statusLabel}</span>}
+        </div>
+        <div className="hero-right">
+          <div className="hero-code">{e.arr}</div>
+          <div className="meta-line">{e.airportNames?.arr || ''}</div>
+        </div>
+      </div>
+
+      <table className="times">
+        <thead>
+          <tr><th scope="col"><span className="sr">Event</span></th><th scope="col">Scheduled</th><th scope="col">{t.actDep || t.actArr ? 'Actual' : 'Estimated'}</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Departs</th>
+            <td>{fmtTime(t.schedDep)}</td>
+            <td>{fmtTime(depBest) || '—'}{t.depDelay ? <span className="warn-text"> +{t.depDelay}m</span> : null}</td>
+          </tr>
+          <tr>
+            <th scope="row">Arrives</th>
+            <td>{fmtTime(t.schedArr)}{t.schedDep && t.schedArr && dayDiff(t.schedDep.date, t.schedArr.date) > 0 && <sup>+{dayDiff(t.schedDep.date, t.schedArr.date)}</sup>}</td>
+            <td>{fmtTime(arrBest) || '—'}{t.arrDelay ? <span className="warn-text"> +{t.arrDelay}m</span> : null}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p className="meta-line">Times are local to each airport.{!e.live && ' Live times, gates and status appear close to departure.'}</p>
+
+      <KV rows={[
+        ['Departure terminal', e.gates.depTerminal],
+        ['Departure gate', e.gates.depGate],
+        ['Arrival terminal', e.gates.arrTerminal],
+        ['Arrival gate', e.gates.arrGate],
+        ['Baggage claim', e.gates.baggage],
+        ['Codeshare of', e.codeshareOf],
+      ]} />
+
+      {e.position && (
+        <section className="sub">
+          <h3>In flight</h3>
+          {e.position.percent != null && (
+            <div className="progress" role="progressbar" aria-valuenow={e.position.percent} aria-valuemin="0" aria-valuemax="100">
+              <span style={{ width: `${Math.min(100, Math.max(0, e.position.percent))}%` }} />
+            </div>
+          )}
+          <KV rows={[
+            ['Altitude', e.position.altFt != null ? `${e.position.altFt.toLocaleString()} ft` : null],
+            ['Ground speed', e.position.speedKt != null ? `${e.position.speedKt} kt` : null],
+            ['Heading', e.position.heading != null ? `${Math.round(e.position.heading)}°` : null],
+            ['Time to arrival', e.position.etaMin != null ? fmtDur(e.position.etaMin) : null],
+          ]} />
+        </section>
+      )}
+
+      <section className="sub">
+        <h3>Aircraft</h3>
+        {!ac.type && <p className="meta-line">Aircraft type isn't listed for this flight yet.</p>}
+        <KV rows={[
+          ['Type', ac.type ? `${ac.name || ac.type}${ac.name ? ` (${ac.type})` : ''}` : null],
+          ['Tail number', ac.reg],
+          ['Built', ac.built ? `${ac.built}${ac.age != null ? `, ${ac.age} years old` : ''}` : null],
+          ['Engines', ac.engine ? `${ac.engineCount ? ac.engineCount + ' × ' : ''}${ac.engine}` : null],
+        ]} />
+      </section>
+
+      <section className="sub">
+        <h3>Cabins and seats</h3>
+        {cab ? (
+          <>
+            <ul className="cabins">
+              {cab.classes.map(c => (
+                <li key={c.name}>
+                  <span>{c.name}</span>
+                  <span className="seats">{c.seats != null ? c.seats : '?'}</span>
+                </li>
+              ))}
+              {cab.total != null && <li className="total"><span>Total</span><span className="seats">{cab.total}</span></li>}
+            </ul>
+            <p className="meta-line">
+              {cab.checked ? 'Confirmed layout for this aircraft type.' : 'Typical layout for this aircraft type.'}
+              {' '}The exact plane on the day can differ.{cab.note ? ` ${cab.note}` : ''}
+            </p>
+          </>
+        ) : (
+          <p className="meta-line">
+            No cabin layout saved for {ac.type ? `this airline's ${ac.name || ac.type}` : 'this flight'}.
+            Layouts live in lib/cabins.json, where you can add more.
+          </p>
+        )}
+      </section>
+
+      <section className="sub">
+        <h3>Weather</h3>
+        <div className="wx-grid">
+          <WeatherBlock title={e.dep} w={e.weather?.dep} when="departure" />
+          <WeatherBlock title={e.arr} w={e.weather?.arr} when="arrival" />
+        </div>
+      </section>
+    </article>
+  );
+}
+
+function FlightTab({ settings, request }) {
+  const [airline, setAirline] = useState(settings.homeAirline || 'DL');
+  const [number, setNumber] = useState('');
+  const [date, setDate] = useState(todayISO());
+  const [state, setState] = useState({ status: 'idle' });
+
+  async function load(al, num, d) {
+    if (!al || !num) {
+      setState({ status: 'error', message: 'Choose an airline and enter a flight number.' });
+      return;
+    }
+    setState({ status: 'loading' });
+    try {
+      const data = await api('/api/flight', { flight: al + num, date: d }, settings.apiKey);
+      setState({ status: 'done', data });
+    } catch (err) {
+      setState({ status: 'error', message: err.message });
+    }
+  }
+
+  useEffect(() => {
+    if (!request) return;
+    const m = /^([A-Z0-9]{2})(\d{1,4}[A-Z]?)$/.exec(request.flight || '');
+    if (!m) return;
+    setAirline(m[1]);
+    setNumber(m[2]);
+    setDate(request.date);
+    load(m[1], m[2], request.date);
+  }, [request]);
+
+  const d = state.data;
+  return (
+    <>
+      <form className="panel" onSubmit={e => { e.preventDefault(); load(airline, number, date); }}>
+        <div className="row">
+          <AirlinePicker label="Airline" value={airline} onChange={setAirline} emptyLabel="Choose an airline" />
+          <label className="field">
+            <span>Flight number</span>
+            <input className="code-input" value={number} inputMode="numeric" maxLength={5}
+              autoCorrect="off" spellCheck="false" placeholder="1234"
+              onChange={e => setNumber(upper(e.target.value))} />
+          </label>
+        </div>
+        <div className="row single">
+          <label className="field">
+            <span>Date</span>
+            <input type="date" value={date} onChange={e => setDate(e.target.value)} />
+          </label>
+        </div>
+        <button className="primary" type="submit" disabled={state.status === 'loading' || !settings.apiKey}>
+          {state.status === 'loading' ? 'Loading…' : 'Show flight'}
+        </button>
+      </form>
+
+      {state.status === 'loading' && <Loading text="Loading flight, aircraft and weather…" />}
+      {state.status === 'error' && <div className="error" role="alert">{state.message}</div>}
+
+      {state.status === 'done' && (
+        <section aria-live="polite">
+          <div className="results-head">
+            <h2>{airlineName(d.flight.slice(0, 2))} {d.flight}</h2>
+            <span className="meta-line">{fmtDay(d.date)}</span>
+          </div>
+          {d.message && <div className="empty">{d.message}</div>}
+          {d.liveNote && <p className="meta-line">{d.liveNote}</p>}
+          {d.legs.map((e, i) => <LegDetail key={i} e={e} />)}
+          {d.runDays?.length > 0 && d.legs.length > 0 && (
+            <p className="meta-line">Scheduled on: {d.runDays.map(x => x[0].toUpperCase() + x.slice(1)).join(', ')}</p>
+          )}
+          <Stats stats={d.stats} />
         </section>
       )}
     </>
@@ -669,6 +947,10 @@ const TABS = [
     icon: <path d="M3 20h18M4 14l3.5 1.5L17 11c1.5-.6 3 .2 3 1s-1 1.4-2 1.8L8 18l-4-4Zm6-5L7 5l2-.5 5 3.5" />,
   },
   {
+    id: 'flight', label: 'Flight', title: 'Flight details, aircraft and weather',
+    icon: <path d="M12 2.5c.8 0 1.4.7 1.4 1.5v5.2l7.1 4.1v2l-7.1-2.1v4.6l2.1 1.5v1.7L12 20.2 8.5 21v-1.7l2.1-1.5v-4.6l-7.1 2.1v-2l7.1-4.1V4c0-.8.6-1.5 1.4-1.5Z" />,
+  },
+  {
     id: 'settings', label: 'Settings', title: 'API key and preferences',
     icon: <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4" />,
   },
@@ -683,6 +965,12 @@ function App() {
     return next;
   });
   const active = TABS.find(t => t.id === tab);
+  const [flightRequest, setFlightRequest] = useState(null);
+  const openFlight = (flight, date) => {
+    setFlightRequest({ flight, date, n: Date.now() });
+    setTab('flight');
+    window.scrollTo(0, 0);
+  };
 
   return (
     <div className="app">
@@ -696,8 +984,9 @@ function App() {
             Add your AirLabs API key in <button className="link" onClick={() => setTab('settings')}>Settings</button> to start searching.
           </div>
         )}
-        <div hidden={tab !== 'routes'}><RoutesTab settings={settings} /></div>
-        <div hidden={tab !== 'departures'}><DeparturesTab settings={settings} /></div>
+        <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} /></div>
+        <div hidden={tab !== 'departures'}><DeparturesTab settings={settings} onOpenFlight={openFlight} /></div>
+        <div hidden={tab !== 'flight'}><FlightTab settings={settings} request={flightRequest} /></div>
         <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} /></div>
       </main>
       <nav className="tabbar" aria-label="Sections">
