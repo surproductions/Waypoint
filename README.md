@@ -75,3 +75,28 @@ for a busy airport's departures. Add a free AeroDataBox key in Settings
 instead: it returns every flight in the chosen time window. Each 12 hours of
 window is one request; the free plan includes 600 units a month. You can also
 set it on the server as the `AERODATABOX_KEY` environment variable.
+
+## Shared cache (recommended, free)
+Render's free plan sleeps after about 15 minutes idle and forgets its memory,
+so saved lookups are lost. Upstash Redis keeps them:
+1. Sign up at upstash.com and create a Redis database (free plan; pick a
+   region near your Render service).
+2. On the database page, find the REST API section and copy
+   UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.
+3. In Render, open your service, then Environment, add both variables with
+   those names, and save. Render redeploys automatically.
+Settings then shows "Shared cache is on".
+
+## Saving requests
+- Route data is kept for 7 days and shared by everyone using the site.
+- Each phone also keeps recent results, so repeating a search is free.
+- Settings shows this month's requests per key, and a Save requests mode
+  limits searches to 1 stop and skips schedule checks.
+- Each person can use their own free keys to multiply the monthly allowance.
+
+## Travel-day features
+- Loads opens a trip card: what to type into TravelNet for each flight, a
+  checklist, your own Good/Tight/Unlikely rating (kept only on your phone),
+  calendar reminders, backup flights, and Google Flights fares.
+- Plan keeps your first choice and backups for each trip in order, with live
+  status, times and gates on demand.

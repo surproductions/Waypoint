@@ -8,12 +8,14 @@ const {
 const weather = require('./lib/weather');
 const adb = require('./lib/aerodatabox');
 const { buildSchedule, verifyItineraries } = require('./lib/verify');
+const store = require('./lib/store');
+adb.onRequest(key => store.countRequest('adb', key));
 const cabins = require('./lib/cabins.json');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const BASE = 'https://airlabs.co/api/v9';
-const ROUTES_TTL_MS = 12 * 60 * 60 * 1000; // route patterns barely change
+const ROUTES_TTL_MS = 7 * 24 * 60 * 60 * 1000; // weekly patterns; AeroDataBox corrects the times
 const LIVE_TTL_MS = 2 * 60 * 1000;
 const MAX_PAGES = Number(process.env.MAX_PAGES) || 80;     // 80 x 50 rows = 4,000 on free keys
 const PARALLEL_PAGES = 5;
@@ -22,7 +24,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.9';
+const VERSION = '2026-10-03.10';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.static(path.join(__dirname, 'public'), {
@@ -54,6 +56,7 @@ function apiKeyFrom(req) {
 async function airlabsData(endpoint, params, apiKey, stats, whole = false) {
   const qs = new URLSearchParams({ ...params, api_key: apiKey });
   stats.calls++;
+  store.countRequest('airlabs', apiKey);
   let res;
   try {
     res = await fetch(`${BASE}/${endpoint}?${qs}`);
@@ -79,6 +82,7 @@ async function airlabs(endpoint, params, apiKey, stats) {
   return Array.isArray(r) ? r : [];
 }
 
+// Memory first, then the shared Upstash cache (survives restarts), then the API.
 async function cached(key, ttl, stats, loader) {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.t < ttl) {
@@ -89,18 +93,26 @@ async function cached(key, ttl, stats, loader) {
     stats.cached++;
     return inflight.get(key);
   }
-  const p = loader()
-    .then(v => {
-      cache.set(key, { t: Date.now(), v });
-      return v;
-    })
-    .finally(() => inflight.delete(key));
+  const persist = ttl >= 5 * 60e3;
+  const p = (async () => {
+    if (persist) {
+      const saved = await store.get('c:' + key);
+      if (saved && Date.now() - saved.t < ttl) {
+        stats.cached++;
+        cache.set(key, saved);
+        return saved.v;
+      }
+    }
+    const v = await loader();
+    const entry = { t: Date.now(), v };
+    cache.set(key, entry);
+    if (persist) store.set('c:' + key, entry, ttl / 1000);
+    return v;
+  })().finally(() => inflight.delete(key));
   inflight.set(key, p);
   return p;
 }
 
-// One page of routes. AirLabs caps pages at 500 rows (50 on free keys) and
-// says whether more remain in request.has_more.
 async function routesPage(params, offset, apiKey, stats) {
   const q = { ...params, limit: pageLimit, offset };
   let body;
@@ -459,10 +471,47 @@ app.get('/api/check-key', wrap(async (req, res) => {
   res.json({ ok: true, sample: rows[0]?.name || null });
 }));
 
-app.delete('/api/cache', (req, res) => {
+app.delete('/api/cache', wrap(async (req, res) => {
   const n = cache.size;
   cache.clear();
-  res.json({ cleared: n });
+  const shared = await store.clear().catch(() => 0);
+  res.json({ cleared: n + shared });
+}));
+
+// This month's request counts for the keys on this phone.
+app.get('/api/usage', wrap(async (req, res) => {
+  const al = (req.get('x-airlabs-key') || '').trim();
+  const ad = (req.get('x-adb-key') || '').trim();
+  res.json({
+    month: store.month(),
+    airlabs: await store.usage('airlabs', al),
+    adb: await store.usage('adb', ad),
+    sharedCache: store.enabled,
+  });
+}));
+
+// Calendar reminder (.ics). iPhone offers to add it to Calendar.
+const icsText = s => String(s || '').replace(/[\\;,]/g, m => '\\' + m).replace(/\r?\n/g, '\\n');
+const icsTime = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+app.get('/api/ics', (req, res) => {
+  const start = Date.parse(req.query.start || '');
+  if (!Number.isFinite(start)) return res.status(400).send('Missing start time');
+  const minutes = num(req.query.minutes, 15, 5, 600);
+  const title = String(req.query.title || 'Waypoint reminder').slice(0, 200);
+  const body = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Waypoint//EN', 'BEGIN:VEVENT',
+    `UID:${start}-${Math.random().toString(36).slice(2)}@waypoint`,
+    `DTSTAMP:${icsTime(Date.now())}`,
+    `DTSTART:${icsTime(start)}`,
+    `DTEND:${icsTime(start + minutes * 60000)}`,
+    `SUMMARY:${icsText(title)}`,
+    `DESCRIPTION:${icsText(req.query.notes || '')}`,
+    'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(title)}`, 'TRIGGER:PT0M', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR',
+  ].join('\r\n');
+  res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+  res.setHeader('Content-Disposition', 'inline; filename="waypoint-reminder.ics"');
+  res.send(body);
 });
 
 app.listen(PORT, '0.0.0.0', () => {
