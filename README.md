@@ -7,6 +7,11 @@ A Node.js + React web app you open in Safari on your iPhone.
   with minimum connection and maximum layover rules. Optional airline filter.
 - **Departures**: every departure for one airline (or all airlines) from any
   airport on any date. On today's date it adds live status, delays and gates.
+- **Flight**: details for one flight on any date: status, times, delays, gates,
+  baggage claim, live position, aircraft type, tail number and age, cabin layout
+  with seat counts (Delta One, Premium Select, First, Delta Comfort, Main), and
+  weather at both airports. Tap any flight number in Routes or Departures to
+  open it here.
 - **Settings**: your AirLabs API key (stored only in your browser), connection
   rules, home airport/airline defaults, and a cache reset.
 
@@ -48,3 +53,17 @@ don't need to enter it on each device.
   and more complete.
 - If your plan rejects large page sizes the server automatically falls back.
   `MAX_PAGES` and `ROUTES_PAGE_LIMIT` environment variables tune paging.
+
+## Flight details data
+- Status, gates, tail number and position come from AirLabs and only exist
+  close to departure (roughly the same day). For later dates you get the
+  schedule, aircraft type, cabin layout and forecast.
+- Weather is free with no key: current airport conditions from NOAA
+  (aviationweather.gov, including VFR/IFR) and forecasts from Open-Meteo
+  (up to about 15 days ahead).
+- Seat counts come from `lib/cabins.json`, because no free API provides cabin
+  layouts. Delta's fleet is filled in; entries marked `"checked": true` were
+  confirmed against recent published sources, others are typical layouts.
+  Airlines often run more than one layout per aircraft type, so the exact plane
+  can differ. Edit the file on GitHub to correct or add airlines (use the
+  2-letter airline code and 4-character ICAO aircraft type, e.g. "A359").

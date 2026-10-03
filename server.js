@@ -1,7 +1,12 @@
 'use strict';
 const express = require('express');
 const path = require('path');
-const { findItineraries, departuresForDay, localParts } = require('./lib/engine');
+const {
+  findItineraries, departuresForDay, localParts, dayStart,
+  normalizeRoute, operatesOn, instanceOn, DAYS,
+} = require('./lib/engine');
+const weather = require('./lib/weather');
+const cabins = require('./lib/cabins.json');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -36,7 +41,7 @@ function apiKeyFrom(req) {
   return key;
 }
 
-async function airlabs(endpoint, params, apiKey, stats) {
+async function airlabsData(endpoint, params, apiKey, stats) {
   const qs = new URLSearchParams({ ...params, api_key: apiKey });
   stats.calls++;
   let res;
@@ -56,7 +61,12 @@ async function airlabs(endpoint, params, apiKey, stats) {
     throw new HttpError(`AirLabs: ${msg}`, /key|auth|token/i.test(msg) ? 401 : 502);
   }
   if (!res.ok) throw new HttpError(`AirLabs returned HTTP ${res.status}.`, 502);
-  return Array.isArray(data.response) ? data.response : [];
+  return data.response ?? null;
+}
+
+async function airlabs(endpoint, params, apiKey, stats) {
+  const r = await airlabsData(endpoint, params, apiKey, stats);
+  return Array.isArray(r) ? r : [];
 }
 
 async function cached(key, ttl, stats, loader) {
@@ -202,6 +212,144 @@ app.get('/api/departures', wrap(async (req, res) => {
     }
   }
   res.json({ flights, live, truncated: stats.truncated, stats: { calls: stats.calls, cached: stats.cached } });
+}));
+
+/* ---------- flight details ---------- */
+
+function cabinFor(airline, type) {
+  const code = cabins.aliases?.[airline] || airline;
+  const al = cabins.airlines?.[code];
+  const t = al?.types?.[type];
+  if (!t) return null;
+  const classes = al.classes.filter(c => c in t).map(c => ({ name: c, seats: t[c] }));
+  const total = classes.every(c => c.seats != null) ? classes.reduce((n, c) => n + c.seats, 0) : null;
+  return { classes, total, checked: Boolean(t.checked), note: t.note || null };
+}
+
+const localPart = s => (s ? { date: s.slice(0, 10), time: s.slice(11, 16) } : null);
+const noStats = () => ({ calls: 0, cached: 0 });
+
+async function safe(promise) {
+  try { return await promise; } catch { return null; }
+}
+
+app.get('/api/flight', wrap(async (req, res) => {
+  const apiKey = apiKeyFrom(req);
+  const stats = { calls: 0, cached: 0, truncated: false };
+  const flight = String(req.query.flight || '').toUpperCase().replace(/\s+/g, '');
+  if (!/^[A-Z0-9]{2}\d{1,4}[A-Z]?$/.test(flight)) {
+    throw new HttpError('Enter an airline and flight number, like Delta 1234.');
+  }
+  const date = isoDate(req.query.date);
+  const day0 = dayStart(date);
+
+  const [{ rows }, liveRaw] = await Promise.all([
+    getRoutes({ flight_iata: flight }, apiKey, stats),
+    cached(`flight:${flight}`, 60e3, stats, () => airlabsData('flight', { flight_iata: flight }, apiKey, stats))
+      .catch(e => { if (e.status === 401) throw e; return null; }),
+  ]);
+  const live = liveRaw && !Array.isArray(liveRaw) && liveRaw.dep_iata ? liveRaw : null;
+
+  const seen = new Set();
+  const legs = [];
+  for (const r of rows) {
+    const l = normalizeRoute(r);
+    if (!l || l.flight !== flight || seen.has(l.id)) continue;
+    seen.add(l.id);
+    legs.push(l);
+  }
+  legs.sort((a, b) => (a.depMin - a.depOff) - (b.depMin - b.depOff));
+  const runDays = [...new Set(legs.flatMap(l => (l.days.length ? l.days : DAYS)))];
+  const onDay = legs.filter(l => operatesOn(l, day0));
+  const liveOnDate = live && (live.dep_time || '').slice(0, 10) === date ? live : null;
+
+  if (!onDay.length && !liveOnDate) {
+    const msg = legs.length
+      ? `${flight} isn't scheduled on that date. It runs on: ${DAYS.filter(d => runDays.includes(d)).join(', ')}.`
+      : `No schedule found for ${flight}. Check the airline and flight number.`;
+    return res.json({ flight, date, legs: [], message: msg, stats });
+  }
+
+  // Build one entry per leg; fall back to the live record alone if needed.
+  const base = onDay.length ? onDay : [null];
+  const entries = base.map(l => {
+    const lv = liveOnDate && (!l || liveOnDate.dep_iata === l.dep) ? liveOnDate : null;
+    const inst = l ? instanceOn(l, day0) : null;
+    const schedDep = l ? localParts(inst.depAbs, l.depOff) : localPart(lv.dep_time);
+    const schedArr = l ? localParts(inst.arrAbs, l.arrOff) : localPart(lv.arr_time);
+    const depAbs = lv?.dep_estimated_utc ? Date.parse(lv.dep_estimated_utc.replace(' ', 'T') + 'Z')
+      : lv?.dep_time_utc ? Date.parse(lv.dep_time_utc.replace(' ', 'T') + 'Z') : inst?.depAbs;
+    const arrAbs = lv?.arr_estimated_utc ? Date.parse(lv.arr_estimated_utc.replace(' ', 'T') + 'Z')
+      : lv?.arr_time_utc ? Date.parse(lv.arr_time_utc.replace(' ', 'T') + 'Z') : inst?.arrAbs;
+    const type = lv?.aircraft_icao || l?.aircraft || null;
+    const airline = l?.airline || lv?.airline_iata || flight.slice(0, 2);
+    return {
+      airline,
+      dep: l?.dep || lv.dep_iata,
+      arr: l?.arr || lv.arr_iata,
+      depIcao: l?.depIcao || lv?.dep_icao || null,
+      arrIcao: l?.arrIcao || lv?.arr_icao || null,
+      depAbs,
+      arrAbs,
+      duration: l?.duration || lv?.duration || null,
+      status: lv?.status || null,
+      live: Boolean(lv),
+      times: {
+        schedDep, schedArr,
+        estDep: localPart(lv?.dep_estimated), actDep: localPart(lv?.dep_actual),
+        estArr: localPart(lv?.arr_estimated), actArr: localPart(lv?.arr_actual),
+        depDelay: lv?.dep_delayed ?? lv?.delayed ?? null,
+        arrDelay: lv?.arr_delayed ?? null,
+      },
+      gates: {
+        depTerminal: lv?.dep_terminal || l?.depTerminal || null,
+        depGate: lv?.dep_gate || null,
+        arrTerminal: lv?.arr_terminal || l?.arrTerminal || null,
+        arrGate: lv?.arr_gate || null,
+        baggage: lv?.arr_baggage || null,
+      },
+      position: lv && lv.lat != null ? {
+        lat: lv.lat, lng: lv.lng, altFt: lv.alt != null ? Math.round(lv.alt * 3.28084) : null,
+        speedKt: lv.speed != null ? Math.round(lv.speed / 1.852) : null,
+        heading: lv.dir ?? null, percent: lv.percent ?? null, etaMin: lv.eta ?? null,
+      } : null,
+      aircraft: {
+        type,
+        name: cabins.aircraftNames?.[type] || lv?.model || null,
+        reg: lv?.reg_number || null,
+        manufacturer: lv?.manufacturer || null,
+        built: lv?.built || null,
+        age: lv?.age ?? null,
+        engine: lv?.engine || null,
+        engineCount: lv?.engine_count || null,
+      },
+      cabin: cabinFor(airline, type),
+      codeshareOf: l?.codeshareOf || lv?.cs_flight_iata || null,
+    };
+  });
+
+  // Weather: one METAR request for every airport, then forecasts per airport.
+  const icaos = entries.flatMap(e => [e.depIcao, e.arrIcao]);
+  const obs = await safe(cached(`metar:${[...new Set(icaos)].sort().join(',')}`, 10 * 60e3, noStats(),
+    () => weather.metars(icaos))) || {};
+  await Promise.all(entries.map(async e => {
+    const d = obs[e.depIcao] || null;
+    const a = obs[e.arrIcao] || null;
+    const fc = (o, abs) => (o ? safe(cached(`fc:${o.station}:${Math.round(abs / 3600e3)}`, 30 * 60e3, noStats(),
+      () => weather.forecastAt(o.lat, o.lon, abs))) : null);
+    const [df, af] = await Promise.all([fc(d, e.depAbs), fc(a, e.arrAbs)]);
+    e.weather = { dep: { now: d, forecast: df }, arr: { now: a, forecast: af } };
+    e.airportNames = { dep: d?.name || null, arr: a?.name || null };
+  }));
+
+  res.json({
+    flight,
+    date,
+    runDays: DAYS.filter(d => runDays.includes(d)),
+    legs: entries,
+    liveNote: live && !liveOnDate ? `Live status is available for the ${live.dep_time?.slice(0, 10)} departure.` : null,
+    stats: { calls: stats.calls, cached: stats.cached },
+  });
 }));
 
 app.get('/api/check-key', wrap(async (req, res) => {
