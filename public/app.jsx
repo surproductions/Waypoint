@@ -1,4 +1,5 @@
 const { useState, useMemo, useEffect } = React;
+const APP_VERSION = '2026-10-03.7';
 
 /* ---------- settings storage ---------- */
 const STORE_KEY = 'waypoint.settings.v1';
@@ -276,8 +277,11 @@ function RoutesTab({ settings, onOpenFlight }) {
   const [roundTrip, setRoundTrip] = useState(false);
   const [ret, setRet] = useState(todayISO(7));
   const [stops, setStops] = useState([0, 1]);
-  const [airline, setAirline] = useState('');
-  const [sort, setSort] = useState('duration');
+  const [airline, setAirline] = useState(settings.homeAirline || '');
+  const [sort, setSort] = useState('depart');
+  // Follow the defaults when they change in Settings.
+  useEffect(() => { setAirline(settings.homeAirline || ''); }, [settings.homeAirline]);
+  useEffect(() => { if (settings.homeAirport) setFrom(settings.homeAirport); }, [settings.homeAirport]);
   const [state, setState] = useState({ status: 'idle' });
   const [direction, setDirection] = useState('out');
 
@@ -404,8 +408,8 @@ function RoutesTab({ settings, onOpenFlight }) {
           <label className="field">
             <span>Sort by</span>
             <select value={sort} onChange={e => setSort(e.target.value)}>
-              <option value="duration">Shortest trip</option>
               <option value="depart">Earliest departure</option>
+              <option value="duration">Shortest trip</option>
               <option value="stops">Fewest stops</option>
             </select>
           </label>
@@ -745,7 +749,28 @@ function WeatherBlock({ title, w, when }) {
   );
 }
 
-function LegDetail({ e }) {
+function ScheduleCheck({ e }) {
+  const a = e.airlineSchedule;
+  if (!a) {
+    return (
+      <div className="error" role="alert">
+        The airline's schedule doesn't show this {e.dep} to {e.arr} leg on this date.
+      </div>
+    );
+  }
+  const ours = e.times.schedDep?.time;
+  if (a.schedDep && ours && a.schedDep !== ours) {
+    return (
+      <div className="error" role="alert">
+        Airline schedule for this date: departs {a.schedDep}, arrives {a.schedArr || '?'}.
+        AirLabs shows {ours}, which is out of date.
+      </div>
+    );
+  }
+  return <p className="meta-line ok-text">Matches the airline's schedule for this date.</p>;
+}
+
+function LegDetail({ e, checked }) {
   const t = e.times;
   const depBest = t.actDep || t.estDep;
   const arrBest = t.actArr || t.estArr;
@@ -769,6 +794,8 @@ function LegDetail({ e }) {
           <div className="meta-line">{e.airportNames?.arr || ''}</div>
         </div>
       </div>
+
+      {checked && <ScheduleCheck e={e} />}
 
       <table className="times">
         <thead>
@@ -877,7 +904,8 @@ function FlightTab({ settings, request }) {
     }
     setState({ status: 'loading' });
     try {
-      const data = await api('/api/flight', { flight: al + num, date: d }, settings.apiKey);
+      const data = await api('/api/flight', { flight: al + num, date: d }, settings.apiKey, 'GET',
+        settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {});
       setState({ status: 'done', data });
     } catch (err) {
       setState({ status: 'error', message: err.message });
@@ -929,7 +957,14 @@ function FlightTab({ settings, request }) {
           </div>
           {d.message && <div className="empty">{d.message}</div>}
           {d.liveNote && <p className="meta-line">{d.liveNote}</p>}
-          {d.legs.map((e, i) => <LegDetail key={i} e={e} />)}
+          {d.adbCheck?.found === false && (
+            <div className="error" role="alert">
+              The airline's schedule has no {d.flight} on {fmtDay(d.date)}. It probably doesn't operate that day,
+              and AirLabs' schedule is out of date.
+            </div>
+          )}
+          {d.adbCheck?.error && <p className="meta-line">Couldn't check the airline's schedule: {d.adbCheck.error}</p>}
+          {d.legs.map((e, i) => <LegDetail key={i} e={e} checked={d.adbCheck?.found === true} />)}
           {d.runDays?.length > 0 && d.legs.length > 0 && (
             <p className="meta-line">Scheduled on: {d.runDays.map(x => x[0].toUpperCase() + x.slice(1)).join(', ')}</p>
           )}
@@ -960,6 +995,10 @@ function SettingsTab({ settings, update }) {
   const [reveal, setReveal] = useState(false);
   const [check, setCheck] = useState(null);
   const [cacheMsg, setCacheMsg] = useState('');
+  const [serverVersion, setServerVersion] = useState('');
+  useEffect(() => {
+    fetch('/api/version').then(r => r.json()).then(d => setServerVersion(d.version)).catch(() => setServerVersion('unknown'));
+  }, []);
 
   async function testKey() {
     setCheck({ status: 'loading' });
@@ -1076,6 +1115,10 @@ function SettingsTab({ settings, update }) {
           {cacheMsg && <span className="meta-line">{cacheMsg}</span>}
         </div>
       </section>
+      <p className="meta-line">
+        App version {APP_VERSION}, server version {serverVersion || 'checking…'}
+        {serverVersion && serverVersion !== APP_VERSION && ' (reload the page to update)'}
+      </p>
     </>
   );
 }
