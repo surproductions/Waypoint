@@ -449,3 +449,70 @@ summary { cursor: pointer; color: var(--water); }
   border-radius: 12px; padding: 10px 14px;
   font-size: 14px;
 }
+
+/* ---------- 5 tabs ---------- */
+.tabbar { grid-template-columns: repeat(5, 1fr); }
+.tabbar button { font-size: 11px; }
+
+/* ---------- trip sheet ---------- */
+.sheet-wrap {
+  position: fixed; inset: 0; z-index: 30;
+  background: color-mix(in srgb, var(--ink) 45%, transparent);
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.sheet {
+  width: 100%; max-width: 640px; max-height: 88vh; overflow-y: auto;
+  background: var(--paper);
+  border-radius: 18px 18px 0 0;
+  padding: 14px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  -webkit-overflow-scrolling: touch;
+}
+.sheet-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.sheet-head h2 { font-family: var(--display); font-weight: 600; font-size: 24px; margin: 0; line-height: 1.15; }
+.sheet-head .link { font-weight: 600; text-decoration: none; }
+
+.segs { list-style: none; margin: 8px 0 0; padding: 0; }
+.seg {
+  background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px;
+  padding: 12px 14px; margin-bottom: 10px;
+}
+.seg.focused { border-color: var(--airway); }
+.seg-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.seg-check { margin-top: 0; font-weight: 600; }
+.kv.tn dd b { font-family: var(--display); font-size: 20px; letter-spacing: 0.03em; }
+.seg-open { min-height: 46px; font-size: 19px; margin-top: 12px; }
+.seg-rem { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.chip-link {
+  font-size: 14px; color: var(--water); text-decoration: none;
+  border: 1px solid var(--rule); border-radius: 999px; padding: 6px 12px;
+}
+.as-link { display: inline-flex; align-items: center; text-decoration: none; }
+.secondary:disabled { opacity: 0.55; }
+
+.rating { font-size: 12px; font-weight: 600; border-radius: 6px; padding: 1px 7px; }
+.r-good { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.r-tight { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.r-unlikely { background: var(--airway-soft); color: var(--airway); }
+
+.backups { list-style: none; margin: 4px 0 0; padding: 0; }
+.backups li {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 10px 0; border-bottom: 1px solid var(--rule);
+  font-variant-numeric: tabular-nums;
+}
+.backups b { font-family: var(--display); font-size: 20px; }
+
+/* ---------- plan ---------- */
+.plan-opts { list-style: none; margin: 10px 0 12px; padding: 0; }
+.plan-opts > li { display: grid; grid-template-columns: 34px 1fr; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.plan-letter {
+  width: 30px; height: 30px; border-radius: 50%;
+  display: grid; place-items: center;
+  border: 2px solid var(--airway); color: var(--airway);
+  font-family: var(--display); font-weight: 700; font-size: 18px;
+}
+.plan-seg { font-variant-numeric: tabular-nums; margin-bottom: 4px; }
+.plan-seg .rating { margin-left: 6px; }
+.plan-actions { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: 4px; font-size: 14px; }
+.plan-actions .link:disabled { opacity: 0.4; text-decoration: none; }
+.seats small { font-family: var(--text); font-size: 13px; color: var(--ink-2); font-weight: 400; }

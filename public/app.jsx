@@ -1,5 +1,6 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.9';
+const APP_VERSION = '2026-10-03.10';
+const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
 const STORE_KEY = 'waypoint.settings.v1';
@@ -17,6 +18,7 @@ const DEFAULTS = {
   maxAgeDays: 60,
   verifyRoutes: true,
   loadsUrl: '',
+  saver: false,
   v: 2,
 };
 function loadSettings() {
@@ -180,6 +182,33 @@ function AirlinePicker({ label, value, onChange, emptyLabel = 'Any airline' }) {
   );
 }
 
+/* Results saved on this phone, so repeating a search costs no requests. */
+const HTTP_CACHE = 'waypoint.http.';
+function pruneHttpCache(keep = 25) {
+  try {
+    const items = Object.keys(localStorage).filter(k => k.startsWith(HTTP_CACHE))
+      .map(k => { try { return [k, JSON.parse(localStorage.getItem(k)).t || 0]; } catch { return [k, 0]; } })
+      .sort((a, b) => b[1] - a[1]);
+    items.slice(keep).forEach(([k]) => localStorage.removeItem(k));
+  } catch {}
+}
+async function apiCached(path, params, settings, ttlMs) {
+  const clean = Object.entries(params || {}).filter(([, v]) => v !== '' && v != null);
+  const id = `${HTTP_CACHE}${path}?${new URLSearchParams(clean)}${settings.adbKey ? '&adb' : ''}`;
+  try {
+    const hit = JSON.parse(localStorage.getItem(id) || 'null');
+    if (hit && Date.now() - hit.t < ttlMs) return { ...hit.v, fromPhone: true };
+  } catch {}
+  const v = await api(path, params, settings.apiKey, 'GET', settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {});
+  try {
+    localStorage.setItem(id, JSON.stringify({ t: Date.now(), v }));
+    pruneHttpCache();
+  } catch {
+    pruneHttpCache(5);
+  }
+  return v;
+}
+
 /* ---------- small pieces ---------- */
 function Loading({ text }) {
   return (
@@ -190,8 +219,9 @@ function Loading({ text }) {
   );
 }
 
-function Stats({ stats, truncated }) {
+function Stats({ stats, truncated, fromPhone }) {
   if (!stats) return null;
+  if (fromPhone) return <p className="meta-line">Saved on this phone, no requests used.</p>;
   return (
     <p className="meta-line">
       {stats.calls} new AirLabs request{stats.calls === 1 ? '' : 's'}, {stats.cached} from cache
@@ -209,7 +239,8 @@ const STOP_OPTIONS = [
 ];
 const PAGE = 40;
 
-function ItinCard({ it, onOpenFlight, onLoads, lastLoads }) {
+function ItinCard({ it, onOpenFlight, onLoads }) {
+  const marks = React.useContext(MarksContext);
   const first = it.legs[0];
   const last = it.legs[it.legs.length - 1];
   const totalDays = dayDiff(first.depDate, last.arrDate);
@@ -247,10 +278,9 @@ function ItinCard({ it, onOpenFlight, onLoads, lastLoads }) {
                     {AIRLINE_NAMES[l.airline] ? `${airlineName(l.airline)} ` : ''}{l.flight}
                   </button>
                   <LoadsButton flight={l.flight} date={l.depDate} compact
-                    onLoads={() => onLoads({ flight: l.flight, date: l.depDate, dep: l.dep, arr: l.arr, time: l.depTime })} />
-                  {lastLoads && lastLoads.flight === l.flight && lastLoads.date === l.depDate && (
-                    <span className="ok-text">Loads checked</span>
-                  )}
+                    onLoads={() => onLoads({ segments: it.legs.map(toSeg), focus: i })} />
+                  {marks[segKey(toSeg(l))]?.checked && <span className="ok-text">Checked</span>}
+                  <RatingTag mark={marks[segKey(toSeg(l))]} />
                   <span>{fmtDur(l.duration)}</span>
                   {l.aircraft && <span>{l.aircraft}</span>}
                   {l.depTerminal && <span>Terminal {l.depTerminal}</span>}
@@ -282,7 +312,7 @@ function ItinCard({ it, onOpenFlight, onLoads, lastLoads }) {
   );
 }
 
-function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, lastLoads }) {
+function ResultList({ data, stops, sort, query, onOpenFlight, onLoads }) {
   const [shown, setShown] = useState(PAGE);
   const list = useMemo(() => {
     const filtered = data.itineraries.filter(it =>
@@ -296,7 +326,7 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, lastLoads
 
   return (
     <>
-      <Stats stats={data.stats} truncated={data.truncated} />
+      <Stats stats={data.stats} truncated={data.truncated} fromPhone={data.fromPhone} />
       {data.verify && !data.verify.error && (
         <p className="meta-line ok-text">
           Checked against the airline's schedule for this date
@@ -323,7 +353,7 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, lastLoads
         </div>
       ) : (
         <>
-          {list.slice(0, shown).map(it => <ItinCard key={it.id} it={it} onOpenFlight={onOpenFlight} onLoads={onLoads} lastLoads={lastLoads} />)}
+          {list.slice(0, shown).map(it => <ItinCard key={it.id} it={it} onOpenFlight={onOpenFlight} onLoads={onLoads} />)}
           {shown < list.length && (
             <button className="secondary more" onClick={() => setShown(s => s + PAGE)}>
               Show {Math.min(PAGE, list.length - shown)} more of {list.length - shown}
@@ -335,7 +365,7 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, lastLoads
   );
 }
 
-function RoutesTab({ settings, onOpenFlight, onLoads, lastLoads }) {
+function RoutesTab({ settings, onOpenFlight, onLoads }) {
   const [from, setFrom] = usePersisted('r.from', settings.homeAirport || '');
   const [to, setTo] = usePersisted('r.to', '');
   const [depart, setDepart] = usePersisted('r.depart', todayISO());
@@ -371,8 +401,8 @@ function RoutesTab({ settings, onOpenFlight, onLoads, lastLoads }) {
       setState({ status: 'error', message: 'The return date needs to be on or after the departure date.' });
       return;
     }
-    const maxStops = Math.max(...stops);
-    const adbHeader = settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {};
+    const maxStops = settings.saver ? Math.min(1, Math.max(...stops)) : Math.max(...stops);
+    const ttl = depart === todayISO() ? 30 * 60e3 : 6 * 3600e3;
     const common = {
       maxStops,
       maxHours: settings.maxHours,
@@ -383,7 +413,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, lastLoads }) {
       connect: settings.connect,
       hideDeparted: settings.hideDeparted ? '1' : '0',
       maxAgeDays: settings.maxAgeDays,
-      verify: settings.verifyRoutes ? '1' : '0',
+      verify: settings.verifyRoutes && !settings.saver ? '1' : '0',
     };
     setState({
       status: 'loading',
@@ -393,8 +423,8 @@ function RoutesTab({ settings, onOpenFlight, onLoads, lastLoads }) {
     });
     try {
       const [out, back] = await Promise.all([
-        api('/api/search', { ...common, from, to, date: depart }, settings.apiKey, 'GET', adbHeader),
-        roundTrip ? api('/api/search', { ...common, from: to, to: from, date: ret }, settings.apiKey, 'GET', adbHeader) : null,
+        apiCached('/api/search', { ...common, from, to, date: depart }, settings, ttl),
+        roundTrip ? apiCached('/api/search', { ...common, from: to, to: from, date: ret }, settings, 6 * 3600e3) : null,
       ]);
       setDirection('out');
       setState({ status: 'done', out, back, query: { from, to, depart, ret, roundTrip, maxHours: settings.maxHours, maxAgeDays: settings.maxAgeDays } });
@@ -463,6 +493,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, lastLoads }) {
             ))}
           </div>
           <p className="hint">
+            {settings.saver ? 'Saving requests: searches stop at 1 stop and skip schedule checks. ' : ''}
             3+ searches up to 3 connections, {settings.maxHours} hours max.{' '}
             {settings.connect === 'airline' ? 'Connections stay on one airline.'
               : settings.connect === 'alliance' ? 'Connections stay within one alliance and its partners.'
@@ -506,7 +537,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, lastLoads }) {
             <h2>{currentQuery.from} to {currentQuery.to}</h2>
             <span className="meta-line">{fmtDay(currentQuery.date)}</span>
           </div>
-          <ResultList key={direction + current.stats?.ms} data={current} stops={stops} sort={sort} query={currentQuery} onOpenFlight={onOpenFlight} onLoads={onLoads} lastLoads={lastLoads} />
+          <ResultList key={direction + current.stats?.ms} data={current} stops={stops} sort={sort} query={currentQuery} onOpenFlight={onOpenFlight} onLoads={onLoads} />
         </section>
       )}
     </>
@@ -532,7 +563,8 @@ const TIME_WINDOWS = [
   ['Night', '21:00', '04:59'],
 ];
 
-function DeparturesTab({ settings, onOpenFlight, onLoads, lastLoads }) {
+function DeparturesTab({ settings, onOpenFlight, onLoads }) {
+  const marks = React.useContext(MarksContext);
   const [airport, setAirport] = usePersisted('d.airport', settings.homeAirport || 'ATL');
   const [airline, setAirline] = usePersisted('d.airline', settings.homeAirline || 'DL');
   const [date, setDate] = usePersisted('d.date', todayISO());
@@ -549,8 +581,8 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, lastLoads }) {
     }
     setState({ status: 'loading' });
     try {
-      const data = await api('/api/departures', { airport, airline, date, after, before, maxAgeDays: settings.maxAgeDays }, settings.apiKey, 'GET',
-        settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {});
+      const data = await apiCached('/api/departures',
+        { airport, airline, date, after, before, maxAgeDays: settings.maxAgeDays }, settings, 10 * 60e3);
       setState({ status: 'done', data, query: { airport, airline, date, after, before } });
     } catch (err) {
       setState({ status: 'error', message: err.message });
@@ -649,11 +681,11 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, lastLoads }) {
           </p>
           {state.data.provider === 'AeroDataBox' ? (
             <p className="meta-line">
-              From AeroDataBox: {state.data.stats.adb || 0} new request{state.data.stats.adb === 1 ? '' : 's'}
+              {state.data.fromPhone ? 'Saved on this phone, no requests used' : <>From AeroDataBox: {state.data.stats.adb || 0} new request{state.data.stats.adb === 1 ? '' : 's'}</>}
               {state.data.stats.cached ? ', from cache' : ''}
             </p>
           ) : (
-            <Stats stats={state.data.stats} />
+            <Stats stats={state.data.stats} fromPhone={state.data.fromPhone} />
           )}
           {state.data.staleSkipped > 0 && (
             <p className="meta-line">
@@ -729,10 +761,10 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, lastLoads }) {
                   </button>
                   <div className="dep-loads">
                     <LoadsButton flight={f.flight} date={q.date}
-                      onLoads={() => onLoads({ flight: f.flight, date: q.date, dep: q.airport, arr: f.arr, time: f.depTime })} />
-                    {lastLoads && lastLoads.flight === f.flight && lastLoads.date === q.date && (
-                      <span className="ok-text">Checked</span>
-                    )}
+                      onLoads={() => onLoads({ segments: [{ flight: f.flight, airline: f.airline, dep: q.airport, arr: f.arr,
+                        date: q.date, time: f.depTime, arrTime: f.arrTime, depAbs: f.depAbs }] })} />
+                    {marks[`${f.flight}|${q.date}`]?.checked && <span className="ok-text">Checked</span>}
+                    <RatingTag mark={marks[`${f.flight}|${q.date}`]} />
                   </div>
                   </div>
                 );
@@ -1033,9 +1065,12 @@ function FlightTab({ settings, request, onLoads }) {
           </div>
           {d.legs.length > 0 && (
             <button type="button" className="primary loads-primary"
-              onClick={() => onLoads({ flight: d.flight, date: d.date, dep: d.legs[0].dep,
-                arr: d.legs[d.legs.length - 1].arr, time: d.legs[0].times.schedDep?.time })}>
-              Check loads in Delta's tool
+              onClick={() => onLoads({ segments: d.legs.map(e => ({
+                flight: d.flight, airline: e.airline, dep: e.dep, arr: e.arr,
+                date: e.times.schedDep?.date || d.date, time: e.airlineSchedule?.schedDep || e.times.schedDep?.time,
+                arrTime: e.airlineSchedule?.schedArr || e.times.schedArr?.time, depAbs: e.depAbs,
+              })) })}>
+              Check loads, backups and fares
             </button>
           )}
           {d.message && <div className="empty">{d.message}</div>}
@@ -1058,6 +1093,290 @@ function FlightTab({ settings, request, onLoads }) {
   );
 }
 
+/* ---------- trips: TravelNet card, checklist, backups, fares, reminders ---------- */
+const TRAVELNET_DEFAULT = 'https://travelnet.delta.com/user';
+const segKey = s => `${s.flight}|${s.date}`;
+const RATINGS = [['good', 'Good'], ['tight', 'Tight'], ['unlikely', 'Unlikely']];
+const RATING_LABEL = Object.fromEntries(RATINGS);
+
+const toSeg = l => ({
+  flight: l.flight, airline: l.airline, dep: l.dep, arr: l.arr,
+  date: l.depDate, time: l.depTime, arrTime: l.arrTime, depAbs: l.depAbs,
+});
+
+function tripTitle(t) {
+  const s = t.segments;
+  return `${s[0].dep} to ${s[s.length - 1].arr}, ${fmtDay(s[0].date)}`;
+}
+
+function googleFlightsUrl(from, to, date) {
+  const q = `Flights from ${from} to ${to} on ${date} one way`;
+  return `https://www.google.com/travel/flights?q=${encodeURIComponent(q)}`;
+}
+
+function reminderUrl(seg, hoursBefore, what) {
+  const start = new Date(seg.depAbs - hoursBefore * 3600e3).toISOString();
+  const title = `${what}: ${seg.flight} ${seg.dep}-${seg.arr} ${seg.time || ''}`.trim();
+  const notes = `${seg.flight} departs ${seg.dep} ${fmtDay(seg.date)} ${seg.time || ''} for ${seg.arr}. Open Waypoint or TravelNet.`;
+  return `/api/ics?${new URLSearchParams({ start, title, notes, minutes: '15' })}`;
+}
+
+function RatingTag({ mark }) {
+  if (!mark?.rating) return null;
+  return <span className={`rating r-${mark.rating}`}>{RATING_LABEL[mark.rating]}</span>;
+}
+
+function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet }) {
+  const reminders = seg.depAbs && seg.depAbs - Date.now() > 3600e3;
+  return (
+    <li className={focused ? 'seg focused' : 'seg'}>
+      <div className="seg-head">
+        <label className="check seg-check">
+          <input type="checkbox" checked={Boolean(mark?.checked)}
+            onChange={e => onMark({ checked: e.target.checked })} />
+          {total > 1 ? `Flight ${index + 1} of ${total}` : 'Checked in TravelNet'}
+        </label>
+        <RatingTag mark={mark} />
+      </div>
+      <dl className="kv tn">
+        <dt>From</dt><dd>{seg.dep}</dd>
+        <dt>To</dt><dd>{seg.arr}</dd>
+        <dt>Date</dt><dd>{fmtDay(seg.date)}</dd>
+        <dt>Search</dt><dd>Standby, One Way</dd>
+        <dt>Look for</dt><dd><b>{seg.flight}</b>{seg.time ? ` at ${seg.time}` : ''}</dd>
+      </dl>
+      <button type="button" className="primary seg-open" onClick={() => onOpenTravelNet(seg)}>
+        Copy {seg.flight} and open TravelNet
+      </button>
+      <p className="hint">In TravelNet's results, use Safari's Find on Page and paste to jump to {seg.flight}.</p>
+      <div className="chips" role="group" aria-label="How it looks">
+        {RATINGS.map(([v, label]) => (
+          <button type="button" key={v} className="chip" aria-pressed={mark?.rating === v}
+            onClick={() => onMark({ rating: mark?.rating === v ? null : v })}>{label}</button>
+        ))}
+      </div>
+      {reminders && (
+        <div className="seg-rem">
+          <span className="lbl">Remind me</span>
+          <a className="chip-link" href={reminderUrl(seg, 24, 'Check loads')}>Check loads 24h before</a>
+          <a className="chip-link" href={reminderUrl(seg, 3, 'Check loads')}>3h before</a>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function BackupList({ trip, settings, onAddPlan, plans }) {
+  const segs = trip.segments;
+  const from = segs[0].dep;
+  const to = segs[segs.length - 1].arr;
+  const date = segs[0].date;
+  const [state, setState] = useState({ status: 'loading' });
+  useEffect(() => {
+    let alive = true;
+    apiCached('/api/search', {
+      from, to, date,
+      maxStops: settings.saver ? 0 : 1,
+      maxHours: settings.maxHours, minConnect: settings.minConnect, maxLayover: settings.maxLayover,
+      breadth: settings.breadth, connect: settings.connect, maxAgeDays: settings.maxAgeDays,
+      hideDeparted: '1', verify: settings.saver ? '0' : (settings.verifyRoutes ? '1' : '0'),
+    }, settings, 6 * 3600e3)
+      .then(d => alive && setState({ status: 'done', data: d }))
+      .catch(e => alive && setState({ status: 'error', message: e.message }));
+    return () => { alive = false; };
+  }, [from, to, date]);
+
+  if (state.status === 'loading') return <Loading text="Finding backup flights…" />;
+  if (state.status === 'error') return <div className="error">{state.message}</div>;
+  const mine = segs.map(s => s.flight).join('>');
+  const list = state.data.itineraries
+    .filter(it => it.legs.map(l => l.flight).join('>') !== mine)
+    .filter(it => !segs[0].depAbs || it.depAbs >= segs[0].depAbs - 30 * 60e3)
+    .sort((a, b) => a.depAbs - b.depAbs)
+    .slice(0, 12);
+  if (!list.length) return <p className="meta-line">No other options later that day.</p>;
+  const planned = new Set((plans.find(p => p.key === `${from}|${to}|${date}`)?.options || [])
+    .map(o => o.segments.map(s => s.flight).join('>')));
+  return (
+    <ul className="backups">
+      {list.map(it => {
+        const key = it.legs.map(l => l.flight).join('>');
+        return (
+          <li key={it.id}>
+            <div>
+              <b>{it.legs[0].depTime}</b> to {it.legs[it.legs.length - 1].arrTime}
+              <span className="meta-line"> {stopsLabel(it.stops)}{it.stops ? ` via ${it.airports.slice(1, -1).join(', ')}` : ''}</span>
+              <div className="meta-line">{it.legs.map(l => l.flight).join(' + ')}, {fmtDur(it.totalMin)}</div>
+            </div>
+            <button type="button" className="loads-btn" disabled={planned.has(key)}
+              onClick={() => onAddPlan({ segments: it.legs.map(toSeg) })}>
+              {planned.has(key) ? 'In plan' : 'Add to plan'}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTravelNet, onClose }) {
+  const [view, setView] = useState('check');
+  const segs = trip.segments;
+  const from = segs[0].dep;
+  const to = segs[segs.length - 1].arr;
+  const inPlan = plans.some(p => p.options.some(o =>
+    o.segments.map(s => s.flight).join('>') === segs.map(s => s.flight).join('>') && p.key.endsWith(segs[0].date)));
+  return (
+    <div className="sheet-wrap" role="dialog" aria-modal="true" aria-label="Check this trip">
+      <div className="sheet">
+        <div className="sheet-head">
+          <h2>{tripTitle(trip)}</h2>
+          <button type="button" className="link" onClick={onClose}>Done</button>
+        </div>
+        <div className="segmented" role="tablist">
+          <button role="tab" aria-selected={view === 'check'} onClick={() => setView('check')}>Check loads</button>
+          <button role="tab" aria-selected={view === 'backups'} onClick={() => setView('backups')}>Backups</button>
+        </div>
+        {view === 'check' && (
+          <>
+            {segs.length > 1 && (
+              <p className="meta-line">TravelNet searches one flight at a time. Check each one, then tick it off.</p>
+            )}
+            <ol className="segs">
+              {segs.map((s, i) => (
+                <SegmentCard key={segKey(s)} seg={s} index={i} total={segs.length} focused={trip.focus === i}
+                  mark={marks[segKey(s)]} onMark={patch => setMark(segKey(s), patch)}
+                  onOpenTravelNet={onOpenTravelNet} />
+              ))}
+            </ol>
+            <div className="actions">
+              <button type="button" className="secondary" disabled={inPlan} onClick={() => onAddPlan(trip)}>
+                {inPlan ? 'In your plan' : 'Add to plan'}
+              </button>
+              <a className="secondary as-link" href={googleFlightsUrl(from, to, segs[0].date)} target="_blank" rel="noopener">
+                Fares on Google Flights
+              </a>
+            </div>
+          </>
+        )}
+        {view === 'backups' && (
+          <BackupList trip={trip} settings={settings} plans={plans} onAddPlan={onAddPlan} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- standby plan ---------- */
+function PlanTab({ settings, plans, setPlans, marks, onLoads }) {
+  const [status, setStatus] = useState({});
+  const [busy, setBusy] = useState('');
+
+  const move = (pi, oi, d) => setPlans(ps => ps.map((p, i) => {
+    if (i !== pi) return p;
+    const o = [...p.options];
+    const j = oi + d;
+    if (j < 0 || j >= o.length) return p;
+    [o[oi], o[j]] = [o[j], o[oi]];
+    return { ...p, options: o };
+  }));
+  const removeOption = (pi, oi) => setPlans(ps => ps
+    .map((p, i) => (i === pi ? { ...p, options: p.options.filter((_, k) => k !== oi) } : p))
+    .filter(p => p.options.length));
+  const removePlan = pi => setPlans(ps => ps.filter((_, i) => i !== pi));
+
+  async function refresh(plan) {
+    setBusy(plan.key);
+    const next = { ...status };
+    const segs = plan.options.flatMap(o => o.segments);
+    const seen = new Set();
+    for (const s of segs) {
+      const k = segKey(s);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      try {
+        const d = await api('/api/flight', { flight: s.flight, date: s.date }, settings.apiKey, 'GET',
+          settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {});
+        const e = d.legs.find(x => x.dep === s.dep) || d.legs[0];
+        next[k] = e ? {
+          status: e.status, gate: e.gates?.depGate, terminal: e.gates?.depTerminal,
+          est: e.times?.estDep?.time || e.times?.actDep?.time || e.airlineSchedule?.revisedDep || null,
+          sched: e.airlineSchedule?.schedDep || e.times?.schedDep?.time,
+          delay: e.times?.depDelay,
+        } : { missing: true };
+        if (d.adbCheck?.found === false) next[k] = { missing: true };
+      } catch (err) {
+        next[k] = { error: err.message };
+      }
+      setStatus({ ...next });
+    }
+    setBusy('');
+  }
+
+  if (!plans.length) {
+    return (
+      <div className="empty">
+        No plans yet. Open Loads on any flight and tap Add to plan, or add backups from the Backups view.
+        Your plan lists your first choice and fallbacks for a travel day.
+      </div>
+    );
+  }
+  return (
+    <>
+      <p className="meta-line">Order your options, then refresh on travel day for live times and gates.</p>
+      {plans.map((p, pi) => (
+        <section className="panel" key={p.key}>
+          <div className="sheet-head">
+            <h2>{p.title}</h2>
+            <button type="button" className="link" onClick={() => removePlan(pi)}>Delete</button>
+          </div>
+          <ol className="plan-opts">
+            {p.options.map((o, oi) => (
+              <li key={o.segments.map(segKey).join('>')}>
+                <div className="plan-letter">{String.fromCharCode(65 + oi)}</div>
+                <div className="plan-body">
+                  {o.segments.map(s => {
+                    const st = status[segKey(s)];
+                    return (
+                      <div key={segKey(s)} className="plan-seg">
+                        <b>{s.flight}</b> {s.dep} {s.time} to {s.arr} {s.arrTime || ''}
+                        <RatingTag mark={marks[segKey(s)]} />
+                        {st && (
+                          <div className={st.missing || st.error || st.delay ? 'meta-line warn-text' : 'meta-line ok-text'}>
+                            {st.error ? `Couldn't update: ${st.error}`
+                              : st.missing ? 'Not on the airline schedule for this date'
+                              : [
+                                st.status ? (STATUS[st.status] || st.status) : 'Scheduled',
+                                st.sched && st.sched !== s.time ? `now ${st.sched}` : null,
+                                st.est ? `est. ${st.est}` : null,
+                                st.delay ? `+${st.delay}m` : null,
+                                st.gate ? `gate ${st.gate}` : (st.terminal ? `terminal ${st.terminal}` : null),
+                              ].filter(Boolean).join(', ')}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  <div className="plan-actions">
+                    <button type="button" className="loads-btn compact" onClick={() => onLoads({ segments: o.segments })}>Loads</button>
+                    <button type="button" className="link" onClick={() => move(pi, oi, -1)} disabled={oi === 0}>Move up</button>
+                    <button type="button" className="link" onClick={() => move(pi, oi, 1)} disabled={oi === p.options.length - 1}>Move down</button>
+                    <button type="button" className="link" onClick={() => removeOption(pi, oi)}>Remove</button>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <button type="button" className="secondary" disabled={busy === p.key} onClick={() => refresh(p)}>
+            {busy === p.key ? 'Updating…' : 'Refresh live status'}
+          </button>
+          <p className="hint">Uses about one AirLabs and one AeroDataBox request per flight.</p>
+        </section>
+      ))}
+    </>
+  );
+}
+
 /* ---------- settings ---------- */
 function NumberField({ label, value, min, max, hint, onChange }) {
   return (
@@ -1074,11 +1393,16 @@ function NumberField({ label, value, min, max, hint, onChange }) {
   );
 }
 
-function SettingsTab({ settings, update }) {
+function SettingsTab({ settings, update, active }) {
   const [reveal, setReveal] = useState(false);
   const [check, setCheck] = useState(null);
   const [cacheMsg, setCacheMsg] = useState('');
   const [serverVersion, setServerVersion] = useState('');
+  const [usage, setUsage] = useState(null);
+  useEffect(() => {
+    api('/api/usage', {}, settings.apiKey, 'GET', settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {})
+      .then(setUsage).catch(() => setUsage({ airlabs: null, adb: null, sharedCache: false }));
+  }, [settings.apiKey, settings.adbKey, active]);
   useEffect(() => {
     fetch('/api/version').then(r => r.json()).then(d => setServerVersion(d.version)).catch(() => setServerVersion('unknown'));
   }, []);
@@ -1137,19 +1461,35 @@ function SettingsTab({ settings, update }) {
       </section>
 
       <section className="panel">
-        <h2>Delta loads shortcut</h2>
-        <p>
-          Paste the address of the Delta employee travel page you use to check loads. Open it in Safari,
-          tap the address bar, and copy. The Loads buttons copy the flight details and open this page, so you
-          just paste. Waypoint never sees your login or the loads.
-        </p>
+        <h2>TravelNet link</h2>
+        <p>Where the Loads buttons send you. Leave blank to use {TRAVELNET_DEFAULT}.</p>
         <input type="url" value={settings.loadsUrl} autoCapitalize="off" autoCorrect="off" spellCheck="false"
-          placeholder="https://…" aria-label="Delta travel tool address"
+          placeholder={TRAVELNET_DEFAULT} aria-label="TravelNet address"
           onChange={e => update({ loadsUrl: e.target.value.trim() })} />
-        <p className="hint">
-          If the page accepts flight details in its address, you can include {'{flight}'}, {'{number}'},
-          {' '}{'{date}'}, {'{from}'} or {'{to}'} and Waypoint fills them in.
-        </p>
+      </section>
+
+      <section className="panel">
+        <h2>Requests this month</h2>
+        {usage ? (
+          <>
+            <ul className="cabins">
+              <li><span>AirLabs</span><span className="seats">{usage.airlabs ?? '—'}<small> of 1,000</small></span></li>
+              <li><span>AeroDataBox</span><span className="seats">{usage.adb ?? '—'}</span></li>
+            </ul>
+            <p className="hint">
+              Counted for the keys on this phone{usage.sharedCache ? '' : ' since the server last started'}.
+              AeroDataBox's free plan is 600 units, and some requests cost more than one unit, so check your
+              RapidAPI dashboard for the exact figure.{' '}
+              {usage.sharedCache
+                ? 'Shared cache is on: saved lookups survive restarts.'
+                : 'Shared cache is off, so saved lookups are lost whenever the server sleeps. See the README to turn it on.'}
+            </p>
+          </>
+        ) : <p className="meta-line">Loading…</p>}
+        <label className="check">
+          <input type="checkbox" checked={settings.saver} onChange={e => update({ saver: e.target.checked })} />
+          Save requests: limit searches to 1 stop and skip schedule checks
+        </label>
       </section>
 
       <section className="panel">
@@ -1242,6 +1582,10 @@ const TABS = [
     icon: <path d="M12 2.5c.8 0 1.4.7 1.4 1.5v5.2l7.1 4.1v2l-7.1-2.1v4.6l2.1 1.5v1.7L12 20.2 8.5 21v-1.7l2.1-1.5v-4.6l-7.1 2.1v-2l7.1-4.1V4c0-.8.6-1.5 1.4-1.5Z" />,
   },
   {
+    id: 'plan', label: 'Plan', title: 'Your standby plans',
+    icon: <path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" />,
+  },
+  {
     id: 'settings', label: 'Settings', title: 'API key and preferences',
     icon: <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4" />,
   },
@@ -1275,25 +1619,34 @@ function App() {
     return () => document.removeEventListener('visibilitychange', back);
   }, [lastLoads, tab]);
 
-  const openLoads = ({ flight, date, dep, arr, time }) => {
-    if (!settings.loadsUrl) {
-      setTab('settings');
-      setToast("Add your Delta travel tool's address under Delta loads shortcut first.");
-      return;
-    }
-    const number = flight.replace(/^[A-Z0-9]{2}/, '');
-    const details = `${flight} ${dep || ''}-${arr || ''} ${fmtDay(date)}${time ? ' ' + time : ''}`.replace(/\s+/g, ' ').trim();
-    const url = settings.loadsUrl
-      .replace(/\{flight\}/g, encodeURIComponent(flight))
-      .replace(/\{number\}/g, encodeURIComponent(number))
-      .replace(/\{date\}/g, encodeURIComponent(date))
-      .replace(/\{from\}/g, encodeURIComponent(dep || ''))
-      .replace(/\{to\}/g, encodeURIComponent(arr || ''));
-    // Copy first, then open, both inside the tap so iOS allows them.
-    try { navigator.clipboard?.writeText(details); } catch {}
-    window.open(url, '_blank', 'noopener');
-    setLastLoads({ flight, date, at: Date.now() });
-    setToast(`Copied "${details}". Paste it into Delta's tool.`);
+  const [marks, setMarks] = usePersisted('marks', {});
+  const [plans, setPlans] = usePersisted('plans', []);
+  const [sheet, setSheet] = usePersisted('sheet', null);
+  const setMark = (key, patch) => setMarks(m => ({ ...m, [key]: { ...(m[key] || {}), ...patch } }));
+
+  const openTrip = trip => setSheet(trip);
+
+  const addToPlan = trip => {
+    const segs = trip.segments;
+    const key = `${segs[0].dep}|${segs[segs.length - 1].arr}|${segs[0].date}`;
+    const id = segs.map(s => s.flight).join('>');
+    setPlans(ps => {
+      const existing = ps.find(p => p.key === key);
+      if (existing) {
+        if (existing.options.some(o => o.segments.map(s => s.flight).join('>') === id)) return ps;
+        return ps.map(p => (p.key === key ? { ...p, options: [...p.options, { segments: segs }] } : p));
+      }
+      return [...ps, { key, title: tripTitle(trip), options: [{ segments: segs }] }]
+        .sort((a, b) => a.key.slice(-10).localeCompare(b.key.slice(-10)));
+    });
+    setToast(`Added to your plan for ${tripTitle(trip)}.`);
+  };
+
+  const openTravelNet = seg => {
+    try { navigator.clipboard?.writeText(seg.flight); } catch {}
+    window.open(settings.loadsUrl || TRAVELNET_DEFAULT, '_blank', 'noopener');
+    setLastLoads({ flight: seg.flight, date: seg.date, at: Date.now() });
+    setToast(`Copied ${seg.flight}. Search ${seg.dep} to ${seg.arr}, ${fmtDay(seg.date)} in TravelNet.`);
   };
   const update = patch => setSettings(s => {
     const next = { ...s, ...patch };
@@ -1314,17 +1667,26 @@ function App() {
         <h1>Waypoint</h1>
         <p>{active.title}</p>
       </header>
+      <MarksContext.Provider value={marks}>
       <main>
         {!settings.apiKey && !settings.adbKey && tab !== 'settings' && (
           <div className="notice">
             Add your AirLabs API key in <button className="link" onClick={() => setTab('settings')}>Settings</button> to start searching.
           </div>
         )}
-        <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openLoads} lastLoads={lastLoads} /></div>
-        <div hidden={tab !== 'departures'}><DeparturesTab settings={settings} onOpenFlight={openFlight} onLoads={openLoads} lastLoads={lastLoads} /></div>
-        <div hidden={tab !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openLoads} /></div>
-        <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} /></div>
+        <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} /></div>
+        <div hidden={tab !== 'departures'}><DeparturesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} /></div>
+        <div hidden={tab !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} /></div>
+        <div hidden={tab !== 'plan'}>
+          <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} />
+        </div>
+        <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} active={tab === 'settings'} /></div>
       </main>
+      </MarksContext.Provider>
+      {sheet && (
+        <TripSheet trip={sheet} settings={settings} marks={marks} setMark={setMark} plans={plans}
+          onAddPlan={addToPlan} onOpenTravelNet={openTravelNet} onClose={() => setSheet(null)} />
+      )}
       {toast && <div className="toast" role="status">{toast}</div>}
       <nav className="tabbar" aria-label="Sections">
         {TABS.map(t => (
