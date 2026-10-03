@@ -1,0 +1,74 @@
+{
+  "_readme": "Typical cabin layouts by airline and ICAO aircraft type. Edit freely. 'checked': true means the counts were confirmed against a recent published source; false means best-known typical layout. 'note' explains variants. A null seat count means unknown.",
+
+  "aircraftNames": {
+    "A35K": "Airbus A350-1000",
+    "A359": "Airbus A350-900",
+    "A339": "Airbus A330-900neo",
+    "A333": "Airbus A330-300",
+    "A332": "Airbus A330-200",
+    "A21N": "Airbus A321neo",
+    "A321": "Airbus A321",
+    "A320": "Airbus A320",
+    "A20N": "Airbus A320neo",
+    "A319": "Airbus A319",
+    "BCS1": "Airbus A220-100",
+    "BCS3": "Airbus A220-300",
+    "B712": "Boeing 717-200",
+    "B738": "Boeing 737-800",
+    "B739": "Boeing 737-900ER",
+    "B38M": "Boeing 737 MAX 8",
+    "B39M": "Boeing 737 MAX 9",
+    "B3XM": "Boeing 737 MAX 10",
+    "B752": "Boeing 757-200",
+    "B753": "Boeing 757-300",
+    "B763": "Boeing 767-300ER",
+    "B764": "Boeing 767-400ER",
+    "B772": "Boeing 777-200",
+    "B77W": "Boeing 777-300ER",
+    "B788": "Boeing 787-8",
+    "B789": "Boeing 787-9",
+    "B78X": "Boeing 787-10",
+    "CRJ7": "Bombardier CRJ700",
+    "CRJ9": "Bombardier CRJ900",
+    "E170": "Embraer 170",
+    "E75L": "Embraer 175",
+    "E75S": "Embraer 175",
+    "E145": "Embraer 145",
+    "E190": "Embraer 190",
+    "E290": "Embraer E190-E2"
+  },
+
+  "aliases": { "9E": "DL" },
+
+  "airlines": {
+    "DL": {
+      "classes": ["Delta One", "Premium Select", "First", "Delta Comfort", "Main"],
+      "types": {
+        "A35K": { "Delta One": 53, "Premium Select": 48, "Delta Comfort": null, "Main": null, "checked": true, "note": "New in 2026. Delta One suites; economy counts not yet confirmed." },
+        "A359": { "Delta One": 32, "Premium Select": 48, "Delta Comfort": 40, "Main": 186, "checked": true, "note": "Delta One suites with doors. A few ex-LATAM A350s fly a different layout." },
+        "A339": { "Delta One": 29, "Premium Select": 28, "Delta Comfort": 56, "Main": 168, "checked": false, "note": "Delta One suites with doors." },
+        "A333": { "Delta One": 34, "Premium Select": 21, "Delta Comfort": 24, "Main": 203, "checked": false, "note": "Some A330-300s fly an older layout; counts vary by tail." },
+        "A332": { "Delta One": 34, "Premium Select": null, "Delta Comfort": null, "Main": null, "checked": false, "note": "Lie-flat Delta One; other cabins vary by tail." },
+        "B764": { "Delta One": 34, "Premium Select": 20, "Delta Comfort": 28, "Main": 156, "checked": true, "note": "Delta is reportedly reconfiguring these to 26 Premium Select and 42 Delta Comfort." },
+        "B763": { "Delta One": 25, "Premium Select": null, "Delta Comfort": null, "Main": null, "checked": false, "note": "Several layouts in service; not all have Premium Select." },
+        "A21N": { "First": 20, "Delta Comfort": 42, "Main": 132, "checked": false, "note": "Delta is adding a four-class A321neo with Delta One suites; that subfleet differs." },
+        "A321": { "First": 20, "Delta Comfort": 29, "Main": 142, "checked": false },
+        "A320": { "First": 16, "Delta Comfort": 18, "Main": 123, "checked": false },
+        "A319": { "First": 12, "Delta Comfort": 18, "Main": 102, "checked": false },
+        "BCS1": { "First": 12, "Delta Comfort": 15, "Main": 82, "checked": false },
+        "BCS3": { "First": 12, "Delta Comfort": 30, "Main": 88, "checked": false },
+        "B712": { "First": 12, "Delta Comfort": 20, "Main": 78, "checked": false },
+        "B738": { "First": 16, "Delta Comfort": 36, "Main": 108, "checked": false },
+        "B739": { "First": 20, "Delta Comfort": 21, "Main": 139, "checked": false },
+        "B3XM": { "First": 20, "Delta Comfort": 33, "Main": 129, "checked": false },
+        "B752": { "First": 20, "Delta Comfort": 44, "Main": 135, "checked": false, "note": "Several 757-200 layouts; some have 16 First seats or lie-flat Delta One for premium transcon routes." },
+        "B753": { "First": 24, "Delta Comfort": 32, "Main": 178, "checked": false },
+        "CRJ9": { "First": 12, "Delta Comfort": 20, "Main": 44, "checked": false },
+        "E75L": { "First": 12, "Delta Comfort": 20, "Main": 44, "checked": false },
+        "E170": { "First": 9, "Delta Comfort": 16, "Main": 44, "checked": false },
+        "CRJ7": { "First": 9, "Delta Comfort": 16, "Main": 44, "checked": false }
+      }
+    }
+  }
+}
