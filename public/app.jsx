@@ -59,6 +59,71 @@ async function api(path, params, apiKey, method = 'GET') {
   return data;
 }
 
+/* ---------- airlines ---------- */
+const AIRLINES = [
+  { group: 'US airlines', list: [
+    ['DL', 'Delta Air Lines'], ['AA', 'American Airlines'], ['UA', 'United Airlines'],
+    ['WN', 'Southwest Airlines'], ['AS', 'Alaska Airlines'], ['B6', 'JetBlue'],
+    ['NK', 'Spirit Airlines'], ['F9', 'Frontier Airlines'], ['G4', 'Allegiant Air'],
+    ['MX', 'Breeze Airways'], ['SY', 'Sun Country Airlines'], ['HA', 'Hawaiian Airlines'],
+  ] },
+  { group: 'US regional (operating carriers)', list: [
+    ['9E', 'Endeavor Air'], ['OO', 'SkyWest Airlines'], ['YX', 'Republic Airways'],
+    ['MQ', 'Envoy Air'], ['OH', 'PSA Airlines'], ['PT', 'Piedmont Airlines'],
+    ['YV', 'Mesa Airlines'], ['QX', 'Horizon Air'], ['ZW', 'Air Wisconsin'],
+    ['C5', 'CommuteAir'], ['G7', 'GoJet Airlines'],
+  ] },
+  { group: 'Canada and Latin America', list: [
+    ['AC', 'Air Canada'], ['WS', 'WestJet'], ['AM', 'Aeromexico'], ['Y4', 'Volaris'],
+    ['VB', 'Viva Aerobus'], ['CM', 'Copa Airlines'], ['AV', 'Avianca'], ['LA', 'LATAM Airlines'],
+  ] },
+  { group: 'Europe', list: [
+    ['EI', 'Aer Lingus'], ['AF', 'Air France'], ['OS', 'Austrian Airlines'],
+    ['BA', 'British Airways'], ['SN', 'Brussels Airlines'], ['U2', 'easyJet'],
+    ['AY', 'Finnair'], ['IB', 'Iberia'], ['FI', 'Icelandair'], ['AZ', 'ITA Airways'],
+    ['KL', 'KLM'], ['LH', 'Lufthansa'], ['FR', 'Ryanair'], ['SK', 'SAS'],
+    ['LX', 'Swiss'], ['TP', 'TAP Air Portugal'], ['TK', 'Turkish Airlines'],
+    ['VS', 'Virgin Atlantic'],
+  ] },
+  { group: 'Middle East, Asia and Pacific', list: [
+    ['NZ', 'Air New Zealand'], ['NH', 'ANA'], ['CX', 'Cathay Pacific'], ['EK', 'Emirates'],
+    ['EY', 'Etihad Airways'], ['JL', 'Japan Airlines'], ['KE', 'Korean Air'],
+    ['QF', 'Qantas'], ['QR', 'Qatar Airways'], ['SQ', 'Singapore Airlines'],
+  ] },
+];
+const AIRLINE_NAMES = Object.fromEntries(AIRLINES.flatMap(g => g.list));
+const airlineName = code => AIRLINE_NAMES[code] || code;
+
+function AirlinePicker({ label, value, onChange, emptyLabel = 'Any airline' }) {
+  const [other, setOther] = useState(Boolean(value) && !AIRLINE_NAMES[value]);
+  return (
+    <div className="field">
+      <label className="field">
+        <span>{label}</span>
+        <select value={other ? '__other' : value}
+          onChange={e => {
+            const v = e.target.value;
+            if (v === '__other') { setOther(true); onChange(''); }
+            else { setOther(false); onChange(v); }
+          }}>
+          <option value="">{emptyLabel}</option>
+          {AIRLINES.map(g => (
+            <optgroup key={g.group} label={g.group}>
+              {g.list.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+            </optgroup>
+          ))}
+          <option value="__other">Other airline (enter code)…</option>
+        </select>
+      </label>
+      {other && (
+        <input value={value} maxLength={2} autoCapitalize="characters" autoCorrect="off"
+          spellCheck="false" placeholder="2-letter code, e.g. WN" aria-label={`${label} code`}
+          style={{ marginTop: 6 }} onChange={e => onChange(upper(e.target.value))} />
+      )}
+    </div>
+  );
+}
+
 /* ---------- small pieces ---------- */
 function Loading({ text }) {
   return (
@@ -122,11 +187,12 @@ function ItinCard({ it }) {
                   {plus > 0 && <sup>+{plus}</sup>}
                 </div>
                 <div className="leg-meta">
-                  <span className="flight">{l.flight}</span>
+                  <span className="flight">{AIRLINE_NAMES[l.airline] ? `${airlineName(l.airline)} ` : ''}{l.flight}</span>
                   <span>{fmtDur(l.duration)}</span>
                   {l.aircraft && <span>{l.aircraft}</span>}
                   {l.depTerminal && <span>Terminal {l.depTerminal}</span>}
                   {l.codeshareOf && <span>Codeshare of {l.codeshareOf}</span>}
+                  {l.alsoSoldAs?.length > 0 && <span>Also sold as {l.alsoSoldAs.slice(0, 3).join(', ')}</span>}
                 </div>
               </li>
               {lay && (
@@ -306,11 +372,7 @@ function RoutesTab({ settings }) {
         </div>
 
         <div className="row">
-          <label className="field">
-            <span>Airline (optional)</span>
-            <input value={airline} maxLength={2} autoCapitalize="characters" autoCorrect="off"
-              spellCheck="false" placeholder="Any" onChange={e => setAirline(upper(e.target.value))} />
-          </label>
+          <AirlinePicker label="Airline" value={airline} onChange={setAirline} />
           <label className="field">
             <span>Sort by</span>
             <select value={sort} onChange={e => setSort(e.target.value)}>
@@ -412,12 +474,7 @@ function DeparturesTab({ settings }) {
               autoCorrect="off" spellCheck="false" placeholder="ATL"
               onChange={e => setAirport(upper(e.target.value))} />
           </label>
-          <label className="field">
-            <span>Airline</span>
-            <input className="code-input" value={airline} maxLength={2} autoCapitalize="characters"
-              autoCorrect="off" spellCheck="false" placeholder="All"
-              onChange={e => setAirline(upper(e.target.value))} />
-          </label>
+          <AirlinePicker label="Airline" value={airline} onChange={setAirline} emptyLabel="All airlines" />
         </div>
         <div className="row single">
           <label className="field">
@@ -425,7 +482,7 @@ function DeparturesTab({ settings }) {
             <input type="date" value={date} onChange={e => setDate(e.target.value)} />
           </label>
         </div>
-        <p className="hint">Leave Airline blank to see every carrier. Busy airports with all airlines can use several AirLabs requests.</p>
+        <p className="hint">Choose All airlines to see every carrier. At busy airports that uses more AirLabs requests.</p>
         <button className="primary" type="submit" disabled={state.status === 'loading' || !settings.apiKey}>
           {state.status === 'loading' ? 'Loading…' : 'Show departures'}
         </button>
@@ -437,7 +494,7 @@ function DeparturesTab({ settings }) {
       {state.status === 'done' && (
         <section aria-live="polite">
           <div className="results-head">
-            <h2>{q.airline || 'All airlines'} from {q.airport}</h2>
+            <h2>{q.airline ? airlineName(q.airline) : 'All airlines'} from {q.airport}</h2>
             <span className="meta-line">{fmtDay(q.date)}</span>
           </div>
           <p className="meta-line">
@@ -454,7 +511,7 @@ function DeparturesTab({ settings }) {
           )}
           {total === 0 && (
             <div className="empty">
-              No {q.airline || ''} departures from {q.airport} are scheduled on {fmtDay(q.date)}. Check the codes, or clear the airline to see every carrier.
+              No {q.airline ? airlineName(q.airline) + ' ' : ''}departures from {q.airport} are scheduled on {fmtDay(q.date)}. Check the airport code, or choose All airlines to see every carrier.
             </div>
           )}
           {groups.map(([hour, rows]) => (
@@ -469,10 +526,12 @@ function DeparturesTab({ settings }) {
                       <div className="dep-dest">{f.arr}</div>
                       <div className="dep-sub">
                         {f.flight}
+                        {!q.airline && AIRLINE_NAMES[f.airline] && ` ${airlineName(f.airline)}`}
                         {f.aircraft && `, ${f.aircraft}`}
                         {f.live?.gate && `, gate ${f.live.gate}`}
                         {!f.live?.gate && f.depTerminal && `, terminal ${f.depTerminal}`}
                         {f.codeshareOf && `, codeshare of ${f.codeshareOf}`}
+                        {f.alsoSoldAs?.length > 0 && `, also ${f.alsoSoldAs.slice(0, 2).join(', ')}`}
                       </div>
                       {st && <div className={`status ${st.cls}`}>{st.text}</div>}
                     </div>
@@ -582,12 +641,8 @@ function SettingsTab({ settings, update }) {
               autoCapitalize="characters" autoCorrect="off" spellCheck="false"
               onChange={e => update({ homeAirport: upper(e.target.value) })} />
           </label>
-          <label className="field">
-            <span>Usual airline</span>
-            <input className="code-input" value={settings.homeAirline} maxLength={2}
-              autoCapitalize="characters" autoCorrect="off" spellCheck="false"
-              onChange={e => update({ homeAirline: upper(e.target.value) })} />
-          </label>
+          <AirlinePicker label="Usual airline" value={settings.homeAirline} emptyLabel="None"
+            onChange={v => update({ homeAirline: v })} />
         </div>
       </section>
 
