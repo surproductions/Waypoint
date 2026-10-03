@@ -21,7 +21,14 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-app.use(express.static(path.join(__dirname, 'public')));
+const VERSION = '2026-10-03.7';
+
+// Always revalidate app files so phones pick up new versions right away.
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders: res => res.setHeader('Cache-Control', 'no-cache'),
+}));
+
+app.get('/api/version', (req, res) => res.json({ version: VERSION }));
 
 class HttpError extends Error {
   constructor(message, status = 400) {
@@ -371,6 +378,33 @@ app.get('/api/flight', wrap(async (req, res) => {
     };
   });
 
+  // Cross-check against the airline's dated schedule when an AeroDataBox key is set.
+  const adbKey = (req.get('x-adb-key') || process.env.AERODATABOX_KEY || '').trim();
+  let adbCheck = null;
+  if (adbKey) {
+    try {
+      const st = { adb: 0 };
+      const actual = await cached(`adbflight:${flight}:${date}`, 10 * 60e3, noStats(),
+        () => adb.flightOnDate(flight, date, adbKey, st));
+      adbCheck = { found: actual.length > 0 };
+      for (const e of entries) {
+        const m = actual.find(x => x.dep === e.dep) || null;
+        e.airlineSchedule = m;
+        if (m) {
+          if (!e.aircraft.reg && m.reg) e.aircraft.reg = m.reg;
+          e.gates.depGate = e.gates.depGate || m.depGate;
+          e.gates.depTerminal = e.gates.depTerminal || m.depTerminal;
+          e.gates.arrGate = e.gates.arrGate || m.arrGate;
+          e.gates.baggage = e.gates.baggage || m.baggage;
+        }
+      }
+      // Flights AeroDataBox knows about that AirLabs didn't list.
+      adbCheck.extra = actual.filter(x => !entries.some(e => e.dep === x.dep));
+    } catch (e) {
+      adbCheck = { error: e.message };
+    }
+  }
+
   // Weather: one METAR request for every airport, then forecasts per airport.
   const icaos = entries.flatMap(e => [e.depIcao, e.arrIcao]);
   const obs = await safe(cached(`metar:${[...new Set(icaos)].sort().join(',')}`, 10 * 60e3, noStats(),
@@ -390,6 +424,7 @@ app.get('/api/flight', wrap(async (req, res) => {
     date,
     runDays: DAYS.filter(d => runDays.includes(d)),
     legs: entries,
+    adbCheck,
     liveNote: live && !liveOnDate ? `Live status is available for the ${live.dep_time?.slice(0, 10)} departure.` : null,
     stats: { calls: stats.calls, cached: stats.cached },
   });
