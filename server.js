@@ -13,7 +13,8 @@ const PORT = Number(process.env.PORT) || 3000;
 const BASE = 'https://airlabs.co/api/v9';
 const ROUTES_TTL_MS = 12 * 60 * 60 * 1000; // route patterns barely change
 const LIVE_TTL_MS = 2 * 60 * 1000;
-const MAX_PAGES = Number(process.env.MAX_PAGES) || 25;
+const MAX_PAGES = Number(process.env.MAX_PAGES) || 80;     // 80 x 50 rows = 4,000 on free keys
+const PARALLEL_PAGES = 5;
 let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 
 const cache = new Map();
@@ -41,7 +42,7 @@ function apiKeyFrom(req) {
   return key;
 }
 
-async function airlabsData(endpoint, params, apiKey, stats) {
+async function airlabsData(endpoint, params, apiKey, stats, whole = false) {
   const qs = new URLSearchParams({ ...params, api_key: apiKey });
   stats.calls++;
   let res;
@@ -61,7 +62,7 @@ async function airlabsData(endpoint, params, apiKey, stats) {
     throw new HttpError(`AirLabs: ${msg}`, /key|auth|token/i.test(msg) ? 401 : 502);
   }
   if (!res.ok) throw new HttpError(`AirLabs returned HTTP ${res.status}.`, 502);
-  return data.response ?? null;
+  return whole ? data : (data.response ?? null);
 }
 
 async function airlabs(endpoint, params, apiKey, stats) {
@@ -89,37 +90,47 @@ async function cached(key, ttl, stats, loader) {
   return p;
 }
 
+// One page of routes. AirLabs caps pages at 500 rows (50 on free keys) and
+// says whether more remain in request.has_more.
 async function routesPage(params, offset, apiKey, stats) {
-  const q = pageLimit ? { ...params, limit: pageLimit, offset } : { ...params, offset };
+  const q = { ...params, limit: pageLimit, offset };
+  let body;
   try {
-    return await airlabs('routes', q, apiKey, stats);
+    body = await airlabsData('routes', q, apiKey, stats, true);
   } catch (e) {
-    // Some plans reject large page sizes; fall back to the plan default.
-    if (pageLimit && /limit/i.test(e.message)) {
-      pageLimit = 0;
-      return airlabs('routes', { ...params, offset }, apiKey, stats);
+    if (pageLimit > 50 && /limit/i.test(e.message)) {
+      pageLimit = 50;
+      return routesPage(params, offset, apiKey, stats);
     }
     throw e;
   }
+  const rows = Array.isArray(body?.response) ? body.response : [];
+  const hasMore = body?.request?.has_more;
+  return { rows, hasMore: typeof hasMore === 'boolean' ? hasMore : null };
 }
 
 function getRoutes(params, apiKey, stats) {
   const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v));
   const key = 'routes:' + JSON.stringify(clean, Object.keys(clean).sort());
   return cached(key, ROUTES_TTL_MS, stats, async () => {
-    const all = [];
-    let pageSize = null;
-    let offset = 0;
-    let complete = false;
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const rows = await routesPage(clean, offset, apiKey, stats);
-      all.push(...rows);
-      if (pageSize === null) pageSize = rows.length;
-      if (rows.length === 0 || rows.length < pageSize || pageSize < 50) {
-        complete = true;
-        break;
+    const first = await routesPage(clean, 0, apiKey, stats);
+    const all = [...first.rows];
+    const size = first.rows.length;
+    const more = p => (p.hasMore === null ? p.rows.length === size && size > 0 : p.hasMore);
+    let complete = !more(first);
+    let offset = size;
+    let pages = 1;
+    // Fetch the remaining pages a few at a time in parallel.
+    while (!complete && pages < MAX_PAGES) {
+      const batch = Math.min(PARALLEL_PAGES, MAX_PAGES - pages);
+      const results = await Promise.all(
+        Array.from({ length: batch }, (_, i) => routesPage(clean, offset + i * size, apiKey, stats)));
+      for (const r of results) {
+        all.push(...r.rows);
+        pages++;
+        if (!more(r)) { complete = true; break; }
       }
-      offset += rows.length;
+      offset += batch * size;
     }
     return { rows: all, complete };
   });
@@ -187,6 +198,7 @@ app.get('/api/departures', wrap(async (req, res) => {
   const { rows, complete } = await getRoutes({ dep_iata: airport, airline_iata: airline }, apiKey, stats);
   if (!complete) stats.truncated = true;
   const flights = departuresForDay(rows, airport, date, airline);
+  const reachedDest = complete ? null : rows.reduce((m, r) => (r.arr_iata > m ? r.arr_iata : m), '');
 
   // On the current local day, layer in live status from the schedules API.
   let live = false;
@@ -213,7 +225,7 @@ app.get('/api/departures', wrap(async (req, res) => {
       if (e.status === 401) throw e;
     }
   }
-  res.json({ flights, live, truncated: stats.truncated, stats: { calls: stats.calls, cached: stats.cached } });
+  res.json({ flights, live, truncated: stats.truncated, reachedDest, stats: { calls: stats.calls, cached: stats.cached } });
 }));
 
 /* ---------- flight details ---------- */
