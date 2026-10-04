@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.13';
+const APP_VERSION = '2026-10-03.15';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -241,7 +241,7 @@ const STOP_OPTIONS = [
 ];
 const PAGE = 40;
 
-function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, showDest }) {
+function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDest }) {
   const marks = React.useContext(MarksContext);
   const first = it.legs[0];
   const last = it.legs[it.legs.length - 1];
@@ -267,6 +267,11 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, showDest }) {
         {last.arrUtc && ' UTC'}
         {totalDays > 0 && <sup>+{totalDays}</sup>}
       </div>
+      {odds && (
+        <div className="odds-row">
+          <span className="lbl">Standby estimate</span> <OddsTag odds={odds.trip} />
+        </div>
+      )}
       {later != null && (
         <div className={later === 0 ? 'later warn-text' : 'later'}>
           {later === 0 ? 'Last option today. If you miss it, you wait until tomorrow.'
@@ -301,6 +306,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, showDest }) {
                   {l.depTerminal && <span>Terminal {l.depTerminal}</span>}
                   {l.codeshareOf && <span>Operated as {l.codeshareOf}</span>}
                   {l.alsoSoldAs?.length > 0 && <span>Also sold as {l.alsoSoldAs.slice(0, 3).join(', ')}</span>}
+                  {odds && it.legs.length > 1 && <OddsTag odds={odds.legs[i]} compact />}
                   {l.verified === 'corrected' && (
                     <span className="warn-text">Time corrected from airline schedule (AirLabs had {l.airlabsDep})</span>
                   )}
@@ -369,6 +375,16 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
     return null;
   };
   const risk = useConnectionWeather(list.slice(0, shown));
+  // Standby odds: heaviest flight in the trip decides.
+  const freq = (dep, arr) => new Set(data.itineraries.filter(o => o.stops === 0 && o.legs[0].dep === dep && o.legs[0].arr === arr)
+    .map(o => o.legs[0].flight)).size || null;
+  const oddsFor = it => {
+    const price = priceFor(it);
+    const ratio = price?.exact && fares?.cheapest?.price ? price.price / fares.cheapest.price : null;
+    const per = it.legs.map((l, i) => legOdds(l, { freq: freq(l.dep, l.arr), fareRatio: i === 0 ? ratio : null }));
+    const worst = per.reduce((a, b) => (b.score > a.score ? b : a));
+    return { trip: worst, legs: per };
+  };
 
   return (
     <>
@@ -401,7 +417,8 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
         <>
           {list.slice(0, shown).map(it => (
             <ItinCard key={it.id} it={it} onOpenFlight={onOpenFlight} onLoads={onLoads}
-              later={laterCount(it)} price={priceFor(it)} risk={risk} showDest={query.to !== it.dest ? it.dest : null} />
+              later={laterCount(it)} price={priceFor(it)} risk={risk} odds={oddsFor(it)}
+              showDest={query.to !== it.dest ? it.dest : null} />
           ))}
           {shown < list.length && (
             <button className="secondary more" onClick={() => setShown(s => s + PAGE)}>
@@ -624,6 +641,23 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request }) {
             <span className="meta-line">{fmtDay(currentQuery.date)}</span>
           </div>
           <FareBanner fares={state.fares} settings={settings} />
+          {(() => {
+            const better = betterDays(currentQuery.date);
+            const here = dateScore(currentQuery.date);
+            if (!better.length) return null;
+            return (
+              <p className="meta-line better">
+                {fmtDay(currentQuery.date)} looks {LEVEL_LABEL[level(here.score)].toLowerCase()} for standby
+                {here.reasons.filter(r => !r.good).length ? ` (${here.reasons.filter(r => !r.good).map(r => r.text).join(', ')})` : ''}.
+                {' '}Easier nearby: {better.map((b, i) => (
+                  <React.Fragment key={b.date}>
+                    {i ? ', ' : ''}
+                    <button type="button" className="link" onClick={() => setDepart(b.date)}>{fmtDay(b.date)}</button>
+                  </React.Fragment>
+                ))}. Tap one, then search again.
+              </p>
+            );
+          })()}
           {direction === 'out' && state.alts?.length > 0 && (
             <div className="chips" role="group" aria-label="Destination airport">
               {['', q.to, ...state.alts].map(c => (
@@ -859,6 +893,8 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
                         {f.alsoSoldAs?.length > 0 && `, also ${f.alsoSoldAs.slice(0, 2).join(', ')}`}
                       </div>
                       {st && <div className={`status ${st.cls}`}>{st.text}</div>}
+                      <OddsTag odds={legOdds({ depDate: q.date, depTime: f.depTime, aircraft: f.aircraft },
+                        { freq: state.data.flights.filter(x => x.arr === f.arr).length })} compact />
                     </div>
                     <div className="dep-right">
                       <div className="arrive">
@@ -1031,6 +1067,11 @@ function LegDetail({ e, checked }) {
         </tbody>
       </table>
       <p className="meta-line">Times are local to each airport.{!e.live && ' Live times, gates and status appear close to departure.'}</p>
+      <p className="odds-row">
+        <span className="lbl">Standby estimate</span>{' '}
+        <OddsTag odds={legOdds({ depDate: e.times.schedDep?.date, depTime: e.airlineSchedule?.schedDep || e.times.schedDep?.time, aircraft: e.aircraft.type })} />
+      </p>
+      <p className="hint">An estimate from the day, season, time and plane size. It's not real load data; check TravelNet for that.</p>
 
       <KV rows={[
         ['Departure terminal', e.gates.depTerminal],
@@ -1041,6 +1082,20 @@ function LegDetail({ e, checked }) {
         ['Operated as', e.codeshareOf],
         ['Schedule data updated', e.scheduleUpdated ? fmtDay(e.scheduleUpdated) : null],
       ]} />
+
+      {e.inbound && (
+        <section className="sub">
+          <h3>Where's my plane</h3>
+          <p className={e.inbound.likelyDelay ? 'warn-text' : 'ok-text'}>
+            {e.aircraft.reg} is coming in as {e.inbound.flight} from {e.inbound.from}, expected at {e.dep} at {e.inbound.expectedArr}
+            {e.inbound.lateBy > 5 ? ` (${e.inbound.lateBy} min late)` : ''}.
+            {e.inbound.likelyDelay
+              ? ` That likely delays this flight by about ${e.inbound.likelyDelay} minutes.`
+              : ' That leaves enough time to turn the plane around.'}
+          </p>
+          <p className="hint">The most common cause of delays is a late incoming plane. This uses the airline's schedule for that aircraft.</p>
+        </section>
+      )}
 
       {e.position && (
         <section className="sub">
@@ -1207,6 +1262,145 @@ function FlightTab({ settings, request, onLoads }) {
   );
 }
 
+/* ---------- standby odds estimate (no load data; a heuristic) ----------
+ * Combines what non-rev guides consistently say: midweek and the first flights
+ * of the day are easier; summer, spring break, late December and holiday
+ * weekends are hardest; small regional jets and routes with few flights leave
+ * fewer chances; high fares usually mean full planes.
+ */
+const MONTH_BASE = [50, 35, 70, 55, 50, 75, 80, 70, 35, 50, 50, 50];
+const DOW_ADJ = { 0: 12, 1: 6, 2: -12, 3: -10, 4: 4, 5: 10, 6: -6 }; // Sun..Sat
+const DOW_NAME = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+const ymd = (y, m, d) => new Date(Date.UTC(y, m, d));
+const nthWeekday = (y, m, dow, n) => {
+  const first = ymd(y, m, 1);
+  return ymd(y, m, 1 + ((7 + dow - first.getUTCDay()) % 7) + (n - 1) * 7);
+};
+const lastWeekday = (y, m, dow) => {
+  const last = ymd(y, m + 1, 0);
+  return ymd(y, m, last.getUTCDate() - ((7 + last.getUTCDay() - dow) % 7));
+};
+function easter(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31) - 1, day = ((h + l - 7 * m + 114) % 31) + 1;
+  return ymd(y, month, day);
+}
+const shift = (d, n) => new Date(d.getTime() + n * 86400000);
+
+// [start, end, name, weight] windows for a year, US holidays and peaks.
+const holidayCache = {};
+function holidays(y) {
+  if (holidayCache[y]) return holidayCache[y];
+  const thanks = nthWeekday(y, 10, 4, 4);
+  const mem = lastWeekday(y, 4, 1);
+  const labor = nthWeekday(y, 8, 1, 1);
+  const pres = nthWeekday(y, 1, 1, 3);
+  const mlk = nthWeekday(y, 0, 1, 3);
+  const eas = easter(y);
+  const jul4 = ymd(y, 6, 4);
+  const list = [
+    [ymd(y, 0, 1), ymd(y, 0, 4), 'New Year return', 22],
+    [shift(mlk, -3), mlk, 'MLK weekend', 10],
+    [shift(pres, -3), pres, "Presidents' Day weekend", 14],
+    [shift(eas, -3), shift(eas, 1), 'Easter weekend', 16],
+    [shift(mem, -4), shift(mem, 1), 'Memorial Day weekend', 20],
+    [shift(jul4, -3), shift(jul4, 3), 'July 4th', 18],
+    [shift(labor, -4), shift(labor, 1), 'Labor Day weekend', 18],
+    [shift(thanks, -2), shift(thanks, -1), 'Thanksgiving rush', 28],
+    [thanks, thanks, 'Thanksgiving Day', 0],
+    [shift(thanks, 1), shift(thanks, 4), 'Thanksgiving return', 26],
+    [ymd(y, 11, 18), ymd(y, 11, 31), 'Christmas and New Year', 24],
+  ];
+  holidayCache[y] = list;
+  return list;
+}
+function holidayFor(iso) {
+  const d = new Date(iso + 'T00:00:00Z');
+  return holidays(d.getUTCFullYear()).find(([a, b]) => d >= a && d <= b) || null;
+}
+
+function aircraftSize(code) {
+  if (!code) return null;
+  if (/^(A3[3-9]|A35|A38|B7[4-8]|B77|B78|A34|B76|IL9)/.test(code)) return 'wide';
+  if (/^(CRJ|CR[279]|E1[3-9]|E7|E75|E17|E14|E45|DH8|AT[4-7]|SF3|B19|J31|E29|BCS1)/.test(code)) return 'regional';
+  return 'mainline';
+}
+
+// Date-only part of the score, with reasons (used for "better days").
+function dateScore(iso) {
+  const d = new Date(iso + 'T12:00:00Z');
+  const m = d.getUTCMonth();
+  let score = MONTH_BASE[m];
+  const reasons = [];
+  if (m === 11) { score = d.getUTCDate() <= 15 ? 35 : 75; }
+  if (score <= 40) reasons.push({ good: true, text: m === 11 ? 'early December is quiet' : 'a quiet month' });
+  if (score >= 70) reasons.push({ good: false, text: m === 11 ? 'holiday season' : 'a busy month' });
+  const dow = d.getUTCDay();
+  score += DOW_ADJ[dow];
+  if (DOW_ADJ[dow] <= -6) reasons.push({ good: true, text: `${DOW_NAME[dow]}s are lighter` });
+  if (DOW_ADJ[dow] >= 10) reasons.push({ good: false, text: `${DOW_NAME[dow]}s are busy` });
+  const h = holidayFor(iso);
+  if (h) {
+    score += h[3];
+    reasons.push(h[3] > 0 ? { good: false, text: h[2] } : { good: true, text: `${h[2]} itself is quiet` });
+  }
+  return { score, reasons };
+}
+
+const level = s => (s < 40 ? 'light' : s <= 65 ? 'moderate' : 'heavy');
+const LEVEL_LABEL = { light: 'Light', moderate: 'Moderate', heavy: 'Heavy' };
+
+// Full estimate for one flight. ctx: { freq, fareRatio }
+function legOdds(leg, ctx = {}) {
+  const base = dateScore(leg.depDate || leg.date);
+  let score = base.score;
+  const reasons = [...base.reasons];
+  const hour = Number((leg.depTime || leg.time || '12:00').slice(0, 2)) + Number((leg.depTime || leg.time || '12:00').slice(3, 5)) / 60;
+  if (hour < 7.5) { score -= 10; reasons.push({ good: true, text: 'early flight' }); }
+  else if (hour >= 15 && hour < 19) { score += 5; reasons.push({ good: false, text: 'evening rush' }); }
+  else if (hour >= 21) { score -= 4; }
+  const size = aircraftSize(leg.aircraft);
+  if (size === 'wide') { score -= 6; reasons.push({ good: true, text: 'big plane' }); }
+  if (size === 'regional') { score += 8; reasons.push({ good: false, text: 'small regional jet' }); }
+  if (ctx.freq != null) {
+    if (ctx.freq >= 10) { score -= 8; reasons.push({ good: true, text: `${ctx.freq} flights that day` }); }
+    else if (ctx.freq <= 2) { score += 8; reasons.push({ good: false, text: ctx.freq === 1 ? 'only flight that day' : 'only 2 flights that day' }); }
+  }
+  if (ctx.fareRatio != null) {
+    if (ctx.fareRatio >= 2) { score += 12; reasons.push({ good: false, text: 'fares are high (usually a full plane)' }); }
+    else if (ctx.fareRatio >= 1.5) { score += 6; reasons.push({ good: false, text: 'fares above the cheapest' }); }
+    else if (ctx.fareRatio <= 1.1) { score -= 5; reasons.push({ good: true, text: 'cheap fare (usually space)' }); }
+  }
+  return { score, level: level(score), reasons };
+}
+
+function OddsTag({ odds, compact }) {
+  if (!odds) return null;
+  const why = odds.reasons.slice(0, compact ? 2 : 4).map(r => r.text).join(', ');
+  return (
+    <span className={`odds odds-${odds.level}`} title={why}>
+      {LEVEL_LABEL[odds.level]}{!compact && why ? `: ${why}` : ''}
+    </span>
+  );
+}
+
+// Nearby dates with better odds, from the date part alone (no requests).
+function betterDays(iso, span = 3) {
+  const here = dateScore(iso).score;
+  const out = [];
+  for (let n = -span; n <= span; n++) {
+    if (!n) continue;
+    const d = addDays(iso, n);
+    if (d < todayISO()) continue;
+    const s = dateScore(d).score;
+    if (s <= here - 10) out.push({ date: d, score: s, level: level(s) });
+  }
+  return out.sort((a, b) => a.score - b.score).slice(0, 3);
+}
+
 /* ---------- lounges (built-in Priority Pass list) ---------- */
 let loungesPromise = null;
 function useLounges() {
@@ -1287,14 +1481,33 @@ function carsUrl(code, pickup, dropoff) {
 function StayAndCar({ code, arriveDate, nights }) {
   const ap = useAirports([code])[code];
   const out = addDays(arriveDate, nights);
+  const name = `${code} airport`;
+  const ll = ap ? `${ap.lat},${ap.lon}` : '';
+  const uber = ap ? `https://m.uber.com/ul/?${new URLSearchParams({
+    action: 'setPickup', 'pickup[latitude]': ap.lat, 'pickup[longitude]': ap.lon, 'pickup[nickname]': name,
+  })}` : null;
+  const lyft = ap ? `https://lyft.com/ride?${new URLSearchParams({
+    id: 'lyft', 'pickup[latitude]': ap.lat, 'pickup[longitude]': ap.lon,
+  })}` : null;
   return (
     <div className="stay">
       <h4>At {ap?.city || code}</h4>
-      <p className="meta-line">{fmtDay(arriveDate)} to {fmtDay(out)}, cheapest first.</p>
+      <p className="meta-line">{fmtDay(arriveDate)} to {fmtDay(out)}. Booking.com and Kayak open cheapest first; ID90 Travel has airline-employee rates.</p>
       <div className="actions">
         <a className="secondary as-link" href={hotelsUrl(ap, arriveDate, out)} target="_blank" rel="noopener">Hotels</a>
         <a className="secondary as-link" href={carsUrl(code, arriveDate, out)} target="_blank" rel="noopener">Car rental</a>
+        <a className="secondary as-link" href="https://www.id90travel.com/" target="_blank" rel="noopener">ID90 Travel</a>
       </div>
+      {ap && (
+        <>
+          <p className="meta-line">Getting away from the airport</p>
+          <div className="actions">
+            <a className="secondary as-link" href={uber} target="_blank" rel="noopener">Uber</a>
+            <a className="secondary as-link" href={lyft} target="_blank" rel="noopener">Lyft</a>
+            <a className="secondary as-link" href={`https://maps.apple.com/?q=${encodeURIComponent(ap.name)}&ll=${ll}`} target="_blank" rel="noopener">Maps</a>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -1452,7 +1665,7 @@ function RatingTag({ mark }) {
   return <span className={`rating r-${mark.rating}`}>{RATING_LABEL[mark.rating]}</span>;
 }
 
-function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet }) {
+function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet, onStaffTraveler, homeAirline }) {
   const reminders = seg.depAbs && seg.depAbs - Date.now() > 3600e3;
   return (
     <li className={focused ? 'seg focused' : 'seg'}>
@@ -1475,6 +1688,11 @@ function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet
         Copy {seg.flight} and open TravelNet
       </button>
       <p className="hint">In TravelNet's results, use Safari's Find on Page and paste to jump to {seg.flight}.</p>
+      {seg.airline && homeAirline && seg.airline !== homeAirline && (
+        <button type="button" className="secondary seg-st" onClick={() => onStaffTraveler(seg)}>
+          Other airline: request loads in StaffTraveler
+        </button>
+      )}
       <div className="chips" role="group" aria-label="How it looks">
         {RATINGS.map(([v, label]) => (
           <button type="button" key={v} className="chip" aria-pressed={mark?.rating === v}
@@ -1545,7 +1763,7 @@ function BackupList({ trip, settings, onAddPlan, plans }) {
   );
 }
 
-function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTravelNet, onClose }) {
+function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTravelNet, onStaffTraveler, onClose }) {
   const [view, setView] = useState(trip.view || 'check');
   const segs = trip.segments;
   const from = segs[0].dep;
@@ -1573,7 +1791,7 @@ function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTra
               {segs.map((s, i) => (
                 <SegmentCard key={segKey(s)} seg={s} index={i} total={segs.length} focused={trip.focus === i}
                   mark={marks[segKey(s)]} onMark={patch => setMark(segKey(s), patch)}
-                  onOpenTravelNet={onOpenTravelNet} />
+                  onOpenTravelNet={onOpenTravelNet} onStaffTraveler={onStaffTraveler} homeAirline={settings.homeAirline} />
               ))}
             </ol>
             <div className="actions">
@@ -1610,7 +1828,7 @@ function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTra
 }
 
 /* ---------- standby plan ---------- */
-function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, readOnly }) {
+function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly }) {
   const [status, setStatus] = useState({});
   const [busy, setBusy] = useState('');
 
@@ -1740,11 +1958,18 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, readOnly 
                 {p.share ? 'Copy family link' : 'Share with family'}
               </button>
             )}
+            {!readOnly && (
+              <button type="button" className="secondary" onClick={() => onAlerts(p, !p.watch)}>
+                {p.watch ? 'Stop phone alerts' : 'Phone alerts'}
+              </button>
+            )}
           </div>
           <p className="hint">
             {readOnly ? 'Shared from Waypoint. Refresh shows live times and gates.'
               : 'Refresh uses about one AirLabs and one AeroDataBox request per flight.'}
             {p.share && !readOnly ? ' The family link updates when you change this plan.' : ''}
+            {p.watch && !readOnly ? ' Phone alerts are on for delays, gate changes and cancellations.' : ''}
+            {!readOnly && pushInfo && !pushInfo.ready ? ' Phone alerts need a one-time server setup (see the README).' : ''}
           </p>
         </section>
       ))}
@@ -2045,6 +2270,81 @@ function App() {
   const setMark = (key, patch) => setMarks(m => ({ ...m, [key]: { ...(m[key] || {}), ...patch } }));
 
   const openTrip = trip => setSheet(trip);
+  const [pushInfo, setPushInfo] = useState(null);
+  useEffect(() => {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+    fetch('/api/push/key').then(r => r.json()).then(setPushInfo).catch(() => {});
+    // Opened from a notification: show that flight.
+    const qs = new URLSearchParams(location.search);
+    if (qs.get('flight') && qs.get('date')) {
+      setFlightRequest({ flight: qs.get('flight'), date: qs.get('date'), n: Date.now() });
+      setTab('flight');
+      history.replaceState(null, '', '/');
+    }
+  }, []);
+
+  const b64ToBytes = b64 => {
+    const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+    const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(raw, c => c.charCodeAt(0));
+  };
+  const currentSubscription = async () => {
+    const reg = await navigator.serviceWorker.ready;
+    return reg.pushManager.getSubscription();
+  };
+  const toggleAlerts = async (plan, on) => {
+    try {
+      if (!on) {
+        if (plan.watch) await fetch(`/api/watch/${plan.watch.id}`, { method: 'DELETE' });
+        setPlans(ps => ps.map(p => (p.key === plan.key ? { ...p, watch: null } : p)));
+        setToast('Phone alerts stopped for this plan.');
+        return;
+      }
+      if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+        setToast('To get alerts on iPhone, add Waypoint to your Home Screen (Share → Add to Home Screen) and open it from there.');
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        setToast('Notifications are off. Turn them on in iPhone Settings → Notifications → Waypoint.');
+        return;
+      }
+      const info = pushInfo || await fetch('/api/push/key').then(r => r.json());
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(info.publicKey) });
+      const res = await fetch('/api/watch', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: plan.watch?.id, subscription: sub.toJSON(), plan }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'Could not turn on alerts');
+      setPlans(ps => ps.map(p => (p.key === plan.key ? { ...p, watch: { id: d.id } } : p)));
+      fetch('/api/push/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: sub.toJSON() }) }).catch(() => {});
+      setToast(info.ready ? 'Phone alerts on. A test notification is on its way.'
+        : 'Alerts are saved, but the server still needs its one-time alert setup (see the README).');
+    } catch (e) {
+      setToast(`Couldn't turn on alerts: ${e.message}`);
+    }
+  };
+  // Keep watched plans in step when you reorder or change options.
+  const watchSig = JSON.stringify(plans.filter(p => p.watch).map(p => [p.key, p.options]));
+  useOnChange(() => {
+    currentSubscription().then(sub => {
+      if (!sub) return;
+      plans.filter(p => p.watch).forEach(p => fetch('/api/watch', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: p.watch.id, subscription: sub.toJSON(), plan: p }),
+      }).catch(() => {}));
+    }).catch(() => {});
+  }, [watchSig]);
+
+  const openStaffTraveler = seg => {
+    const details = `${seg.flight} ${seg.dep}-${seg.arr} ${fmtDay(seg.date)}${seg.time ? ' ' + seg.time : ''}`;
+    try { navigator.clipboard?.writeText(details); } catch {}
+    window.open('https://stafftraveler.com/', '_blank', 'noopener');
+    setToast(`Copied "${details}" for your StaffTraveler request.`);
+  };
   const [routesRequest, setRoutesRequest] = useState(null);
   const openExplore = ({ from, to, date }) => {
     setRoutesRequest({ from, to, date, n: Date.now() });
@@ -2133,14 +2433,16 @@ function App() {
         <div hidden={tab !== 'departures'}><DeparturesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
         <div hidden={tab !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} /></div>
         <div hidden={tab !== 'plan'}>
-          <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow} />
+          <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow}
+            onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
         <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} active={tab === 'settings'} /></div>
       </main>
       </MarksContext.Provider>
       {sheet && (
         <TripSheet trip={sheet} settings={settings} marks={marks} setMark={setMark} plans={plans}
-          onAddPlan={addToPlan} onOpenTravelNet={openTravelNet} onClose={() => setSheet(null)} />
+          onAddPlan={addToPlan} onOpenTravelNet={openTravelNet} onStaffTraveler={openStaffTraveler}
+          onClose={() => setSheet(null)} />
       )}
       {toast && <div className="toast" role="status">{toast}</div>}
       <nav className="tabbar" aria-label="Sections">
