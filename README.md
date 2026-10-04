@@ -128,3 +128,39 @@ recent Aviasales searches, so they can be a day or two old.
 - Family link: share a plan read-only. Needs the shared cache to keep working
   after the server sleeps; set AIRLABS_API_KEY (and optionally
   AERODATABOX_KEY) on Render for live status in the family view.
+
+## Phone alerts (one-time setup)
+Alerts tell you about delays, gate changes, cancellations, departures,
+landings and late incoming planes for flights in your Plan.
+1. Shared cache must be on (Upstash, above). It stores the alert keys and
+   your watched flights, which would otherwise be lost when the server sleeps.
+2. In Render → Environment add:
+   - AIRLABS_API_KEY: your AirLabs key (used for checks; about 1 request per
+     watched flight every 10 minutes, only from 8 hours before departure)
+   - ALERT_SECRET: any long random word you make up
+   - AERODATABOX_KEY (optional): adds late-incoming-plane warnings
+3. At cron-job.org (free), create a job that opens
+   https://YOUR-APP.onrender.com/api/alerts/run?secret=YOUR_ALERT_SECRET
+   every 10 minutes. This also keeps the server awake.
+4. On iPhone, add Waypoint to the Home Screen (Share → Add to Home Screen),
+   open it from there, then tap Phone alerts on a plan and allow notifications.
+
+## Standby estimate
+Each trip shows Light, Moderate or Heavy, worked out from the month, day of
+week, US holidays, time of day, plane size, flights per day and (with a
+Travelpayouts token) fare levels. It is an estimate, not load data. Results
+also suggest nearby dates that usually have more room.
+
+## Claude connector
+Lets Claude (web, desktop and phone apps) use Waypoint's data directly.
+1. In Render → Environment add MCP_SECRET (a long random word you make up),
+   plus the data keys the connector uses: AIRLABS_API_KEY, and optionally
+   AERODATABOX_KEY and TRAVELPAYOUTS_TOKEN.
+2. In Claude: Customize → Connectors → + → Add custom connector.
+   Name: Waypoint. URL: https://YOUR-APP.onrender.com/mcp/YOUR_MCP_SECRET
+3. In a chat, make sure Waypoint is enabled in the connectors menu, then ask
+   things like "Best ways from ATL to Kalispell Friday after 3pm with backups".
+Tools: search_routes, airport_departures, flight_details, standby_outlook,
+airport_info, trip_links. Keep the URL private (it contains your secret). To
+change it, update MCP_SECRET and re-add the connector. The cron-job.org ping
+from the alerts setup keeps the server awake so Claude doesn't time out.

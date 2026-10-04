@@ -11,6 +11,7 @@ const { buildSchedule, verifyItineraries } = require('./lib/verify');
 const store = require('./lib/store');
 const places = require('./lib/places');
 const fares = require('./lib/fares');
+const alerts = require('./lib/alerts');
 const crypto = require('crypto');
 adb.onRequest(key => store.countRequest('adb', key));
 const cabins = require('./lib/cabins.json');
@@ -27,7 +28,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.13';
+const VERSION = '2026-10-03.15';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -389,6 +390,88 @@ app.get('/api/share/:id', wrap(async (req, res) => {
   res.json({ plan: entry.plan, updated: entry.updated, liveAvailable: Boolean(process.env.AIRLABS_API_KEY) });
 }));
 
+
+/* ---------- phone alerts ---------- */
+const ALERT_SECRET = (process.env.ALERT_SECRET || '').trim();
+const serverAirLabs = (process.env.AIRLABS_API_KEY || '').trim();
+const serverAdb = (process.env.AERODATABOX_KEY || '').trim();
+const ALERT_CACHE_MS = Number(process.env.ALERT_CACHE_MS) || 4 * 60e3; // shorter than the 10-minute schedule
+
+app.get('/api/push/key', wrap(async (req, res) => {
+  const k = await alerts.vapid();
+  res.json({
+    publicKey: k.publicKey,
+    persistent: alerts.persistent(),
+    ready: Boolean(ALERT_SECRET && (serverAirLabs || serverAdb)),
+  });
+}));
+
+app.post('/api/watch', wrap(async (req, res) => {
+  const { id, subscription, plan } = req.body || {};
+  if (!subscription?.endpoint || !plan?.options) throw new HttpError('Missing subscription or plan.');
+  res.json({ id: await alerts.upsert({ id, subscription, plan }) });
+}));
+
+app.delete('/api/watch/:id', wrap(async (req, res) => {
+  await alerts.remove(String(req.params.id));
+  res.json({ ok: true });
+}));
+
+app.post('/api/push/test', wrap(async (req, res) => {
+  const sub = req.body?.subscription;
+  if (!sub?.endpoint) throw new HttpError('Missing subscription.');
+  const ok = await alerts.send(sub, { title: 'Waypoint alerts are on', body: "You'll hear about delays, gate changes and cancellations.", url: '/' });
+  res.json({ ok: ok === true });
+}));
+
+// Called every 10 minutes by a free scheduler such as cron-job.org.
+app.get('/api/alerts/run', wrap(async (req, res) => {
+  if (!ALERT_SECRET || req.query.secret !== ALERT_SECRET) throw new HttpError('Not allowed.', 403);
+  const result = await alerts.run(async f => {
+    let st = null;
+    if (serverAirLabs) {
+      const lv = await cached(`alertflight:${f.flight}`, ALERT_CACHE_MS, noStats(),
+        () => airlabsData('flight', { flight_iata: f.flight }, serverAirLabs, { calls: 0 })).catch(() => null);
+      if (lv && lv.dep_iata === f.dep && String(lv.dep_time || '').slice(0, 10) === f.date) {
+        st = {
+          status: lv.status || null,
+          delay: Number(lv.dep_delayed ?? lv.delayed ?? 0) || 0,
+          est: (lv.dep_estimated || '').slice(11, 16) || null,
+          gate: lv.dep_gate || null,
+          cancelled: lv.status === 'cancelled',
+          baggage: lv.arr_baggage || null,
+          reg: lv.reg_number || null,
+        };
+      }
+    }
+    if (!st && serverAdb) {
+      const legs = await cached(`adbflight:${f.flight}:${f.date}`, 10 * 60e3, noStats(),
+        () => adb.flightOnDate(f.flight, f.date, serverAdb, { adb: 0 })).catch(() => []);
+      const m = legs.find(x => x.dep === f.dep);
+      if (m) {
+        const delay = m.revisedDep && m.schedDep ? Math.max(0, (Number(m.revisedDep.slice(0, 2)) * 60 + Number(m.revisedDep.slice(3))) - (Number(m.schedDep.slice(0, 2)) * 60 + Number(m.schedDep.slice(3)))) : 0;
+        const s = String(m.status || '').toLowerCase();
+        st = {
+          status: s.startsWith('cancel') ? 'cancelled' : s === 'departed' || s === 'enroute' ? 'active' : s === 'arrived' ? 'landed' : 'scheduled',
+          delay, est: m.revisedDep, gate: m.depGate, cancelled: s.startsWith('cancel'), baggage: m.baggage, reg: m.reg,
+        };
+      }
+    }
+    // Late incoming plane, checked at most every 30 minutes per aircraft.
+    if (st && st.reg && serverAdb && f.depAbs) {
+      const legs = await cached(`adbreg:${st.reg}:${f.date}`, 30 * 60e3, noStats(),
+        () => adb.flightsByReg(st.reg, f.date, serverAdb, { adb: 0 })).catch(() => []);
+      const inbound = legs.filter(x => x.arr === f.dep && Number.isFinite(x.arrUtc) && x.arrUtc <= f.depAbs)
+        .sort((a, b) => b.arrUtc - a.arrUtc)[0];
+      if (inbound && Number.isFinite(inbound.arrRevisedUtc)) {
+        st.inboundLate = Math.round((inbound.arrRevisedUtc - inbound.arrUtc) / 60000);
+      }
+    }
+    return st;
+  });
+  res.json(result);
+}));
+
 /* ---------- flight details ---------- */
 
 function cabinFor(airline, type) {
@@ -524,6 +607,29 @@ app.get('/api/flight', wrap(async (req, res) => {
           e.gates.baggage = e.gates.baggage || m.baggage;
         }
       }
+      // Where's my plane: the aircraft's previous flight into our departure airport.
+      for (const e of entries) {
+        const reg = e.aircraft.reg;
+        if (!reg || !e.depAbs) continue;
+        try {
+          const legs = await cached(`adbreg:${reg}:${date}`, 10 * 60e3, noStats(),
+            () => adb.flightsByReg(reg, date, adbKey, { adb: 0 }));
+          const inbound = legs
+            .filter(x => x.arr === e.dep && Number.isFinite(x.arrUtc) && x.arrUtc <= e.depAbs)
+            .sort((a, b) => b.arrUtc - a.arrUtc)[0];
+          if (!inbound) continue;
+          const arrive = Number.isFinite(inbound.arrRevisedUtc) ? inbound.arrRevisedUtc : inbound.arrUtc;
+          const wide = /^(A3[3-5]|A38|B7[4-8])/.test(e.aircraft.type || '');
+          const turn = (wide ? 75 : 40) * 60000;
+          const late = Math.round((arrive + turn - e.depAbs) / 60000);
+          e.inbound = {
+            flight: inbound.number, from: inbound.dep, status: inbound.status,
+            schedArr: inbound.schedArr, expectedArr: inbound.revisedArr || inbound.schedArr,
+            lateBy: Number.isFinite(inbound.arrRevisedUtc) ? Math.round((inbound.arrRevisedUtc - inbound.arrUtc) / 60000) : 0,
+            likelyDelay: late > 5 ? late : 0,
+          };
+        } catch {}
+      }
       // Flights AeroDataBox knows about that AirLabs didn't list.
       adbCheck.extra = actual.filter(x => !entries.some(e => e.dep === x.dep));
     } catch (e) {
@@ -605,6 +711,10 @@ app.get('/api/ics', (req, res) => {
   res.send(body);
 });
 
+// Claude connector (MCP). Enabled when MCP_SECRET is set.
+const mcpOn = require('./lib/mcp').mount(app, { port: PORT });
+
 app.listen(PORT, '0.0.0.0', () => {
+  if (mcpOn) console.log('Claude connector ready at /mcp/<MCP_SECRET>');
   console.log(`Waypoint is running on http://localhost:${PORT}`);
 });
