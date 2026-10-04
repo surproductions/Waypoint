@@ -1,0 +1,61 @@
+# Waypoint: notes for Claude Code
+
+Waypoint is a mobile-first web app for planning standby (non-rev) airline travel,
+built for a Delta employee and used by about 3 people. It runs on Render's free
+plan, deploys automatically from this GitHub repo, and is used mostly from an
+iPhone (often saved to the Home Screen).
+
+## Rules
+- Never scrape, automate or log in to Delta TravelNet/DeltaNet, or store or share
+  Delta load data. Waypoint only links to TravelNet and copies flight details.
+  Standby "odds" are heuristics (lib/odds.js and the copy in public/app.jsx), not loads.
+- Bump the version in BOTH server.js (VERSION) and public/app.jsx (APP_VERSION) on
+  every change; Settings shows both so the user can confirm a deploy went live.
+  Format: 2026-10-03.N (increment N).
+- API quotas are tight (AirLabs free 1,000 requests/month; AeroDataBox free 600
+  units/month). Cache everything; avoid new per-result API calls.
+- Write user-facing text in plain language for a non-developer on a phone.
+- The user's TravelNet link is https://travelnet.delta.com/user. TravelNet's search
+  form has separate boxes (route, date, Standby, One Way), so hand off route and
+  date, and copy only the flight number.
+
+## Architecture
+- server.js: Express API + static files. No build step; the front end is React 18
+  UMD + Babel standalone (public/index.html loads public/app.jsx).
+- lib/engine.js: routes (AirLabs weekly patterns), codeshare dedupe onto the
+  operating flight (regional carriers shown under their mainline brand via
+  REGIONAL_BRANDS), connection search up to 3 stops with Pareto pruning.
+- lib/verify.js: corrects first flights against AeroDataBox's dated schedule
+  (AirLabs patterns go stale across seasons, e.g. DL2235 07:25 vs 08:05).
+- lib/aerodatabox.js: RapidAPI, 1 req/sec queue; departures board by 12h windows,
+  flight by number/date, flights by tail number (where's my plane).
+- lib/store.js: optional Upstash Redis shared cache (gzip), usage counters.
+- lib/alerts.js + public/sw.js: Web Push alerts. cron-job.org calls
+  /api/alerts/run?secret=ALERT_SECRET every 10 min. VAPID keys live in Upstash;
+  the VAPID subject is the site's https address (Apple rejects placeholders).
+- lib/mcp.js: Claude connector at /mcp/MCP_SECRET (stateless Streamable HTTP).
+- lib/fares.js: Travelpayouts Aviasales Data API (cached prices, a guide only).
+- lib/places.js + lib/airports.json: served airports (built from Travelpayouts data)
+  for nearby airports and city names. public/lounges.json: US Priority Pass list
+  (Upgraded Points, Sep 25 2026); US Amex/Venture X PP excludes non-lounge "experiences".
+- lib/weather.js: NOAA METAR + Open-Meteo (free, no key). lib/cabins.json: Delta
+  cabin layouts by aircraft type (checked: true = confirmed source).
+
+## Render environment variables
+AIRLABS_API_KEY, AERODATABOX_KEY, TRAVELPAYOUTS_TOKEN, UPSTASH_REDIS_REST_URL,
+UPSTASH_REDIS_REST_TOKEN, ALERT_SECRET, MCP_SECRET. Optional: VAPID_PUBLIC_KEY,
+VAPID_PRIVATE_KEY, VAPID_SUBJECT, MAX_PAGES, ROUTES_PAGE_LIMIT, ALERT_CACHE_MS.
+Users can also enter their own AirLabs/AeroDataBox/Travelpayouts keys in Settings
+(stored on the phone and sent as X-AirLabs-Key, X-ADB-Key, X-TP-Token headers).
+
+## Known limits
+- AirLabs free keys return at most 50 rows per request with no further pages, so
+  big-airport boards need AeroDataBox (the app warns when capped).
+- No free hotel/car price APIs remain; Waypoint links out (Booking.com, Kayak, ID90).
+- Live Activities and real Liquid Glass need a native app; the user declined that.
+
+## Testing
+No test suite. Check syntax with `node --check`, compile JSX with Babel
+(@babel/preset-react, classic runtime) to catch errors, and test endpoints by
+running the server with a fetch stub (node -r stub.js server.js) that fakes
+AirLabs/AeroDataBox responses.
