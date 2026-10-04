@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.15';
+const APP_VERSION = '2026-10-03.16';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2023,12 +2023,13 @@ function NumberField({ label, value, min, max, hint, onChange }) {
   );
 }
 
-function SettingsTab({ settings, update, active }) {
+function SettingsTab({ settings, update, active, onTestAlerts }) {
   const [reveal, setReveal] = useState(false);
   const [check, setCheck] = useState(null);
   const [cacheMsg, setCacheMsg] = useState('');
   const [serverVersion, setServerVersion] = useState('');
   const [usage, setUsage] = useState(null);
+  const [alertMsg, setAlertMsg] = useState('');
   useEffect(() => {
     api('/api/usage', {}, settings.apiKey, 'GET', settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {})
       .then(setUsage).catch(() => setUsage({ airlabs: null, adb: null, sharedCache: false }));
@@ -2111,6 +2112,18 @@ function SettingsTab({ settings, update, active }) {
         <input type="url" value={settings.loadsUrl} autoCapitalize="off" autoCorrect="off" spellCheck="false"
           placeholder={TRAVELNET_DEFAULT} aria-label="TravelNet address"
           onChange={e => update({ loadsUrl: e.target.value.trim() })} />
+      </section>
+
+      <section className="panel">
+        <h2>Phone alerts</h2>
+        <p>Checks this phone, your notification permission and the server, then sends a test notification.</p>
+        <div className="actions">
+          <button type="button" className="secondary" disabled={alertMsg === 'Checking…'}
+            onClick={async () => { setAlertMsg('Checking…'); setAlertMsg(await onTestAlerts()); }}>
+            Send test notification
+          </button>
+        </div>
+        {alertMsg && <p className="meta-line">{alertMsg}</p>}
       </section>
 
       <section className="panel">
@@ -2292,6 +2305,60 @@ function App() {
     const reg = await navigator.serviceWorker.ready;
     return reg.pushManager.getSubscription();
   };
+  // Subscribe this phone, replacing a registration made with an older key
+  // (Apple refuses pushes for those).
+  const ensureSubscription = async () => {
+    const info = await fetch('/api/push/key').then(r => r.json());
+    const reg = await navigator.serviceWorker.ready;
+    const want = b64ToBytes(info.publicKey);
+    let sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      const have = sub.options?.applicationServerKey ? new Uint8Array(sub.options.applicationServerKey) : null;
+      if (!have || have.length !== want.length || have.some((b, i) => b !== want[i])) {
+        await sub.unsubscribe().catch(() => {});
+        sub = null;
+      }
+    }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want });
+    setPushInfo(info);
+    return { info, sub };
+  };
+  const sendTest = async sub => {
+    const r = await fetch('/api/push/test', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: sub.toJSON() }),
+    }).then(x => x.json()).catch(e => ({ ok: false, detail: e.message }));
+    if (r.ok) return { ok: true };
+    const why = r.status === 403 ? "Apple's push service refused the server's credentials"
+      : r.status === 404 || r.status === 410 ? 'this phone\'s registration expired; try again'
+      : r.status === 400 ? 'the push request was malformed' : 'the push service did not accept it';
+    return { ok: false, message: `${why}${r.status ? ` (${r.status}${r.detail ? `: ${r.detail}` : ''})` : r.detail ? ` (${r.detail})` : ''}.` };
+  };
+  // Settings: check everything and send a test.
+  const testAlerts = async () => {
+    const standalone = window.navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches;
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      return standalone ? 'This iPhone version does not support web notifications (needs iOS 16.4 or later).'
+        : 'Open Waypoint from its Home Screen icon. iPhone only allows notifications there.';
+    }
+    if (Notification.permission === 'denied') return 'Notifications are blocked. Turn them on in iPhone Settings → Notifications → Waypoint.';
+    const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (permission !== 'granted') return 'Notifications were not allowed.';
+    try {
+      const { info, sub } = await ensureSubscription();
+      if (!info.ready) return 'Your phone is ready, but the server is missing ALERT_SECRET or AIRLABS_API_KEY.';
+      // Refresh any watched plans with the current registration.
+      plans.filter(p => p.watch).forEach(p => fetch('/api/watch', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: p.watch.id, subscription: sub.toJSON(), plan: p }),
+      }).catch(() => {}));
+      const t = await sendTest(sub);
+      return t.ok ? 'Test sent. It should appear within a few seconds. If not, check Focus or Do Not Disturb.'
+        : `Test failed: ${t.message}`;
+    } catch (e) {
+      return `Couldn't set up notifications: ${e.message}`;
+    }
+  };
+
   const toggleAlerts = async (plan, on) => {
     try {
       if (!on) {
@@ -2309,10 +2376,7 @@ function App() {
         setToast('Notifications are off. Turn them on in iPhone Settings → Notifications → Waypoint.');
         return;
       }
-      const info = pushInfo || await fetch('/api/push/key').then(r => r.json());
-      const reg = await navigator.serviceWorker.ready;
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(info.publicKey) });
+      const { info, sub } = await ensureSubscription();
       const res = await fetch('/api/watch', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: plan.watch?.id, subscription: sub.toJSON(), plan }),
@@ -2320,9 +2384,9 @@ function App() {
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || 'Could not turn on alerts');
       setPlans(ps => ps.map(p => (p.key === plan.key ? { ...p, watch: { id: d.id } } : p)));
-      fetch('/api/push/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: sub.toJSON() }) }).catch(() => {});
-      setToast(info.ready ? 'Phone alerts on. A test notification is on its way.'
-        : 'Alerts are saved, but the server still needs its one-time alert setup (see the README).');
+      const t = await sendTest(sub);
+      setToast(!info.ready ? 'Alerts are saved, but the server still needs its one-time alert setup (see the README).'
+        : t.ok ? 'Phone alerts on. A test notification is on its way.' : `Alerts saved, but the test failed: ${t.message}`);
     } catch (e) {
       setToast(`Couldn't turn on alerts: ${e.message}`);
     }
@@ -2436,7 +2500,7 @@ function App() {
           <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow}
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
-        <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} active={tab === 'settings'} /></div>
+        <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts} /></div>
       </main>
       </MarksContext.Provider>
       {sheet && (
