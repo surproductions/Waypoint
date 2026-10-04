@@ -28,7 +28,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.15';
+const VERSION = '2026-10-03.16';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -397,6 +397,8 @@ const serverAirLabs = (process.env.AIRLABS_API_KEY || '').trim();
 const serverAdb = (process.env.AERODATABOX_KEY || '').trim();
 const ALERT_CACHE_MS = Number(process.env.ALERT_CACHE_MS) || 4 * 60e3; // shorter than the 10-minute schedule
 
+app.use(['/api/push', '/api/watch', '/api/alerts'], (req, res, next) => { alerts.setSubject(req.get('host')); next(); });
+
 app.get('/api/push/key', wrap(async (req, res) => {
   const k = await alerts.vapid();
   res.json({
@@ -420,8 +422,8 @@ app.delete('/api/watch/:id', wrap(async (req, res) => {
 app.post('/api/push/test', wrap(async (req, res) => {
   const sub = req.body?.subscription;
   if (!sub?.endpoint) throw new HttpError('Missing subscription.');
-  const ok = await alerts.send(sub, { title: 'Waypoint alerts are on', body: "You'll hear about delays, gate changes and cancellations.", url: '/' });
-  res.json({ ok: ok === true });
+  const r = await alerts.send(sub, { title: 'Waypoint alerts are on', body: "You'll hear about delays, gate changes and cancellations.", url: '/' });
+  res.json(r);
 }));
 
 // Called every 10 minutes by a free scheduler such as cron-job.org.
