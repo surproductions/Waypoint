@@ -27,7 +27,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.12';
+const VERSION = '2026-10-03.13';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -312,7 +312,7 @@ app.get('/api/fares', wrap(async (req, res) => {
   const date = isoDate(req.query.date);
   const ret = req.query.ret ? isoDate(req.query.ret) : '';
   const stats = { calls: 0, cached: 0 };
-  const result = await cached(`fares:${from}:${to}:${date}:${ret}`, 3 * 3600e3, stats,
+  const result = await cached(`fares2:${from}:${to}:${date}:${ret}`, 3 * 3600e3, stats,
     () => fares.prices({ from, to, date, ret, token }));
   res.json({ ...result, fromCache: stats.cached > 0 });
 }));
