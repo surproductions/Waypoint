@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.12';
+const APP_VERSION = '2026-10-03.13';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -251,7 +251,12 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, showDest }) {
       <div className="itin-head">
         <div className="itin-total">{fmtDur(it.totalMin)}</div>
         <div className="itin-stops">
-          {price != null && <span className="price-tag">${price}</span>}
+          {price && (
+            <span className={price.exact ? 'price-tag' : 'price-tag approx'}
+              title={price.exact ? 'Recent fare for this flight' : 'Starting price for this airline'}>
+              {price.exact ? '' : 'from '}${price.price}{price.rt ? ' RT' : ''}
+            </span>
+          )}
           {showDest && <span className="tag">to {showDest}</span>}
           {stopsLabel(it.stops)}
           {it.stops > 0 && ` via ${it.airports.slice(1, -1).join(', ')}`}
@@ -342,9 +347,26 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
 
   // "If I miss it": later options to the same airport that day.
   const laterCount = it => data.itineraries.filter(o => o.dest === it.dest && o.depAbs > it.depAbs).length;
+  // Exact fare for this first flight if known, otherwise the airline's
+  // starting price for this number of stops (or any stops).
   const priceFor = it => {
-    const t = fares?.list?.find(f => f.flight && f.flight === it.legs[0].flight && f.stops === it.stops);
-    return t ? t.price : null;
+    if (!fares || fares.error) return null;
+    const first = it.legs[0];
+    const numbers = [first.flight, ...(first.alsoSoldAs || [])];
+    for (const n of numbers) {
+      const hit = fares.byFlight?.[n];
+      if (hit && (hit.stops == null || hit.stops === it.stops)) return { price: hit.price, exact: true, rt: fares.roundTrip };
+    }
+    const airlines = [...new Set(numbers.map(n => n.slice(0, 2)))];
+    for (const a of airlines) {
+      const p = fares.byAirlineStops?.[`${a}|${it.stops}`];
+      if (p) return { price: p, exact: false, rt: fares.roundTrip };
+    }
+    for (const a of airlines) {
+      const p = fares.byAirline?.[a];
+      if (p) return { price: p, exact: false, rt: fares.roundTrip, anyStops: true };
+    }
+    return null;
   };
   const risk = useConnectionWeather(list.slice(0, shown));
 
@@ -613,7 +635,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request }) {
             </div>
           )}
           <ResultList key={direction + current.stats?.ms} data={current} stops={stops} sort={sort} query={currentQuery} onOpenFlight={onOpenFlight} onLoads={onLoads}
-            destFilter={direction === 'out' ? destFilter : ''} fares={direction === 'out' && !q.roundTrip ? state.fares : null} />
+            destFilter={direction === 'out' ? destFilter : ''} fares={direction === 'out' ? state.fares : null} />
         </section>
       )}
     </>
@@ -1338,7 +1360,11 @@ function FareBanner({ fares, settings }) {
         {fares.cheapestNonstop && fares.cheapestNonstop !== fares.cheapest ? `. Nonstop from $${fares.cheapestNonstop.price}` : ''}
         {al ? `. ${airlineName(settings.homeAirline)} from $${al}` : ''}.
       </span>
-      <span className="hint">From recent searches on Aviasales, so it can be a day or two old.</span>
+      <span className="hint">
+        From recent searches on Aviasales, so prices can be a day or two old. On each trip, a plain price is a recent
+        fare for that flight; "from" is the airline's starting price for that number of stops.
+        {fares.roundTrip ? ' Round-trip prices cover both directions.' : ''}
+      </span>
     </div>
   );
 }

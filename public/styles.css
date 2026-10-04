@@ -547,3 +547,4 @@ summary { cursor: pointer; color: var(--water); }
 .dest-city { grid-area: city; }
 .dest-count { grid-area: count; font-weight: 600; color: var(--airway); }
 .dests .meta-line { grid-area: times; margin: 0; }
+.price-tag.approx { background: transparent; border: 1px solid color-mix(in srgb, var(--ok) 55%, transparent); font-weight: 600; }
