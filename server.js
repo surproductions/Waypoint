@@ -28,7 +28,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.16';
+const VERSION = '2026-10-03.17';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -434,7 +434,8 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
     if (serverAirLabs) {
       const lv = await cached(`alertflight:${f.flight}`, ALERT_CACHE_MS, noStats(),
         () => airlabsData('flight', { flight_iata: f.flight }, serverAirLabs, { calls: 0 })).catch(() => null);
-      if (lv && lv.dep_iata === f.dep && String(lv.dep_time || '').slice(0, 10) === f.date) {
+      if (lv && lv.dep_iata === f.dep && (!lv.arr_iata || !f.arr || lv.arr_iata === f.arr)
+        && String(lv.dep_time || '').slice(0, 10) === f.date) {
         st = {
           status: lv.status || null,
           delay: Number(lv.dep_delayed ?? lv.delayed ?? 0) || 0,
@@ -449,7 +450,7 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
     if (!st && serverAdb) {
       const legs = await cached(`adbflight:${f.flight}:${f.date}`, 10 * 60e3, noStats(),
         () => adb.flightOnDate(f.flight, f.date, serverAdb, { adb: 0 })).catch(() => []);
-      const m = legs.find(x => x.dep === f.dep);
+      const m = legs.find(x => x.dep === f.dep && (!x.arr || !f.arr || x.arr === f.arr));
       if (m) {
         const delay = m.revisedDep && m.schedDep ? Math.max(0, (Number(m.revisedDep.slice(0, 2)) * 60 + Number(m.revisedDep.slice(3))) - (Number(m.schedDep.slice(0, 2)) * 60 + Number(m.schedDep.slice(3)))) : 0;
         const s = String(m.status || '').toLowerCase();
@@ -533,7 +534,10 @@ app.get('/api/flight', wrap(async (req, res) => {
   // Build one entry per leg; fall back to the live record alone if needed.
   const base = onDay.length ? onDay : [null];
   const entries = base.map(l => {
-    const lv = liveOnDate && (!l || liveOnDate.dep_iata === l.dep) ? liveOnDate : null;
+    // Live data belongs to one flight; match both airports so a same-number
+    // flight later in the day doesn't inherit its gate or status.
+    const lv = liveOnDate && (!l || (liveOnDate.dep_iata === l.dep && (!liveOnDate.arr_iata || liveOnDate.arr_iata === l.arr)))
+      ? liveOnDate : null;
     const inst = l ? instanceOn(l, day0) : null;
     const schedDep = l ? localParts(inst.depAbs, l.depOff) : localPart(lv.dep_time);
     const schedArr = l ? localParts(inst.arrAbs, l.arrOff) : localPart(lv.arr_time);
@@ -599,7 +603,7 @@ app.get('/api/flight', wrap(async (req, res) => {
         () => adb.flightOnDate(flight, date, adbKey, st));
       adbCheck = { found: actual.length > 0 };
       for (const e of entries) {
-        const m = actual.find(x => x.dep === e.dep) || null;
+        const m = actual.find(x => x.dep === e.dep && (!x.arr || x.arr === e.arr)) || null;
         e.airlineSchedule = m;
         if (m) {
           if (!e.aircraft.reg && m.reg) e.aircraft.reg = m.reg;
