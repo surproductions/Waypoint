@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.18';
+const APP_VERSION = '2026-10-03.19';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -298,7 +298,10 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
                     {AIRLINE_NAMES[l.airline] ? `${airlineName(l.airline)} ` : ''}{l.flight}
                   </button>
                   <LoadsButton flight={l.flight} date={l.depDate} compact
-                    onLoads={() => onLoads({ segments: it.legs.map(toSeg), focus: i })} />
+                    onLoads={() => onLoads({
+                      segments: it.legs.map((x, k) => ({ ...toSeg(x), est: odds?.legs[k].level })),
+                      focus: i,
+                    })} />
                   {marks[segKey(toSeg(l))]?.checked && <span className="ok-text">Checked</span>}
                   <RatingTag mark={marks[segKey(toSeg(l))]} />
                   <span>{fmtDur(l.duration)}</span>
@@ -906,7 +909,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
                   <div className="dep-loads">
                     <LoadsButton flight={f.flight} date={q.date}
                       onLoads={() => onLoads({ segments: [{ flight: f.flight, airline: f.airline, dep: q.airport, arr: f.arr,
-                        date: q.date, time: f.depTime, arrTime: f.arrTime, depAbs: f.depAbs }] })} />
+                        date: q.date, time: f.depTime, arrTime: f.arrTime, depAbs: f.depAbs, aircraft: f.aircraft }] })} />
                     {marks[`${f.flight}|${q.date}`]?.checked && <span className="ok-text">Checked</span>}
                     <RatingTag mark={marks[`${f.flight}|${q.date}`]} />
                   </div>
@@ -1238,6 +1241,7 @@ function FlightTab({ settings, request, onLoads }) {
                 flight: d.flight, airline: e.airline, dep: e.dep, arr: e.arr,
                 date: e.times.schedDep?.date || d.date, time: e.airlineSchedule?.schedDep || e.times.schedDep?.time,
                 arrTime: e.airlineSchedule?.schedArr || e.times.schedArr?.time, depAbs: e.depAbs,
+                aircraft: e.aircraft?.type,
               })) })}>
               Check loads, backups and fares
             </button>
@@ -1640,7 +1644,7 @@ const RATING_LABEL = Object.fromEntries(RATINGS);
 const toSeg = l => ({
   flight: l.flight, airline: l.airline, dep: l.dep, arr: l.arr,
   date: l.depDate, time: l.depTime, arrTime: l.arrTime, depAbs: l.depAbs, arrAbs: l.arrAbs,
-  arrDate: l.arrDate,
+  arrDate: l.arrDate, aircraft: l.aircraft,
 });
 
 function tripTitle(t) {
@@ -1658,6 +1662,68 @@ function reminderUrl(seg, hoursBefore, what) {
   const title = `${what}: ${seg.flight} ${seg.dep}-${seg.arr} ${seg.time || ''}`.trim();
   const notes = `${seg.flight} departs ${seg.dep} ${fmtDay(seg.date)} ${seg.time || ''} for ${seg.arr}. Open Waypoint or TravelNet.`;
   return `/api/ics?${new URLSearchParams({ start, title, notes, minutes: '15' })}`;
+}
+
+/* Estimate check: did you get on? Kept in this phone's storage only (never sent
+ * anywhere, never shared), so the estimate can be judged against real trips. */
+const OUTCOMES = [['on', 'Got on'], ['off', "Didn't get on"]];
+const segEstimate = seg => seg.est || legOdds({ depDate: seg.date, depTime: seg.time, aircraft: seg.aircraft }).level;
+
+function EstimateCheck({ marks }) {
+  const logged = Object.entries(marks).filter(([, m]) => m.outcome && m.est)
+    .map(([k, m]) => ({ ...m, flight: k.split('|')[0], date: k.split('|')[1] }))
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  const rows = ['light', 'moderate', 'heavy'].map(lv => {
+    const all = logged.filter(m => m.est === lv);
+    return { lv, n: all.length, on: all.filter(m => m.outcome === 'on').length };
+  });
+  const routes = {};
+  logged.forEach(m => {
+    if (!m.route) return;
+    const r = routes[m.route] || (routes[m.route] = { n: 0, on: 0 });
+    r.n++;
+    if (m.outcome === 'on') r.on++;
+  });
+  const busy = Object.entries(routes).filter(([, r]) => r.n >= 2).sort((a, b) => b[1].n - a[1].n).slice(0, 5);
+  return (
+    <section className="panel">
+      <h2>Estimate check</h2>
+      {!logged.length ? (
+        <p className="hint">
+          After you fly, open Loads on that flight and tap Got on or Didn't get on. Waypoint then shows how often
+          its Light, Moderate and Heavy estimates were right. This stays on your phone and is never shared.
+        </p>
+      ) : (
+        <>
+          <dl className="kv">
+            {rows.map(r => (
+              <React.Fragment key={r.lv}>
+                <dt><span className={`odds odds-${r.lv}`}>{LEVEL_LABEL[r.lv]}</span></dt>
+                <dd>{r.n ? `Got on ${r.on} of ${r.n}` : 'None logged yet'}</dd>
+              </React.Fragment>
+            ))}
+          </dl>
+          {busy.length > 0 && (
+            <>
+              <p className="meta-line">Routes you fly most</p>
+              <dl className="kv">
+                {busy.map(([route, r]) => (
+                  <React.Fragment key={route}>
+                    <dt>{route}</dt><dd>Got on {r.on} of {r.n}</dd>
+                  </React.Fragment>
+                ))}
+              </dl>
+            </>
+          )}
+          <p className="hint">
+            {logged.length < 15 ? `${logged.length} flight${logged.length === 1 ? '' : 's'} logged. ` : ''}
+            The estimate is working if Light flights mostly get you on and Heavy ones often don't.
+            It takes about 10 flights in each group before this means much. Kept on this phone only.
+          </p>
+        </>
+      )}
+    </section>
+  );
 }
 
 function RatingTag({ mark }) {
@@ -1699,6 +1765,20 @@ function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet
             onClick={() => onMark({ rating: mark?.rating === v ? null : v })}>{label}</button>
         ))}
       </div>
+      <div className="seg-rem">
+        <span className="lbl">Waypoint estimate</span>
+        <span className={`odds odds-${mark?.est || segEstimate(seg)}`}>{LEVEL_LABEL[mark?.est || segEstimate(seg)]}</span>
+      </div>
+      {(!seg.depAbs || seg.depAbs - Date.now() < 12 * 3600e3) && (
+        <div className="chips" role="group" aria-label="After the flight">
+          {OUTCOMES.map(([v, label]) => (
+            <button type="button" key={v} className="chip" aria-pressed={mark?.outcome === v}
+              onClick={() => onMark(mark?.outcome === v
+                ? { outcome: null, est: null }
+                : { outcome: v, est: mark?.est || segEstimate(seg), route: `${seg.dep}-${seg.arr}` })}>{label}</button>
+          ))}
+        </div>
+      )}
       {reminders && (
         <div className="seg-rem">
           <span className="lbl">Remind me</span>
@@ -1873,12 +1953,16 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
     setBusy('');
   }
 
+  const check = !readOnly && <EstimateCheck marks={marks} />;
   if (!plans.length) {
     return (
-      <div className="empty">
-        No plans yet. Open Loads on any flight and tap Add to plan, or add backups from the Backups view.
-        Your plan lists your first choice and fallbacks for a travel day.
-      </div>
+      <>
+        <div className="empty">
+          No plans yet. Open Loads on any flight and tap Add to plan, or add backups from the Backups view.
+          Your plan lists your first choice and fallbacks for a travel day.
+        </div>
+        {check}
+      </>
     );
   }
   return (
@@ -1973,6 +2057,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
           </p>
         </section>
       ))}
+      {check}
     </>
   );
 }

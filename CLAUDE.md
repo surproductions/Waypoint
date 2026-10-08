@@ -9,6 +9,8 @@ iPhone (often saved to the Home Screen).
 - Never scrape, automate or log in to Delta TravelNet/DeltaNet, or store or share
   Delta load data. Waypoint only links to TravelNet and copies flight details.
   Standby "odds" are heuristics (lib/odds.js and the copy in public/app.jsx), not loads.
+  The Plan tab's "Estimate check" compares them with the user's own Got on / Didn't get on
+  taps, kept in the phone's localStorage (marks) only; never send or share it.
 - Bump the version in BOTH server.js (VERSION) and public/app.jsx (APP_VERSION) on
   every change; Settings shows both so the user can confirm a deploy went live.
   Format: 2026-10-03.N (increment N).
