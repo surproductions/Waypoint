@@ -3,7 +3,7 @@ const express = require('express');
 const path = require('path');
 const {
   findItineraries, departuresForDay, localParts, dayStart,
-  normalizeRoute, operatesOn, instanceOn, DAYS,
+  normalizeRoute, operatesOn, instanceOn, hhmm, isStale, DAYS,
 } = require('./lib/engine');
 const weather = require('./lib/weather');
 const adb = require('./lib/aerodatabox');
@@ -29,7 +29,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.20';
+const VERSION = '2026-10-03.21';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -436,6 +436,87 @@ const pushAll = (code, list) => Promise.all((list || []).map(async n => {
   if (r.gone) await group.dropPush(code, n.member);
 })).catch(() => {});
 
+// Requests must be for real flights. People find them here (by number or by
+// route, from the cached AirLabs schedule) and each result is signed, so
+// asking about it needs no second lookup.
+let signKey = null;
+async function flightSig(f) {
+  if (!signKey) signKey = (await store.get('signkey')) || null;
+  if (!signKey) {
+    signKey = crypto.randomBytes(32).toString('hex');
+    await store.set('signkey', signKey, 10 * 365 * 86400);
+  }
+  return crypto.createHmac('sha256', signKey)
+    .update([f.flight, f.date, f.dep, f.arr, f.time].map(v => String(v || '')).join('|'))
+    .digest('base64url').slice(0, 22);
+}
+const sigMatches = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const GROUP_MAX_AGE_DAYS = 60;
+
+// Every leg of a flight number scheduled on a local date (also matches codeshare numbers).
+async function scheduledFlights(flight, date, apiKey, stats) {
+  const { rows } = await getRoutes({ flight_iata: flight }, apiKey, stats);
+  const day0 = dayStart(date);
+  const seen = new Set();
+  const out = [];
+  for (const r of rows) {
+    const l = normalizeRoute(r);
+    if (!l || seen.has(l.id) || (l.flight !== flight && !l.alsoSoldAs.includes(flight))) continue;
+    if (!operatesOn(l, day0) || isStale(l, GROUP_MAX_AGE_DAYS)) continue;
+    seen.add(l.id);
+    const inst = instanceOn(l, day0);
+    out.push({
+      flight, airline: flight.slice(0, 2), dep: l.dep, arr: l.arr, date, time: hhmm(l.depMin),
+      arrTime: localParts(inst.arrAbs, l.arrOff).time, aircraft: l.aircraft || null, depAbs: inst.depAbs,
+      operatedBy: l.flight !== flight ? l.flight : null,
+    });
+  }
+  return out.sort((a, b) => a.depAbs - b.depAbs);
+}
+const groupFlightNo = v => {
+  const f = String(v || '').toUpperCase().replace(/\s+/g, '');
+  if (!/^[A-Z0-9]{2}\d{1,4}[A-Z]?$/.test(f)) throw new HttpError('Enter a flight number like DL1234.');
+  return f;
+};
+
+app.get('/api/group/flights', wrap(async (req, res) => {
+  await member(req);
+  const apiKey = apiKeyFrom(req);
+  const stats = { calls: 0, cached: 0, truncated: false };
+  const date = isoDate(req.query.date);
+  let flights;
+  let message = null;
+  if (req.query.flight) {
+    const flight = groupFlightNo(req.query.flight);
+    flights = await scheduledFlights(flight, date, apiKey, stats);
+    if (!flights.length) message = `${flight} isn't on the schedule that day. Check the number and date, or search by route.`;
+  } else {
+    const from = airportCode(req.query.from, 'From');
+    const to = airportCode(req.query.to, 'To');
+    if (from === to) throw new HttpError('From and To need to be different airports.');
+    const airline = airlineCode(req.query.airline);
+    const nonstop = async al => {
+      const { rows } = await getRoutes({ dep_iata: from, arr_iata: to, airline_iata: al }, apiKey, stats);
+      return departuresForDay(rows, from, date, al, GROUP_MAX_AGE_DAYS).flights.filter(f => f.arr === to);
+    };
+    let list = airline ? await nonstop(airline) : [];
+    if (!list.length) {
+      list = await nonstop('');
+      if (airline && list.length) message = `No ${airline} nonstops on this route that day, so other airlines are shown.`;
+    }
+    flights = list.map(f => ({
+      flight: f.flight, airline: f.airline, dep: from, arr: to, date, time: f.depTime, arrTime: f.arrTime,
+      aircraft: f.aircraft || null, depAbs: f.depAbs, operatedBy: f.codeshareOf || null,
+    }));
+    if (!flights.length) message = `No nonstop flights found from ${from} to ${to} that day.`;
+  }
+  const before = flights.length;
+  flights = flights.filter(f => !f.depAbs || f.depAbs > Date.now() - 30 * 60e3);
+  if (before && !flights.length) message = 'Those flights have already left.';
+  for (const f of flights) f.sig = await flightSig(f);
+  res.json({ flights, message });
+}));
+
 app.post('/api/group', wrap(async (req, res) => {
   res.json({ ...await group.create(req.body?.name), persistent: group.persistent() });
 }));
@@ -452,7 +533,22 @@ app.get('/api/group/requests', wrap(async (req, res) => {
 }));
 app.post('/api/group/requests', wrap(async (req, res) => {
   const { code, id } = await member(req);
-  const out = await group.ask(code, id, req.body || {});
+  const b = req.body || {};
+  const claimed = {
+    flight: groupFlightNo(b.flight), date: isoDate(b.date),
+    dep: String(b.dep || '').toUpperCase(), arr: String(b.arr || '').toUpperCase(), time: String(b.time || ''),
+  };
+  let f = null;
+  if (b.sig && sigMatches(b.sig, await flightSig(claimed))) f = claimed;
+  else {
+    // Not from the flight finder (e.g. a saved plan): check the schedule.
+    const found = await scheduledFlights(claimed.flight, claimed.date, apiKeyFrom(req), { calls: 0, cached: 0, truncated: false });
+    f = found.find(x => (!claimed.dep || x.dep === claimed.dep) && (!claimed.arr || x.arr === claimed.arr));
+    if (!f) {
+      throw new HttpError(`${claimed.flight}${claimed.dep ? ` from ${claimed.dep}` : ''} isn't on the schedule that day. Find it with Search flights on the Requests tab.`);
+    }
+  }
+  const out = await group.ask(code, id, { ...f, airline: b.airline || f.airline || f.flight.slice(0, 2), note: b.note });
   await pushAll(code, out.notify);
   res.json({ request: out.request, existed: Boolean(out.existed) });
 }));

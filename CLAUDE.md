@@ -42,6 +42,9 @@ iPhone (often saved to the Home Screen).
 - lib/group.js: invite-only load requests (Requests tab). 8-character group code;
   each phone gets a member id + key (X-Group-Code / X-Group-Member headers). Stored
   in Upstash per group; optional Web Push for new requests and answers.
+  Requests must be real flights: /api/group/flights finds them (by number or nonstop
+  route, cached AirLabs routes) and HMAC-signs each result; unsigned asks (e.g. from a
+  saved plan) are checked against the schedule by flight number before saving.
 - lib/mcp.js: Claude connector at /mcp/MCP_SECRET (stateless Streamable HTTP).
 - lib/fares.js: Travelpayouts Aviasales Data API (cached prices, a guide only).
 - lib/places.js + lib/airports.json: served airports (built from Travelpayouts data)

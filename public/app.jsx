@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.20';
+const APP_VERSION = '2026-10-03.21';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2083,10 +2083,13 @@ const ago = ms => {
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : fmtDay(new Date(ms).toISOString().slice(0, 10));
 };
 
-async function groupApi(settings, method, path, body) {
+async function groupApi(settings, method, path, body, extraHeaders = {}) {
   const res = await fetch(`/api/group${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json', 'X-Group-Code': settings.groupCode, 'X-Group-Member': settings.groupMember },
+    headers: {
+      'Content-Type': 'application/json', 'X-Group-Code': settings.groupCode, 'X-Group-Member': settings.groupMember,
+      ...extraHeaders,
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   const d = await res.json().catch(() => ({}));
@@ -2183,32 +2186,93 @@ function RequestCard({ r, settings, onOpenTravelNet, onChanged, onToast }) {
 }
 
 function AskForm({ settings, onAsk }) {
-  const [v, setV] = useState({ flight: '', date: todayISO(), dep: '', arr: '', time: '', note: '' });
-  const up = k => e => setV({ ...v, [k]: k === 'note' ? e.target.value : e.target.value.toUpperCase() });
+  const [mode, setMode] = useState('route');
+  const [q, setQ] = useState({ from: settings.homeAirport || '', to: '', flight: '', date: todayISO() });
+  const [found, setFound] = useState({ status: 'idle' });
+  const [pick, setPick] = useState(null);
+  const [note, setNote] = useState('');
+  const up = k => e => setQ({ ...q, [k]: e.target.value.toUpperCase() });
+  const search = async e => {
+    e.preventDefault();
+    setPick(null);
+    setFound({ status: 'loading' });
+    const params = mode === 'flight'
+      ? { flight: /^\d/.test(q.flight.trim()) ? `${settings.homeAirline || 'DL'}${q.flight.trim()}` : q.flight, date: q.date }
+      : { from: q.from, to: q.to, date: q.date, airline: settings.homeAirline || '' };
+    try {
+      const d = await groupApi(settings, 'GET', `/flights?${new URLSearchParams(params)}`, null,
+        settings.apiKey ? { 'X-AirLabs-Key': settings.apiKey } : {});
+      setFound({ status: 'done', ...d });
+      if (d.flights.length === 1) setPick(d.flights[0]);
+    } catch (err) {
+      setFound({ status: 'error', error: err.message });
+    }
+  };
+  const ask = async () => {
+    if (await onAsk({ ...pick, note })) {
+      setPick(null); setNote(''); setFound({ status: 'idle' });
+    }
+  };
   return (
-    <form className="panel" onSubmit={async e => {
-      e.preventDefault();
-      const flight = v.flight.replace(/\s/g, '');
-      if (await onAsk({ ...v, flight: /^\d/.test(flight) ? `${settings.homeAirline || 'DL'}${flight}` : flight })) {
-        setV({ ...v, flight: '', dep: '', arr: '', time: '', note: '' });
-      }
-    }}>
+    <section className="panel">
       <h2>Ask for loads</h2>
-      <p>Or tap Ask the group on any flight's Loads screen.</p>
-      <div className="row">
-        <label className="field"><span>Flight</span>
-          <input type="text" required value={v.flight} onChange={up('flight')} placeholder="DL1234" autoCapitalize="characters" /></label>
-        <label className="field"><span>Date</span>
-          <input type="date" required value={v.date} min={todayISO()} onChange={e => setV({ ...v, date: e.target.value })} /></label>
-        <label className="field"><span>From</span>
-          <input type="text" required maxLength={4} value={v.dep} onChange={up('dep')} placeholder="ATL" autoCapitalize="characters" /></label>
-        <label className="field"><span>To</span>
-          <input type="text" required maxLength={4} value={v.arr} onChange={up('arr')} placeholder="LAX" autoCapitalize="characters" /></label>
+      <p>Find the flight, pick it, then ask. Only flights on the airline schedule can be requested.</p>
+      <div className="segmented" role="tablist">
+        <button type="button" role="tab" aria-selected={mode === 'route'} onClick={() => setMode('route')}>By route</button>
+        <button type="button" role="tab" aria-selected={mode === 'flight'} onClick={() => setMode('flight')}>By flight number</button>
       </div>
-      <label className="field"><span>Note (optional)</span>
-        <input type="text" maxLength={200} value={v.note} onChange={up('note')} placeholder="e.g. 2 of us, need it by noon" /></label>
-      <div className="actions"><button type="submit" className="primary">Ask the group</button></div>
-    </form>
+      <form onSubmit={search}>
+        <div className="row">
+          {mode === 'route' ? (
+            <>
+              <label className="field"><span>From</span>
+                <input type="text" required maxLength={3} value={q.from} onChange={up('from')} placeholder="ATL" autoCapitalize="characters" autoCorrect="off" /></label>
+              <label className="field"><span>To</span>
+                <input type="text" required maxLength={3} value={q.to} onChange={up('to')} placeholder="LAX" autoCapitalize="characters" autoCorrect="off" /></label>
+            </>
+          ) : (
+            <label className="field"><span>Flight</span>
+              <input type="text" required value={q.flight} onChange={up('flight')} placeholder="DL1234" autoCapitalize="characters" autoCorrect="off" /></label>
+          )}
+          <label className="field"><span>Date</span>
+            <input type="date" required value={q.date} min={todayISO()} onChange={e => setQ({ ...q, date: e.target.value })} /></label>
+        </div>
+        <div className="actions">
+          <button type="submit" className="secondary" disabled={found.status === 'loading'}>
+            {found.status === 'loading' ? 'Searching…' : 'Search flights'}
+          </button>
+        </div>
+      </form>
+      {found.status === 'error' && <p className="warn-text">{found.error}</p>}
+      {found.status === 'done' && (
+        <>
+          {found.message && <p className="meta-line">{found.message}</p>}
+          {found.flights.length > 0 && (
+            <ul className="pick-list">
+              {found.flights.map(f => (
+                <li key={f.flight + f.dep + f.time}>
+                  <button type="button" className="pick" aria-pressed={pick?.sig === f.sig} onClick={() => setPick(f)}>
+                    <b>{f.flight}</b> {f.dep} {f.time} to {f.arr} {f.arrTime}
+                    <span className="meta-line">
+                      {fmtDay(f.date)}{f.aircraft ? ` · ${f.aircraft}` : ''}{f.operatedBy ? ` · flown as ${f.operatedBy}` : ''}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      {pick && (
+        <>
+          <label className="field"><span>Note for {pick.flight} (optional)</span>
+            <input type="text" maxLength={200} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. 2 of us, need it by noon" /></label>
+          <div className="actions">
+            <button type="button" className="primary" onClick={ask}>Ask the group about {pick.flight}</button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -2775,8 +2839,9 @@ function App() {
   const askGroup = async seg => {
     try {
       const d = await groupApi(settings, 'POST', '/requests', {
-        flight: seg.flight, airline: seg.airline, dep: seg.dep, arr: seg.arr, date: seg.date, time: seg.time, note: seg.note,
-      });
+        flight: seg.flight, airline: seg.airline, dep: seg.dep, arr: seg.arr, date: seg.date, time: seg.time,
+        note: seg.note, sig: seg.sig,
+      }, settings.apiKey ? { 'X-AirLabs-Key': settings.apiKey } : {});
       setToast(d.existed ? `Someone already asked about ${seg.flight}. See the Requests tab.` : `Asked the group for loads on ${seg.flight}.`);
       setRequestsKey(Date.now());
       return true;

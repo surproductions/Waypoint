@@ -572,3 +572,7 @@ summary { cursor: pointer; color: var(--water); }
 .row.four input { padding-left: 8px; padding-right: 8px; }
 .tag.ok { color: var(--ok); }
 .request .tag { white-space: nowrap; }
+.pick-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.pick { width: 100%; text-align: left; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 10px 12px; font: inherit; color: inherit; cursor: pointer; }
+.pick .meta-line { display: block; margin: 2px 0 0; }
+.pick[aria-pressed="true"] { border-color: var(--airway); box-shadow: 0 0 0 2px var(--airway); }
