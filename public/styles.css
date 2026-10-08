@@ -558,3 +558,17 @@ summary { cursor: pointer; color: var(--water); }
 .odds-row .odds { font-size: 13px; }
 .better { background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 8px 12px; }
 .seg-st { width: 100%; margin-top: 8px; font-size: 16px; }
+
+/* ---------- 6 tabs and load requests ---------- */
+.tabbar { grid-template-columns: repeat(6, 1fr); }
+.tabbar button { font-size: 10.5px; }
+.request .sheet-head h2 { margin: 0; }
+.request-note { margin: 6px 0 0; font-size: 15px; }
+.answers { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.answer { background: var(--airway-soft); border-radius: 10px; padding: 8px 10px; font-size: 15px; }
+.answer .meta-line { margin: 2px 0 0; }
+.answer-form { margin-top: 12px; }
+.row.four { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.row.four input { padding-left: 8px; padding-right: 8px; }
+.tag.ok { color: var(--ok); }
+.request .tag { white-space: nowrap; }

@@ -6,8 +6,12 @@ plan, deploys automatically from this GitHub repo, and is used mostly from an
 iPhone (often saved to the Home Screen).
 
 ## Rules
-- Never scrape, automate or log in to Delta TravelNet/DeltaNet, or store or share
-  Delta load data. Waypoint only links to TravelNet and copies flight details.
+- Never scrape, automate or log in to Delta TravelNet/DeltaNet. Waypoint only links
+  to TravelNet and copies flight details.
+- Loads are shared only inside a private load-sharing group (lib/group.js): members
+  type what they saw in TravelNet; only holders of the group code can read it, and
+  requests plus answers are deleted the day after the flight. Never keep load
+  history, use it for estimates, or show it outside the group (no MCP access).
   Standby "odds" are heuristics (lib/odds.js and the copy in public/app.jsx), not loads.
   The Plan tab's "Estimate check" compares them with the user's own Got on / Didn't get on
   taps, kept in the phone's localStorage (marks) only; never send or share it.
@@ -35,6 +39,9 @@ iPhone (often saved to the Home Screen).
 - lib/alerts.js + public/sw.js: Web Push alerts. cron-job.org calls
   /api/alerts/run?secret=ALERT_SECRET every 10 min. VAPID keys live in Upstash;
   the VAPID subject is the site's https address (Apple rejects placeholders).
+- lib/group.js: invite-only load requests (Requests tab). 8-character group code;
+  each phone gets a member id + key (X-Group-Code / X-Group-Member headers). Stored
+  in Upstash per group; optional Web Push for new requests and answers.
 - lib/mcp.js: Claude connector at /mcp/MCP_SECRET (stateless Streamable HTTP).
 - lib/fares.js: Travelpayouts Aviasales Data API (cached prices, a guide only).
 - lib/places.js + lib/airports.json: served airports (built from Travelpayouts data)

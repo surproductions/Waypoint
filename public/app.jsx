@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.19';
+const APP_VERSION = '2026-10-03.20';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -21,6 +21,9 @@ const DEFAULTS = {
   saver: false,
   tpToken: '',
   nights: 2,
+  groupCode: '',
+  groupMember: '',
+  groupName: '',
   v: 2,
 };
 function loadSettings() {
@@ -1731,7 +1734,7 @@ function RatingTag({ mark }) {
   return <span className={`rating r-${mark.rating}`}>{RATING_LABEL[mark.rating]}</span>;
 }
 
-function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet, onStaffTraveler, homeAirline }) {
+function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet, onStaffTraveler, homeAirline, onAskGroup }) {
   const reminders = seg.depAbs && seg.depAbs - Date.now() > 3600e3;
   return (
     <li className={focused ? 'seg focused' : 'seg'}>
@@ -1754,6 +1757,11 @@ function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet
         Copy {seg.flight} and open TravelNet
       </button>
       <p className="hint">In TravelNet's results, use Safari's Find on Page and paste to jump to {seg.flight}.</p>
+      {onAskGroup && (!seg.depAbs || seg.depAbs > Date.now()) && (
+        <button type="button" className="secondary seg-st" onClick={() => onAskGroup(seg)}>
+          Ask the group for loads
+        </button>
+      )}
       {seg.airline && homeAirline && seg.airline !== homeAirline && (
         <button type="button" className="secondary seg-st" onClick={() => onStaffTraveler(seg)}>
           Other airline: request loads in StaffTraveler
@@ -1843,7 +1851,7 @@ function BackupList({ trip, settings, onAddPlan, plans }) {
   );
 }
 
-function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTravelNet, onStaffTraveler, onClose }) {
+function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTravelNet, onStaffTraveler, onAskGroup, onClose }) {
   const [view, setView] = useState(trip.view || 'check');
   const segs = trip.segments;
   const from = segs[0].dep;
@@ -1871,7 +1879,8 @@ function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTra
               {segs.map((s, i) => (
                 <SegmentCard key={segKey(s)} seg={s} index={i} total={segs.length} focused={trip.focus === i}
                   mark={marks[segKey(s)]} onMark={patch => setMark(segKey(s), patch)}
-                  onOpenTravelNet={onOpenTravelNet} onStaffTraveler={onStaffTraveler} homeAirline={settings.homeAirline} />
+                  onOpenTravelNet={onOpenTravelNet} onStaffTraveler={onStaffTraveler} homeAirline={settings.homeAirline}
+                  onAskGroup={settings.groupCode && settings.groupMember ? onAskGroup : null} />
               ))}
             </ol>
             <div className="actions">
@@ -2063,6 +2072,262 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
 }
 
 
+/* ---------- load requests in a private group ----------
+ * Members ask the group for loads on a flight; whoever checks TravelNet answers
+ * with open seats and the standby count. Only people with the group code see
+ * them, and the server deletes them the day after the flight.
+ */
+const fmtCode = c => (c ? `${c.slice(0, 4)}-${c.slice(4)}` : '');
+const ago = ms => {
+  const m = Math.round((Date.now() - ms) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : fmtDay(new Date(ms).toISOString().slice(0, 10));
+};
+
+async function groupApi(settings, method, path, body) {
+  const res = await fetch(`/api/group${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', 'X-Group-Code': settings.groupCode, 'X-Group-Member': settings.groupMember },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(d.error || `The server answered ${res.status}`), { status: res.status });
+  return d;
+}
+
+function AnswerLine({ a }) {
+  const parts = [
+    a.first != null && `First ${a.first}`, a.comfort != null && `Comfort+ ${a.comfort}`,
+    a.main != null && `Main ${a.main}`, a.standby != null && `${a.standby} on standby`,
+  ].filter(Boolean);
+  return (
+    <li className="answer">
+      <div>{parts.length ? <b>{parts.join(' · ')}</b> : null}{a.note && <span>{parts.length ? ' · ' : ''}{a.note}</span>}</div>
+      <div className="meta-line">{a.mine ? 'You' : a.byName}, {ago(a.at)}</div>
+    </li>
+  );
+}
+
+function AnswerForm({ onSend }) {
+  const [v, setV] = useState({ first: '', comfort: '', main: '', standby: '', note: '' });
+  const [busy, setBusy] = useState(false);
+  const num = (k, label) => (
+    <label className="field">
+      <span>{label}</span>
+      <input type="number" inputMode="numeric" min="0" max="500" value={v[k]} onChange={e => setV({ ...v, [k]: e.target.value })} />
+    </label>
+  );
+  return (
+    <form className="answer-form" onSubmit={async e => {
+      e.preventDefault();
+      setBusy(true);
+      const ok = await onSend(v);
+      setBusy(false);
+      if (ok) setV({ first: '', comfort: '', main: '', standby: '', note: '' });
+    }}>
+      <p className="hint">Open seats in each cabin, from TravelNet. Leave a box empty if you didn't see it.</p>
+      <div className="row four">
+        {num('first', 'First')}
+        {num('comfort', 'Comfort+')}
+        {num('main', 'Main')}
+        {num('standby', 'Standby list')}
+      </div>
+      <label className="field">
+        <span>Note (optional)</span>
+        <input type="text" maxLength={200} value={v.note} placeholder="e.g. 3 positive space ahead" onChange={e => setV({ ...v, note: e.target.value })} />
+      </label>
+      <div className="actions"><button type="submit" className="primary" disabled={busy}>{busy ? 'Sending…' : 'Send loads'}</button></div>
+    </form>
+  );
+}
+
+function RequestCard({ r, settings, onOpenTravelNet, onChanged, onToast }) {
+  const [answering, setAnswering] = useState(false);
+  const seg = { flight: r.flight, airline: r.airline, dep: r.dep, arr: r.arr, date: r.date, time: r.time };
+  const send = async v => {
+    try {
+      await groupApi(settings, 'POST', `/requests/${r.id}/answers`, v);
+      setAnswering(false);
+      onChanged();
+      onToast(`Thanks! ${r.mine ? 'Saved' : `${r.byName} will see your loads`}.`);
+      return true;
+    } catch (e) {
+      onToast(`Couldn't send: ${e.message}`);
+      return false;
+    }
+  };
+  const removeIt = async () => {
+    try { await groupApi(settings, 'DELETE', `/requests/${r.id}`); onChanged(); } catch (e) { onToast(`Couldn't remove: ${e.message}`); }
+  };
+  return (
+    <section className="panel request">
+      <div className="sheet-head">
+        <h2>{r.flight} {r.dep} to {r.arr}</h2>
+        {r.answers.length > 0 ? <span className="tag ok">{r.answers.length} answer{r.answers.length === 1 ? '' : 's'}</span>
+          : <span className="tag warn">Waiting</span>}
+      </div>
+      <p className="meta-line">
+        {fmtDay(r.date)}{r.time ? ` at ${r.time}` : ''}. Asked by {r.mine ? 'you' : r.byName}, {ago(r.created)}.
+      </p>
+      {r.note && <p className="request-note">{r.note}</p>}
+      {r.answers.length > 0 && <ul className="answers">{r.answers.slice().reverse().map(a => <AnswerLine key={a.id} a={a} />)}</ul>}
+      <div className="actions">
+        <button type="button" className="secondary" onClick={() => onOpenTravelNet(seg)}>Copy {r.flight} and open TravelNet</button>
+        <button type="button" className={answering ? 'secondary' : 'primary'} onClick={() => setAnswering(!answering)}>
+          {answering ? 'Cancel' : 'Answer with loads'}
+        </button>
+        {r.mine && <button type="button" className="link" onClick={removeIt}>Remove</button>}
+      </div>
+      {answering && <AnswerForm onSend={send} />}
+    </section>
+  );
+}
+
+function AskForm({ settings, onAsk }) {
+  const [v, setV] = useState({ flight: '', date: todayISO(), dep: '', arr: '', time: '', note: '' });
+  const up = k => e => setV({ ...v, [k]: k === 'note' ? e.target.value : e.target.value.toUpperCase() });
+  return (
+    <form className="panel" onSubmit={async e => {
+      e.preventDefault();
+      const flight = v.flight.replace(/\s/g, '');
+      if (await onAsk({ ...v, flight: /^\d/.test(flight) ? `${settings.homeAirline || 'DL'}${flight}` : flight })) {
+        setV({ ...v, flight: '', dep: '', arr: '', time: '', note: '' });
+      }
+    }}>
+      <h2>Ask for loads</h2>
+      <p>Or tap Ask the group on any flight's Loads screen.</p>
+      <div className="row">
+        <label className="field"><span>Flight</span>
+          <input type="text" required value={v.flight} onChange={up('flight')} placeholder="DL1234" autoCapitalize="characters" /></label>
+        <label className="field"><span>Date</span>
+          <input type="date" required value={v.date} min={todayISO()} onChange={e => setV({ ...v, date: e.target.value })} /></label>
+        <label className="field"><span>From</span>
+          <input type="text" required maxLength={4} value={v.dep} onChange={up('dep')} placeholder="ATL" autoCapitalize="characters" /></label>
+        <label className="field"><span>To</span>
+          <input type="text" required maxLength={4} value={v.arr} onChange={up('arr')} placeholder="LAX" autoCapitalize="characters" /></label>
+      </div>
+      <label className="field"><span>Note (optional)</span>
+        <input type="text" maxLength={200} value={v.note} onChange={up('note')} placeholder="e.g. 2 of us, need it by noon" /></label>
+      <div className="actions"><button type="submit" className="primary">Ask the group</button></div>
+    </form>
+  );
+}
+
+function RequestsTab({ settings, active, onOpenTravelNet, onAsk, onToast, onPush, onSettings, refreshKey }) {
+  const [state, setState] = useState({ status: 'idle' });
+  const inGroup = Boolean(settings.groupCode && settings.groupMember);
+  const load = () => {
+    if (!inGroup) return;
+    groupApi(settings, 'GET', '/requests')
+      .then(d => setState({ status: 'done', data: d }))
+      .catch(e => setState(s => ({ ...s, status: s.data ? 'done' : 'error', error: e.message, gone: e.status === 403 })));
+  };
+  useEffect(() => {
+    if (!active || !inGroup) return;
+    load();
+    const t = setInterval(() => document.visibilityState === 'visible' && load(), 60000);
+    const back = () => document.visibilityState === 'visible' && load();
+    document.addEventListener('visibilitychange', back);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', back); };
+  }, [active, settings.groupCode, settings.groupMember, refreshKey]);
+
+  if (!inGroup) {
+    return (
+      <div className="empty">
+        Ask coworkers for loads and answer theirs. Start a private group or join one with a code in{' '}
+        <button className="link" onClick={onSettings}>Settings</button>.
+      </div>
+    );
+  }
+  if (state.status === 'error') {
+    return (
+      <div className="empty">
+        {state.error}
+        {state.gone ? <> <button className="link" onClick={onSettings}>Open Settings</button></> : <> <button className="link" onClick={load}>Try again</button></>}
+      </div>
+    );
+  }
+  if (!state.data) return <Loading text="Loading requests…" />;
+  const d = state.data;
+  const ask = async v => { const ok = await onAsk(v); if (ok) load(); return ok; };
+  return (
+    <>
+      <p className="meta-line">
+        Group {fmtCode(settings.groupCode)}: {d.members.join(', ')}.{' '}
+        <button type="button" className="link" onClick={async () => { await onPush(!d.notify); load(); }}>
+          {d.notify ? 'Turn off notifications' : 'Notify me about requests and answers'}
+        </button>
+      </p>
+      {!d.persistent && <div className="notice">The shared cache is off, so requests disappear when the server sleeps.</div>}
+      {d.requests.length === 0 && <div className="empty">No open requests. Ask below, or from any flight's Loads screen.</div>}
+      {d.requests.map(r => (
+        <RequestCard key={r.id} r={r} settings={settings} onOpenTravelNet={onOpenTravelNet} onChanged={load} onToast={onToast} />
+      ))}
+      <AskForm settings={settings} onAsk={ask} />
+      <p className="hint">Only people with your group code can see these. Requests and loads are deleted the day after the flight.</p>
+    </>
+  );
+}
+
+function GroupSettings({ settings, update, joinCode }) {
+  const [name, setName] = useState(settings.groupName || '');
+  const [code, setCode] = useState(joinCode || '');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (joinCode) setCode(joinCode); }, [joinCode]);
+  const go = async (path, body) => {
+    setBusy(true); setMsg('');
+    try {
+      const res = await fetch(`/api/group${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'Something went wrong');
+      update({ groupCode: d.code, groupMember: `${d.member.id}.${d.member.key}`, groupName: name.trim() });
+      setMsg(path === '' ? 'Group started. Copy the invite link and text it to your coworkers.' : 'You joined the group. See the Requests tab.');
+    } catch (e) { setMsg(e.message); }
+    setBusy(false);
+  };
+  const invite = async () => {
+    const link = `${location.origin}/?join=${settings.groupCode}`;
+    try { await navigator.clipboard?.writeText(link); setMsg('Invite link copied. Only send it to people you trust with loads.'); }
+    catch { setMsg(link); }
+  };
+  const leave = async () => {
+    if (!confirm('Leave this group? Your open requests will be removed.')) return;
+    try { await groupApi(settings, 'POST', '/leave'); } catch {}
+    update({ groupCode: '', groupMember: '' });
+    setMsg('You left the group.');
+  };
+  return (
+    <section className="panel" id="group-settings">
+      <h2>Load sharing group</h2>
+      {settings.groupCode && settings.groupMember ? (
+        <>
+          <p>You're in group <b>{fmtCode(settings.groupCode)}</b> as {settings.groupName || 'a member'}. Ask for and answer loads in the Requests tab.</p>
+          <div className="actions">
+            <button type="button" className="secondary" onClick={invite}>Copy invite link</button>
+            <button type="button" className="link" onClick={leave}>Leave group</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p>A private group where coworkers ask for loads and answer each other's. Only people with the code can see it.</p>
+          <label className="field"><span>Your name (shown to the group)</span>
+            <input type="text" maxLength={30} value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Sam" /></label>
+          <div className="row">
+            <label className="field"><span>Group code</span>
+              <input type="text" value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="ABCD-EFGH" autoCapitalize="characters" autoCorrect="off" /></label>
+            <div className="field"><span>&nbsp;</span>
+              <button type="button" className="primary" disabled={busy || !name.trim() || !code.trim()} onClick={() => go('/join', { code, name })}>Join</button></div>
+          </div>
+          <div className="actions">
+            <button type="button" className="secondary" disabled={busy || !name.trim()} onClick={() => go('', { name })}>Start a new group</button>
+          </div>
+        </>
+      )}
+      {msg && <p className="meta-line">{msg}</p>}
+    </section>
+  );
+}
+
 /* ---------- family view of a shared plan ---------- */
 function SharedView({ id }) {
   const [state, setState] = useState({ status: 'loading' });
@@ -2108,7 +2373,7 @@ function NumberField({ label, value, min, max, hint, onChange }) {
   );
 }
 
-function SettingsTab({ settings, update, active, onTestAlerts }) {
+function SettingsTab({ settings, update, active, onTestAlerts, joinCode }) {
   const [reveal, setReveal] = useState(false);
   const [check, setCheck] = useState(null);
   const [cacheMsg, setCacheMsg] = useState('');
@@ -2198,6 +2463,8 @@ function SettingsTab({ settings, update, active, onTestAlerts }) {
           placeholder={TRAVELNET_DEFAULT} aria-label="TravelNet address"
           onChange={e => update({ loadsUrl: e.target.value.trim() })} />
       </section>
+
+      <GroupSettings settings={settings} update={update} joinCode={joinCode} />
 
       <section className="panel">
         <h2>Phone alerts</h2>
@@ -2329,6 +2596,10 @@ const TABS = [
     icon: <path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" />,
   },
   {
+    id: 'requests', label: 'Requests', title: 'Loads from your group',
+    icon: <path d="M4 5h16v10H9l-5 4V5Zm4 4h8M8 12h5" />,
+  },
+  {
     id: 'settings', label: 'Settings', title: 'API key and preferences',
     icon: <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4" />,
   },
@@ -2369,11 +2640,23 @@ function App() {
 
   const openTrip = trip => setSheet(trip);
   const [pushInfo, setPushInfo] = useState(null);
+  const [joinCode, setJoinCode] = useState('');
+  const [requestsKey, setRequestsKey] = useState(0);
   useEffect(() => {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     fetch('/api/push/key').then(r => r.json()).then(setPushInfo).catch(() => {});
     // Opened from a notification: show that flight.
     const qs = new URLSearchParams(location.search);
+    if (qs.get('join')) {
+      setJoinCode(qs.get('join').toUpperCase());
+      setTab('settings');
+      history.replaceState(null, '', '/');
+      setTimeout(() => document.getElementById('group-settings')?.scrollIntoView(), 300);
+    } else if (qs.get('tab') === 'requests') {
+      setTab('requests');
+      setRequestsKey(Date.now());
+      history.replaceState(null, '', '/');
+    }
     if (qs.get('flight') && qs.get('date')) {
       setFlightRequest({ flight: qs.get('flight'), date: qs.get('date'), n: Date.now() });
       setTab('flight');
@@ -2488,6 +2771,41 @@ function App() {
     }).catch(() => {});
   }, [watchSig]);
 
+  // Load requests: ask the group, and opt this phone in or out of their notifications.
+  const askGroup = async seg => {
+    try {
+      const d = await groupApi(settings, 'POST', '/requests', {
+        flight: seg.flight, airline: seg.airline, dep: seg.dep, arr: seg.arr, date: seg.date, time: seg.time, note: seg.note,
+      });
+      setToast(d.existed ? `Someone already asked about ${seg.flight}. See the Requests tab.` : `Asked the group for loads on ${seg.flight}.`);
+      setRequestsKey(Date.now());
+      return true;
+    } catch (e) {
+      setToast(`Couldn't ask: ${e.message}`);
+      return false;
+    }
+  };
+  const groupPush = async on => {
+    try {
+      let subscription = null;
+      if (on) {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+          setToast('To get notifications on iPhone, add Waypoint to your Home Screen (Share → Add to Home Screen) and open it from there.');
+          return;
+        }
+        if (await Notification.requestPermission() !== 'granted') {
+          setToast('Notifications are off. Turn them on in iPhone Settings → Notifications → Waypoint.');
+          return;
+        }
+        subscription = (await ensureSubscription()).sub.toJSON();
+      }
+      await groupApi(settings, 'POST', '/push', { subscription });
+      setToast(on ? "You'll get a notification for new requests and answers to yours." : 'Group notifications are off.');
+    } catch (e) {
+      setToast(`Couldn't change notifications: ${e.message}`);
+    }
+  };
+
   const openStaffTraveler = seg => {
     const details = `${seg.flight} ${seg.dep}-${seg.arr} ${fmtDay(seg.date)}${seg.time ? ' ' + seg.time : ''}`;
     try { navigator.clipboard?.writeText(details); } catch {}
@@ -2573,7 +2891,7 @@ function App() {
       </header>
       <MarksContext.Provider value={marks}>
       <main>
-        {!settings.apiKey && !settings.adbKey && tab !== 'settings' && (
+        {!settings.apiKey && !settings.adbKey && tab !== 'settings' && tab !== 'requests' && (
           <div className="notice">
             Add your AirLabs API key in <button className="link" onClick={() => setTab('settings')}>Settings</button> to start searching.
           </div>
@@ -2585,12 +2903,16 @@ function App() {
           <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow}
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
-        <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts} /></div>
+        <div hidden={tab !== 'requests'}>
+          <RequestsTab settings={settings} active={tab === 'requests'} onOpenTravelNet={openTravelNet} onAsk={askGroup}
+            onToast={setToast} onPush={groupPush} onSettings={() => setTab('settings')} refreshKey={requestsKey} />
+        </div>
+        <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts} joinCode={joinCode} /></div>
       </main>
       </MarksContext.Provider>
       {sheet && (
         <TripSheet trip={sheet} settings={settings} marks={marks} setMark={setMark} plans={plans}
-          onAddPlan={addToPlan} onOpenTravelNet={openTravelNet} onStaffTraveler={openStaffTraveler}
+          onAddPlan={addToPlan} onOpenTravelNet={openTravelNet} onStaffTraveler={openStaffTraveler} onAskGroup={askGroup}
           onClose={() => setSheet(null)} />
       )}
       {toast && <div className="toast" role="status">{toast}</div>}

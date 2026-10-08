@@ -12,6 +12,7 @@ const store = require('./lib/store');
 const places = require('./lib/places');
 const fares = require('./lib/fares');
 const alerts = require('./lib/alerts');
+const group = require('./lib/group');
 const crypto = require('crypto');
 adb.onRequest(key => store.countRequest('adb', key));
 const cabins = require('./lib/cabins.json');
@@ -28,7 +29,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.19';
+const VERSION = '2026-10-03.20';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -397,7 +398,7 @@ const serverAirLabs = (process.env.AIRLABS_API_KEY || '').trim();
 const serverAdb = (process.env.AERODATABOX_KEY || '').trim();
 const ALERT_CACHE_MS = Number(process.env.ALERT_CACHE_MS) || 4 * 60e3; // shorter than the 10-minute schedule
 
-app.use(['/api/push', '/api/watch', '/api/alerts'], (req, res, next) => { alerts.setSubject(req.get('host')); next(); });
+app.use(['/api/push', '/api/watch', '/api/alerts', '/api/group'], (req, res, next) => { alerts.setSubject(req.get('host')); next(); });
 
 app.get('/api/push/key', wrap(async (req, res) => {
   const k = await alerts.vapid();
@@ -424,6 +425,50 @@ app.post('/api/push/test', wrap(async (req, res) => {
   if (!sub?.endpoint) throw new HttpError('Missing subscription.');
   const r = await alerts.send(sub, { title: 'Waypoint alerts are on', body: "You'll hear about delays, gate changes and cancellations.", url: '/' });
   res.json(r);
+}));
+
+/* ---------- load requests in a private group ---------- */
+const clientIp = req => String(req.get('x-forwarded-for') || req.ip || '').split(',')[0].trim();
+const member = req => group.auth(req.get('x-group-code'), req.get('x-group-member'));
+// Push to group members; forget phones whose registration has expired.
+const pushAll = (code, list) => Promise.all((list || []).map(async n => {
+  const r = await alerts.send(n.subscription, n.payload);
+  if (r.gone) await group.dropPush(code, n.member);
+})).catch(() => {});
+
+app.post('/api/group', wrap(async (req, res) => {
+  res.json({ ...await group.create(req.body?.name), persistent: group.persistent() });
+}));
+app.post('/api/group/join', wrap(async (req, res) => {
+  res.json({ ...await group.join(req.body?.code, req.body?.name, clientIp(req)), persistent: group.persistent() });
+}));
+app.post('/api/group/leave', wrap(async (req, res) => {
+  const { code, id } = await member(req);
+  res.json(await group.leave(code, id));
+}));
+app.get('/api/group/requests', wrap(async (req, res) => {
+  const { code, id } = await member(req);
+  res.json({ ...await group.list(code, id), persistent: group.persistent() });
+}));
+app.post('/api/group/requests', wrap(async (req, res) => {
+  const { code, id } = await member(req);
+  const out = await group.ask(code, id, req.body || {});
+  await pushAll(code, out.notify);
+  res.json({ request: out.request, existed: Boolean(out.existed) });
+}));
+app.post('/api/group/requests/:id/answers', wrap(async (req, res) => {
+  const { code, id } = await member(req);
+  const out = await group.answer(code, id, String(req.params.id), req.body || {});
+  await pushAll(code, out.notify);
+  res.json({ request: out.request });
+}));
+app.delete('/api/group/requests/:id', wrap(async (req, res) => {
+  const { code, id } = await member(req);
+  res.json(await group.remove(code, id, String(req.params.id)));
+}));
+app.post('/api/group/push', wrap(async (req, res) => {
+  const { code, id } = await member(req);
+  res.json(await group.setPush(code, id, req.body?.subscription || null));
 }));
 
 // Called every 10 minutes by a free scheduler such as cron-job.org.
