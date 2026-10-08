@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.22';
+const APP_VERSION = '2026-10-03.23';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -21,8 +21,6 @@ const DEFAULTS = {
   saver: false,
   tpToken: '',
   nights: 2,
-  requestMember: '',
-  requestName: '',
   v: 2,
 };
 function loadSettings() {
@@ -1879,7 +1877,7 @@ function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTra
                 <SegmentCard key={segKey(s)} seg={s} index={i} total={segs.length} focused={trip.focus === i}
                   mark={marks[segKey(s)]} onMark={patch => setMark(segKey(s), patch)}
                   onOpenTravelNet={onOpenTravelNet} onStaffTraveler={onStaffTraveler} homeAirline={settings.homeAirline}
-                  onAskLoads={settings.requestMember ? onAskLoads : null} />
+                  onAskLoads={onAskLoads} />
               ))}
             </ol>
             <div className="actions">
@@ -1916,7 +1914,7 @@ function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTra
 }
 
 /* ---------- standby plan ---------- */
-function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly }) {
+function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId }) {
   const [status, setStatus] = useState({});
   const [busy, setBusy] = useState('');
 
@@ -1943,8 +1941,9 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
       if (seen.has(k)) continue;
       seen.add(k);
       try {
-        const d = await api('/api/flight', { flight: s.flight, date: s.date }, settings.apiKey, 'GET',
-          settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {});
+        const d = await api('/api/flight', { flight: s.flight, date: s.date }, settings.apiKey, 'GET', {
+          ...(settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {}), ...(shareId ? { 'X-Share-Id': shareId } : {}),
+        });
         const e = d.legs.find(x => x.dep === s.dep) || d.legs[0];
         next[k] = e ? {
           status: e.status, gate: e.gates?.depGate, terminal: e.gates?.depTerminal,
@@ -2084,7 +2083,7 @@ const ago = ms => {
 async function reqApi(settings, method, path, body, extraHeaders = {}) {
   const res = await fetch(`/api/requests${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json', 'X-Member': settings.requestMember, ...extraHeaders },
+    headers: { 'Content-Type': 'application/json', ...extraHeaders },
     body: body ? JSON.stringify(body) : undefined,
   });
   const d = await res.json().catch(() => ({}));
@@ -2286,54 +2285,32 @@ function NameForm({ initial, onSave, button }) {
 
 const NOTIFY_LABEL = { off: 'Off', answers: 'Answers to my requests', all: 'Answers and every new request' };
 
-function RequestsTab({ settings, update, active, onOpenTravelNet, onAsk, onToast, onPush, refreshKey }) {
+function RequestsTab({ settings, account, onRenamed, active, onOpenTravelNet, onAsk, onToast, onPush, refreshKey }) {
   const [state, setState] = useState({ status: 'idle' });
   const [renaming, setRenaming] = useState(false);
-  const signedIn = Boolean(settings.requestMember);
   const load = () => {
-    if (!signedIn) return;
     reqApi(settings, 'GET', '')
       .then(d => setState({ status: 'done', data: d }))
-      .catch(e => {
-        if (e.status === 403) { update({ requestMember: '' }); return; }
-        setState(s => ({ ...s, status: s.data ? 'done' : 'error', error: e.message }));
-      });
+      .catch(e => setState(s => ({ ...s, status: s.data ? 'done' : 'error', error: e.message })));
   };
   useEffect(() => {
-    if (!active || !signedIn) return;
+    if (!active) return;
     load();
     const t = setInterval(() => document.visibilityState === 'visible' && load(), 60000);
     const back = () => document.visibilityState === 'visible' && load();
     document.addEventListener('visibilitychange', back);
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', back); };
-  }, [active, settings.requestMember, refreshKey]);
+  }, [active, refreshKey]);
 
-  const signUp = async name => {
-    try {
-      const res = await fetch('/api/requests/me', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || 'Something went wrong');
-      update({ requestMember: `${d.id}.${d.key}`, requestName: d.name });
-    } catch (e) { onToast(e.message); }
-  };
   const rename = async name => {
     try {
-      await reqApi(settings, 'POST', '/name', { name });
-      update({ requestName: name });
+      await renameAccount(name);
+      onRenamed(name);
       setRenaming(false);
       load();
     } catch (e) { onToast(e.message); }
   };
 
-  if (!signedIn) {
-    return (
-      <section className="panel">
-        <h2>Requests</h2>
-        <p>Ask others for loads on a flight, and answer theirs after you check TravelNet. Your name is shown with your requests and answers.</p>
-        <NameForm initial={settings.requestName} onSave={signUp} button="Start" />
-      </section>
-    );
-  }
   if (state.status === 'error') {
     return <div className="empty">{state.error} <button className="link" onClick={load}>Try again</button></div>;
   }
@@ -2343,10 +2320,10 @@ function RequestsTab({ settings, update, active, onOpenTravelNet, onAsk, onToast
   return (
     <>
       {renaming ? (
-        <section className="panel"><NameForm initial={d.me} onSave={rename} button="Save" /></section>
+        <section className="panel"><NameForm initial={account.name} onSave={rename} button="Save" /></section>
       ) : (
         <p className="meta-line">
-          Posting as {d.me}. <button type="button" className="link" onClick={() => setRenaming(true)}>Change name</button>
+          Posting as {account.name}. <button type="button" className="link" onClick={() => setRenaming(true)}>Change name</button>
         </p>
       )}
       <div className="chips" role="group" aria-label="Notifications">
@@ -2362,7 +2339,201 @@ function RequestsTab({ settings, update, active, onOpenTravelNet, onAsk, onToast
         <RequestCard key={r.id} r={r} settings={settings} onOpenTravelNet={onOpenTravelNet} onChanged={load} onToast={onToast} />
       ))}
       <AskForm settings={settings} onAsk={ask} />
-      <p className="hint">Anyone using Waypoint can see requests and answers. They're deleted the day after the flight.</p>
+      <p className="hint">Everyone signed in to Waypoint can see requests and answers. They're deleted the day after the flight.</p>
+    </>
+  );
+}
+
+/* ---------- sign-in and accounts ----------
+ * Only people with a verified airline email (or one the admin approved) can use
+ * Waypoint. The session is an HttpOnly cookie, so pages just call the API.
+ */
+async function postJSON(path, body, method = 'POST') {
+  const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(d.error || `The server answered ${res.status}`);
+  return d;
+}
+const renameAccount = name => postJSON('/api/auth/name', { name });
+
+// Any API call that finds the session gone sends the app back to sign-in.
+if (!window.__wpFetch) {
+  window.__wpFetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const res = await window.__wpFetch(input, init);
+    const url = typeof input === 'string' ? input : input?.url || '';
+    if (res.status === 401 && /^\/api\/(?!auth\/)/.test(url.replace(location.origin, ''))) {
+      window.dispatchEvent(new Event('wp-signed-out'));
+    }
+    return res;
+  };
+}
+
+function SignIn({ setup, onSignedIn }) {
+  const [step, setStep] = useState('email');
+  const [email, setEmail] = useState(() => { try { return localStorage.getItem('waypoint.email') || ''; } catch { return ''; } });
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [needsName, setNeedsName] = useState(false);
+  const [password, setPassword] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const run = fn => async e => {
+    e.preventDefault();
+    setBusy(true); setMsg('');
+    try { await fn(); } catch (err) { setMsg(err.message); }
+    setBusy(false);
+  };
+  const sendCode = run(async () => {
+    const d = await postJSON('/api/auth/start', { email });
+    try { localStorage.setItem('waypoint.email', email.trim().toLowerCase()); } catch {}
+    setNeedsName(d.needsName);
+    setCode('');
+    setStep('code');
+  });
+  const checkCode = run(async () => onSignedIn(await postJSON('/api/auth/verify', { email, code, name })));
+  const adminIn = run(async () => onSignedIn(await postJSON('/api/auth/admin', { password })));
+  return (
+    <div className="app">
+      <header className="top"><h1>Waypoint</h1><p>Standby trip planning</p></header>
+      <main>
+        <section className="panel">
+          {step === 'email' && (
+            <form onSubmit={sendCode}>
+              <h2>Sign in</h2>
+              <p>Waypoint is for airline employees. Enter your work email and we'll send you a 6-digit code.</p>
+              {!setup?.mail && <div className="notice">Email sign-in isn't set up on the server yet. The admin can still sign in below.</div>}
+              <label className="field"><span>Work email</span>
+                <input type="email" required autoComplete="email" autoCapitalize="off" autoCorrect="off" spellCheck="false"
+                  value={email} onChange={e => setEmail(e.target.value)} placeholder="you@delta.com" /></label>
+              <div className="actions"><button type="submit" className="primary" disabled={busy}>{busy ? 'Sending…' : 'Email me a code'}</button></div>
+            </form>
+          )}
+          {step === 'code' && (
+            <form onSubmit={checkCode}>
+              <h2>Check your email</h2>
+              <p>We sent a code to <b>{email}</b>. It works for 15 minutes. Check your junk folder if you don't see it.</p>
+              <label className="field"><span>6-digit code</span>
+                <input type="text" inputMode="numeric" autoComplete="one-time-code" required maxLength={6}
+                  value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="123456" /></label>
+              {needsName && (
+                <label className="field"><span>Your name (shown with your requests and answers)</span>
+                  <input type="text" required maxLength={30} value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Sam" /></label>
+              )}
+              <div className="actions">
+                <button type="submit" className="primary" disabled={busy || code.length !== 6}>{busy ? 'Checking…' : 'Sign in'}</button>
+                <button type="button" className="link" onClick={() => setStep('email')}>Use a different email</button>
+              </div>
+            </form>
+          )}
+          {step === 'admin' && (
+            <form onSubmit={adminIn}>
+              <h2>Admin sign in</h2>
+              <label className="field"><span>Admin password</span>
+                <input type="password" required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label>
+              <div className="actions">
+                <button type="submit" className="primary" disabled={busy}>{busy ? 'Checking…' : 'Sign in'}</button>
+                <button type="button" className="link" onClick={() => setStep('email')}>Back</button>
+              </div>
+            </form>
+          )}
+          {msg && <p className="warn-text">{msg}</p>}
+        </section>
+        {step !== 'admin' && <p className="hint">Family member or retiree? Ask the admin to approve your email first. <button type="button" className="link" onClick={() => setStep('admin')}>Admin sign in</button></p>}
+      </main>
+    </div>
+  );
+}
+
+function AccountPanel({ account, admin, onRenamed, onSignOut }) {
+  const [renaming, setRenaming] = useState(false);
+  const [msg, setMsg] = useState('');
+  return (
+    <section className="panel">
+      <h2>Your account</h2>
+      <p>Signed in as <b>{account.name}</b>{admin ? ' (admin)' : <> with {account.email}</>}.</p>
+      {renaming && <NameForm initial={account.name} button="Save" onSave={async n => {
+        try { await renameAccount(n); onRenamed(n); setRenaming(false); } catch (e) { setMsg(e.message); }
+      }} />}
+      <div className="actions">
+        {!renaming && !admin && <button type="button" className="secondary" onClick={() => setRenaming(true)}>Change name</button>}
+        <button type="button" className="secondary" onClick={onSignOut}>Sign out</button>
+      </div>
+      {msg && <p className="warn-text">{msg}</p>}
+    </section>
+  );
+}
+
+function ListEditor({ label, items, placeholder, onSave }) {
+  const [v, setV] = useState('');
+  return (
+    <div className="list-editor">
+      <span className="lbl">{label}</span>
+      <div className="chips">
+        {items.length === 0 && <span className="meta-line">None</span>}
+        {items.map(x => (
+          <button type="button" key={x} className="chip" title="Remove" onClick={() => confirm(`Remove ${x}?`) && onSave(items.filter(y => y !== x))}>{x} ✕</button>
+        ))}
+      </div>
+      <form className="row" onSubmit={e => { e.preventDefault(); if (v.trim()) { onSave([...items, v.trim().toLowerCase()]); setV(''); } }}>
+        <input type="text" value={v} onChange={e => setV(e.target.value)} placeholder={placeholder} autoCapitalize="off" autoCorrect="off" spellCheck="false" aria-label={label} />
+        <button type="submit" className="secondary">Add</button>
+      </form>
+    </div>
+  );
+}
+
+function AdminPanel({ active }) {
+  const [state, setState] = useState({ status: 'loading' });
+  const [msg, setMsg] = useState('');
+  const [filter, setFilter] = useState('');
+  const load = () => fetch('/api/admin/users').then(r => r.json().then(d => (r.ok ? d : Promise.reject(new Error(d.error)))))
+    .then(d => setState({ status: 'done', ...d })).catch(e => setState({ status: 'error', error: e.message }));
+  useEffect(() => { if (active) load(); }, [active]);
+  const act = async (fn, done) => {
+    setMsg('');
+    try { await fn(); setMsg(done); load(); } catch (e) { setMsg(e.message); }
+  };
+  const saveRules = rules => act(() => postJSON('/api/admin/rules', rules, 'PUT'), 'Saved.');
+  if (state.status === 'loading') return <Loading text="Loading accounts…" />;
+  if (state.status === 'error') return <div className="error">{state.error}</div>;
+  const users = state.users.filter(u => !filter || `${u.name} ${u.email}`.toLowerCase().includes(filter.toLowerCase()));
+  const when = ms => (ms ? ago(ms) : 'never');
+  return (
+    <>
+      <section className="panel">
+        <h2>Accounts ({state.users.length})</h2>
+        {!state.setup.mail && <div className="notice">Email codes aren't set up yet, so nobody else can sign in. Add RESEND_API_KEY (or BREVO_API_KEY) and MAIL_FROM on Render.</div>}
+        {!state.setup.persistent && <div className="notice">The shared cache is off, so accounts are lost when the server sleeps.</div>}
+        <input type="search" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Search name or email" aria-label="Search accounts" />
+        <ul className="accounts">
+          {users.map(u => (
+            <li key={u.id} className={u.status === 'revoked' ? 'revoked' : ''}>
+              <div><b>{u.name}</b> {u.status === 'revoked' && <span className="tag warn">Revoked</span>}</div>
+              <div className="meta-line">{u.email}</div>
+              <div className="meta-line">Joined {when(u.created)}, last used {when(u.lastSeen)}</div>
+              <div className="actions">
+                {u.status === 'revoked'
+                  ? <button type="button" className="secondary" onClick={() => act(() => postJSON(`/api/admin/users/${u.id}/restore`), `${u.name} can sign in again.`)}>Restore</button>
+                  : <button type="button" className="secondary" onClick={() => confirm(`Revoke ${u.name}? They're signed out everywhere, can't sign back in, and their requests and answers are removed.`)
+                      && act(() => postJSON(`/api/admin/users/${u.id}/revoke`), `${u.name} was revoked.`)}>Revoke</button>}
+                <button type="button" className="link" onClick={() => confirm(`Delete ${u.name}'s account? They could sign up again if their email is still eligible.`)
+                  && act(() => postJSON(`/api/admin/users/${u.id}`, null, 'DELETE'), 'Account deleted.')}>Delete</button>
+              </div>
+            </li>
+          ))}
+          {users.length === 0 && <li className="meta-line">No accounts{filter ? ' match' : ' yet'}.</li>}
+        </ul>
+        {msg && <p className="meta-line">{msg}</p>}
+      </section>
+      <section className="panel">
+        <h2>Who can join</h2>
+        <p>Anyone with an email at these airline domains can sign up. Approved emails let in family members or retirees with other addresses.</p>
+        <ListEditor label="Airline email domains" items={state.rules.domains} placeholder="e.g. delta.com"
+          onSave={domains => saveRules({ ...state.rules, domains })} />
+        <ListEditor label="Approved emails" items={state.rules.emails} placeholder="name@gmail.com"
+          onSave={emails => saveRules({ ...state.rules, emails })} />
+      </section>
     </>
   );
 }
@@ -2387,7 +2558,7 @@ function SharedView({ id }) {
         {state.status === 'done' && (
           <>
             <p className="meta-line">Updated {new Date(state.data.updated).toLocaleString()}. Plan A is the first choice; B and C are backups.</p>
-            <PlanTab settings={{ minConnect: 45 }} plans={plans} setPlans={() => {}} marks={{}} onLoads={() => {}} readOnly />
+            <PlanTab settings={{ minConnect: 45 }} plans={plans} setPlans={() => {}} marks={{}} onLoads={() => {}} readOnly shareId={id} />
             {!state.data.liveAvailable && <p className="hint">Live status isn't set up for shared links on this server.</p>}
           </>
         )}
@@ -2412,7 +2583,7 @@ function NumberField({ label, value, min, max, hint, onChange }) {
   );
 }
 
-function SettingsTab({ settings, update, active, onTestAlerts }) {
+function SettingsTab({ settings, update, active, onTestAlerts, account, admin, onRenamed, onSignOut }) {
   const [reveal, setReveal] = useState(false);
   const [check, setCheck] = useState(null);
   const [cacheMsg, setCacheMsg] = useState('');
@@ -2447,6 +2618,9 @@ function SettingsTab({ settings, update, active, onTestAlerts }) {
 
   return (
     <>
+      <AccountPanel account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} />
+      {admin && <AdminPanel active={active} />}
+
       <section className="panel">
         <h2>AirLabs API key</h2>
         <p>Saved only in this browser on this device. Get a key from your airlabs.co account dashboard.</p>
@@ -2642,7 +2816,9 @@ const TABS = [
   },
 ];
 
-function App() {
+function App({ account: initialAccount, admin, onSignOut }) {
+  const [account, setAccount] = useState(initialAccount);
+  const onRenamed = name => setAccount(a => ({ ...a, name }));
   const [settings, setSettings] = useState(loadSettings);
   const [tab, setTab] = usePersisted('tab', () => (loadSettings().apiKey ? 'routes' : 'settings'));
   const [lastLoads, setLastLoads] = usePersisted('lastLoads', null);
@@ -2937,10 +3113,11 @@ function App() {
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
         <div hidden={tab !== 'requests'}>
-          <RequestsTab settings={settings} update={update} active={tab === 'requests'} onOpenTravelNet={openTravelNet} onAsk={askLoads}
+          <RequestsTab settings={settings} account={account} onRenamed={onRenamed} active={tab === 'requests'} onOpenTravelNet={openTravelNet} onAsk={askLoads}
             onToast={setToast} onPush={requestPush} refreshKey={requestsKey} />
         </div>
-        <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts}/></div>
+        <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts}
+          account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} /></div>
       </main>
       </MarksContext.Provider>
       {sheet && (
@@ -2963,5 +3140,27 @@ function App() {
   );
 }
 
+function Root() {
+  const [me, setMe] = useState({ status: 'loading' });
+  const check = () => fetch('/api/auth/me').then(r => r.json())
+    .then(d => setMe({ status: 'done', ...d })).catch(() => setMe({ status: 'offline' }));
+  useEffect(() => {
+    check();
+    const out = () => setMe(m => (m.user ? { ...m, user: null, admin: false } : m));
+    window.addEventListener('wp-signed-out', out);
+    return () => window.removeEventListener('wp-signed-out', out);
+  }, []);
+  const signOut = async () => {
+    await fetch('/api/auth/signout', { method: 'POST' }).catch(() => {});
+    setMe(m => ({ ...m, user: null, admin: false }));
+  };
+  if (me.status === 'loading') return <div className="app"><main><Loading text="Starting Waypoint…" /></main></div>;
+  if (me.status === 'offline') {
+    return <div className="app"><main><div className="empty">Can't reach Waypoint. Check your connection. <button className="link" onClick={check}>Try again</button></div></main></div>;
+  }
+  if (!me.user) return <SignIn setup={me.setup} onSignedIn={d => setMe(m => ({ ...m, user: d.user, admin: d.admin }))} />;
+  return <App key={me.user.id} account={me.user} admin={me.admin} onSignOut={signOut} />;
+}
+
 const shareId = new URLSearchParams(location.search).get('share');
-ReactDOM.createRoot(document.getElementById('root')).render(shareId ? <SharedView id={shareId} /> : <App />);
+ReactDOM.createRoot(document.getElementById('root')).render(shareId ? <SharedView id={shareId} /> : <Root />);

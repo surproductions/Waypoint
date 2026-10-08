@@ -13,6 +13,7 @@ const places = require('./lib/places');
 const fares = require('./lib/fares');
 const alerts = require('./lib/alerts');
 const requests = require('./lib/requests');
+const accounts = require('./lib/accounts');
 const crypto = require('crypto');
 adb.onRequest(key => store.countRequest('adb', key));
 const cabins = require('./lib/cabins.json');
@@ -29,7 +30,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.22';
+const VERSION = '2026-10-03.23';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -38,6 +39,43 @@ app.use(express.static(path.join(__dirname, 'public'), {
 }));
 
 app.get('/api/version', (req, res) => res.json({ version: VERSION }));
+
+/* ---------- sign-in: only verified airline emails (and the admin) can use the API ---------- */
+app.set('trust proxy', 1);
+const COOKIE = 'wp_session';
+const tokenOf = req => {
+  const m = String(req.get('cookie') || '').match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`));
+  return m ? decodeURIComponent(m[1]) : '';
+};
+function setSession(req, res, token, admin) {
+  const maxAge = admin ? 12 * 3600 : 180 * 86400;
+  res.setHeader('Set-Cookie', `${COOKIE}=${token ? encodeURIComponent(token) : ''}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${token ? maxAge : 0}${req.secure ? '; Secure' : ''}`);
+}
+const ipOf = req => String(req.get('x-forwarded-for') || req.ip || '').split(',')[0].trim();
+
+// Family links stay public: their live refresh may look up the flights in that shared plan.
+async function sharedFlightAllowed(req) {
+  const id = String(req.get('x-share-id') || '');
+  if (req.method !== 'GET' || req.path !== '/flight' || !id) return false;
+  const entry = shares.get(id) || await store.get('share:' + id);
+  const flight = String(req.query.flight || '').toUpperCase();
+  return Boolean(entry?.plan?.options?.some(o => o.segments.some(s => s.flight === flight && s.date === req.query.date)));
+}
+const PUBLIC_API = [/^\/version$/, /^\/auth\//, /^\/push\/key$/, /^\/alerts\/run$/, /^\/ics$/];
+app.use('/api', async (req, res, next) => {
+  try {
+    req.auth = await accounts.session(tokenOf(req));
+    if (req.auth) return next();
+    if (PUBLIC_API.some(r => r.test(req.path))) return next();
+    if (req.method === 'GET' && /^\/share\/[^/]+$/.test(req.path)) return next();
+    if (await sharedFlightAllowed(req)) return next();
+    res.status(401).json({ error: 'Please sign in.', signin: true });
+  } catch (e) {
+    next(e);
+  }
+});
+
+
 
 class HttpError extends Error {
   constructor(message, status = 400) {
@@ -52,6 +90,52 @@ const wrap = fn => (req, res) =>
     if (status >= 500) console.error(err);
     res.status(status).json({ error: err.message || 'The server hit an unexpected error.' });
   });
+
+app.get('/api/auth/me', (req, res) => res.json({ user: req.auth?.user || null, admin: Boolean(req.auth?.admin), setup: accounts.status() }));
+app.post('/api/auth/start', wrap(async (req, res) => {
+  res.json(await accounts.start(req.body?.email, ipOf(req)));
+}));
+app.post('/api/auth/verify', wrap(async (req, res) => {
+  const out = await accounts.verify(req.body?.email, req.body?.code, req.body?.name);
+  setSession(req, res, out.token, false);
+  res.json({ user: out.user, admin: false });
+}));
+app.post('/api/auth/admin', wrap(async (req, res) => {
+  const out = await accounts.adminLogin(req.body?.password, ipOf(req));
+  setSession(req, res, out.token, true);
+  res.json({ user: out.user, admin: true });
+}));
+app.post('/api/auth/signout', wrap(async (req, res) => {
+  await accounts.endSession(tokenOf(req));
+  setSession(req, res, '', false);
+  res.json({ ok: true });
+}));
+app.post('/api/auth/name', wrap(async (req, res) => {
+  if (!req.auth) throw new HttpError('Please sign in.', 401);
+  res.json(await accounts.rename(req.auth.user.id, req.body?.name));
+}));
+
+/* ---------- admin: accounts and who may join ---------- */
+app.use('/api/admin', (req, res, next) => (req.auth?.admin ? next() : res.status(403).json({ error: 'Admin sign-in needed.' })));
+app.get('/api/admin/users', wrap(async (req, res) => {
+  res.json({ users: await accounts.listUsers(), rules: await accounts.getRules(), setup: accounts.status() });
+}));
+app.post('/api/admin/users/:id/revoke', wrap(async (req, res) => {
+  await accounts.setStatus(String(req.params.id), 'revoked');
+  await requests.purgeUser(String(req.params.id));
+  res.json({ ok: true });
+}));
+app.post('/api/admin/users/:id/restore', wrap(async (req, res) => {
+  res.json(await accounts.setStatus(String(req.params.id), 'active'));
+}));
+app.delete('/api/admin/users/:id', wrap(async (req, res) => {
+  await accounts.removeUser(String(req.params.id));
+  await requests.purgeUser(String(req.params.id));
+  res.json({ ok: true });
+}));
+app.put('/api/admin/rules', wrap(async (req, res) => {
+  res.json(await accounts.setRules(req.body || {}));
+}));
 
 function apiKeyFrom(req) {
   const key = (req.get('x-airlabs-key') || process.env.AIRLABS_API_KEY || '').trim();
@@ -429,7 +513,7 @@ app.post('/api/push/test', wrap(async (req, res) => {
 
 /* ---------- load requests, open to everyone ---------- */
 const clientIp = req => String(req.get('x-forwarded-for') || req.ip || '').split(',')[0].trim();
-const member = req => requests.auth(req.get('x-member'));
+const member = async req => req.auth.user;
 // Push to people; forget phones whose registration has expired.
 const pushAll = list => Promise.all((list || []).map(async n => {
   const r = await alerts.send(n.subscription, n.payload);
@@ -529,12 +613,6 @@ app.get('/api/requests/flights', wrap(async (req, res) => {
   res.json({ flights, message });
 }));
 
-app.post('/api/requests/me', wrap(async (req, res) => {
-  res.json({ ...await requests.register(req.body?.name, clientIp(req)), persistent: requests.persistent() });
-}));
-app.post('/api/requests/name', wrap(async (req, res) => {
-  res.json(await requests.rename(await member(req), req.body?.name));
-}));
 app.get('/api/requests', wrap(async (req, res) => {
   res.json({ ...await requests.list(await member(req)), persistent: requests.persistent() });
 }));

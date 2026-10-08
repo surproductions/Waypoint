@@ -576,3 +576,11 @@ summary { cursor: pointer; color: var(--water); }
 .pick { width: 100%; text-align: left; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 10px 12px; font: inherit; color: inherit; cursor: pointer; }
 .pick .meta-line { display: block; margin: 2px 0 0; }
 .pick[aria-pressed="true"] { border-color: var(--airway); box-shadow: 0 0 0 2px var(--airway); }
+
+/* ---------- accounts ---------- */
+.accounts { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+.accounts li { border-top: 1px solid var(--rule); padding-top: 10px; }
+.accounts li.revoked { opacity: 0.7; }
+.accounts .meta-line { margin: 2px 0 0; word-break: break-all; }
+.list-editor { margin-top: 14px; }
+.list-editor .row { grid-template-columns: 1fr auto; margin-top: 8px; }

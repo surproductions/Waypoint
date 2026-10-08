@@ -8,8 +8,13 @@ iPhone (often saved to the Home Screen).
 ## Rules
 - Never scrape, automate or log in to Delta TravelNet/DeltaNet. Waypoint only links
   to TravelNet and copies flight details.
-- Load requests (lib/requests.js) are one open feed: anyone using Waypoint enters a
-  name and can ask, read and answer (the user chose this over private groups). People
+- Sign-in is required (lib/accounts.js): people join only by verifying an email code
+  at an allowed airline domain (default delta.com) or an address the admin approved;
+  the admin signs in with ADMIN_PASSWORD and can revoke, restore and delete accounts.
+  Public without sign-in: /api/version, /api/auth/*, /api/push/key, /api/alerts/run,
+  /api/ics, family links (/api/share/:id, plus /api/flight for flights in that plan).
+- Load requests (lib/requests.js) are one feed shared by every signed-in account
+  (the user chose this over private groups). People
   type what they saw in TravelNet; requests plus answers are deleted the day after the
   flight. Never keep load history, use it for estimates, or expose it via MCP.
   Standby "odds" are heuristics (lib/odds.js and the copy in public/app.jsx), not loads.
@@ -39,10 +44,13 @@ iPhone (often saved to the Home Screen).
 - lib/alerts.js + public/sw.js: Web Push alerts. cron-job.org calls
   /api/alerts/run?secret=ALERT_SECRET every 10 min. VAPID keys live in Upstash;
   the VAPID subject is the site's https address (Apple rejects placeholders).
-- lib/requests.js: open load requests (Requests tab). Each phone registers a name and
-  gets a member id + key (X-Member header); the feed is one Upstash key (rq:feed),
-  people rq:m:<id>, push subscriptions rq:subs (off / answers / all). Limits: 10 open
-  requests per person, 10 sign-ups and 40 flight searches per IP per hour.
+- lib/accounts.js: email-code sign-in (Resend or Brevo), HttpOnly cookie wp_session
+  (180 days; admin 12 hours). Upstash keys: au:users (all accounts), au:rules (allowed
+  domains + approved emails), au:s:<sha> sessions, au:c:<sha> pending codes. Revoking
+  ends every session and removes the person's requests and answers.
+- lib/requests.js: load requests (Requests tab) tied to accounts; the feed is one
+  Upstash key (rq:feed), push subscriptions rq:subs (off / answers / all). Limits: 10
+  open requests per person, 40 flight searches per IP per hour.
   Requests must be real flights: /api/requests/flights finds them (by number or nonstop
   route, cached AirLabs routes) and HMAC-signs each result; unsigned asks (e.g. from a
   saved plan) are checked against the schedule by flight number before saving.
@@ -56,7 +64,8 @@ iPhone (often saved to the Home Screen).
 
 ## Render environment variables
 AIRLABS_API_KEY, AERODATABOX_KEY, TRAVELPAYOUTS_TOKEN, UPSTASH_REDIS_REST_URL,
-UPSTASH_REDIS_REST_TOKEN, ALERT_SECRET, MCP_SECRET. Optional: VAPID_PUBLIC_KEY,
+UPSTASH_REDIS_REST_TOKEN, ALERT_SECRET, MCP_SECRET, ADMIN_PASSWORD, MAIL_FROM and
+RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
 VAPID_PRIVATE_KEY, VAPID_SUBJECT, MAX_PAGES, ROUTES_PAGE_LIMIT, ALERT_CACHE_MS.
 Users can also enter their own AirLabs/AeroDataBox/Travelpayouts keys in Settings
 (stored on the phone and sent as X-AirLabs-Key, X-ADB-Key, X-TP-Token headers).
