@@ -8,10 +8,10 @@ iPhone (often saved to the Home Screen).
 ## Rules
 - Never scrape, automate or log in to Delta TravelNet/DeltaNet. Waypoint only links
   to TravelNet and copies flight details.
-- Loads are shared only inside a private load-sharing group (lib/group.js): members
-  type what they saw in TravelNet; only holders of the group code can read it, and
-  requests plus answers are deleted the day after the flight. Never keep load
-  history, use it for estimates, or show it outside the group (no MCP access).
+- Load requests (lib/requests.js) are one open feed: anyone using Waypoint enters a
+  name and can ask, read and answer (the user chose this over private groups). People
+  type what they saw in TravelNet; requests plus answers are deleted the day after the
+  flight. Never keep load history, use it for estimates, or expose it via MCP.
   Standby "odds" are heuristics (lib/odds.js and the copy in public/app.jsx), not loads.
   The Plan tab's "Estimate check" compares them with the user's own Got on / Didn't get on
   taps, kept in the phone's localStorage (marks) only; never send or share it.
@@ -39,10 +39,11 @@ iPhone (often saved to the Home Screen).
 - lib/alerts.js + public/sw.js: Web Push alerts. cron-job.org calls
   /api/alerts/run?secret=ALERT_SECRET every 10 min. VAPID keys live in Upstash;
   the VAPID subject is the site's https address (Apple rejects placeholders).
-- lib/group.js: invite-only load requests (Requests tab). 8-character group code;
-  each phone gets a member id + key (X-Group-Code / X-Group-Member headers). Stored
-  in Upstash per group; optional Web Push for new requests and answers.
-  Requests must be real flights: /api/group/flights finds them (by number or nonstop
+- lib/requests.js: open load requests (Requests tab). Each phone registers a name and
+  gets a member id + key (X-Member header); the feed is one Upstash key (rq:feed),
+  people rq:m:<id>, push subscriptions rq:subs (off / answers / all). Limits: 10 open
+  requests per person, 10 sign-ups and 40 flight searches per IP per hour.
+  Requests must be real flights: /api/requests/flights finds them (by number or nonstop
   route, cached AirLabs routes) and HMAC-signs each result; unsigned asks (e.g. from a
   saved plan) are checked against the schedule by flight number before saving.
 - lib/mcp.js: Claude connector at /mcp/MCP_SECRET (stateless Streamable HTTP).

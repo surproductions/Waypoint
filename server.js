@@ -12,7 +12,7 @@ const store = require('./lib/store');
 const places = require('./lib/places');
 const fares = require('./lib/fares');
 const alerts = require('./lib/alerts');
-const group = require('./lib/group');
+const requests = require('./lib/requests');
 const crypto = require('crypto');
 adb.onRequest(key => store.countRequest('adb', key));
 const cabins = require('./lib/cabins.json');
@@ -29,7 +29,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.21';
+const VERSION = '2026-10-03.22';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -398,7 +398,7 @@ const serverAirLabs = (process.env.AIRLABS_API_KEY || '').trim();
 const serverAdb = (process.env.AERODATABOX_KEY || '').trim();
 const ALERT_CACHE_MS = Number(process.env.ALERT_CACHE_MS) || 4 * 60e3; // shorter than the 10-minute schedule
 
-app.use(['/api/push', '/api/watch', '/api/alerts', '/api/group'], (req, res, next) => { alerts.setSubject(req.get('host')); next(); });
+app.use(['/api/push', '/api/watch', '/api/alerts', '/api/requests'], (req, res, next) => { alerts.setSubject(req.get('host')); next(); });
 
 app.get('/api/push/key', wrap(async (req, res) => {
   const k = await alerts.vapid();
@@ -427,14 +427,25 @@ app.post('/api/push/test', wrap(async (req, res) => {
   res.json(r);
 }));
 
-/* ---------- load requests in a private group ---------- */
+/* ---------- load requests, open to everyone ---------- */
 const clientIp = req => String(req.get('x-forwarded-for') || req.ip || '').split(',')[0].trim();
-const member = req => group.auth(req.get('x-group-code'), req.get('x-group-member'));
-// Push to group members; forget phones whose registration has expired.
-const pushAll = (code, list) => Promise.all((list || []).map(async n => {
+const member = req => requests.auth(req.get('x-member'));
+// Push to people; forget phones whose registration has expired.
+const pushAll = list => Promise.all((list || []).map(async n => {
   const r = await alerts.send(n.subscription, n.payload);
-  if (r.gone) await group.dropPush(code, n.member);
+  if (r.gone) await requests.dropPush(n.member);
 })).catch(() => {});
+// The finder is open to anyone, so cap searches per address to protect the AirLabs quota.
+const searches = new Map();
+function searchLimit(req) {
+  const ip = clientIp(req);
+  const now = Date.now();
+  const recent = (searches.get(ip) || []).filter(t => now - t < 3600e3);
+  if (recent.length >= 40) throw new HttpError('Too many flight searches. Try again in a bit.', 429);
+  searches.set(ip, [...recent, now]);
+}
+// Old private groups held loads; clear them out once.
+store.dropMatching('grp:*').catch(() => {});
 
 // Requests must be for real flights. People find them here (by number or by
 // route, from the cached AirLabs schedule) and each result is signed, so
@@ -473,21 +484,22 @@ async function scheduledFlights(flight, date, apiKey, stats) {
   }
   return out.sort((a, b) => a.depAbs - b.depAbs);
 }
-const groupFlightNo = v => {
+const requestFlightNo = v => {
   const f = String(v || '').toUpperCase().replace(/\s+/g, '');
   if (!/^[A-Z0-9]{2}\d{1,4}[A-Z]?$/.test(f)) throw new HttpError('Enter a flight number like DL1234.');
   return f;
 };
 
-app.get('/api/group/flights', wrap(async (req, res) => {
+app.get('/api/requests/flights', wrap(async (req, res) => {
   await member(req);
+  searchLimit(req);
   const apiKey = apiKeyFrom(req);
   const stats = { calls: 0, cached: 0, truncated: false };
   const date = isoDate(req.query.date);
   let flights;
   let message = null;
   if (req.query.flight) {
-    const flight = groupFlightNo(req.query.flight);
+    const flight = requestFlightNo(req.query.flight);
     flights = await scheduledFlights(flight, date, apiKey, stats);
     if (!flights.length) message = `${flight} isn't on the schedule that day. Check the number and date, or search by route.`;
   } else {
@@ -517,54 +529,48 @@ app.get('/api/group/flights', wrap(async (req, res) => {
   res.json({ flights, message });
 }));
 
-app.post('/api/group', wrap(async (req, res) => {
-  res.json({ ...await group.create(req.body?.name), persistent: group.persistent() });
+app.post('/api/requests/me', wrap(async (req, res) => {
+  res.json({ ...await requests.register(req.body?.name, clientIp(req)), persistent: requests.persistent() });
 }));
-app.post('/api/group/join', wrap(async (req, res) => {
-  res.json({ ...await group.join(req.body?.code, req.body?.name, clientIp(req)), persistent: group.persistent() });
+app.post('/api/requests/name', wrap(async (req, res) => {
+  res.json(await requests.rename(await member(req), req.body?.name));
 }));
-app.post('/api/group/leave', wrap(async (req, res) => {
-  const { code, id } = await member(req);
-  res.json(await group.leave(code, id));
+app.get('/api/requests', wrap(async (req, res) => {
+  res.json({ ...await requests.list(await member(req)), persistent: requests.persistent() });
 }));
-app.get('/api/group/requests', wrap(async (req, res) => {
-  const { code, id } = await member(req);
-  res.json({ ...await group.list(code, id), persistent: group.persistent() });
-}));
-app.post('/api/group/requests', wrap(async (req, res) => {
-  const { code, id } = await member(req);
+app.post('/api/requests', wrap(async (req, res) => {
+  const me = await member(req);
   const b = req.body || {};
   const claimed = {
-    flight: groupFlightNo(b.flight), date: isoDate(b.date),
+    flight: requestFlightNo(b.flight), date: isoDate(b.date),
     dep: String(b.dep || '').toUpperCase(), arr: String(b.arr || '').toUpperCase(), time: String(b.time || ''),
   };
   let f = null;
   if (b.sig && sigMatches(b.sig, await flightSig(claimed))) f = claimed;
   else {
     // Not from the flight finder (e.g. a saved plan): check the schedule.
+    searchLimit(req);
     const found = await scheduledFlights(claimed.flight, claimed.date, apiKeyFrom(req), { calls: 0, cached: 0, truncated: false });
     f = found.find(x => (!claimed.dep || x.dep === claimed.dep) && (!claimed.arr || x.arr === claimed.arr));
     if (!f) {
       throw new HttpError(`${claimed.flight}${claimed.dep ? ` from ${claimed.dep}` : ''} isn't on the schedule that day. Find it with Search flights on the Requests tab.`);
     }
   }
-  const out = await group.ask(code, id, { ...f, airline: b.airline || f.airline || f.flight.slice(0, 2), note: b.note });
-  await pushAll(code, out.notify);
+  const out = await requests.ask(me, { ...f, airline: b.airline || f.airline || f.flight.slice(0, 2) }, b.note);
+  await pushAll(out.notify);
   res.json({ request: out.request, existed: Boolean(out.existed) });
 }));
-app.post('/api/group/requests/:id/answers', wrap(async (req, res) => {
-  const { code, id } = await member(req);
-  const out = await group.answer(code, id, String(req.params.id), req.body || {});
-  await pushAll(code, out.notify);
+app.post('/api/requests/:id/answers', wrap(async (req, res) => {
+  const out = await requests.answer(await member(req), String(req.params.id), req.body || {});
+  await pushAll(out.notify);
   res.json({ request: out.request });
 }));
-app.delete('/api/group/requests/:id', wrap(async (req, res) => {
-  const { code, id } = await member(req);
-  res.json(await group.remove(code, id, String(req.params.id)));
+app.delete('/api/requests/:id', wrap(async (req, res) => {
+  res.json(await requests.remove(await member(req), String(req.params.id)));
 }));
-app.post('/api/group/push', wrap(async (req, res) => {
-  const { code, id } = await member(req);
-  res.json(await group.setPush(code, id, req.body?.subscription || null));
+app.post('/api/requests/push', wrap(async (req, res) => {
+  const mode = ['off', 'answers', 'all'].includes(req.body?.mode) ? req.body.mode : 'off';
+  res.json(await requests.setPush(await member(req), req.body?.subscription || null, mode));
 }));
 
 // Called every 10 minutes by a free scheduler such as cron-job.org.
