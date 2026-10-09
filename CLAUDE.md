@@ -144,7 +144,10 @@ iPhone (often saved to the Home Screen).
   than 15 min ago fold under "Show N earlier flights". boardStatus gives the pill: green on time /
   early / departed on time, amber 15–59 min late, red cancelled / diverted / 60+ late, blue in the
   air, grey scheduled. The time column shows the revised time (timeTone colour) over the struck
-  scheduled time; Term and Gate chips sit next to the pill. "UTC" shows only when arrUtc === true.
+  scheduled time; under the pill one line holds Term, Gate (TBD for today's upcoming flights) and the
+  standby estimate. "UTC" shows only when arrUtc === true. AeroDataBox often lacks gates, so for
+  today's board addGates() in server.js fills them from AirLabs schedules (one request per airport and
+  direction, cached 10 min; only same-date rows).
 - lib/aerodatabox.js: RapidAPI, 1 req/sec queue; departures and arrivals boards by 12h windows,
   flight by number/date, flights by tail number (where's my plane).
 - lib/store.js: optional Upstash Redis shared cache (gzip), usage counters.

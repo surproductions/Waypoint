@@ -1246,3 +1246,11 @@ summary { cursor: pointer; color: var(--water); }
 .toast { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
 :root[data-theme="light"] .tabbar { box-shadow: 0 8px 24px rgba(15, 27, 51, .14); }
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .tabbar { box-shadow: 0 8px 24px rgba(15, 27, 51, .14); } }
+.dep-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; }
+.dep-tags .odds { margin: 0; padding: 2px 8px; font-size: 13px; }
+.odds-pre { font-style: normal; font-weight: 500; opacity: .8; }
+.dep-tags { gap: 4px; flex-wrap: wrap; }
+.dep-row > :nth-child(2) { min-width: 0; }
+.dep-tags .gate-chip.small, .dep-tags .odds { padding: 2px 6px; font-size: 12px; white-space: nowrap; }
+.dep-tags .gate-chip.small i, .dep-tags .odds-pre { font-size: 10px; }
+.dep-tags { gap: 3px; } .dep-tags .gate-chip.small, .dep-tags .odds { padding: 2px 5px; } .dep-row { column-gap: 10px; }

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.59';
+const APP_VERSION = '2026-10-03.60';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1182,28 +1182,30 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
                         {f.flight}
                         {!q.airline && AIRLINE_NAMES[f.airline] && ` ${airlineName(f.airline)}`}
                         {f.aircraft && `, ${f.aircraft}`}
-                        {arriving && f.live?.baggage && `, bags ${f.live.baggage}`}
                         {f.codeshareOf && `, operated as ${f.codeshareOf}`}
                         {f.alsoSoldAs?.length > 0 && `, also ${f.alsoSoldAs.slice(0, 2).join(', ')}`}
                       </div>
-                      <div className="dep-status">
-                        {f.live && <StatusPill small st={boardStatus(f, arriving)} />}
+                      {f.live && <div className="dep-status"><StatusPill small st={boardStatus(f, arriving)} /></div>}
+                      {/* One line: terminal, gate (TBD until it's posted, for today) and the standby estimate. */}
+                      <div className="dep-tags">
                         {(() => {
                           const gate = f.live && f.live.gate;
                           const term = arriving ? f.arrTerminal : f.depTerminal;
-                          if (!gate && !term) return null;
+                          const today = q.date === todayISO() && !isPast(f) && !String(f.live?.status || '').startsWith('cancel');
                           return (
-                            <span className="dep-gate">
+                            <>
                               {term && <span className="gate-chip small"><i>Term</i> {term}</span>}
-                              {gate && <span className="gate-chip gate small"><i>Gate</i> {gate}</span>}
-                            </span>
+                              {gate ? <span className="gate-chip gate small"><i>Gate</i> {gate}</span>
+                                : today && <span className="gate-chip gate tbd small"><i>Gate</i> TBD</span>}
+                            </>
                           );
                         })()}
+                        {f.depTime && (
+                          <OddsTag odds={legOdds({ depDate: seg.date, depTime: f.depTime, aircraft: f.aircraft },
+                            { freq: state.data.flights.filter(x => otherOf(x) === otherOf(f)).length })} compact />
+                        )}
+                        {arriving && f.live?.baggage && <span className="gate-chip small"><i>Bags</i> {f.live.baggage}</span>}
                       </div>
-                      {f.depTime && (
-                        <OddsTag odds={legOdds({ depDate: seg.date, depTime: f.depTime, aircraft: f.aircraft },
-                          { freq: state.data.flights.filter(x => otherOf(x) === otherOf(f)).length })} compact />
-                      )}
                     </div>
                     <div className="dep-right">
                       {arriving ? (
@@ -2757,12 +2759,12 @@ function legOdds(leg, ctx = {}) {
   return { score, level: level(score), reasons };
 }
 
-function OddsTag({ odds, compact }) {
+function OddsTag({ odds, compact, prefix }) {
   if (!odds) return null;
   const why = odds.reasons.slice(0, compact ? 2 : 4).map(r => r.text).join(', ');
   return (
     <span className={`odds odds-${odds.level}`} title={why}>
-      {LEVEL_LABEL[odds.level]}{!compact && why ? `: ${why}` : ''}
+      {prefix && <i className="odds-pre">{prefix} </i>}{LEVEL_LABEL[odds.level]}{!compact && why ? `: ${why}` : ''}
     </span>
   );
 }
