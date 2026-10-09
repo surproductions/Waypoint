@@ -41,6 +41,10 @@ iPhone (often saved to the Home Screen).
   Babel compiles); the app calls window.hideSplash() when ready. Sign-in (SignIn in
   app.jsx) has no visible admin link: tapping the logo 7 times within 4 seconds opens
   admin sign-in. App icons: public/icon.svg, icon-512.png, apple-touch-icon.png.
+- Look: deep navy dark mode (#070C1A background, #111A2E cards) and clean light mode,
+  blue (--airway) for anything highlighted; colors are CSS variables in styles.css.
+  Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
+  via window.applyTheme in index.html, applied before first paint.
 - lib/engine.js: routes (AirLabs weekly patterns), codeshare dedupe onto the
   operating flight (regional carriers shown under their mainline brand via
   REGIONAL_BRANDS), connection search up to 3 stops with Pareto pruning.

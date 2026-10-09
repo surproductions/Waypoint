@@ -3,8 +3,8 @@
   "short_name": "Waypoint",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#1B2A47",
-  "theme_color": "#1B2A47",
+  "background_color": "#070C1A",
+  "theme_color": "#070C1A",
   "icons": [
     { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" },
     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },

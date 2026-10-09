@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.25';
+const APP_VERSION = '2026-10-03.26';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -18,6 +18,7 @@ const DEFAULTS = {
   loadsUrl: '',
   saver: false,
   nights: 2,
+  theme: 'system',
   v: 2,
 };
 function loadSettings() {
@@ -2371,9 +2372,9 @@ if (!window.__wpFetch) {
 function WaypointMark({ size = 56 }) {
   return (
     <svg viewBox="0 0 64 64" width={size} height={size} aria-hidden="true">
-      <circle cx="32" cy="32" r="28" fill="none" stroke="#F3DDE9" strokeOpacity=".28" strokeWidth="2" />
-      <path d="M32 5 L37.5 26.5 L59 32 L37.5 37.5 L32 59 L26.5 37.5 L5 32 L26.5 26.5 Z" fill="#EB78B4" />
-      <circle cx="32" cy="32" r="4.5" fill="#1B2A47" />
+      <circle cx="32" cy="32" r="28" fill="none" stroke="#CFE3FF" strokeOpacity=".28" strokeWidth="2" />
+      <path d="M32 5 L37.5 26.5 L59 32 L37.5 37.5 L32 59 L26.5 37.5 L5 32 L26.5 26.5 Z" fill="#4DA3FF" />
+      <circle cx="32" cy="32" r="4.5" fill="#0A1328" />
     </svg>
   );
 }
@@ -2382,14 +2383,14 @@ function WaypointMark({ size = 56 }) {
 function RouteArt() {
   return (
     <svg className="auth-art" viewBox="0 0 320 120" aria-hidden="true">
-      <path className="arc" d="M24 96 Q160 -8 296 70" fill="none" stroke="#EB78B4" strokeWidth="2.5" strokeDasharray="6 7" strokeLinecap="round" />
+      <path className="arc" d="M24 96 Q160 -8 296 70" fill="none" stroke="#4DA3FF" strokeWidth="2.5" strokeDasharray="6 7" strokeLinecap="round" />
       <circle cx="24" cy="96" r="6" fill="#F7F9F5" /><circle cx="24" cy="96" r="12" fill="none" stroke="#F7F9F5" strokeOpacity=".3" />
       <circle cx="296" cy="70" r="6" fill="#F7F9F5" /><circle cx="296" cy="70" r="12" fill="none" stroke="#F7F9F5" strokeOpacity=".3" />
       <g transform="translate(176 32) rotate(12)">
         <path d="M0-9c1.2 0 2 1 2 2.2v5l9 5.2v2.6L2 3.4v5.2l3 2.1v2.1L0 11.6l-5 1.2v-2.1l3-2.1V3.4L-11 6v-2.6l9-5.2v-5C-2-8-1.2-9 0-9Z" fill="#F7F9F5" />
       </g>
-      <text x="24" y="118" fill="#A3AFC4" fontSize="11" textAnchor="middle" fontFamily="inherit">ATL</text>
-      <text x="296" y="92" fill="#A3AFC4" fontSize="11" textAnchor="middle" fontFamily="inherit">SEA</text>
+      <text x="24" y="118" fill="#93A3C2" fontSize="11" textAnchor="middle" fontFamily="inherit">ATL</text>
+      <text x="296" y="92" fill="#93A3C2" fontSize="11" textAnchor="middle" fontFamily="inherit">SEA</text>
     </svg>
   );
 }
@@ -2709,6 +2710,17 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
   return (
     <>
       <AccountPanel account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} />
+
+      <section className="panel">
+        <h2>Appearance</h2>
+        <p>System follows your phone's light or dark setting.</p>
+        <div className="theme-pick" role="group" aria-label="Appearance">
+          {[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([v, label]) => (
+            <button type="button" key={v} className="chip" aria-pressed={(settings.theme || 'system') === v}
+              onClick={() => update({ theme: v })}>{label}</button>
+          ))}
+        </div>
+      </section>
       {admin && <AdminPanel active={active} />}
 
       {admin && <AdminKeys onSaved={onKeysChanged} />}
@@ -2867,7 +2879,7 @@ const TABS = [
     icon: <path d="M4 5h16v10H9l-5 4V5Zm4 4h8M8 12h5" />,
   },
   {
-    id: 'settings', label: 'Settings', title: 'API key and preferences',
+    id: 'settings', label: 'Settings', title: 'Account and preferences',
     icon: <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4" />,
   },
 ];
@@ -3141,6 +3153,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     setLastLoads({ flight: seg.flight, date: seg.date, at: Date.now() });
     setToast(`Copied ${seg.flight}. Search ${seg.dep} to ${seg.arr}, ${fmtDay(seg.date)} in TravelNet.`);
   };
+  useEffect(() => { window.applyTheme?.(stored.theme || 'system'); }, [stored.theme]);
   const update = patch => setSettings(s => {
     const next = { ...s, ...patch };
     saveSettings(next);

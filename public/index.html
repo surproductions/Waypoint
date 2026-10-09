@@ -8,8 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="description" content="Plan standby trips and share loads with other airline employees.">
   <meta name="apple-mobile-web-app-title" content="Waypoint">
-  <meta name="theme-color" content="#E8EEE9" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#121D33" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#F2F5FA" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#070C1A" media="(prefers-color-scheme: dark)">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -23,8 +23,8 @@
     #splash {
       position: fixed; inset: 0; z-index: 1000;
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
-      background: radial-gradient(120% 80% at 50% 30%, #24365B 0%, #1B2A47 55%, #121D33 100%);
-      color: #F7F9F5; transition: opacity .28s ease, transform .28s ease;
+      background: radial-gradient(120% 80% at 50% 30%, #13254A 0%, #0A1328 55%, #060A16 100%);
+      color: #F3F6FB; transition: opacity .28s ease, transform .28s ease;
     }
     #splash.out { opacity: 0; transform: scale(1.03); pointer-events: none; }
     #splash svg { width: 84px; height: 84px; animation: wp-pop .5s cubic-bezier(.2,.9,.3,1.3) both; }
@@ -33,13 +33,24 @@
       letter-spacing: .22em; text-indent: .22em; animation: wp-rise .45s .12s ease-out both;
     }
     #splash .slow { position: absolute; bottom: calc(40px + env(safe-area-inset-bottom, 0px)); font: 14px system-ui, sans-serif;
-      color: #A3AFC4; opacity: 0; animation: wp-fade .3s 6s forwards; }
+      color: #93A3C2; opacity: 0; animation: wp-fade .3s 6s forwards; }
     @keyframes wp-pop { from { opacity: 0; transform: scale(.6) rotate(-45deg); } to { opacity: 1; transform: none; } }
     @keyframes wp-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
     @keyframes wp-fade { to { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { #splash svg, #splash .word { animation: none; } }
   </style>
   <script>
+    // Appearance: 'system' (default), 'light' or 'dark', applied before anything draws.
+    window.applyTheme = function (theme) {
+      var root = document.documentElement;
+      if (theme === 'light' || theme === 'dark') root.setAttribute('data-theme', theme);
+      else root.removeAttribute('data-theme');
+      var dark = theme === 'dark' || (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
+        if (theme === 'light' || theme === 'dark') { m.removeAttribute('media'); m.setAttribute('content', dark ? '#070C1A' : '#F2F5FA'); }
+      });
+    };
+    try { window.applyTheme((JSON.parse(localStorage.getItem('waypoint.settings.v1') || '{}').theme) || 'system'); } catch (e) {}
     window.__splashStart = Date.now();
     // Called by the app once it has something to show; stays at least ~0.4s so it never flickers.
     window.hideSplash = function () {
@@ -56,9 +67,9 @@
 <body>
   <div id="splash" aria-label="Loading Waypoint">
     <svg viewBox="0 0 64 64" aria-hidden="true">
-      <circle cx="32" cy="32" r="28" fill="none" stroke="#F3DDE9" stroke-opacity=".28" stroke-width="2"/>
-      <path d="M32 5 L37.5 26.5 L59 32 L37.5 37.5 L32 59 L26.5 37.5 L5 32 L26.5 26.5 Z" fill="#EB78B4"/>
-      <circle cx="32" cy="32" r="4.5" fill="#1B2A47"/>
+      <circle cx="32" cy="32" r="28" fill="none" stroke="#CFE3FF" stroke-opacity=".28" stroke-width="2"/>
+      <path d="M32 5 L37.5 26.5 L59 32 L37.5 37.5 L32 59 L26.5 37.5 L5 32 L26.5 26.5 Z" fill="#4DA3FF"/>
+      <circle cx="32" cy="32" r="4.5" fill="#0A1328"/>
     </svg>
     <div class="word">WAYPOINT</div>
     <div class="slow">Taking longer than usual…</div>

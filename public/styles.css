@@ -1,34 +1,55 @@
 *, *::before, *::after { box-sizing: border-box; }
 
+/* Palette: clean light mode, deep navy dark mode, blue for anything highlighted.
+ * Theme follows the phone unless Settings → Appearance picks Light or Dark
+ * (sets data-theme on <html>). */
 :root {
-  /* Palette borrowed from enroute charts: chart paper, navy ink, magenta airways */
-  --paper: #E8EEE9;
-  --sheet: #F7F9F5;
-  --ink: #1B2A47;
-  --ink-2: #55627A;
-  --rule: #C3CEC6;
-  --airway: #A3246A;
-  --airway-soft: #F3DDE9;
-  --water: #2B6F80;
-  --warn: #A8521F;
-  --ok: #2E7149;
+    --paper: #F2F5FA;
+    --sheet: #FFFFFF;
+    --ink: #0F1B33;
+    --ink-2: #5B6782;
+    --rule: #DCE3EE;
+    --airway: #1E6FE0;
+    --airway-soft: #E4EEFD;
+    --on-airway: #FFFFFF;
+    --water: #1E6FE0;
+    --warn: #B5541C;
+    --ok: #2E7D4F;
+    --bad: #C2352B;
+    color-scheme: light;
   --display: 'Barlow Condensed', 'Arial Narrow', system-ui, sans-serif;
   --text: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  color-scheme: light dark;
 }
-
+:root[data-theme="dark"] {
+    --paper: #070C1A;
+    --sheet: #111A2E;
+    --ink: #EEF2F8;
+    --ink-2: #8E9AB3;
+    --rule: #1F2B45;
+    --airway: #4DA3FF;
+    --airway-soft: #12284A;
+    --on-airway: #05101F;
+    --water: #6FB4FF;
+    --warn: #F5A76C;
+    --ok: #6FD39A;
+    --bad: #FF7A70;
+    color-scheme: dark;
+}
 @media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #121D33;
-    --sheet: #1A2843;
-    --ink: #E6ECF4;
-    --ink-2: #A3AFC4;
-    --rule: #2C3C5C;
-    --airway: #EB78B4;
-    --airway-soft: #3B2343;
-    --water: #74C3D4;
-    --warn: #F2A06A;
-    --ok: #86CFA0;
+  :root:not([data-theme="light"]) {
+    --paper: #070C1A;
+    --sheet: #111A2E;
+    --ink: #EEF2F8;
+    --ink-2: #8E9AB3;
+    --rule: #1F2B45;
+    --airway: #4DA3FF;
+    --airway-soft: #12284A;
+    --on-airway: #05101F;
+    --water: #6FB4FF;
+    --warn: #F5A76C;
+    --ok: #6FD39A;
+    --bad: #FF7A70;
+    color-scheme: dark;
   }
 }
 
@@ -44,11 +65,6 @@ html, body {
 
 body {
   padding-top: env(safe-area-inset-top, 0px);
-  /* faint chart graticule */
-  background-image:
-    linear-gradient(to right, color-mix(in srgb, var(--ink) 5%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--ink) 5%, transparent) 1px, transparent 1px);
-  background-size: 56px 56px;
   min-height: 100vh;
 }
 
@@ -81,7 +97,7 @@ body {
 .panel {
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 16px;
+  border-radius: 20px;
   padding: 16px;
   margin: 8px 0 16px;
 }
@@ -159,7 +175,7 @@ select {
   background: transparent; color: var(--ink);
   cursor: pointer;
 }
-.chip[aria-pressed="true"] { background: var(--airway); border-color: var(--airway); color: var(--sheet); }
+.chip[aria-pressed="true"] { background: var(--airway); border-color: var(--airway); color: var(--on-airway); }
 .chip .count { opacity: 0.75; margin-left: 4px; font-variant-numeric: tabular-nums; }
 
 .primary, .secondary {
@@ -172,7 +188,7 @@ select {
 .primary {
   width: 100%; margin-top: 16px; min-height: 52px;
   font-size: 22px;
-  background: var(--ink); color: var(--paper);
+  background: var(--airway); color: var(--on-airway);
   border: 0;
 }
 .primary:disabled { opacity: 0.55; cursor: progress; }
@@ -181,7 +197,7 @@ select {
   background: transparent; color: var(--ink);
   border: 1px solid var(--rule);
 }
-.link { background: none; border: 0; padding: 0; color: var(--water); font: inherit; text-decoration: underline; cursor: pointer; }
+.link { background: none; border: 0; padding: 0; color: var(--water); font: inherit; text-decoration: none; font-weight: 500; cursor: pointer; }
 
 /* ---------- status ---------- */
 .notice { background: var(--airway-soft); border-radius: 12px; padding: 12px 14px; margin: 8px 0; font-size: 15px; }
@@ -308,7 +324,8 @@ sup { font-size: 11px; color: var(--warn); margin-left: 1px; }
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
   display: grid; grid-template-columns: repeat(3, 1fr);
-  background: var(--sheet);
+  background: color-mix(in srgb, var(--sheet) 86%, transparent);
+  -webkit-backdrop-filter: saturate(160%) blur(18px); backdrop-filter: saturate(160%) blur(18px);
   border-top: 1px solid var(--rule);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -492,7 +509,7 @@ summary { cursor: pointer; color: var(--water); }
 .rating { font-size: 12px; font-weight: 600; border-radius: 6px; padding: 1px 7px; }
 .r-good { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
 .r-tight { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
-.r-unlikely { background: var(--airway-soft); color: var(--airway); }
+.r-unlikely { background: color-mix(in srgb, var(--bad) 16%, transparent); color: var(--bad); }
 
 .backups { list-style: none; margin: 4px 0 0; padding: 0; }
 .backups li {
@@ -591,8 +608,8 @@ summary { cursor: pointer; color: var(--water); }
 .auth {
   position: fixed; inset: 0; z-index: 50; overflow-y: auto;
   display: flex; flex-direction: column;
-  background: radial-gradient(120% 70% at 50% 18%, #24365B 0%, #1B2A47 50%, #121D33 100%);
-  color: #F7F9F5;
+  background: radial-gradient(120% 70% at 50% 18%, #13254A 0%, #0A1328 50%, #060A16 100%);
+  color: #F3F6FB;
 }
 .auth-hero {
   flex: 1 0 auto; min-height: 300px;
@@ -602,7 +619,7 @@ summary { cursor: pointer; color: var(--water); }
 .auth-mark { background: none; border: 0; padding: 6px; border-radius: 50%; cursor: default; -webkit-tap-highlight-color: transparent; }
 .auth-mark:focus { outline: none; }
 .auth-word { margin: 10px 0 0; font: 700 32px/1 var(--display); letter-spacing: .22em; text-indent: .22em; }
-.auth-tag { margin: 10px 0 0; color: #A3AFC4; font-size: 15px; }
+.auth-tag { margin: 10px 0 0; color: #93A3C2; font-size: 15px; }
 .auth-art { width: min(100%, 340px); height: auto; margin-top: 18px; }
 .auth-art .arc { stroke-dashoffset: 400; animation: wp-draw 1.4s .2s ease-out forwards; }
 @keyframes wp-draw { from { stroke-dashoffset: 400; } to { stroke-dashoffset: 0; } }
@@ -622,7 +639,7 @@ summary { cursor: pointer; color: var(--water); }
 .auth-code { text-align: center; font-size: 28px; letter-spacing: .5em; text-indent: .5em; font-variant-numeric: tabular-nums; }
 .auth-btn {
   min-height: 56px; border: 0; border-radius: 28px; font: 600 17px var(--text);
-  background: var(--ink); color: var(--sheet); cursor: pointer; transition: transform .1s ease, opacity .2s;
+  background: var(--airway); color: var(--on-airway); cursor: pointer; transition: transform .1s ease, opacity .2s;
 }
 .auth-btn:active { transform: scale(.98); }
 .auth-btn:disabled { opacity: .45; }
@@ -630,3 +647,7 @@ summary { cursor: pointer; color: var(--water); }
 .auth-error { margin: 12px 0 0; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-size: 14px; }
 .auth-foot { margin: 18px 0 0; color: var(--ink-2); font-size: 13px; text-align: center; }
 @media (prefers-reduced-motion: reduce) { .auth-art .arc, .auth-sheet { animation: none; stroke-dashoffset: 0; } }
+
+/* ---------- appearance ---------- */
+.theme-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+.theme-pick .chip { justify-content: center; text-align: center; }
