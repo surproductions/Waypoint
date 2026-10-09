@@ -741,7 +741,11 @@ summary { cursor: pointer; color: var(--water); }
 .fl-big span { color: var(--ink-2); font-size: 14px; }
 .fl-info .progress { height: 10px; border-radius: 6px; border: 0; background: var(--airway-soft); margin: 14px 0 6px; }
 .fl-map-card { padding: 0; overflow: hidden; }
-.fl-map { height: 260px; width: 100%; background: var(--paper); }
+.fl-map { height: 260px; width: 100%; background: var(--paper); position: relative; z-index: 0; isolation: isolate; }
+/* Leaflet layers use z-index 400+; keep them inside the map so they never cover the tab bar.
+   A dark background also hides the hairline seams between darkened tiles. */
+.fl-map.leaflet-container { background: var(--paper); }
+.fl-map-card { position: relative; z-index: 0; }
 .leaflet-container { font-family: var(--text); }
 .map-label { background: var(--sheet); color: var(--ink); border: 0; font-weight: 700; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
 .map-label::before { display: none; }

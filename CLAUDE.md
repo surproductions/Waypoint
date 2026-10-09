@@ -34,6 +34,9 @@ iPhone (often saved to the Home Screen).
 - The user's TravelNet link is https://travelnet.delta.com/user. TravelNet's search
   form has separate boxes (route, date, Standby, One Way), so hand off route and
   date, and copy only the flight number.
+- User-facing text never says "TravelNet": call it the "employee travel site" (Settings →
+  Employee travel site, settings.loadsUrl; blank means Delta's, TRAVELNET_DEFAULT), so
+  employees of other airlines can use their own. Code names like openTravelNet stay.
 
 ## Architecture
 - server.js: Express API + static files. No build step; the front end is React 18

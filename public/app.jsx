@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.31';
+const APP_VERSION = '2026-10-03.32';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1319,7 +1319,7 @@ function LegDetail({ e, checked, flight, actions }) {
         <span className="lbl">Standby estimate</span>{' '}
         <OddsTag odds={legOdds({ depDate: e.times.schedDep?.date, depTime: e.airlineSchedule?.schedDep || e.times.schedDep?.time, aircraft: e.aircraft.type })} />
       </p>
-      <p className="hint">An estimate from the day, season, time and plane size. It's not real load data; check TravelNet for that.</p>
+      <p className="hint">An estimate from the day, season, time and plane size. It's not real load data; check your airline's employee travel site for that.</p>
 
       <KV rows={[
         ['Operated as', e.codeshareOf],
@@ -1895,7 +1895,7 @@ function googleFlightsUrl(from, to, date) {
 function reminderUrl(seg, hoursBefore, what) {
   const start = new Date(seg.depAbs - hoursBefore * 3600e3).toISOString();
   const title = `${what}: ${seg.flight} ${seg.dep}-${seg.arr} ${seg.time || ''}`.trim();
-  const notes = `${seg.flight} departs ${seg.dep} ${fmtDay(seg.date)} ${seg.time || ''} for ${seg.arr}. Open Waypoint or TravelNet.`;
+  const notes = `${seg.flight} departs ${seg.dep} ${fmtDay(seg.date)} ${seg.time || ''} for ${seg.arr}. Open Waypoint or your employee travel site.`;
   return `/api/ics?${new URLSearchParams({ start, title, notes, minutes: '15' })}`;
 }
 
@@ -1974,7 +1974,7 @@ function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet
         <label className="check seg-check">
           <input type="checkbox" checked={Boolean(mark?.checked)}
             onChange={e => onMark({ checked: e.target.checked })} />
-          {total > 1 ? `Flight ${index + 1} of ${total}` : 'Checked in TravelNet'}
+          {total > 1 ? `Flight ${index + 1} of ${total}` : 'Checked loads'}
         </label>
         <RatingTag mark={mark} />
       </div>
@@ -1986,9 +1986,9 @@ function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet
         <dt>Look for</dt><dd><b>{seg.flight}</b>{seg.time ? ` at ${seg.time}` : ''}</dd>
       </dl>
       <button type="button" className="primary seg-open" onClick={() => onOpenTravelNet(seg)}>
-        Copy {seg.flight} and open TravelNet
+        Copy {seg.flight} and check loads
       </button>
-      <p className="hint">In TravelNet's results, use Safari's Find on Page and paste to jump to {seg.flight}.</p>
+      <p className="hint">On your travel site's results, use Safari's Find on Page and paste to jump to {seg.flight}.</p>
       <FlightLoads seg={seg} />
       {seg.airline && homeAirline && seg.airline !== homeAirline && (
         <button type="button" className="secondary seg-st" onClick={() => onStaffTraveler(seg)}>
@@ -2101,7 +2101,7 @@ function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTra
         {view === 'check' && (
           <>
             {segs.length > 1 && (
-              <p className="meta-line">TravelNet searches one flight at a time. Check each one, then tick it off.</p>
+              <p className="meta-line">Airline travel sites usually check one flight at a time. Check each one, then tick it off.</p>
             )}
             <ol className="segs">
               {segs.map((s, i) => (
@@ -2180,7 +2180,7 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
   const future = !seg.depAbs || seg.depAbs > Date.now();
   const actions = (
     <div className="fl-actions">
-      <button type="button" onClick={() => onOpenTravelNet(seg)}><span aria-hidden="true">↗</span> Check loads in TravelNet</button>
+      <button type="button" onClick={() => onOpenTravelNet(seg)}><span aria-hidden="true">↗</span> Check loads on your travel site</button>
       {future && <button type="button" onClick={() => onAskLoads(seg)}><span aria-hidden="true">✦</span> Ask others for loads</button>}
       {onAddPlan && <button type="button" onClick={() => onAddPlan({ segments: [seg] })}><span aria-hidden="true">＋</span> Add to plan</button>}
       {seg.depAbs && seg.depAbs - Date.now() > 3600e3 && (
@@ -2374,7 +2374,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
 
 
 /* ---------- load requests, open to everyone using Waypoint ----------
- * Anyone asks for loads on a real flight; whoever checks TravelNet answers with
+ * Anyone asks for loads on a real flight; whoever checks their travel site answers with
  * open seats and the standby count. The server deletes requests and answers
  * the day after the flight.
  */
@@ -2424,7 +2424,7 @@ function AnswerForm({ onSend }) {
       setBusy(false);
       if (ok) setV({ first: '', comfort: '', main: '', standby: '', note: '' });
     }}>
-      <p className="hint">Open seats in each cabin, from TravelNet. Leave a box empty if you didn't see it.</p>
+      <p className="hint">Open seats in each cabin, from your airline's travel site. Leave a box empty if you didn't see it.</p>
       <div className="row four">
         {num('first', 'First')}
         {num('comfort', 'Comfort+')}
@@ -2471,7 +2471,7 @@ function RequestCard({ r, settings, onOpenTravelNet, onChanged, onToast }) {
       {r.note && <p className="request-note">{r.note}</p>}
       {r.answers.length > 0 && <ul className="answers">{r.answers.slice().reverse().map(a => <AnswerLine key={a.id} a={a} />)}</ul>}
       <div className="actions">
-        <button type="button" className="secondary" onClick={() => onOpenTravelNet(seg)}>Copy {r.flight} and open TravelNet</button>
+        <button type="button" className="secondary" onClick={() => onOpenTravelNet(seg)}>Copy {r.flight} and check loads</button>
         <button type="button" className={answering ? 'secondary' : 'primary'} onClick={() => setAnswering(!answering)}>
           {answering ? 'Cancel' : 'Answer with loads'}
         </button>
@@ -2658,7 +2658,7 @@ function RequestsTab({ settings, account, onRenamed, active, onOpenTravelNet, on
 
 /* ---------- shared loads (from the Requests feed) ----------
  * Everyone signed in sees the same feed; it's fetched once a minute at most and
- * shared by every screen. Loads are what people typed from TravelNet.
+ * shared by every screen. Loads are what people typed from their travel site.
  */
 const LoadsCtx = React.createContext({ ask: () => {}, toast: () => {}, openRequests: () => {}, openFlight: () => {}, addToPlan: () => {} });
 const loadsFeed = { t: 0, data: null, p: null, subs: new Set() };
@@ -2803,7 +2803,7 @@ function LoadsBoard({ settings, onPrefillRequest }) {
     <>
       <section className="panel">
         <h2>Shared loads</h2>
-        <p>Loads people posted from TravelNet. Best chances first.</p>
+        <p>Loads people posted from their airline's employee travel site. Best chances first.</p>
         <div className="row">
           <label className="field"><span>From</span>
             <input className="code-input" value={f.from} maxLength={3} placeholder="Any" autoCapitalize="characters" autoCorrect="off"
@@ -3267,10 +3267,10 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
       </section>
 
       <section className="panel">
-        <h2>TravelNet link</h2>
-        <p>Where the Loads buttons send you. Leave blank to use {TRAVELNET_DEFAULT}.</p>
+        <h2>Employee travel site</h2>
+        <p>The site your airline uses for staff travel, where you check loads and list for flights. The Check loads buttons open it. Leave blank to use Delta's.</p>
         <input type="url" value={settings.loadsUrl} autoCapitalize="off" autoCorrect="off" spellCheck="false"
-          placeholder={TRAVELNET_DEFAULT} aria-label="TravelNet address"
+          placeholder={TRAVELNET_DEFAULT} aria-label="Employee travel site address"
           onChange={e => update({ loadsUrl: e.target.value.trim() })} />
       </section>
 
@@ -3685,7 +3685,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     try { navigator.clipboard?.writeText(seg.flight); } catch {}
     window.open(settings.loadsUrl || TRAVELNET_DEFAULT, '_blank', 'noopener');
     setLastLoads({ flight: seg.flight, date: seg.date, at: Date.now() });
-    setToast(`Copied ${seg.flight}. Search ${seg.dep} to ${seg.arr}, ${fmtDay(seg.date)} in TravelNet.`);
+    setToast(`Copied ${seg.flight}. Search ${seg.dep} to ${seg.arr}, ${fmtDay(seg.date)} on your travel site.`);
   };
   useEffect(() => { window.applyTheme?.(stored.theme || 'system'); }, [stored.theme]);
   const update = patch => setSettings(s => {
