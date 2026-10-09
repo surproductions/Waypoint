@@ -86,6 +86,13 @@ iPhone (often saved to the Home Screen).
   NASA/OSM tiles as FlightMap; the home airport is a gold dot with thin lines to each place; code
   labels hide when they'd overlap (declutter on zoom); tap a dot for its city. Stats: places,
   countries, farthest from home. No API calls (coordinates come from /api/airports/list).
+- Explore (Map tab → Explore, ExploreView; server lib/explore.js, GET /api/explore): "Trending now"
+  = most-read Wikivoyage city guides over the last 14 days (Wikimedia pageviews top endpoint, one
+  request per day, matched to served airports' cities) and "Top cities 2025" = Euromonitor's Top 100
+  City Destinations Index 2025 (TOP_CITIES; update when a new edition comes out). Photos and text
+  from Wikipedia page summaries (CC BY-SA, credited). Saved 14 days in Upstash (explore:v1) and
+  rebuilt in the background, so ~35 Wikimedia requests every 2 weeks and no flight API calls.
+  Cards open ExploreSheet: Find flights from home (openExplore → Routes) and "I've been here" (Map).
 - Routes and Flights start clean on every app open and on sign-in/out (resetRouteSearch
   clears the r.*, lb.filter, f.* (not f.mode), d.* and a.* screen keys, so every date is today): home airport, today, nonstop only, no results; Shared
   loads filters go back to From = home airport, any day, best chance. Exception: a reload

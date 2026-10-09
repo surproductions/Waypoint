@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.56';
+const APP_VERSION = '2026-10-03.57';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2026,9 +2026,101 @@ function PlacesWorldMap({ visited, home }) {
   );
 }
 
-function PlacesTab({ settings, active }) {
+/* ---------- Explore: trending and top cities, with photos (server: lib/explore.js) ---------- */
+function ExploreSheet({ p, settings, onClose, onFlights, onAddPlace, onMap }) {
+  const home = settings.homeAirport;
+  return (
+    <div className="profile-layer" onClick={onClose}>
+      <div className="profile-menu ex-sheet" role="dialog" aria-label={p.name} onClick={e => e.stopPropagation()}>
+        {p.image && <div className="ex-hero" style={{ backgroundImage: `url("${p.image}")` }} role="img" aria-label={`Photo of ${p.name}`} />}
+        <button type="button" className="pm-close ex-close" aria-label="Close" onClick={onClose}>✕</button>
+        <div className="ex-body">
+          <div className="ex-rank">#{p.rank}</div>
+          <h2>{p.name} <span className="flag" aria-hidden="true">{flagOf(p.country)}</span></h2>
+          <p className="meta-line">{[p.description, p.country && !String(p.description).includes(countryName(p.country)) ? countryName(p.country) : null].filter(Boolean).join(' · ')}</p>
+          {p.extract && <p className="ex-text">{p.extract}</p>}
+          <div className="ex-actions">
+            {home && home !== p.code && (
+              <button type="button" className="primary" onClick={() => onFlights(p)}>Find flights {home} → {p.code}</button>
+            )}
+            <button type="button" className={onMap(p) ? 'secondary add-plan added' : 'secondary add-plan'} disabled={onMap(p)} onClick={() => onAddPlace(p)}>
+              {onMap(p) ? '✓ On your map' : "+ I've been here"}
+            </button>
+          </div>
+          <div className="ex-links">
+            {p.wikivoyage && <a href={p.wikivoyage} target="_blank" rel="noopener">Travel guide (Wikivoyage) ›</a>}
+            {p.wikipedia && <a href={p.wikipedia} target="_blank" rel="noopener">More on Wikipedia ›</a>}
+          </div>
+          <p className="hint">Photo and text from Wikipedia (CC BY-SA). Main airport: {p.code}.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ExploreView({ settings, visited, onAddPlace, onFlights }) {
+  const [list, setList] = usePersisted('ex.list', 'trending');
+  const [st, setSt] = useState({ status: 'loading' });
+  const [open, setOpen] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/explore').then(r => (r.ok ? r.json() : Promise.reject(new Error('Explore is unavailable right now.'))))
+      .then(d => alive && setSt({ status: 'done', d }))
+      .catch(e => alive && setSt({ status: 'error', message: e.message }));
+    return () => { alive = false; };
+  }, []);
+  if (st.status === 'loading') return <Loading text="Loading places to explore…" />;
+  if (st.status === 'error') return <div className="error">{st.message}</div>;
+  const d = st.d;
+  const sec = list === 'top' ? d.top : d.trending;
+  const items = (sec.list || []).map((p, i) => ({ ...p, rank: i + 1 }));
+  const onMap = p => visited.some(v => v.code === p.code);
+  const nextDay = d.next ? fmtDay(new Date(d.next).toISOString().slice(0, 10)) : null;
+  return (
+    <>
+      <div className="segmented mode-switch" role="tablist">
+        <button type="button" role="tab" aria-selected={list === 'trending'} onClick={() => setList('trending')}>Trending now</button>
+        <button type="button" role="tab" aria-selected={list === 'top'} onClick={() => setList('top')}>Top cities 2025</button>
+      </div>
+      <p className="meta-line ex-source">
+        {list === 'top'
+          ? <>From <a href={sec.sourceUrl} target="_blank" rel="noopener">{sec.source}</a>. {sec.note}</>
+          : <>The city guides people read most on <a href={sec.sourceUrl} target="_blank" rel="noopener">Wikivoyage</a> over the last 2 weeks. Updated every 2 weeks{nextDay ? `; next update around ${nextDay}` : ''}.</>}
+      </p>
+      {items.length === 0 && (
+        <div className="empty">{sec.error ? `Trending places aren't available yet: ${sec.error} Try "Top cities 2025".` : 'Nothing here yet.'}</div>
+      )}
+      <div className="ex-list">
+        {items.map(p => (
+          <button type="button" key={p.code + p.rank} className={`ex-card${p.rank <= 3 ? ' podium' : ''}`} onClick={() => setOpen(p)}>
+            <span className="ex-img" style={p.thumb || p.image ? { backgroundImage: `url("${p.thumb || p.image}")` } : undefined}>
+              <span className="ex-num">{p.rank}</span>
+            </span>
+            <span className="ex-info">
+              <b>{p.name} <span className="flag" aria-hidden="true">{flagOf(p.country)}</span></b>
+              <span className="meta-line">{p.description || (p.country ? countryName(p.country) : '')}</span>
+              <span className="ex-tags">
+                <span className="ex-code">{p.code}</span>
+                {onMap(p) && <span className="ok-text">✓ Been there</span>}
+              </span>
+            </span>
+            <span className="seg-chev" aria-hidden="true">›</span>
+          </button>
+        ))}
+      </div>
+      <p className="hint">Photos and descriptions from Wikipedia. Tap a place for details and flights from your home airport.</p>
+      {open && (
+        <ExploreSheet p={open} settings={settings} onClose={() => setOpen(null)} onMap={onMap}
+          onAddPlace={p => onAddPlace(p.code)} onFlights={p => { setOpen(null); onFlights(p); }} />
+      )}
+    </>
+  );
+}
+
+function PlacesTab({ settings, active, onExplore }) {
   usePlaces();
   const [visited, setVisited] = usePersisted('visited', []);
+  const [view, setView] = usePersisted('map.view', 'mine');
   const [adding, setAdding] = useState('');
   const [note, setNote] = useState('');
   const row = code => places.airportBy.get(code);
@@ -2064,8 +2156,24 @@ function PlacesTab({ settings, active }) {
   const groups = countries
     .map(cc => ({ cc, list: visited.filter(v => v.country === cc).sort((a, b) => a.city.localeCompare(b.city)) }))
     .sort((a, b) => b.list.length - a.list.length || countryName(a.cc).localeCompare(countryName(b.cc)));
+  const viewSwitch = (
+    <div className="segmented mode-switch" role="tablist">
+      <button type="button" role="tab" aria-selected={view === 'mine'} onClick={() => setView('mine')}>My map</button>
+      <button type="button" role="tab" aria-selected={view === 'explore'} onClick={() => setView('explore')}>Explore</button>
+    </div>
+  );
+  if (view === 'explore') {
+    return (
+      <>
+        {viewSwitch}
+        {active && <ExploreView settings={settings} visited={visited} onAddPlace={add}
+          onFlights={p => onExplore({ from: settings.homeAirport, to: p.code, date: todayISO() })} />}
+      </>
+    );
+  }
   return (
     <>
+      {viewSwitch}
       <div className="places-stats">
         <div><b>{visited.length}</b><span>place{visited.length === 1 ? '' : 's'}</span></div>
         <div><b>{countries.length}</b><span>countr{countries.length === 1 ? 'y' : 'ies'}</span></div>
@@ -5430,7 +5538,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
             onGo={t => { setTab(t); if (t === 'flight') setFlightMode('flight'); window.scrollTo(0, 0); }}
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
-        <div hidden={tab !== 'map'}><PlacesTab settings={settings} active={tab === 'map'} /></div>
+        <div hidden={tab !== 'map'}><PlacesTab settings={settings} active={tab === 'map'} onExplore={openExplore} /></div>
         <div hidden={tab !== 'requests'}>
           <RequestsTab settings={settings} account={account} onRenamed={onRenamed} active={tab === 'requests'} onOpenTravelNet={openTravelNet} onAsk={askLoads}
             onToast={setToast} onPush={requestPush} refreshKey={requestsKey} prefill={requestPrefill} />

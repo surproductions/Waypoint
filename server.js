@@ -9,6 +9,7 @@ const weather = require('./lib/weather');
 const adb = require('./lib/aerodatabox');
 const { buildSchedule, verifyItineraries } = require('./lib/verify');
 const store = require('./lib/store');
+const explore = require('./lib/explore');
 const places = require('./lib/places');
 const fares = require('./lib/fares');
 const alerts = require('./lib/alerts');
@@ -31,7 +32,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.56';
+const VERSION = '2026-10-03.57';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -504,6 +505,10 @@ app.get('/api/logo/:code', wrap(async (req, res) => {
 
 // Type-ahead lists. Airports come from lib/airports.json; airlines from Travelpayouts'
 // free data file (no token), saved for 30 days, so typing never costs API requests.
+// Explore: trending city guides (Wikivoyage, every 2 weeks) and the yearly top cities, with photos.
+app.get('/api/explore', wrap(async (req, res) => {
+  res.set('Cache-Control', 'private, max-age=3600').json(await explore.get());
+}));
 app.get('/api/airports/list', (req, res) => {
   res.set('Cache-Control', 'private, max-age=86400').json({ airports: places.list() });
 });
