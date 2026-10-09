@@ -136,6 +136,13 @@ iPhone (often saved to the Home Screen).
   Departures tab is gone from the bar. DeparturesTab takes dir 'dep' | 'arr' (state keys d.*
   / a.*). /api/arrivals mirrors /api/departures: AeroDataBox arrivals board, else AirLabs
   routes by arr_iata via engine.arrivalsForDay (flights can leave the day before).
+- Departures/Arrivals board rows: sorted by local date + time; flights from an earlier date (last
+  night's late departures that AeroDataBox returns in today's window) are dropped, and the server only
+  attaches AirLabs live status whose dep_time/arr_time date matches. On today, flights that left more
+  than 15 min ago fold under "Show N earlier flights". boardStatus gives the pill: green on time /
+  early / departed on time, amber 15–59 min late, red cancelled / diverted / 60+ late, blue in the
+  air, grey scheduled. The time column shows the revised time (timeTone colour) over the struck
+  scheduled time; Term and Gate chips sit next to the pill. "UTC" shows only when arrUtc === true.
 - lib/aerodatabox.js: RapidAPI, 1 req/sec queue; departures and arrivals boards by 12h windows,
   flight by number/date, flights by tail number (where's my plane).
 - lib/store.js: optional Upstash Redis shared cache (gzip), usage counters.

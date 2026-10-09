@@ -32,7 +32,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.57';
+const VERSION = '2026-10-03.58';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -374,7 +374,8 @@ app.get('/api/departures', wrap(async (req, res) => {
       const byFlight = new Map(sched.map(s => [s.flight_iata, s]));
       for (const f of flights) {
         const s = byFlight.get(f.flight);
-        if (!s) continue;
+        // Skip yesterday's late flight with the same number (e.g. a 22:00 that left at 00:15).
+        if (!s || (s.dep_time && s.dep_time.slice(0, 10) !== date)) continue;
         f.live = {
           status: s.status || null,
           delayed: s.dep_delayed ?? s.delayed ?? null,
@@ -433,7 +434,7 @@ app.get('/api/arrivals', wrap(async (req, res) => {
       const byFlight = new Map(sched.map(x => [x.flight_iata, x]));
       for (const f of flights) {
         const x = byFlight.get(f.flight);
-        if (!x) continue;
+        if (!x || (x.arr_time && x.arr_time.slice(0, 10) !== date)) continue;
         f.live = {
           status: x.status || null,
           delayed: x.arr_delayed ?? x.delayed ?? null,

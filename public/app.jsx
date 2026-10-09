@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.57';
+const APP_VERSION = '2026-10-03.58';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -899,6 +899,36 @@ function statusText(live, arriving) {
   return { text: 'On time', cls: 'ok-text' };
 }
 
+// One status for a board row, with colours: green on time / early / departed on time,
+// amber a little late, red cancelled, diverted or an hour+ late, blue in the air, grey scheduled.
+function boardStatus(f, arriving) {
+  const lv = f.live || {};
+  const s = String(lv.status || '').toLowerCase();
+  const d = lv.delayed || 0;
+  const late = d >= 60 ? 'bad' : d >= 15 ? 'warn' : 'ok';
+  if (s.startsWith('cancel')) return { label: 'Cancelled', tone: 'bad' };
+  if (s === 'diverted') return { label: 'Diverted', tone: 'bad' };
+  if (lv.actual) {
+    const word = arriving ? 'Landed' : 'Departed';
+    return d >= 15 ? { label: `${word} ${lv.actual} · ${d}m late`, tone: late } : { label: `${word} ${lv.actual}`, tone: 'ok' };
+  }
+  if (s === 'landed') return { label: 'Landed', tone: 'ok' };
+  if (s === 'active') return d >= 15 ? { label: `In the air · ${d}m late`, tone: late } : { label: 'In the air', tone: 'info' };
+  const sched = arriving ? f.arrTime : f.depTime;
+  if (lv.estimated && sched) {
+    const m = v => Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5));
+    let diff = m(lv.estimated) - m(sched);
+    if (diff < -720) diff += 1440;
+    if (diff > 720) diff -= 1440;
+    if (diff >= 15) return { label: `Delayed ${diff}m`, tone: diff >= 60 ? 'bad' : 'warn' };
+    if (diff <= -5) return { label: `Early ${-diff}m`, tone: 'ok' };
+  }
+  if (d >= 15) return { label: `Delayed ${d}m`, tone: late };
+  const abs = arriving ? f.arrAbs : f.depAbs;
+  if (abs && abs - Date.now() < 3 * 3600e3) return { label: 'On time', tone: 'ok' };
+  return { label: 'Scheduled', tone: 'muted' };
+}
+
 const TIME_WINDOWS = [
   ['All day', '', ''],
   ['Morning', '05:00', '11:59'],
@@ -923,6 +953,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
   const [before, setBefore] = usePersisted(P + 'before', '');
   const [state, setState] = usePersisted(P + 'state', { status: 'idle' });
   const [view, setView] = usePersisted(P + 'view', 'time');
+  const [showEarlier, setShowEarlier] = useState(false);
 
   async function load(e) {
     e.preventDefault();
@@ -935,6 +966,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
       const data = await apiCached(arriving ? '/api/arrivals' : '/api/departures',
         { airport, airline, date, after, before, maxAgeDays: settings.maxAgeDays }, settings, 10 * 60e3);
       setState({ status: 'done', data, query: { airport, airline, date, after, before } });
+      setShowEarlier(false);
     } catch (err) {
       setState({ status: 'error', message: err.message });
     }
@@ -949,20 +981,44 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
       if (a && b && b < a) return t >= a || t <= b; // overnight window
       return (!a || t >= a) && (!b || t <= b);
     };
-    const rows = state.data.flights.filter(x =>
-      timeOf(x) && inWindow(timeOf(x)) &&
-      (!f || otherOf(x).includes(f) || x.flight.replace(/\s/g, '').includes(f.replace(/\s/g, ''))));
+    const dayOf = x => (arriving ? x.arrDate : x.depDate) || q0.date;
+    const q0 = state.query;
+    const seenKey = new Set();
+    const rows = state.data.flights
+      // Last night's late flights (e.g. a 22:00 that left at 00:15) belong to yesterday's board.
+      .filter(x => dayOf(x) >= q0.date)
+      .filter(x => { const k = `${x.flight}|${dayOf(x)}|${timeOf(x)}`; if (seenKey.has(k)) return false; seenKey.add(k); return true; })
+      .filter(x => timeOf(x) && inWindow(timeOf(x)) &&
+        (!f || otherOf(x).includes(f) || x.flight.replace(/\s/g, '').includes(f.replace(/\s/g, ''))))
+      .sort((x, y) => (dayOf(x) + timeOf(x)).localeCompare(dayOf(y) + timeOf(y)) || x.flight.localeCompare(y.flight));
     const map = new Map();
     rows.forEach(r => {
-      const h = timeOf(r).slice(0, 2);
-      if (!map.has(h)) map.set(h, []);
-      map.get(h).push(r);
+      const k = `${dayOf(r)}|${timeOf(r).slice(0, 2)}`;
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push(r);
     });
     return [...map.entries()];
   }, [state, filter]);
 
+  // Today: start from now. Flights that already left (more than 15 minutes ago) fold away.
+  const whenOf = x => {
+    const abs = arriving ? x.arrAbs : x.depAbs;
+    const d = (x.live && x.live.delayed) || 0;
+    return abs ? abs + d * 60000 : null;
+  };
+  const isPast = x => {
+    const t = whenOf(x);
+    return t != null && t < Date.now() - 15 * 60e3;
+  };
+  const allRows = groups.flatMap(([, r]) => r);
+  const pastCount = allRows.filter(isPast).length;
+  const hidePast = !showEarlier && pastCount > 0 && pastCount < allRows.length;
+  const shownGroups = hidePast
+    ? groups.map(([k, r]) => [k, r.filter(x => !isPast(x))]).filter(([, r]) => r.length)
+    : groups;
+
   const total = state.status === 'done' ? state.data.flights.length : 0;
-  const shownCount = groups.reduce((n, [, rows]) => n + rows.length, 0);
+  const shownCount = shownGroups.reduce((n, [, rows]) => n + rows.length, 0);
   const setWindow = (a, b) => { setAfter(a); setBefore(b); };
   const isWindow = (a, b) => after === a && before === b;
   const q = state.query;
@@ -1073,6 +1129,14 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
               <button role="tab" aria-selected={view === 'dest'} onClick={() => setView('dest')}>By destination</button>
             </div>
           )}
+          {(view === 'time' || arriving) && pastCount > 0 && pastCount < allRows.length && (
+            <button type="button" className="ex-yearly earlier-btn" onClick={() => setShowEarlier(v => !v)}>
+              <span>{showEarlier
+                ? `Hide the ${pastCount} flight${pastCount === 1 ? '' : 's'} that already ${arriving ? 'landed' : 'left'}`
+                : `Show ${pastCount} earlier flight${pastCount === 1 ? '' : 's'} (already ${arriving ? 'landed' : 'left'})`}</span>
+              <span className="seg-chev" aria-hidden="true">{showEarlier ? '⌃' : '⌄'}</span>
+            </button>
+          )}
           {view === 'dest' && total > 0 && !arriving && (
             <Destinations flights={groups.flatMap(([, r]) => r)} from={q.airport} date={q.date} onExplore={onExplore} />
           )}
@@ -1084,9 +1148,11 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
               No {q.airline ? airlineName(q.airline) + ' ' : ''}{word}s {arriving ? 'into' : 'from'} {q.airport} are scheduled on {fmtDay(q.date)}. Check the airport code, or choose All airlines to see every carrier.
             </div>
           )}
-          {(view === 'time' || arriving) && groups.map(([hour, rows]) => (
-            <div key={hour}>
-              <h3 className="hour">{hour}:00</h3>
+          {(view === 'time' || arriving) && shownGroups.map(([key, rows]) => (
+            <div key={key}>
+              <h3 className="hour">
+                {key.split('|')[0] !== q.date && <small>{fmtDay(key.split('|')[0])} </small>}{key.split('|')[1]}:00
+              </h3>
               {rows.map(f => {
                 const st = statusText(f.live, arriving);
                 // The flight as a trip segment: arrivals left their origin, maybe the day before.
@@ -1099,28 +1165,41 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
                   <div className="dep-item" key={f.flight + timeOf(f)} id={legKey(f.flight, seg.date)}>
                   <button type="button" className="dep-row"
                     onClick={() => onOpenFlight(f.flight, seg.date, seg)}>
-                    <div className="dep-time">{timeOf(f)}</div>
+                    {(() => {
+                      const best = f.live && (f.live.actual || f.live.estimated);
+                      const tone = timeTone(best, timeOf(f), f.live && f.live.delayed != null ? f.live.delayed : null);
+                      return (
+                        <div className="dep-time">
+                          {best && best !== timeOf(f) ? (
+                            <><span className={tone}>{best}</span><s className="was">{timeOf(f)}</s></>
+                          ) : <span className={best ? tone : ''}>{timeOf(f)}</span>}
+                        </div>
+                      );
+                    })()}
                     <div>
                       <div className="dep-dest"><AirlineLogo code={f.airline} size={22} /> {arriving && <span className="dep-from">from</span>}{otherOf(f)}</div>
                       <div className="dep-sub">
                         {f.flight}
                         {!q.airline && AIRLINE_NAMES[f.airline] && ` ${airlineName(f.airline)}`}
                         {f.aircraft && `, ${f.aircraft}`}
-                        {f.live?.gate && `, gate ${f.live.gate}`}
-                        {!f.live?.gate && (arriving ? f.arrTerminal : f.depTerminal) && `, terminal ${arriving ? f.arrTerminal : f.depTerminal}`}
                         {arriving && f.live?.baggage && `, bags ${f.live.baggage}`}
                         {f.codeshareOf && `, operated as ${f.codeshareOf}`}
                         {f.alsoSoldAs?.length > 0 && `, also ${f.alsoSoldAs.slice(0, 2).join(', ')}`}
                       </div>
-                      {f.live && (
-                        <StatusPill small st={(() => {
-                          const ps = flightStatus({ status: f.live.status, depAbs: f.depAbs, arrAbs: f.arrAbs, depDelay: arriving ? null : f.live.delayed,
-                            arrDelay: arriving ? f.live.delayed : null, live: true });
-                          if (st && /^(Departed|Landed) \d/.test(st.text)) return { label: st.text, tone: ps.tone };
-                          if (arriving && f.live.delayed >= 15 && ps.tone !== 'bad' && !/Arrived|Landed/.test(ps.label)) return { label: `Delayed ${f.live.delayed}m`, tone: 'warn' };
-                          return ps;
-                        })()} />
-                      )}
+                      <div className="dep-status">
+                        {f.live && <StatusPill small st={boardStatus(f, arriving)} />}
+                        {(() => {
+                          const gate = f.live && f.live.gate;
+                          const term = arriving ? f.arrTerminal : f.depTerminal;
+                          if (!gate && !term) return null;
+                          return (
+                            <span className="dep-gate">
+                              {term && <span className="gate-chip small"><i>Term</i> {term}</span>}
+                              {gate && <span className="gate-chip gate small"><i>Gate</i> {gate}</span>}
+                            </span>
+                          );
+                        })()}
+                      </div>
                       {f.depTime && (
                         <OddsTag odds={legOdds({ depDate: seg.date, depTime: f.depTime, aircraft: f.aircraft },
                           { freq: state.data.flights.filter(x => otherOf(x) === otherOf(f)).length })} compact />
@@ -1133,7 +1212,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
                         </div>
                       ) : (
                         <div className="arrive">
-                          {f.arrTime}{f.arrUtc && ' UTC'}{f.arrDays > 0 && <sup>+{f.arrDays}</sup>}
+                          {f.arrTime}{f.arrUtc === true && ' UTC'}{f.arrDays > 0 && <sup>+{f.arrDays}</sup>}
                         </div>
                       )}
                       {f.duration ? fmtDur(f.duration) : ''}

@@ -1207,3 +1207,17 @@ summary { cursor: pointer; color: var(--water); }
 }
 .ex-yearly > span:first-child { display: flex; flex-direction: column; gap: 2px; }
 .ex-yearly .meta-line { margin: 0; }
+
+/* ---------- departures / arrivals board rows ---------- */
+.dep-time { display: flex; flex-direction: column; line-height: 1.1; }
+.dep-time .was { font-size: 13px; font-weight: 500; color: var(--ink-2); margin-top: 3px; }
+.dep-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.dep-status .st-pill { margin-top: 0; }
+.dep-gate { display: inline-flex; gap: 4px; }
+.gate-chip.small { min-width: 0; margin: 0; padding: 2px 8px; font-size: 13px; }
+.hour small { font-size: 14px; color: var(--ink-2); font-weight: 500; }
+.earlier-btn { margin: 4px 0 8px; }
+.gate-chip.small i { font-style: normal; font-weight: 600; opacity: .75; font-size: 11px; }
+.dep-row { column-gap: 12px; }
+.dep-time { min-width: 62px; font-size: 22px; }
+.dep-right .arrive { white-space: nowrap; }
