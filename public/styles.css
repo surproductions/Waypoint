@@ -1027,3 +1027,27 @@ summary { cursor: pointer; color: var(--water); }
 .acct-row p { margin: 0; }
 .fare-big small { font-size: .5em; font-weight: 600; margin-right: 4px; letter-spacing: 0; }
 .req-head { margin: 22px 0 10px; font-size: 22px; }
+
+/* ---------- Map tab: places you've been ---------- */
+.tabbar { grid-template-columns: repeat(5, 1fr); }
+.tabbar button { font-size: 11px; }
+.places-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.places-stats > div {
+  display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: 16px;
+  background: var(--sheet); border: 1px solid var(--rule); min-width: 0;
+}
+.places-stats b { font: 700 28px/1 var(--display); color: var(--airway); }
+.places-stats span { font-size: 12px; color: var(--ink-2); line-height: 1.25; }
+.places-map { height: 340px; }
+.places-map .leaflet-control-zoom a { background: var(--sheet); color: var(--ink); border-color: var(--rule); }
+.place-add { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: start; margin-top: 8px; }
+.place-add .primary { margin-top: 24px; min-height: 55px; padding: 0 18px; width: auto; }
+.places-group { margin-top: 14px; }
+.places-country { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; margin-bottom: 8px; }
+.places-country .flag { font-size: 20px; }
+.places-country small { margin-left: auto; color: var(--ink-2); font-weight: 600; font-size: 14px; }
+.place-chip b { color: var(--airway); margin-left: 4px; }
+.place-chip span { margin-left: 6px; color: var(--ink-2); font-size: 12px; }
+.map-pop .leaflet-popup-content-wrapper { background: var(--sheet); color: var(--ink); border-radius: 12px; }
+.map-pop .leaflet-popup-tip { background: var(--sheet); }
+.map-pop .leaflet-popup-content { margin: 10px 14px; font: 500 14px var(--text); }

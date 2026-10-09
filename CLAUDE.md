@@ -65,6 +65,11 @@ iPhone (often saved to the Home Screen).
   (Avatar: first letter of the name on settings.avatarColor, else a colour picked from the account id)
   opens ProfileMenu: icon colour, Appearance, home airport/usual airline, All settings (the
   'settings' tab as its own screen with Back to the previous tab) and Sign out (confirms).
+- Map tab (id 'map', PlacesTab): places you've been, added by hand (CodeField airport/city + Add to
+  map), kept on the phone only (screen key 'visited', not reset). PlacesWorldMap uses the same
+  NASA/OSM tiles as FlightMap; the home airport is a gold dot with thin lines to each place; code
+  labels hide when they'd overlap (declutter on zoom); tap a dot for its city. Stats: places,
+  countries, farthest from home. No API calls (coordinates come from /api/airports/list).
 - Routes and Flights start clean on every app open and on sign-in/out (resetRouteSearch
   clears the r.*, lb.filter, f.* (not f.mode), d.* and a.* screen keys, so every date is today): home airport, today, nonstop only, no results; Shared
   loads filters go back to From = home airport, any day, best chance. Exception: a reload

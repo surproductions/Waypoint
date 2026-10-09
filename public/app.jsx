@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.51';
+const APP_VERSION = '2026-10-03.52';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1630,6 +1630,183 @@ function FlightMap({ e }) {
           aria-label="Map credits">{showCredit ? credit : 'i'}</button>
       )}
     </section>
+  );
+}
+
+/* ---------- Map: places you've been ----------
+ * You add places by hand (an airport or city); they're kept on this phone only.
+ * Same NASA imagery as the flight map, falling back to OpenStreetMap.
+ */
+const countryName = cc => {
+  try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(cc) || cc; } catch { return cc; }
+};
+const flagOf = cc => (/^[A-Z]{2}$/.test(cc || '') ? String.fromCodePoint(...[...cc].map(c => 0x1F1A5 + c.charCodeAt(0))) : '');
+const milesBetween = (a, b) => {
+  const r = Math.PI / 180;
+  const h = Math.sin((b.lat - a.lat) * r / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin((b.lon - a.lon) * r / 2) ** 2;
+  return Math.round(3958.8 * 2 * Math.asin(Math.sqrt(h)));
+};
+
+function PlacesWorldMap({ visited, home }) {
+  const ref = React.useRef(null);
+  const [failed, setFailed] = useState(false);
+  const [credit, setCredit] = useState('');
+  const [showCredit, setShowCredit] = useState(false);
+  const key = visited.map(v => v.code).join(',') + '|' + (home ? home.code : '');
+  useEffect(() => {
+    if (!ref.current) return undefined;
+    let map = null, watch = null, alive = true;
+    loadLeaflet().then(L => {
+      if (!alive || !ref.current) return;
+      map = L.map(ref.current, { zoomControl: true, scrollWheelZoom: false, attributionControl: false, maxZoom: 8, minZoom: 0, zoomSnap: 0.25, worldCopyJump: true });
+      map.zoomControl.setPosition('topright');
+      const sources = [
+        ...NASA_DAY.map(url => ({ url, opts: { maxNativeZoom: 8, maxZoom: 8 }, credit: 'Imagery: NASA Blue Marble (NASA Earth Observatory / GIBS)' })),
+        { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', opts: { maxZoom: 8 }, credit: '© OpenStreetMap contributors', osm: true },
+      ];
+      const use = n => {
+        const src = sources[n];
+        const layer = L.tileLayer(src.url, src.opts);
+        let fails = 0;
+        layer.on('tileerror', () => { if (++fails === 3 && map && n + 1 < sources.length) { map.removeLayer(layer); use(n + 1); } });
+        ref.current?.classList.toggle('map-dark', Boolean(src.osm) && isDarkTheme());
+        setCredit(src.credit);
+        layer.addTo(map).bringToBack();
+      };
+      use(0);
+      // Thin lines from your home airport to each place, like a travel map.
+      if (home) {
+        visited.filter(v => v.code !== home.code).forEach(v => {
+          L.polyline(greatCircle([home.lat, home.lon], [v.lat, v.lon], 48), { color: '#CFE6FF', weight: 1.5, opacity: 0.55, interactive: false }).addTo(map);
+        });
+      }
+      // Every place gets a code label; labels that would cover another are hidden until you
+      // zoom in far enough to separate them (tap a dot to see its name any time).
+      const marks = [];
+      if (home) {
+        const m = L.circleMarker([home.lat, home.lon], { radius: 7, color: '#ffffff', weight: 3, fillColor: '#F5C542', fillOpacity: 1 })
+          .addTo(map).bindTooltip(home.code, { permanent: true, direction: 'top', offset: [0, -9], className: 'map-label' });
+        marks.push({ m, w: 46 });
+      }
+      visited.filter(v => !home || v.code !== home.code).forEach(v => {
+        const m = L.circleMarker([v.lat, v.lon], { radius: 6, color: '#ffffff', weight: 2.5, fillColor: '#2F8CFF', fillOpacity: 1 })
+          .addTo(map).bindTooltip(v.code, { permanent: true, direction: 'top', offset: [0, -8], className: 'map-label' })
+          .bindPopup(`<b>${v.city.replace(/[<>&]/g, '')}</b><br>${v.code} · ${countryName(v.country)}`, { closeButton: false, className: 'map-pop' });
+        marks.push({ m, w: 46 });
+      });
+      const declutter = () => {
+        const taken = [];
+        marks.forEach(({ m, w }) => {
+          const pt = map.latLngToContainerPoint(m.getLatLng());
+          const box = { x1: pt.x - w / 2, x2: pt.x + w / 2, y1: pt.y - 40, y2: pt.y - 8 };
+          const clash = taken.some(b => box.x1 < b.x2 + 4 && box.x2 > b.x1 - 4 && box.y1 < b.y2 + 2 && box.y2 > b.y1 - 2);
+          if (clash) m.closeTooltip(); else { m.openTooltip(); taken.push(box); }
+        });
+      };
+      map.on('zoomend moveend', declutter);
+      const pts = [...visited, ...(home ? [home] : [])].map(v => [v.lat, v.lon]);
+      const fit = () => {
+        map.invalidateSize();
+        if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), { padding: [44, 28], maxZoom: 5 });
+        else if (pts.length === 1) map.setView(pts[0], 4);
+        else map.setView([25, -40], 0.5);
+      };
+      fit();
+      declutter();
+      if (window.ResizeObserver) {
+        let last = '';
+        watch = new ResizeObserver(([entry]) => {
+          const { width, height } = entry.contentRect;
+          const k = `${Math.round(width)}x${Math.round(height)}`;
+          if (width && height && k !== last) { last = k; fit(); }
+        });
+        watch.observe(ref.current);
+      }
+    }).catch(() => setFailed(true));
+    return () => { alive = false; if (watch) watch.disconnect(); if (map) map.remove(); };
+  }, [key]);
+  if (failed) return <div className="notice">The map couldn't load. Check your connection and try again.</div>;
+  return (
+    <section className="panel fl-map-card places-map-card">
+      <div ref={ref} className="fl-map places-map" role="img" aria-label={`Map of ${visited.length} places you've been`} />
+      {credit && (
+        <button type="button" className={showCredit ? 'map-credit open' : 'map-credit'} onClick={() => setShowCredit(!showCredit)}
+          aria-label="Map credits">{showCredit ? credit : 'i'}</button>
+      )}
+    </section>
+  );
+}
+
+function PlacesTab({ settings, active }) {
+  usePlaces();
+  const [visited, setVisited] = usePersisted('visited', []);
+  const [adding, setAdding] = useState('');
+  const [note, setNote] = useState('');
+  const row = code => places.airportBy.get(code);
+  const toPlace = code => {
+    const r = row(code);
+    return r && r[5] != null ? { code, city: r[1], name: r[2], country: r[3], lat: r[5], lon: r[6] } : null;
+  };
+  const homeRow = settings.homeAirport ? toPlace(settings.homeAirport) : null;
+  const add = code => {
+    if (!code) return;
+    const p = toPlace(code);
+    if (!p) { setNote(`Couldn't find ${code} on the map.`); return; }
+    if (visited.some(v => v.code === code)) { setNote(`${p.city} (${code}) is already on your map.`); setAdding(''); return; }
+    setVisited(vs => [...vs, { ...p, added: Date.now() }]);
+    setNote(`Added ${p.city} (${code}).`);
+    setAdding('');
+  };
+  const remove = v => {
+    if (!window.confirm(`Remove ${v.city} (${v.code}) from your map?`)) return;
+    setVisited(vs => vs.filter(x => x.code !== v.code));
+  };
+  const countries = [...new Set(visited.map(v => v.country).filter(Boolean))];
+  const farthest = homeRow && visited.length
+    ? visited.reduce((best, v) => { const m = milesBetween(homeRow, v); return m > best.m ? { v, m } : best; }, { v: null, m: 0 })
+    : null;
+  const groups = countries
+    .map(cc => ({ cc, list: visited.filter(v => v.country === cc).sort((a, b) => a.city.localeCompare(b.city)) }))
+    .sort((a, b) => b.list.length - a.list.length || countryName(a.cc).localeCompare(countryName(b.cc)));
+  return (
+    <>
+      <div className="places-stats">
+        <div><b>{visited.length}</b><span>place{visited.length === 1 ? '' : 's'}</span></div>
+        <div><b>{countries.length}</b><span>countr{countries.length === 1 ? 'y' : 'ies'}</span></div>
+        <div><b>{farthest && farthest.v ? `${farthest.m.toLocaleString()}` : '—'}</b><span>{farthest && farthest.v ? `mi to ${farthest.v.code}, farthest` : 'farthest from home'}</span></div>
+      </div>
+      {active && <PlacesWorldMap visited={visited} home={homeRow} />}
+      <section className="panel">
+        <h2>Add a place</h2>
+        <p className="meta-line">Type an airport code or a city, then pick it from the list.</p>
+        <div className="place-add">
+          <CodeField kind="airport" label="Airport or city" value={adding} placeholder="" allowEmpty
+            onChange={v => { setAdding(v); setNote(''); }} />
+          <button type="button" className="primary" disabled={!adding} onClick={() => add(adding)}>Add to map</button>
+        </div>
+        {note && <p className="meta-line" role="status">{note}</p>}
+      </section>
+      {visited.length === 0 ? (
+        <div className="empty">No places yet. Add the airports or cities you've been to and they'll show on the map.</div>
+      ) : (
+        <section className="panel">
+          <h2>Your places</h2>
+          {groups.map(g => (
+            <div key={g.cc} className="places-group">
+              <div className="places-country"><span className="flag" aria-hidden="true">{flagOf(g.cc)}</span>{countryName(g.cc)}<small>{g.list.length}</small></div>
+              <div className="chips">
+                {g.list.map(v => (
+                  <button type="button" key={v.code} className="chip place-chip" onClick={() => remove(v)} aria-label={`Remove ${v.city}`}>
+                    {v.city} <b>{v.code}</b> <span aria-hidden="true">✕</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          <p className="hint">Tap a place to remove it. Your places are saved on this phone only.</p>
+        </section>
+      )}
+    </>
   );
 }
 
@@ -4105,6 +4282,10 @@ const TABS = [
     icon: <path d="M12 2.5c.8 0 1.4.7 1.4 1.5v5.2l7.1 4.1v2l-7.1-2.1v4.6l2.1 1.5v1.7L12 20.2 8.5 21v-1.7l2.1-1.5v-4.6l-7.1 2.1v-2l7.1-4.1V4c0-.8.6-1.5 1.4-1.5Z" />,
   },
   {
+    id: 'map', label: 'Map', title: "Places you've been",
+    icon: <path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4Zm0 0v14m6-12v14" />,
+  },
+  {
     id: 'requests', label: 'Requests', title: 'Ask for and share loads',
     icon: <path d="M4 5h16v10H9l-5 4V5Zm4 4h8M8 12h5" />,
   },
@@ -4435,7 +4616,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       <LoadsCtx.Provider value={loadsActions}>
       <MarksContext.Provider value={marks}>
       <main>
-        {!settings.hasAirLabs && !settings.hasAdb && tab !== 'settings' && tab !== 'requests' && (
+        {!settings.hasAirLabs && !settings.hasAdb && tab !== 'settings' && tab !== 'requests' && tab !== 'map' && (
           <div className="notice">
             {admin ? <>Add the AirLabs key in <button className="link" onClick={openSettings}>Settings</button> to turn on searches.</>
               : "Flight searches aren't set up yet. The admin needs to add the flight data key."}
@@ -4461,6 +4642,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
             onGo={t => { setTab(t); if (t === 'flight') setFlightMode('flight'); window.scrollTo(0, 0); }}
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
+        <div hidden={tab !== 'map'}><PlacesTab settings={settings} active={tab === 'map'} /></div>
         <div hidden={tab !== 'requests'}>
           <RequestsTab settings={settings} account={account} onRenamed={onRenamed} active={tab === 'requests'} onOpenTravelNet={openTravelNet} onAsk={askLoads}
             onToast={setToast} onPush={requestPush} refreshKey={requestsKey} prefill={requestPrefill} />
