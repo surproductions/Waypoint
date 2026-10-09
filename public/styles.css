@@ -1198,3 +1198,12 @@ summary { cursor: pointer; color: var(--water); }
 .ex-actions .primary { margin: 0; }
 .ex-links { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 14px; font-weight: 600; }
 .ex-links a { color: var(--airway); text-decoration: none; }
+.ex-topbar { display: flex; align-items: center; gap: 12px; margin: 4px 0 12px; }
+.ex-topbar b { font-size: 20px; }
+.ex-yearly {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin-top: 14px;
+  padding: 14px 16px; border-radius: 16px; background: var(--sheet); border: 1px dashed var(--rule);
+  text-align: left; font: inherit; color: inherit; cursor: pointer;
+}
+.ex-yearly > span:first-child { display: flex; flex-direction: column; gap: 2px; }
+.ex-yearly .meta-line { margin: 0; }

@@ -2040,8 +2040,10 @@ function ExploreSheet({ p, settings, onClose, onFlights, onAddPlace, onMap }) {
           <p className="meta-line">{[p.description, p.country && !String(p.description).includes(countryName(p.country)) ? countryName(p.country) : null].filter(Boolean).join(' · ')}</p>
           {p.extract && <p className="ex-text">{p.extract}</p>}
           <div className="ex-actions">
-            {home && home !== p.code && (
-              <button type="button" className="primary" onClick={() => onFlights(p)}>Find flights {home} → {p.code}</button>
+            {home && home !== p.code && !(p.kind === 'country' && places.airportBy.get(home)?.[3] === p.country) && (
+              <button type="button" className="primary" onClick={() => onFlights(p)}>
+                Find flights {home} → {p.code}{p.kind === 'country' && p.airportCity ? ` (${p.airportCity})` : ''}
+              </button>
             )}
             <button type="button" className={onMap(p) ? 'secondary add-plan added' : 'secondary add-plan'} disabled={onMap(p)} onClick={() => onAddPlace(p)}>
               {onMap(p) ? '✓ On your map' : "+ I've been here"}
@@ -2051,7 +2053,7 @@ function ExploreSheet({ p, settings, onClose, onFlights, onAddPlace, onMap }) {
             {p.wikivoyage && <a href={p.wikivoyage} target="_blank" rel="noopener">Travel guide (Wikivoyage) ›</a>}
             {p.wikipedia && <a href={p.wikipedia} target="_blank" rel="noopener">More on Wikipedia ›</a>}
           </div>
-          <p className="hint">Photo and text from Wikipedia (CC BY-SA). Main airport: {p.code}.</p>
+          <p className="hint">Photo and text from Wikipedia (CC BY-SA). {p.kind === 'country' ? `Busiest airport: ${p.code}${p.airportCity ? ` (${p.airportCity})` : ''}` : `Main airport: ${p.code}`}.</p>
         </div>
       </div>
     </div>
@@ -2059,7 +2061,7 @@ function ExploreSheet({ p, settings, onClose, onFlights, onAddPlace, onMap }) {
 }
 
 function ExploreView({ settings, visited, onAddPlace, onFlights }) {
-  const [list, setList] = usePersisted('ex.list', 'trending');
+  const [list, setList] = usePersisted('ex.list2', 'trending');
   const [st, setSt] = useState({ status: 'loading' });
   const [open, setOpen] = useState(null);
   useEffect(() => {
@@ -2072,23 +2074,35 @@ function ExploreView({ settings, visited, onAddPlace, onFlights }) {
   if (st.status === 'loading') return <Loading text="Loading places to explore…" />;
   if (st.status === 'error') return <div className="error">{st.message}</div>;
   const d = st.d;
-  const sec = list === 'top' ? d.top : d.trending;
-  const items = (sec.list || []).map((p, i) => ({ ...p, rank: i + 1 }));
+  const sec = (list === 'top' ? d.top : list === 'countries' ? d.countries : d.trending) || { list: [] };
+  const items = (sec.list || []).map((p, i) => ({
+    ...p, rank: i + 1,
+    // Country pages show the everyday name ("United States", not "United States of America").
+    name: p.kind === 'country' && p.country ? countryName(p.country) : p.name,
+  }));
   const onMap = p => visited.some(v => v.code === p.code);
   const nextDay = d.next ? fmtDay(new Date(d.next).toISOString().slice(0, 10)) : null;
   return (
     <>
-      <div className="segmented mode-switch" role="tablist">
-        <button type="button" role="tab" aria-selected={list === 'trending'} onClick={() => setList('trending')}>Trending now</button>
-        <button type="button" role="tab" aria-selected={list === 'top'} onClick={() => setList('top')}>Top cities 2025</button>
-      </div>
+      {list === 'top' ? (
+        <div className="ex-topbar">
+          <button type="button" className="back-btn" onClick={() => setList('trending')}>‹ Trending</button>
+          <b>Top cities of 2025</b>
+        </div>
+      ) : (
+        <div className="segmented mode-switch" role="tablist">
+          <button type="button" role="tab" aria-selected={list === 'trending'} onClick={() => setList('trending')}>Trending cities</button>
+          <button type="button" role="tab" aria-selected={list === 'countries'} onClick={() => setList('countries')}>Trending countries</button>
+        </div>
+      )}
       <p className="meta-line ex-source">
         {list === 'top'
-          ? <>From <a href={sec.sourceUrl} target="_blank" rel="noopener">{sec.source}</a>. {sec.note}</>
-          : <>The city guides people read most on <a href={sec.sourceUrl} target="_blank" rel="noopener">Wikivoyage</a> over the last 2 weeks. Updated every 2 weeks{nextDay ? `; next update around ${nextDay}` : ''}.</>}
+          ? <>From <a href={sec.sourceUrl} target="_blank" rel="noopener">{sec.source}</a>, based on 2025 visitor numbers. {sec.note} The 2026 list comes out around December.</>
+          : <>Where travelers are looking right now: the {list === 'countries' ? 'country' : 'city'} guides read most on{' '}
+            <a href={sec.sourceUrl} target="_blank" rel="noopener">Wikivoyage</a> over the last 2 weeks. Updated every 2 weeks{nextDay ? `; next update around ${nextDay}` : ''}.</>}
       </p>
       {items.length === 0 && (
-        <div className="empty">{sec.error ? `Trending places aren't available yet: ${sec.error} Try "Top cities 2025".` : 'Nothing here yet.'}</div>
+        <div className="empty">{sec.error ? `This list isn't available yet: ${sec.error}` : 'Nothing here yet. Check back soon.'}</div>
       )}
       <div className="ex-list">
         {items.map(p => (
@@ -2100,7 +2114,7 @@ function ExploreView({ settings, visited, onAddPlace, onFlights }) {
               <b>{p.name} <span className="flag" aria-hidden="true">{flagOf(p.country)}</span></b>
               <span className="meta-line">{p.description || (p.country ? countryName(p.country) : '')}</span>
               <span className="ex-tags">
-                <span className="ex-code">{p.code}</span>
+                <span className="ex-code">{p.kind === 'country' ? `Fly into ${p.code}` : p.code}</span>
                 {onMap(p) && <span className="ok-text">✓ Been there</span>}
               </span>
             </span>
@@ -2108,6 +2122,12 @@ function ExploreView({ settings, visited, onAddPlace, onFlights }) {
           </button>
         ))}
       </div>
+      {list !== 'top' && d.top?.list?.length > 0 && (
+        <button type="button" className="ex-yearly" onClick={() => setList('top')}>
+          <span><b>Top cities of 2025</b><span className="meta-line">The yearly ranking by visitor numbers (Euromonitor)</span></span>
+          <span className="seg-chev" aria-hidden="true">›</span>
+        </button>
+      )}
       <p className="hint">Photos and descriptions from Wikipedia. Tap a place for details and flights from your home airport.</p>
       {open && (
         <ExploreSheet p={open} settings={settings} onClose={() => setOpen(null)} onMap={onMap}
