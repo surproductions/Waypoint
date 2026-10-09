@@ -2623,7 +2623,8 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
                 {onFlightAlerts && (() => {
                   const on = hasAlerts(segs);
                   const ended = segs[segs.length - 1].arrAbs && segs[segs.length - 1].arrAbs < Date.now();
-                  if (ended && !on) return null;
+                  // Flights on Home already get alerts automatically.
+                  if ((added && !on) || (ended && !on)) return null;
                   return (
                     <button type="button" className={on ? 'secondary add-plan added' : 'secondary add-plan'}
                       onClick={() => onFlightAlerts(segs, !on)}>
@@ -3446,7 +3447,7 @@ function PlanFlightCard({ s, st, mark, onOpen, picked }) {
   );
 }
 
-function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, hasAlerts, onFlightAlerts }) {
+function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, onEnableAlerts }) {
   const [status, setStatus] = useState({});
   const [busy, setBusy] = useState('');
 
@@ -3694,12 +3695,6 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                   })}
                   {!readOnly && !selecting && <div className="plan-actions">
                     <button type="button" className="loads-btn compact" onClick={() => onLoads({ segments: o.segments })}>Loads</button>
-                    {hasAlerts && (
-                      <button type="button" className={hasAlerts(o.segments) ? 'link alerts-on' : 'link'}
-                        onClick={() => onFlightAlerts(o.segments, !hasAlerts(o.segments))}>
-                        {hasAlerts(o.segments) ? '🔔 Alerts on' : 'Alerts'}
-                      </button>
-                    )}
                     {onFlew && (isFlown(o.segments)
                       ? <span className="ok-text flew-tag">✓ Flown</span>
                       : <button type="button" className="link" onClick={() => onFlew(o.segments)}>I flew this</button>)}
@@ -3720,15 +3715,15 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                 {p.share ? 'Copy family link' : 'Share with family'}
               </button>
             )}
-            {!readOnly && p.watch && (
-              <button type="button" className="secondary" onClick={() => onAlerts(p, false)}>Stop trip alerts</button>
+            {!readOnly && !p.watch && onEnableAlerts && (
+              <button type="button" className="secondary" onClick={onEnableAlerts}>Turn on phone alerts</button>
             )}
           </div>}
           {!selecting && <p className="hint">
             {readOnly ? 'Shared from Waypoint. Refresh shows live times and gates.'
               : 'Refresh checks every flight in this trip now; it uses about one AirLabs and one AeroDataBox request per flight.'}
             {p.share && !readOnly ? ' The family link updates when you change this plan.' : ''}
-            {!readOnly ? ' Tap Alerts under a flight to get phone alerts for it.' : ''}
+            {!readOnly && p.watch ? ' 🔔 Phone alerts are on for every flight in this trip: delays, gate changes and cancellations.' : ''}
             {!readOnly && pushInfo && !pushInfo.ready ? ' Phone alerts need a one-time server setup (see the README).' : ''}
           </p>}
         </section>
@@ -4766,7 +4761,12 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
 
       <section className="panel">
         <h2>Phone alerts</h2>
-        <p>Checks this phone, your notification permission and the server, then sends a test notification.</p>
+        <label className="check">
+          <input type="checkbox" checked={settings.autoAlerts !== false} onChange={e => update({ autoAlerts: e.target.checked })} />
+          <span>Alerts for every flight on Home (delays, gate changes, cancellations)</span>
+        </label>
+        <p className="hint">For a flight that isn't on Home, look it up in Flights and tap "Alert me about this flight".</p>
+        <p>The test checks this phone, your notification permission and the server, then sends a test notification.</p>
         <div className="actions">
           <button type="button" className="secondary" disabled={alertMsg === 'Checking…'}
             onClick={async () => { setAlertMsg('Checking…'); setAlertMsg(await onTestAlerts()); }}>
@@ -4894,7 +4894,7 @@ const HELP = [
   { k: ['map', 'places', 'visited', 'been', 'countries'], a: 'The Map tab shows places you\'ve been. Type an airport or city, pick it, then tap "Add to map".', tab: 'map' },
   { k: ['appearance', 'settings', 'profile', 'dark', 'light', 'mode', 'theme', 'color', 'icon', 'sign', 'out'], a: 'Tap your profile icon at the top right for icon color, Appearance (System, Light, Dark), your home airport and airline, All settings, and Sign out.' },
   { k: ['home', 'airport', 'default', 'airline', 'usual'], a: 'Set your home airport and usual airline from your profile icon (top right) → Your defaults. Routes and Flights start from them.' },
-  { k: ['alerts', 'notifications', 'notify', 'push'], a: 'Phone alerts: on Home, tap "Phone alerts" under a trip for delays, gate changes and cancellations. For requests, choose Notify me in the Requests tab. On iPhone, add Waypoint to your Home Screen first.' },
+  { k: ['alerts', 'notifications', 'notify', 'push'], a: 'Phone alerts are on automatically for every flight on Home (delays, gate changes, cancellations). For another flight, look it up in Flights and tap "Alert me about this flight". For requests, choose Notify me in the Requests tab. On iPhone, add Waypoint to your Home Screen first.' },
   { k: ['family', 'share', 'link'], a: 'On Home, tap "Share with family" under a trip to copy a link that shows your flights and live times without signing in.' },
   { k: ['estimate', 'odds', 'standby', 'light', 'moderate', 'heavy'], a: 'Standby estimates (Light, Moderate, Heavy) are guesses from the day, time, season and plane size, not real loads. Real loads are only on your employee travel site, or shared by others in Requests.' },
   { k: ['travel', 'site', 'employee', 'check', 'loads'], a: 'Tap "Copy … and check loads" on a flight: Waypoint copies the flight number and opens your employee travel site, where you search the route and date. Change which site opens in All settings → Employee travel site.' },
@@ -5290,7 +5290,7 @@ function NotificationPanel({ inbox, onClose, onGo }) {
             ))}
           </ul>
         )}
-        <p className="hint">Flight notifications clear 2 hours after the flight lands; others after 30 days. Turn phone notifications on in Requests (Notify me) and on Home (Phone alerts).</p>
+        <p className="hint">Flight notifications clear 2 hours after the flight lands; others after 30 days. Flights on Home get phone alerts automatically; requests use Notify me in Requests.</p>
       </div>
     </div>
   );
@@ -5616,17 +5616,49 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     }
   };
 
-  // Keep watched plans in step when you reorder or change options.
-  const watchSig = JSON.stringify(plans.filter(p => p.watch).map(p => [p.key, p.options]));
-  useOnChange(() => {
-    currentSubscription().then(sub => {
-      if (!sub) return;
-      plans.filter(p => p.watch).forEach(p => fetch('/api/watch', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: p.watch.id, subscription: sub.toJSON(), plan: p }),
-      }).catch(() => {}));
-    }).catch(() => {});
-  }, [watchSig]);
+  // Every flight on Home gets phone alerts automatically (one watch per trip, kept in step as
+  // flights are added, moved or removed). Needs notifications allowed on this phone; the
+  // Settings switch "Alerts for flights on Home" turns it off.
+  const autoAlerts = settings.autoAlerts !== false;
+  const pushOk = typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const watchSig = JSON.stringify(plans.map(p => [p.key, p.options.map(o => o.segments.map(segKey))]));
+  const syncedWatches = React.useRef(plans.filter(p => p.watch).map(p => p.watch.id));
+  const [notifyAsked, setNotifyAsked] = useState(0);
+  useEffect(() => {
+    if (!pushOk || Notification.permission !== 'granted') return;
+    let alive = true;
+    (async () => {
+      const sub = await currentSubscription().catch(() => null) || (autoAlerts ? (await ensureSubscription().catch(() => ({}))).sub : null);
+      if (!alive || !sub) return;
+      const ids = {};
+      for (const p of plans) {
+        if (!autoAlerts) { if (p.watch) fetch(`/api/watch/${p.watch.id}`, { method: 'DELETE' }).catch(() => {}); continue; }
+        try {
+          const r = await fetch('/api/watch', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: p.watch?.id, subscription: sub.toJSON(), plan: p }),
+          }).then(x => x.json());
+          if (r.id) ids[p.key] = r.id;
+        } catch {}
+      }
+      if (!alive) return;
+      // Trips removed from Home: stop their alerts.
+      const keep = new Set(Object.values(ids));
+      (syncedWatches.current || []).filter(id => !keep.has(id)).forEach(id => fetch(`/api/watch/${id}`, { method: 'DELETE' }).catch(() => {}));
+      syncedWatches.current = [...keep];
+      setPlans(ps => (ps.some(p => (ids[p.key] || null) !== (p.watch?.id || null))
+        ? ps.map(p => ({ ...p, watch: ids[p.key] ? { id: ids[p.key] } : null })) : ps));
+    })();
+    return () => { alive = false; };
+  }, [watchSig, autoAlerts, notifyAsked]);
+  // Ask once, from a tap (iPhone only allows the question then): adding a flight to Home.
+  const askForAlerts = async () => {
+    if (!pushOk || !autoAlerts || Notification.permission !== 'default') return;
+    try {
+      const p = await Notification.requestPermission();
+      if (p === 'granted') { await ensureSubscription().catch(() => {}); setNotifyAsked(n => n + 1); }
+    } catch {}
+  };
 
   // Load requests: ask for loads, and opt this phone in or out of request notifications.
   const askLoads = async seg => {
@@ -5708,6 +5740,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   }, [sharedSig]);
 
   const addToPlan = trip => {
+    askForAlerts();
     const segs = trip.segments;
     const key = `${segs[0].dep}|${segs[segs.length - 1].arr}|${segs[0].date}`;
     const id = segs.map(s => s.flight).join('>');
@@ -5836,7 +5869,13 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         </div>
         <div hidden={tab !== 'plan'}>
           <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow}
-            active={tab === 'plan'} onFlew={logFlights} isFlown={isFlown} hasAlerts={hasAlerts} onFlightAlerts={toggleFlightAlerts}
+            active={tab === 'plan'} onFlew={logFlights} isFlown={isFlown}
+            onEnableAlerts={settings.autoAlerts === false ? null : async () => {
+              if (!pushOk) { setToast('To get alerts on iPhone, add Waypoint to your Home Screen (Share → Add to Home Screen) and open it from there.'); return; }
+              if (Notification.permission === 'denied') { setToast('Notifications are blocked. Turn them on in iPhone Settings → Notifications → Waypoint.'); return; }
+              await askForAlerts();
+              if (Notification.permission === 'granted') { setNotifyAsked(n => n + 1); setToast('Phone alerts are on for every flight on Home.'); }
+            }}
             onOpenFlight={seg => { setFlightRequest({ flight: seg.flight, date: seg.date, n: Date.now() }); setFlightMode('flight'); setTab('flight'); window.scrollTo(0, 0); }}
             onGo={t => { setTab(t); if (t === 'flight') setFlightMode('flight'); window.scrollTo(0, 0); }}
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
