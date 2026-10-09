@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.29';
+const APP_VERSION = '2026-10-03.30';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1190,17 +1190,18 @@ let leafletP = null;
 function loadLeaflet() {
   if (window.L) return Promise.resolve(window.L);
   if (!leafletP) {
-    leafletP = new Promise((resolve, reject) => {
-      const css = document.createElement('link');
-      css.rel = 'stylesheet';
-      css.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css';
-      document.head.appendChild(css);
-      const js = document.createElement('script');
-      js.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js';
-      js.onload = () => resolve(window.L);
-      js.onerror = () => { leafletP = null; reject(new Error('Map unavailable')); };
-      document.head.appendChild(js);
+    // Wait for both the script and its stylesheet: drawing before the CSS applies
+    // leaves tiles misplaced (one stray tile on a grey box).
+    const load = (el, attach) => new Promise((resolve, reject) => {
+      el.onload = resolve;
+      el.onerror = () => reject(new Error('Map unavailable'));
+      attach(el);
     });
+    const css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css' });
+    const js = Object.assign(document.createElement('script'), { src: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js' });
+    leafletP = Promise.all([load(css, el => document.head.appendChild(el)), load(js, el => document.head.appendChild(el))])
+      .then(() => window.L)
+      .catch(err => { leafletP = null; throw err; });
   }
   return leafletP;
 }
@@ -1241,6 +1242,7 @@ function FlightMap({ e }) {
     if (!A || !B || !ref.current) return undefined;
     let map = null;
     let alive = true;
+    let watch = null;
     loadLeaflet().then(L => {
       if (!alive || !ref.current) return;
       map = L.map(ref.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: true });
@@ -1265,9 +1267,23 @@ function FlightMap({ e }) {
         });
         L.marker(pos, { icon, interactive: false }).addTo(map);
       }
-      map.fitBounds(L.latLngBounds(pts), { padding: [36, 36] });
+      const bounds = L.latLngBounds(pts);
+      const fit = () => { map.invalidateSize(); map.fitBounds(bounds, { padding: [36, 36] }); };
+      fit();
+      // The map may start hidden (another tab) or change size; redraw whenever its box changes.
+      if (window.ResizeObserver) {
+        let last = '';
+        watch = new ResizeObserver(([entry]) => {
+          const { width, height } = entry.contentRect;
+          const key = `${Math.round(width)}x${Math.round(height)}`;
+          if (width && height && key !== last) { last = key; fit(); }
+        });
+        watch.observe(ref.current);
+      } else {
+        setTimeout(fit, 300);
+      }
     }).catch(() => setFailed(true));
-    return () => { alive = false; if (map) map.remove(); };
+    return () => { alive = false; if (watch) watch.disconnect(); if (map) map.remove(); };
   }, [A && A.code, B && B.code, live && live.join(',')]);
   if (failed || (A === null || B === null)) return null;
   return (
