@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.45';
+const APP_VERSION = '2026-10-03.46';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1751,14 +1751,16 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan }) {
   const [date, setDate] = usePersisted('f.date', todayISO());
   const [state, setState] = usePersisted('f.state', { status: 'idle' });
 
-  async function load(al, num, d) {
+  async function load(al, num, d, cached) {
     if (!al || !num) {
       setState({ status: 'error', message: 'Choose an airline and enter a flight number.' });
       return;
     }
     setState({ status: 'loading' });
     try {
-      const data = await api('/api/flight', { flight: al + num, date: d });
+      // Opened from Home: reuse the phone's 5-minute copy so it costs nothing extra.
+      const data = cached ? await apiCached('/api/flight', { flight: al + num, date: d }, settings, 5 * 60e3)
+        : await api('/api/flight', { flight: al + num, date: d });
       setState({ status: 'done', data });
     } catch (err) {
       setState({ status: 'error', message: err.message });
@@ -1772,7 +1774,7 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan }) {
     setAirline(m[1]);
     setNumber(m[2]);
     setDate(request.date);
-    load(m[1], m[2], request.date);
+    load(m[1], m[2], request.date, true);
   }, [request]);
 
   const d = state.data;
@@ -2572,12 +2574,15 @@ function PlanFlightCard({ s, st, mark, onOpen }) {
   const arrBest = live && live.arrEst;
   const delay = (live && live.delay) || 0;
   const now = Date.now();
-  const dep = s.depAbs ? s.depAbs + delay * 60000 : null;
-  const arr = s.arrAbs ? s.arrAbs + ((live && live.arrDelay) ?? delay) * 60000 : null;
+  const depAbs = (live && live.depAbs) || s.depAbs;
+  const arrAbs = (live && live.arrAbs) || s.arrAbs;
+  const dep = depAbs ? depAbs + delay * 60000 : null;
+  const arr = arrAbs ? arrAbs + ((live && live.arrDelay) ?? delay) * 60000 : null;
+  const mins = (live && live.duration) || (depAbs && arrAbs ? Math.round((arrAbs - depAbs) / 60000) : 0);
   const progress = dep && arr && arr > dep ? Math.min(1, Math.max(0, (now - dep) / (arr - dep))) : 0;
   const plus = s.arrDate && s.arrDate !== s.date ? dayDiff(s.date, s.arrDate) : 0;
-  const st2 = live ? flightStatus({ status: live.status, depAbs: s.depAbs, arrAbs: s.arrAbs, depDelay: live.delay, arrDelay: live.arrDelay, live: true })
-    : flightStatus({ depAbs: s.depAbs, arrAbs: s.arrAbs });
+  const st2 = live ? flightStatus({ status: live.status, depAbs, arrAbs, depDelay: live.delay, arrDelay: live.arrDelay, live: true })
+    : flightStatus({ depAbs, arrAbs });
   const city = c => ap[c]?.city || '';
   const gate = (v, isGate) => <span className={`gate-chip${isGate ? ' gate' : ''}${v ? '' : ' tbd'}`}>{v || 'TBD'}</span>;
   const timeCell = (best, sched, d, extra) => (
@@ -2601,7 +2606,7 @@ function PlanFlightCard({ s, st, mark, onOpen }) {
         </span>
         <span className="fl-arc">
           <RouteArc progress={progress} />
-          {s.depAbs && s.arrAbs ? <span>{fmtDur(Math.round((s.arrAbs - s.depAbs) / 60000))}</span> : null}
+          {mins > 0 ? <span>{fmtDur(mins)}</span> : null}
         </span>
         <span className="fl-r">
           <span className="fl-code">{s.arr}</span>
@@ -2629,7 +2634,7 @@ function PlanFlightCard({ s, st, mark, onOpen }) {
   );
 }
 
-function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo }) {
+function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true }) {
   const [status, setStatus] = useState({});
   const [busy, setBusy] = useState('');
 
@@ -2646,35 +2651,63 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
     .filter(p => p.options.length));
   const removePlan = pi => setPlans(ps => ps.filter((_, i) => i !== pi));
 
-  async function refresh(plan) {
-    setBusy(plan.key);
-    const next = { ...status };
-    const segs = plan.options.flatMap(o => o.segments);
+  // Live status for one flight, read the same way as the flight screen (actual, then expected time).
+  async function liveFor(s, fresh) {
+    try {
+      const d = shareId
+        ? await api('/api/flight', { flight: s.flight, date: s.date }, '', 'GET', { 'X-Share-Id': shareId })
+        : fresh ? await api('/api/flight', { flight: s.flight, date: s.date })
+          : await apiCached('/api/flight', { flight: s.flight, date: s.date }, settings, 5 * 60e3);
+      if (d.adbCheck?.found === false) return { missing: true };
+      const e = d.legs.find(x => x.dep === s.dep) || d.legs[0];
+      if (!e) return { missing: true };
+      const t = e.times || {};
+      return {
+        status: e.status, live: e.live, gate: e.gates?.depGate, terminal: e.gates?.depTerminal,
+        est: t.actDep?.time || t.estDep?.time || e.airlineSchedule?.revisedDep || null,
+        sched: e.airlineSchedule?.schedDep || t.schedDep?.time,
+        delay: t.depDelay,
+        arrEst: t.actArr?.time || t.estArr?.time || e.airlineSchedule?.revisedArr || null,
+        arrSched: e.airlineSchedule?.schedArr || t.schedArr?.time,
+        arrDelay: t.arrDelay,
+        depAbs: e.depAbs, arrAbs: e.arrAbs, duration: e.duration,
+      };
+    } catch (err) {
+      return { error: err.message };
+    }
+  }
+
+  async function refresh(plan, fresh = true) {
+    if (fresh) setBusy(plan.key);
+    const segs = plan.options.flatMap(o => o.segments)
+      .filter(s => fresh || isLiveWindow(s));
     const seen = new Set();
     for (const s of segs) {
       const k = segKey(s);
       if (seen.has(k)) continue;
       seen.add(k);
-      try {
-        const d = await api('/api/flight', { flight: s.flight, date: s.date }, '', 'GET', shareId ? { 'X-Share-Id': shareId } : {});
-        const e = d.legs.find(x => x.dep === s.dep) || d.legs[0];
-        next[k] = e ? {
-          status: e.status, gate: e.gates?.depGate, terminal: e.gates?.depTerminal,
-          est: e.times?.estDep?.time || e.times?.actDep?.time || e.airlineSchedule?.revisedDep || null,
-          sched: e.airlineSchedule?.schedDep || e.times?.schedDep?.time,
-          delay: e.times?.depDelay,
-          arrEst: e.times?.actArr?.time || e.times?.estArr?.time || e.airlineSchedule?.revisedArr || null,
-          arrSched: e.airlineSchedule?.schedArr || e.times?.schedArr?.time,
-          arrDelay: e.times?.arrDelay,
-        } : { missing: true };
-        if (d.adbCheck?.found === false) next[k] = { missing: true };
-      } catch (err) {
-        next[k] = { error: err.message };
-      }
-      setStatus({ ...next });
+      const v = await liveFor(s, fresh);
+      if (!fresh && v.error) continue; // quiet background update: keep what we had
+      setStatus(prev => ({ ...prev, [k]: v }));
     }
-    setBusy('');
+    if (fresh) setBusy('');
   }
+
+  // Flights around now (from 6 hours before departure until 2 hours after landing) update
+  // by themselves when Home is open: once on opening, then every 5 minutes, reusing the
+  // phone's 5-minute cache so it costs no more than opening the flight.
+  const isLiveWindow = s => {
+    const now = Date.now();
+    return s.depAbs && s.arrAbs && now > s.depAbs - 6 * 3600e3 && now < s.arrAbs + 2 * 3600e3;
+  };
+  const liveKey = plans.flatMap(p => p.options.flatMap(o => o.segments)).filter(isLiveWindow).map(segKey).join(',');
+  useEffect(() => {
+    if (!active || !liveKey || (!settings.hasAirLabs && !settings.hasAdb && !shareId)) return undefined;
+    const run = () => plans.forEach(p => refresh(p, false));
+    run();
+    const id = setInterval(run, 5 * 60e3);
+    return () => clearInterval(id);
+  }, [active, liveKey]);
 
   const check = !readOnly && <EstimateCheck marks={marks} />;
   if (!plans.length) {
@@ -2699,7 +2732,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
   }
   return (
     <>
-      <p className="meta-line">Your trips. Tap Refresh live status on travel day for live times and gates.</p>
+      <p className="meta-line">Your trips. Flights around today update by themselves every few minutes. Tap a flight for full details.</p>
       {plans.map((p, pi) => (
         <section className="plan-trip" key={p.key}>
           <div className="sheet-head">
@@ -2772,7 +2805,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
           </div>
           <p className="hint">
             {readOnly ? 'Shared from Waypoint. Refresh shows live times and gates.'
-              : 'Refresh uses about one AirLabs and one AeroDataBox request per flight.'}
+              : 'Refresh checks every flight in this trip now; it uses about one AirLabs and one AeroDataBox request per flight.'}
             {p.share && !readOnly ? ' The family link updates when you change this plan.' : ''}
             {p.watch && !readOnly ? ' Phone alerts are on for delays, gate changes and cancellations.' : ''}
             {!readOnly && pushInfo && !pushInfo.ready ? ' Phone alerts need a one-time server setup (see the README).' : ''}
@@ -4171,7 +4204,9 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         </div>
         <div hidden={tab !== 'plan'}>
           <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow}
-            onOpenFlight={seg => setFlightSheet(seg)} onGo={t => { setTab(t); if (t === 'flight') setFlightMode('flight'); window.scrollTo(0, 0); }}
+            active={tab === 'plan'}
+            onOpenFlight={seg => { setFlightRequest({ flight: seg.flight, date: seg.date, n: Date.now() }); setFlightMode('flight'); setTab('flight'); window.scrollTo(0, 0); }}
+            onGo={t => { setTab(t); if (t === 'flight') setFlightMode('flight'); window.scrollTo(0, 0); }}
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
         <div hidden={tab !== 'requests'}>

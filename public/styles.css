@@ -933,7 +933,7 @@ summary { cursor: pointer; color: var(--water); }
 }
 .plan-card:disabled { cursor: default; }
 .plan-card:active:not(:disabled) { transform: scale(.99); }
-.plan-card .fl-route > span, .plan-card .fl-code, .plan-card .fl-time, .plan-card .fl-city { display: block; }
+.plan-card .fl-route > span:not(.fl-arc), .plan-card .fl-code, .plan-card .fl-time, .plan-card .fl-city { display: block; }
 .plan-card .fl-top .st-pill { margin-left: auto; }
 .plan-card-foot {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;

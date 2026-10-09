@@ -51,8 +51,11 @@ iPhone (often saved to the Home Screen).
   via window.applyTheme in index.html, applied before first paint.
 - Home (tab id 'plan', the old Plan tab) is the first tab and opens on every app open ('tab' is in
   ROUTE_KEYS). Saved flights show as PlanFlightCard, laid out like the flight screen's FlightHero
-  (logo, status pill, big codes, arc, times red/green after Refresh live status, gates); no extra
-  API calls until the user taps Refresh.
+  (logo, status pill, big codes, arc, live times red/green with the scheduled time struck through,
+  gates). Flights from 6h before departure to 2h after landing update by themselves while Home is
+  open (on open, then every 5 min) through apiCached's 5-minute phone cache; Refresh live status
+  fetches every flight in a trip fresh. Tapping a card opens it in the Flights tab (flightRequest,
+  same cache), so another flight is one lookup away.
 - Routes and Flights start clean on every app open and on sign-in/out (resetRouteSearch
   clears the r.*, lb.filter, f.* (not f.mode), d.* and a.* screen keys, so every date is today): home airport, today, nonstop only, no results; Shared
   loads filters go back to From = home airport, any day, best chance. Exception: a reload
