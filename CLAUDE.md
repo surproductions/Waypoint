@@ -49,8 +49,8 @@ iPhone (often saved to the Home Screen).
   blue (--airway) for anything highlighted; colors are CSS variables in styles.css.
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
   via window.applyTheme in index.html, applied before first paint.
-- Routes starts clean on every app open and on sign-in/out (resetRouteSearch clears the
-  r.* and lb.filter screen keys): home airport, today, nonstop only, no results; Shared
+- Routes and Flights start clean on every app open and on sign-in/out (resetRouteSearch
+  clears the r.*, lb.filter, f.* (not f.mode), d.* and a.* screen keys, so every date is today): home airport, today, nonstop only, no results; Shared
   loads filters go back to From = home airport, any day, best chance. Exception: a reload
   within 20 minutes of opening the employee travel site (lastLoads.at) keeps the search.
 - Flight UI: AirlineLogo (from /api/logo/:code?v=2, a server cache of gstatic/kiwi/avs logos,
@@ -68,6 +68,8 @@ iPhone (often saved to the Home Screen).
   (10+ min after landing); shown top right on the flight card, Flight info, Plan cards and
   Departures/Arrivals rows. Progress bar and arc plane follow time (or live percent) and
   update every minute.
+- PlaneCard (between Flight info and the map) shows the aircraft prominently: name, type,
+  tail, age, engines and the cabin seat counts (replaces the old Aircraft/Cabins sections).
 - Shared loads: FlightLoads (Loads sheet, flight screen) and Routes → Shared loads
   (LoadsBoard: filters, best-chance sort) read the Requests feed via useLoadsFeed (one
   fetch a minute at most). POST /api/requests/loads shares loads without a request.

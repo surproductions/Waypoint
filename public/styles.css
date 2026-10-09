@@ -898,3 +898,13 @@ summary { cursor: pointer; color: var(--water); }
 .flight-actions .loads-primary { margin: 0; }
 .add-plan { min-height: 48px; padding: 0 16px; font-size: 18px; width: 100%; }
 .add-plan.added { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+
+/* Selects next to a type-ahead box match its height (e.g. Routes: Airline | Sort by). */
+.row:has(.code-field) select { min-height: 55px; }
+
+/* ---------- plane details card ---------- */
+.plane-head { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 15px; font-weight: 500; }
+.plane-name { margin-top: 8px; font-size: 26px; font-weight: 800; line-height: 1.15; letter-spacing: -.01em; }
+.plane-facts { margin-top: 4px; color: var(--ink-2); font-size: 15px; }
+.plane-seats { margin-top: 14px; }
+.seat.total { background: transparent; }

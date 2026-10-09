@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.41';
+const APP_VERSION = '2026-10-03.42';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -49,7 +49,10 @@ const STATE_KEY = 'waypoint.screen.';
 // opens and on sign-in or sign-out, except when the phone reloads it just after you
 // opened your employee travel site to check loads.
 const ROUTE_KEYS = ['r.mode', 'r.from', 'r.to', 'r.depart', 'r.round', 'r.ret', 'r.stops', 'r.airline',
-  'r.state', 'r.dir', 'r.nearby', 'r.destFilter', 'lb.filter'];
+  'r.state', 'r.dir', 'r.nearby', 'r.destFilter', 'lb.filter',
+  // Flights tab: flight lookup, departures and arrivals all start fresh on today.
+  'f.airline', 'f.number', 'f.date', 'f.state',
+  ...['d.', 'a.'].flatMap(p => ['airport', 'airline', 'date', 'filter', 'after', 'before', 'state'].map(k => p + k))];
 function resetRouteSearch() {
   try { ROUTE_KEYS.forEach(k => localStorage.removeItem(STATE_KEY + k)); } catch {}
 }
@@ -1572,6 +1575,49 @@ function FlightMap({ e }) {
   );
 }
 
+// Plane details, prominent like Soar: the aircraft name big, then tail number, age and seats.
+function PlaneCard({ e }) {
+  const ac = e.aircraft || {};
+  const cab = e.cabin;
+  const name = ac.name || ac.type;
+  const facts = [
+    ac.name && ac.type ? ac.type : null,
+    ac.reg ? `Tail ${ac.reg}` : null,
+    ac.age != null ? `${ac.age} years old` : ac.built ? `Built ${ac.built}` : null,
+    ac.engine ? `${ac.engineCount ? ac.engineCount + ' × ' : ''}${ac.engine}` : null,
+  ].filter(Boolean);
+  return (
+    <section className="panel plane-card">
+      <div className="plane-head">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5Z" /></svg>
+        Plane details
+      </div>
+      {name ? (
+        <>
+          <div className="plane-name">{name}</div>
+          {facts.length > 0 && <div className="plane-facts">{facts.join(' · ')}</div>}
+        </>
+      ) : (
+        <p className="meta-line">The aircraft type isn't listed for this flight yet.</p>
+      )}
+      {cab && (
+        <>
+          <div className="seat-chips plane-seats">
+            {cab.classes.map(c => (
+              <span key={c.name} className="seat"><b>{c.seats != null ? c.seats : '?'}</b>{c.name}</span>
+            ))}
+            {cab.total != null && <span className="seat total"><b>{cab.total}</b>Seats</span>}
+          </div>
+          <p className="hint">
+            {cab.checked ? 'Confirmed layout for this aircraft type.' : 'Typical layout for this aircraft type.'}
+            {' '}The exact plane on the day can differ.{cab.note ? ` ${cab.note}` : ''}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
 function LegDetail({ e, checked, flight, actions }) {
   const t = e.times;
   const depBest = t.actDep || t.estDep;
@@ -1591,6 +1637,7 @@ function LegDetail({ e, checked, flight, actions }) {
       </section>
     )}
     <FlightProgress e={e} />
+    <PlaneCard e={e} />
     <FlightMap e={e} />
     <article className="panel detail">
       {checked && <ScheduleCheck e={e} />}
@@ -1630,43 +1677,6 @@ function LegDetail({ e, checked, flight, actions }) {
           ]} />
         </section>
       )}
-
-      <section className="sub">
-        <h3>Aircraft</h3>
-        {!ac.type && <p className="meta-line">Aircraft type isn't listed for this flight yet.</p>}
-        <KV rows={[
-          ['Type', ac.type ? `${ac.name || ac.type}${ac.name ? ` (${ac.type})` : ''}` : null],
-          ['Tail number', ac.reg],
-          ['Built', ac.built ? `${ac.built}${ac.age != null ? `, ${ac.age} years old` : ''}` : null],
-          ['Engines', ac.engine ? `${ac.engineCount ? ac.engineCount + ' × ' : ''}${ac.engine}` : null],
-        ]} />
-      </section>
-
-      <section className="sub">
-        <h3>Cabins and seats</h3>
-        {cab ? (
-          <>
-            <ul className="cabins">
-              {cab.classes.map(c => (
-                <li key={c.name}>
-                  <span>{c.name}</span>
-                  <span className="seats">{c.seats != null ? c.seats : '?'}</span>
-                </li>
-              ))}
-              {cab.total != null && <li className="total"><span>Total</span><span className="seats">{cab.total}</span></li>}
-            </ul>
-            <p className="meta-line">
-              {cab.checked ? 'Confirmed layout for this aircraft type.' : 'Typical layout for this aircraft type.'}
-              {' '}The exact plane on the day can differ.{cab.note ? ` ${cab.note}` : ''}
-            </p>
-          </>
-        ) : (
-          <p className="meta-line">
-            No cabin layout saved for {ac.type ? `this airline's ${ac.name || ac.type}` : 'this flight'}.
-            Layouts live in lib/cabins.json, where you can add more.
-          </p>
-        )}
-      </section>
 
       <section className="sub">
         <h3>Priority Pass lounges</h3>
