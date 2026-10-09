@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.52';
+const APP_VERSION = '2026-10-03.53';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -178,7 +178,7 @@ const airlineName = code => AIRLINE_NAMES[code] || code;
  * A field only accepts a real code: pick a suggestion, type the code, or type a
  * city or name that clearly matches; anything else is rejected.
  */
-const PLACES_KEY = 'waypoint.places.v2';
+const PLACES_KEY = 'waypoint.places.v3';
 const places = { airports: null, airportBy: new Map(), airlines: null, airlineBy: new Map(), p: null, subs: new Set() };
 function setPlaces(d) {
   if (d.airports?.length) {
@@ -195,10 +195,13 @@ function loadPlaces() {
   if (places.p) return places.p;
   try {
     const hit = JSON.parse(localStorage.getItem(PLACES_KEY) || 'null');
-    if (hit && Date.now() - hit.t < 7 * 86400e3 && hit.airports?.length) { setPlaces(hit); places.p = Promise.resolve(); return places.p; }
+    // Older saved lists had no map coordinates (lat/lon at row[5], row[6]); fetch a fresh one.
+    if (hit && Date.now() - hit.t < 7 * 86400e3 && hit.airports?.length && hit.airports[0][5] != null) { setPlaces(hit); places.p = Promise.resolve(); return places.p; }
   } catch {}
+  try { localStorage.removeItem('waypoint.places.v2'); } catch {}
   places.p = Promise.all([
-    fetch('/api/airports/list').then(r => (r.ok ? r.json() : {})).catch(() => ({})),
+    // ?v= skips any copy the phone's browser saved before coordinates were added.
+    fetch('/api/airports/list?v=3', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : {})).catch(() => ({})),
     fetch('/api/airlines/list').then(r => (r.ok ? r.json() : {})).catch(() => ({})),
   ]).then(([a, l]) => {
     const d = { t: Date.now(), airports: a.airports || [], airlines: l.airlines || [] };
@@ -1748,10 +1751,17 @@ function PlacesTab({ settings, active }) {
     return r && r[5] != null ? { code, city: r[1], name: r[2], country: r[3], lat: r[5], lon: r[6] } : null;
   };
   const homeRow = settings.homeAirport ? toPlace(settings.homeAirport) : null;
-  const add = code => {
+  const add = async code => {
     if (!code) return;
-    const p = toPlace(code);
-    if (!p) { setNote(`Couldn't find ${code} on the map.`); return; }
+    let p = toPlace(code);
+    if (!p) {
+      // Not in the saved list (or the list has no coordinates): ask the server for this one.
+      try {
+        const info = (await fetch(`/api/airport?codes=${code}`).then(r => r.json()))[code];
+        if (info && info.lat != null) p = { code, city: info.city || info.name || code, name: info.name || '', country: info.country || '', lat: info.lat, lon: info.lon };
+      } catch {}
+    }
+    if (!p) { setNote(`Couldn't find ${code} on the map. Check your connection and try again.`); return; }
     if (visited.some(v => v.code === code)) { setNote(`${p.city} (${code}) is already on your map.`); setAdding(''); return; }
     setVisited(vs => [...vs, { ...p, added: Date.now() }]);
     setNote(`Added ${p.city} (${code}).`);
