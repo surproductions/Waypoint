@@ -35,7 +35,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.67';
+const VERSION = '2026-10-03.68';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -143,9 +143,9 @@ app.delete('/api/admin/users/:id', wrap(async (req, res) => {
   await requests.purgeUser(String(req.params.id));
   res.json({ ok: true });
 }));
-app.get('/api/admin/keys', (req, res) => res.json({ keys: keys.summary(), persistent: keys.persistent(), credits: { monthly: credits.monthly() } }));
+app.get('/api/admin/keys', (req, res) => res.json({ keys: keys.summary(), persistent: keys.persistent(), credits: credits.settings() }));
 app.put('/api/admin/credits', wrap(async (req, res) => {
-  try { res.json(await credits.setMonthly(req.body?.monthly)); } catch (e) { throw new HttpError(e.message); }
+  try { res.json(await credits.setLimits({ monthly: req.body?.monthly, admin: req.body?.admin })); } catch (e) { throw new HttpError(e.message); }
 }));
 app.put('/api/admin/keys', wrap(async (req, res) => {
   const b = req.body || {};
@@ -696,8 +696,8 @@ app.post('/api/trip-plan', wrap(async (req, res) => {
   const out = await tripPlanner.plan({
     text: String(b.text || '').slice(0, 800), answers: b.answers && typeof b.answers === 'object' ? b.answers : {},
     home: /^[A-Z]{3}$/.test(String(b.home || '')) ? b.home : '', skip: Boolean(b.skip),
-    claude: !before || admin || before.left > 0,
-    claudeNote: `You've used all ${before?.limit ?? 0} of your Claude credits this month, so these come from Waypoint's built-in guide. Credits refill on ${fmtResets(before?.resets)}.`,
+    claude: !before || before.unlimited || before.left > 0,
+    claudeNote: `You've used all ${before?.limit ?? 0} of your${admin ? ' admin' : ''} Claude credits this month, so these come from Waypoint's built-in guide. Credits refill on ${fmtResets(before?.resets)}.`,
   });
   if (!out.ask) planUses.set(who, { hour, n: used + 1 });
   const { usage, ...rest } = out;

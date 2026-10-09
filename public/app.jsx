@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.67';
+const APP_VERSION = '2026-10-03.68';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4737,7 +4737,7 @@ const fmtRefill = d => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US
 function creditLine(c) {
   if (!c) return '';
   const used = c.spent ? `This plan used ${c.spent} Claude credit${c.spent === 1 ? '' : 's'}. ` : '';
-  if (c.unlimited) return c.spent ? `${used}(Admin: no monthly limit.)` : '';
+  if (c.unlimited) return c.spent ? `${used}(No monthly limit set for the admin.)` : '';
   if (!c.spent) return '';
   return `${used}${c.left} of ${c.limit} left this month${c.left ? '' : ', so the next plans use the built-in guide'} (more on ${fmtRefill(c.resets)}).`;
 }
@@ -4751,10 +4751,10 @@ function ClaudeCredits({ active }) {
     <section className="panel">
       <h2>Claude credits</h2>
       <p>Ask Waypoint can plan trips with Claude. Each plan uses a few credits (1 credit is about 1 cent). When they run out, trip ideas come from Waypoint's built-in guide until they refill.</p>
-      {c.unlimited ? <p className="meta-line">Admin: no monthly limit. Used {c.used} credits in {c.plans} plan{c.plans === 1 ? '' : 's'} this month.</p> : (
+      {c.unlimited ? <p className="meta-line">Admin: no limit set (change it under API keys). Used {c.used} credits in {c.plans} plan{c.plans === 1 ? '' : 's'} this month.</p> : (
         <>
           <div className="credit-bar" aria-hidden="true"><span style={{ width: `${pct}%` }} /></div>
-          <p className="meta-line"><b>{c.left} of {c.limit}</b> left this month · {c.plans} plan{c.plans === 1 ? '' : 's'} so far · refills {fmtRefill(c.resets)}</p>
+          <p className="meta-line">{c.admin ? 'Your admin limit: ' : ''}<b>{c.left} of {c.limit}</b> left this month · {c.plans} plan{c.plans === 1 ? '' : 's'} so far · refills {fmtRefill(c.resets)}</p>
         </>
       )}
     </section>
@@ -4763,20 +4763,37 @@ function ClaudeCredits({ active }) {
 
 function AdminCredits() {
   const [n, setN] = useState('');
+  const [mine, setMine] = useState('');
   const [msg, setMsg] = useState('');
-  useEffect(() => { fetch('/api/admin/keys').then(r => r.json()).then(d => setN(String(d.credits?.monthly ?? ''))).catch(() => {}); }, []);
-  const save = async () => {
-    try { const d = await postJSON('/api/admin/credits', { monthly: Number(n) }, 'PUT'); setN(String(d.monthly)); setMsg(`Saved. Everyone gets ${d.monthly} credits a month.`); }
-    catch (e) { setMsg(e.message); }
+  useEffect(() => {
+    fetch('/api/admin/keys').then(r => r.json()).then(d => {
+      setN(String(d.credits?.monthly ?? ''));
+      setMine(d.credits?.admin == null ? '' : String(d.credits.admin));
+    }).catch(() => {});
+  }, []);
+  const save = async (patch, done) => {
+    try {
+      const d = await postJSON('/api/admin/credits', patch, 'PUT');
+      setN(String(d.monthly)); setMine(d.admin == null ? '' : String(d.admin));
+      setMsg(done(d));
+    } catch (e) { setMsg(e.message); }
   };
   return (
     <div className="key-block">
       <span className="lbl">Claude credits per person, each month</span>
       <div className="key-row">
-        <input type="number" inputMode="numeric" min="0" max="10000" value={n} onChange={e => setN(e.target.value)} aria-label="Claude credits per person each month" />
-        <button type="button" className="secondary" disabled={n === ''} onClick={save}>Save</button>
+        <input type="number" inputMode="numeric" min="0" max="100000" value={n} onChange={e => setN(e.target.value)} aria-label="Claude credits per person each month" />
+        <button type="button" className="secondary" disabled={n === ''}
+          onClick={() => save({ monthly: Number(n) }, d => `Saved. Everyone gets ${d.monthly} credits a month.`)}>Save</button>
       </div>
-      <p className="hint">1 credit = 1 cent of Claude cost; a plan usually uses 8–15. 50 credits ≈ 4–6 plans, so 100 people cost at most about $50 a month. You have no limit. 0 turns Claude off for everyone else.</p>
+      <p className="hint">1 credit = 1 cent of Claude cost; a plan usually uses 8–15. 50 credits ≈ 4–6 plans, so 100 people cost at most about $50 a month. 0 turns Claude off for everyone else.</p>
+      <span className="lbl">Your own limit (admin), each month</span>
+      <div className="key-row">
+        <input type="number" inputMode="numeric" min="0" max="100000" value={mine} placeholder="No limit" onChange={e => setMine(e.target.value)} aria-label="Admin Claude credits each month" />
+        <button type="button" className="secondary"
+          onClick={() => save({ admin: mine === '' ? '' : Number(mine) }, d => (d.admin == null ? 'Saved. You have no limit.' : `Saved. Your limit is ${d.admin} credits a month.`))}>Save</button>
+      </div>
+      <p className="hint">Only you can see or change this. Leave it blank for no limit.</p>
       {msg && <p className="meta-line">{msg}</p>}
     </div>
   );
@@ -5014,7 +5031,7 @@ const HELP = [
   { k: ['map', 'places', 'visited', 'been', 'countries'], a: 'The Map tab shows places you\'ve been. Type an airport or city, pick it, then tap "Add to map".', tab: 'map' },
   { k: ['appearance', 'settings', 'profile', 'dark', 'light', 'mode', 'theme', 'color', 'icon', 'sign', 'out'], a: 'Tap your profile icon at the top right for icon color, Appearance (System, Light, Dark), your home airport and airline, All settings, and Sign out.' },
   { k: ['home', 'airport', 'default', 'airline', 'usual'], a: 'Set your home airport and usual airline from your profile icon (top right) → Your defaults. Routes and Flights start from them.' },
-  { k: ['credits', 'claude', 'credit'], a: 'When the admin has turned on Claude, trip plans from Ask Waypoint use a few Claude credits each (1 credit is about 1 cent). Everyone gets a monthly allowance; each plan tells you how many it used and how many are left, and Settings → Claude credits shows the total. When they run out, trip ideas come from the free built-in guide until the 1st of next month.' },
+  { k: ['credits', 'claude', 'credit'], a: 'When the admin has turned on Claude, trip plans from Ask Waypoint use a few Claude credits each (1 credit is about 1 cent). Everyone (the admin too, if they set a limit) gets a monthly allowance; each plan tells you how many it used and how many are left, and Settings → Claude credits shows the total. When they run out, trip ideas come from the free built-in guide until the 1st of next month.' },
   { k: ['alerts', 'notifications', 'notify', 'push'], a: 'Phone alerts are on automatically for every flight on Home (delays, gate changes, cancellations). Far from departure they’re checked every 30 minutes, then every 10 in the last 3 hours. For another flight, look it up in Flights and tap "Alert me about this flight". For requests, choose Notify me in the Requests tab. On iPhone, add Waypoint to your Home Screen first.' },
   { k: ['family', 'share', 'link'], a: 'On Home, tap "Share with family" under a trip to copy a link that shows your flights and live times without signing in.' },
   { k: ['estimate', 'odds', 'standby', 'light', 'moderate', 'heavy'], a: 'Standby estimates (Light, Moderate, Heavy) are guesses from the day, time, season and plane size, not real loads. Real loads are only on your employee travel site, or shared by others in Requests.' },

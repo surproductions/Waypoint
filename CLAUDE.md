@@ -94,7 +94,8 @@ iPhone (often saved to the Home Screen).
   allowance (admin setting cfg:credits, else CLAUDE_MONTHLY_CREDITS, default 50; 1 credit = 1 cent from
   Claude's token usage at $4/$20 per M); spent in cr:<id>:<YYYY-MM>, refilled on the 1st (UTC). Out of
   credits → the built-in guide with a note. Each Claude plan says what it used and what's left; Settings →
-  Claude credits shows the total; the admin has no limit and sets the allowance under API keys.
+  Claude credits shows the total. Under API keys the admin sets everyone's allowance and their own
+  separate limit (cfg:credits.admin; blank = no limit), which only the admin can see or change.
   TripIdea cards: day-by-day plan, Save itinerary (screen key 'itineraries', on the phone), Flights
   home → airport. Saved ones live in Map → Saved trips.
 - Home (tab id 'plan', the old Plan tab) is the first tab and opens on every app open ('tab' is in
