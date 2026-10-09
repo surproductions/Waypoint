@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.32';
+const APP_VERSION = '2026-10-03.33';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2394,7 +2394,21 @@ async function reqApi(settings, method, path, body, extraHeaders = {}) {
   return d;
 }
 
-function AnswerLine({ a }) {
+// Delete loads you shared (the server only allows your own; the admin can remove any).
+async function deleteAnswer(r, a, toast) {
+  if (!confirm(a.mine ? 'Delete the loads you shared?' : `Delete ${a.byName}'s loads? (admin)`)) return false;
+  try {
+    await postJSON(`/api/requests/${r.id}/answers/${a.id}`, null, 'DELETE');
+    await refreshLoads(true);
+    toast && toast('Loads deleted.');
+    return true;
+  } catch (e) {
+    toast && toast(`Couldn't delete: ${e.message}`);
+    return false;
+  }
+}
+
+function AnswerLine({ a, onDelete }) {
   const parts = [
     a.first != null && `First ${a.first}`, a.comfort != null && `Comfort+ ${a.comfort}`,
     a.main != null && `Main ${a.main}`, a.standby != null && `${a.standby} on standby`,
@@ -2402,7 +2416,10 @@ function AnswerLine({ a }) {
   return (
     <li className="answer">
       <div>{parts.length ? <b>{parts.join(' · ')}</b> : null}{a.note && <span>{parts.length ? ' · ' : ''}{a.note}</span>}</div>
-      <div className="meta-line">{a.mine ? 'You' : a.byName}, {ago(a.at)}</div>
+      <div className="meta-line">
+        {a.mine ? 'You' : a.byName}, {ago(a.at)}
+        {a.canRemove && onDelete && <> · <button type="button" className="link" onClick={onDelete}>Delete</button></>}
+      </div>
     </li>
   );
 }
@@ -2456,6 +2473,7 @@ function RequestCard({ r, settings, onOpenTravelNet, onChanged, onToast }) {
     }
   };
   const removeIt = async () => {
+    if (!confirm(r.mine ? 'Remove your request?' : 'Remove this request? (admin)')) return;
     try { await reqApi(settings, 'DELETE', `/${r.id}`); onChanged(); } catch (e) { onToast(`Couldn't remove: ${e.message}`); }
   };
   return (
@@ -2469,13 +2487,19 @@ function RequestCard({ r, settings, onOpenTravelNet, onChanged, onToast }) {
         {fmtDay(r.date)}{r.time ? ` at ${r.time}` : ''}. Asked by {r.mine ? 'you' : r.byName}, {ago(r.created)}.
       </p>
       {r.note && <p className="request-note">{r.note}</p>}
-      {r.answers.length > 0 && <ul className="answers">{r.answers.slice().reverse().map(a => <AnswerLine key={a.id} a={a} />)}</ul>}
+      {r.answers.length > 0 && (
+        <ul className="answers">
+          {r.answers.slice().reverse().map(a => (
+            <AnswerLine key={a.id} a={a} onDelete={async () => { if (await deleteAnswer(r, a, onToast)) onChanged(); }} />
+          ))}
+        </ul>
+      )}
       <div className="actions">
         <button type="button" className="secondary" onClick={() => onOpenTravelNet(seg)}>Copy {r.flight} and check loads</button>
         <button type="button" className={answering ? 'secondary' : 'primary'} onClick={() => setAnswering(!answering)}>
           {answering ? 'Cancel' : 'Answer with loads'}
         </button>
-        {r.mine && <button type="button" className="link" onClick={removeIt}>Remove</button>}
+        {r.canRemove && <button type="button" className="link" onClick={removeIt}>{r.mine ? 'Remove' : 'Remove (admin)'}</button>}
       </div>
       {answering && <AnswerForm onSend={send} />}
     </section>
@@ -2733,7 +2757,7 @@ function ShareLoadsForm({ seg, onDone }) {
 // "Shared loads" for one flight: the latest numbers, or a quick way to ask.
 function FlightLoads({ seg, compact }) {
   const feed = useLoadsFeed();
-  const { ask, openRequests } = React.useContext(LoadsCtx);
+  const { ask, openRequests, toast } = React.useContext(LoadsCtx);
   const [sharing, setSharing] = useState(false);
   const r = loadsFor(feed, seg);
   const a = latestAnswer(r);
@@ -2752,6 +2776,7 @@ function FlightLoads({ seg, compact }) {
           <p className="meta-line">
             From {a.mine ? 'you' : a.byName}, {ago(a.at)}{r.answers.length > 1 ? ` · ${r.answers.length - 1} earlier` : ''}
             {loadChance(a) ? `. ${loadChance(a).detail}.` : ''}
+            {a.canRemove && <> <button type="button" className="link" onClick={() => deleteAnswer(r, a, toast)}>Delete</button></>}
           </p>
         </>
       )}
@@ -2779,7 +2804,7 @@ function FlightLoads({ seg, compact }) {
 // Routes → Shared loads: every flight with loads, best chances first.
 function LoadsBoard({ settings, onPrefillRequest }) {
   const feed = useLoadsFeed();
-  const { openFlight, addToPlan } = React.useContext(LoadsCtx);
+  const { openFlight, addToPlan, toast } = React.useContext(LoadsCtx);
   const [f, setF] = usePersisted('lb.filter', { from: '', to: '', day: 'all', date: '', sort: 'best', waiting: false });
   const [sharing, setSharing] = useState('');
   useEffect(() => { refreshLoads(true); }, []);
@@ -2868,6 +2893,7 @@ function LoadsBoard({ settings, onPrefillRequest }) {
               <button type="button" className="link" onClick={() => setSharing(sharing === r.id ? '' : r.id)}>
                 {sharing === r.id ? 'Cancel' : a ? 'Update' : 'Answer'}
               </button>
+              {a && a.canRemove && <button type="button" className="link" onClick={() => deleteAnswer(r, a, toast)}>Delete</button>}
             </div>
             {sharing === r.id && <ShareLoadsForm seg={seg} onDone={() => setSharing('')} />}
           </article>

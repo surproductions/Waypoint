@@ -31,7 +31,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.32';
+const VERSION = '2026-10-03.33';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -651,7 +651,7 @@ app.get('/api/requests/flights', wrap(async (req, res) => {
 }));
 
 app.get('/api/requests', wrap(async (req, res) => {
-  res.json({ ...await requests.list(await member(req)), persistent: requests.persistent() });
+  res.json({ ...await requests.list(await member(req), Boolean(req.auth.admin)), persistent: requests.persistent() });
 }));
 // A flight someone wants to ask or share loads about, checked against the schedule.
 async function verifiedFlight(req, b) {
@@ -691,8 +691,11 @@ app.post('/api/requests/:id/answers', wrap(async (req, res) => {
   await pushAll(out.notify);
   res.json({ request: out.request });
 }));
+app.delete('/api/requests/:id/answers/:aid', wrap(async (req, res) => {
+  res.json(await requests.removeAnswer(await member(req), String(req.params.id), String(req.params.aid), Boolean(req.auth.admin)));
+}));
 app.delete('/api/requests/:id', wrap(async (req, res) => {
-  res.json(await requests.remove(await member(req), String(req.params.id)));
+  res.json(await requests.remove(await member(req), String(req.params.id), Boolean(req.auth.admin)));
 }));
 app.post('/api/requests/push', wrap(async (req, res) => {
   const mode = ['off', 'answers', 'all'].includes(req.body?.mode) ? req.body.mode : 'off';

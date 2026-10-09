@@ -77,6 +77,8 @@ iPhone (often saved to the Home Screen).
 - lib/requests.js: load requests (Requests tab) tied to accounts; the feed is one
   Upstash key (rq:feed), push subscriptions rq:subs (off / answers / all). Limits: 10
   open requests per person, 40 flight searches per IP per hour.
+  Deleting: people can delete only their own answers, and their own request only while
+  nobody else has answered it; the admin can delete anything (canRemove flags in the feed).
   Requests must be real flights: /api/requests/flights finds them (by number or nonstop
   route, cached AirLabs routes) and HMAC-signs each result; unsigned asks (e.g. from a
   saved plan) are checked against the schedule by flight number before saving.
