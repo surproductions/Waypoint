@@ -953,3 +953,5 @@ summary { cursor: pointer; color: var(--water); }
 .plan-actions { margin: -2px 0 6px 4px; }
 .plan-trip > .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .plan-trip > .actions .secondary { min-height: 44px; padding: 6px 8px; font-size: 14px; line-height: 1.2; }
+/* Flight lookup: scrolled into view after a search, leaving a little space at the top. */
+.flight-results { scroll-margin-top: calc(12px + env(safe-area-inset-top, 0px)); }

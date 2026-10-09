@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.46';
+const APP_VERSION = '2026-10-03.47';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1750,6 +1750,13 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan }) {
   const [number, setNumber] = usePersisted('f.number', '');
   const [date, setDate] = usePersisted('f.date', todayISO());
   const [state, setState] = usePersisted('f.state', { status: 'idle' });
+  const resultsRef = React.useRef(null);
+  const [scrollTo, setScrollTo] = useState(0);
+  // After a lookup, slide the page up so the flight card shows in full under the form.
+  useEffect(() => {
+    if (!scrollTo || state.status !== 'done') return;
+    requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  }, [scrollTo, state.status]);
 
   async function load(al, num, d, cached) {
     if (!al || !num) {
@@ -1762,6 +1769,7 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan }) {
       const data = cached ? await apiCached('/api/flight', { flight: al + num, date: d }, settings, 5 * 60e3)
         : await api('/api/flight', { flight: al + num, date: d });
       setState({ status: 'done', data });
+      setScrollTo(Date.now());
     } catch (err) {
       setState({ status: 'error', message: err.message });
     }
@@ -1805,7 +1813,7 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan }) {
       {state.status === 'error' && <div className="error" role="alert">{state.message}</div>}
 
       {state.status === 'done' && (
-        <section aria-live="polite">
+        <section aria-live="polite" ref={resultsRef} className="flight-results">
           <div className="results-head">
             <h2>{airlineName(d.flight.slice(0, 2))} {d.flight}</h2>
             <span className="meta-line">{fmtDay(d.date)}</span>
