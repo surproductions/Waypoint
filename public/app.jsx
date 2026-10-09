@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.62';
+const APP_VERSION = '2026-10-03.63';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4430,7 +4430,7 @@ function ProfileMenu({ account, admin, settings, update, onSettings, onSignOut, 
   }, []);
   return (
     <div className="profile-layer" onClick={onClose}>
-      <div className="profile-menu" role="dialog" aria-label="Your profile" onClick={e => e.stopPropagation()}>
+      <div className="profile-menu pm-left" role="dialog" aria-label="Your profile" onClick={e => e.stopPropagation()}>
         <div className="pm-head">
           <Avatar account={account} settings={settings} size={52} />
           <div className="pm-who">
@@ -5202,6 +5202,85 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
   );
 }
 
+/* ---------- notification bell ---------- */
+const timeAgo = at => {
+  const m = Math.max(0, Math.round((Date.now() - at) / 60000));
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(h / 24);
+  return d === 1 ? 'yesterday' : `${d} days ago`;
+};
+const NOTE_ICON = { answer: '✈︎', request: '?', alert: '!' };
+
+// Unread count for the badge: checked on open, every minute while visible, and on return.
+function useInbox() {
+  const [data, setData] = useState({ items: [], unread: 0 });
+  const load = () => fetch('/api/inbox').then(r => (r.ok ? r.json() : null)).then(d => d && setData(d)).catch(() => {});
+  useEffect(() => {
+    load();
+    const t = setInterval(() => document.visibilityState === 'visible' && load(), 60000);
+    const back = () => document.visibilityState === 'visible' && load();
+    document.addEventListener('visibilitychange', back);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', back); };
+  }, []);
+  const act = (method, path, body) => fetch(path, {
+    method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
+  }).then(r => (r.ok ? r.json() : null)).then(d => d && setData(d)).catch(() => {});
+  return {
+    ...data, reload: load,
+    read: id => act('POST', '/api/inbox/read', { id }),
+    remove: id => act('DELETE', `/api/inbox/${encodeURIComponent(id)}`),
+  };
+}
+
+function NotificationPanel({ inbox, onClose, onGo }) {
+  const { items, unread } = inbox;
+  return (
+    <div className="profile-layer" onClick={onClose}>
+      <div className="profile-menu notes-menu" role="dialog" aria-label="Notifications" onClick={e => e.stopPropagation()}>
+        <div className="pm-head">
+          <b className="qa-title">Notifications</b>
+          <button type="button" className="pm-close" aria-label="Close" onClick={onClose}>✕</button>
+        </div>
+        {items.length > 0 && (
+          <div className="notes-actions">
+            <button type="button" className="link" disabled={!unread} onClick={() => inbox.read('all')}>Mark all as read</button>
+            <button type="button" className="link danger-link"
+              onClick={() => { if (window.confirm(`Clear all ${items.length} notification${items.length === 1 ? '' : 's'}?`)) inbox.remove('all'); }}>
+              Clear all
+            </button>
+          </div>
+        )}
+        {items.length === 0 ? (
+          <div className="notes-empty">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Zm4 4h4" /></svg>
+            <p>No notifications. Answers to your load requests and alerts for trips you watch show up here.</p>
+          </div>
+        ) : (
+          <ul className="notes-list">
+            {items.map(n => (
+              <li key={n.id} className={n.read ? 'read' : 'unread'}>
+                <button type="button" className="note-main" onClick={() => { if (!n.read) inbox.read(n.id); onGo(n.url); }}>
+                  <span className={`note-ico k-${n.kind}`} aria-hidden="true">{NOTE_ICON[n.kind] || '•'}</span>
+                  <span className="note-text">
+                    <b>{n.title}</b>
+                    {n.body && <span>{n.body}</span>}
+                    <small>{timeAgo(n.at)}{!n.read && ' · New'}</small>
+                  </span>
+                </button>
+                <button type="button" className="note-x" aria-label="Delete notification" onClick={() => inbox.remove(n.id)}>✕</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="hint">Kept for 30 days. Turn phone notifications on in Requests (Notify me) and on Home (Phone alerts).</p>
+      </div>
+    </div>
+  );
+}
+
 /* ---------- shell ---------- */
 const TABS = [
   {
@@ -5254,6 +5333,19 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const [homeInfo, setHomeInfo] = useState(false);
   const [quickAdd, setQuickAdd] = useState(false);
   const [assistOpen, setAssistOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const notes = useInbox();
+  // Open what a notification points at: '/?tab=requests' or '/?flight=DL123&date=2026-10-09'.
+  const goUrl = url => {
+    let qs;
+    try { qs = new URL(url || '/', location.origin).searchParams; } catch { return; }
+    if (qs.get('tab') === 'requests') { setTab('requests'); setRequestsKey(Date.now()); }
+    else if (qs.get('flight') && qs.get('date')) {
+      setFlightRequest({ flight: qs.get('flight'), date: qs.get('date'), n: Date.now() });
+      setTab('flight'); setFlightMode('flight');
+    }
+    window.scrollTo(0, 0);
+  };
   const [assistChat, setAssistChat] = useState({
     msgs: [{ from: 'bot', text: "Hi! I can find flights on a route, check a flight's status, look up shared loads, or explain how to use Waypoint.", chips: ASSIST_START }],
     ctx: {},
@@ -5565,31 +5657,41 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
 
   return (
     <div className="app">
+      {/* No page title (the tab bar names the page): profile on the left, actions on the right. */}
       <header className="top">
-        <h1>{active.label}</h1>
+        <button type="button" className="avatar-btn" aria-label="Your profile and settings" aria-expanded={profileOpen}
+          onClick={() => setProfileOpen(true)}>
+          <Avatar account={account} settings={settings} />
+        </button>
+        <span className="top-space" />
         {tab === 'plan' && (
-          <>
-            <button type="button" className="icon-btn" aria-label="About Home" aria-expanded={homeInfo}
-              onClick={() => setHomeInfo(v => !v)}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.5v.01" />
-              </svg>
-            </button>
-            <button type="button" className="icon-btn icon-btn-primary" aria-label="Add a flight" onClick={() => setQuickAdd(true)}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-            </button>
-          </>
+          <button type="button" className="icon-btn" aria-label="About Home" aria-expanded={homeInfo}
+            onClick={() => setHomeInfo(v => !v)}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.5v.01" />
+            </svg>
+          </button>
         )}
         <button type="button" className="icon-btn" aria-label="Ask Waypoint" onClick={() => setAssistOpen(true)}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M4 5h16v11H9l-5 4V5Z" /><path d="M9 10h.01M12 10h.01M15 10h.01" />
           </svg>
         </button>
-        <button type="button" className="avatar-btn" aria-label="Your profile and settings" aria-expanded={profileOpen}
-          onClick={() => setProfileOpen(true)}>
-          <Avatar account={account} settings={settings} />
+        <button type="button" className="icon-btn bell-btn" aria-label={`Notifications${notes.unread ? `, ${notes.unread} unread` : ''}`}
+          onClick={() => { setNotesOpen(true); notes.reload(); }}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Z" /><path d="M10 20a2 2 0 0 0 4 0" />
+          </svg>
+          {notes.unread > 0 && <span className="badge">{notes.unread > 99 ? '99+' : notes.unread}</span>}
         </button>
+        {tab === 'plan' && (
+          <button type="button" className="icon-btn icon-btn-primary" aria-label="Add a flight" onClick={() => setQuickAdd(true)}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          </button>
+        )}
       </header>
+      {notesOpen && <NotificationPanel inbox={notes} onClose={() => setNotesOpen(false)}
+        onGo={url => { setNotesOpen(false); goUrl(url); }} />}
       {tab === 'plan' && homeInfo && (
         <div className="home-info" role="note">
           <p>Your trips for upcoming travel days, with a first choice and backups.</p>
@@ -5655,6 +5757,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         <div hidden={tab !== 'settings'}>
           <div className="settings-bar">
             <button type="button" className="back-btn" onClick={() => { setTab(backTab.current || 'plan'); window.scrollTo(0, 0); }}>‹ Back</button>
+            <h2>Settings</h2>
           </div>
           <SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts}
           account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} onKeysChanged={onKeysChanged} /></div>

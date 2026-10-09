@@ -10,6 +10,7 @@ const adb = require('./lib/aerodatabox');
 const { buildSchedule, verifyItineraries } = require('./lib/verify');
 const store = require('./lib/store');
 const explore = require('./lib/explore');
+const inbox = require('./lib/inbox');
 const places = require('./lib/places');
 const fares = require('./lib/fares');
 const alerts = require('./lib/alerts');
@@ -32,7 +33,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.62';
+const VERSION = '2026-10-03.63';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -665,12 +666,23 @@ app.get('/api/push/key', wrap(async (req, res) => {
 app.post('/api/watch', wrap(async (req, res) => {
   const { id, subscription, plan } = req.body || {};
   if (!subscription?.endpoint || !plan?.options) throw new HttpError('Missing subscription or plan.');
-  res.json({ id: await alerts.upsert({ id, subscription, plan }) });
+  res.json({ id: await alerts.upsert({ id, subscription, plan, user: req.auth?.user?.id }) });
 }));
 
 app.delete('/api/watch/:id', wrap(async (req, res) => {
   await alerts.remove(String(req.params.id));
   res.json({ ok: true });
+}));
+
+// The notification bell: list, mark read (one or 'all'), delete (one or 'all').
+app.get('/api/inbox', wrap(async (req, res) => res.json(await inbox.list(req.auth.user.id))));
+app.post('/api/inbox/read', wrap(async (req, res) => {
+  await inbox.markRead(req.auth.user.id, String(req.body?.id || 'all'));
+  res.json(await inbox.list(req.auth.user.id));
+}));
+app.delete('/api/inbox/:id', wrap(async (req, res) => {
+  await inbox.remove(req.auth.user.id, String(req.params.id));
+  res.json(await inbox.list(req.auth.user.id));
 }));
 
 app.post('/api/push/test', wrap(async (req, res) => {
@@ -688,6 +700,8 @@ const pushAll = list => Promise.all((list || []).map(async n => {
   const r = await alerts.send(n.subscription, n.payload);
   if (r.gone) await requests.dropPush(n.member);
 })).catch(() => {});
+// File notifications in each person's bell (whether or not their phone gets a push).
+const fileAll = list => Promise.all((list || []).map(n => inbox.add(n.member, n.payload, n.kind))).catch(() => {});
 // The finder is open to anyone, so cap searches per address to protect the AirLabs quota.
 const searches = new Map();
 function searchLimit(req) {
@@ -807,7 +821,7 @@ app.post('/api/requests', wrap(async (req, res) => {
   const b = req.body || {};
   const f = await verifiedFlight(req, b);
   const out = await requests.ask(me, { ...f, airline: b.airline || f.airline || f.flight.slice(0, 2) }, b.note);
-  await pushAll(out.notify);
+  await Promise.all([pushAll(out.notify), fileAll(out.inbox)]);
   res.json({ request: out.request, existed: Boolean(out.existed) });
 }));
 app.post('/api/requests/loads', wrap(async (req, res) => {
@@ -815,12 +829,12 @@ app.post('/api/requests/loads', wrap(async (req, res) => {
   const b = req.body || {};
   const f = await verifiedFlight(req, b);
   const out = await requests.shareLoads(me, { ...f, airline: b.airline || f.airline || f.flight.slice(0, 2) }, b);
-  await pushAll(out.notify);
+  await Promise.all([pushAll(out.notify), fileAll(out.inbox)]);
   res.json({ request: out.request });
 }));
 app.post('/api/requests/:id/answers', wrap(async (req, res) => {
   const out = await requests.answer(await member(req), String(req.params.id), req.body || {});
-  await pushAll(out.notify);
+  await Promise.all([pushAll(out.notify), fileAll(out.inbox)]);
   res.json({ request: out.request });
 }));
 app.delete('/api/requests/:id/answers/:aid', wrap(async (req, res) => {
@@ -881,7 +895,7 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
       }
     }
     return st;
-  });
+  }, (userId, payload) => inbox.add(userId, payload, 'alert'));
   res.json(result);
 }));
 

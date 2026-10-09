@@ -1256,3 +1256,39 @@ summary { cursor: pointer; color: var(--water); }
 .dep-tags { gap: 3px; } .dep-tags .gate-chip.small, .dep-tags .odds { padding: 2px 5px; } .dep-row { column-gap: 10px; }
 /* Clear the iPhone's soft blur under the status bar when scrolled to the top. */
 .top { padding-top: 30px; }
+
+/* ---------- header without a title: profile left, actions right ---------- */
+.top { gap: 8px; padding-bottom: 12px; }
+.top-space { flex: 1; }
+.top .avatar-btn .avatar { width: 40px !important; height: 40px !important; font-size: 18px !important; }
+.bell-btn { position: relative; }
+.badge {
+  position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px;
+  display: grid; place-items: center; background: var(--bad); color: #fff; font: 700 11px/1 var(--text);
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.notes-menu { padding-bottom: 12px; }
+.notes-actions { display: flex; justify-content: space-between; margin: 12px 0 4px; font-size: 15px; }
+.notes-actions .link:disabled { opacity: .4; text-decoration: none; }
+.danger-link { color: var(--bad) !important; }
+.notes-list { list-style: none; margin: 4px 0 8px; padding: 0; }
+.notes-list li { display: flex; align-items: flex-start; gap: 6px; border-top: 1px solid var(--rule); }
+.note-main { flex: 1; display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; min-width: 0;
+  background: none; border: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.note-ico { width: 32px; height: 32px; flex: none; border-radius: 50%; display: grid; place-items: center;
+  font-weight: 800; font-size: 15px; background: var(--airway-soft); color: var(--airway); }
+.note-ico.k-alert { background: color-mix(in srgb, #F5B800 22%, transparent); color: #F5C542; }
+.note-ico.k-answer { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.note-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.note-text b { font-size: 15px; }
+.note-text span { font-size: 14px; color: var(--ink-2); }
+.note-text small { font-size: 12px; color: var(--ink-2); }
+.notes-list li.unread .note-text b::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--airway); margin-right: 6px; vertical-align: 2px; }
+.notes-list li.read { opacity: .75; }
+.note-x { flex: none; width: 34px; height: 34px; margin-top: 10px; border-radius: 50%; border: 0; background: none; color: var(--ink-2); cursor: pointer; font-size: 14px; }
+.note-x:active { background: var(--airway-soft); }
+.notes-empty { display: flex; flex-direction: column; align-items: center; text-align: center; color: var(--ink-2); padding: 24px 8px 8px; }
+.notes-empty svg { width: 40px; height: 40px; margin-bottom: 8px; }
+.notes-empty p { margin: 0; font-size: 15px; }
+/* Menus that open from header buttons: the profile menu from the left, others from the right. */
+.profile-menu.pm-left { right: auto; left: 12px; transform-origin: top left; }

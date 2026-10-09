@@ -51,10 +51,17 @@ iPhone (often saved to the Home Screen).
   via window.applyTheme in index.html, applied before first paint.
 - Tab bar: a floating frosted pill (inset 12px, rounded, blurred), the active tab on its own rounded
   blue-tinted highlight; .app bottom padding and the toast sit above it.
-- Header: no "Waypoint" title; each screen shows its tab label big (Home, Routes, Flights, Map,
-  Requests, Settings) with the profile icon top right. On Home also an ⓘ button (tips, shown on
-  tap) and a + button (QuickAdd: airline + flight number + date → add straight to Home, or go
-  to Routes).
+- Header: no page title at all (the tab bar names the page). Profile icon top left (ProfileMenu opens
+  from the left); on the right: ⓘ (Home only, tips), Ask Waypoint chat, the notification bell, and +
+  (Home only, QuickAdd: airline + flight number + date → add straight to Home, or go to Routes).
+  The Settings screen keeps a "‹ Back  Settings" bar since it isn't in the tab bar.
+- Notification bell (useInbox, NotificationPanel; server lib/inbox.js, GET /api/inbox, POST
+  /api/inbox/read {id|'all'}, DELETE /api/inbox/:id|all): every notification Waypoint sends, per
+  account in Upstash nt:<accountId> (newest 60, 30 days), whether or not a phone push went out:
+  answers to your requests (always), new requests (if Notify me = all), flight alerts for watched
+  trips (watches now store the account id). Red badge = unread; tapping one marks it read and opens
+  it (goUrl: ?tab=requests or ?flight=&date=); ✕ deletes one, "Clear all" (confirm) and "Mark all as
+  read". Polled once a minute while the app is visible.
 - Ask Waypoint (Assistant, chat-bubble icon in the header on every screen): a rule-based helper,
   no AI and no key. It matches words to: next/last flights on a route after/before a time
   (apiCached /api/search, nonstop unless "1 stop"), a flight's status (apiCached /api/flight),
