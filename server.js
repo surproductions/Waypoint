@@ -35,7 +35,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.68';
+const VERSION = '2026-10-03.69';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -128,7 +128,7 @@ app.post('/api/auth/name', wrap(async (req, res) => {
 /* ---------- admin: accounts and who may join ---------- */
 app.use('/api/admin', (req, res, next) => (req.auth?.admin ? next() : res.status(403).json({ error: 'Admin sign-in needed.' })));
 app.get('/api/admin/users', wrap(async (req, res) => {
-  res.json({ users: await accounts.listUsers(), rules: await accounts.getRules(), setup: accounts.status() });
+  res.json({ users: await accounts.listUsers(), rules: await accounts.getRules(), setup: accounts.status(), limits: await accounts.usage() });
 }));
 app.post('/api/admin/users/:id/revoke', wrap(async (req, res) => {
   await accounts.setStatus(String(req.params.id), 'revoked');
@@ -137,6 +137,12 @@ app.post('/api/admin/users/:id/revoke', wrap(async (req, res) => {
 }));
 app.post('/api/admin/users/:id/restore', wrap(async (req, res) => {
   res.json(await accounts.setStatus(String(req.params.id), 'active'));
+}));
+app.put('/api/admin/limits', wrap(async (req, res) => {
+  res.json(await accounts.setLimits({ maxUsers: req.body?.maxUsers, maxSessions: req.body?.maxSessions }));
+}));
+app.post('/api/admin/users/:id/signout', wrap(async (req, res) => {
+  res.json(await accounts.signOutAll(String(req.params.id)));
 }));
 app.delete('/api/admin/users/:id', wrap(async (req, res) => {
   await accounts.removeUser(String(req.params.id));

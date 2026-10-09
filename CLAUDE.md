@@ -195,6 +195,12 @@ iPhone (often saved to the Home Screen).
   (180 days; admin 12 hours). Upstash keys: au:users (all accounts), au:rules (allowed
   domains + approved emails), au:s:<sha> sessions, au:c:<sha> pending codes. Revoking
   ends every session and removes the person's requests and answers.
+  Limits (au:limits, admin Settings → Limits, PUT /api/admin/limits; defaults MAX_ACCOUNTS 100,
+  MAX_SESSIONS 200): most active accounts (revoked don't count) and most devices signed in across
+  everyone (the admin never counts). Checked before a code is emailed and again on verify. When devices
+  are full, a person already signed in elsewhere swaps out their oldest device; someone with none waits.
+  Each account lists its sessions as { h, exp } (old plain hashes are looked up once), max 10 per person;
+  sign-out removes the entry; the admin can "Sign out everywhere" per account.
 - lib/requests.js: load requests (Requests tab) tied to accounts; the feed is one
   Upstash key (rq:feed), push subscriptions rq:subs (off / answers / all). Limits: 10
   open requests per person, 40 flight searches per IP per hour.
@@ -214,7 +220,7 @@ iPhone (often saved to the Home Screen).
 ## Render environment variables
 AIRLABS_API_KEY, AERODATABOX_KEY, TRAVELPAYOUTS_TOKEN, UPSTASH_REDIS_REST_URL,
 UPSTASH_REDIS_REST_TOKEN, ALERT_SECRET, MCP_SECRET, ADMIN_PASSWORD, MAIL_FROM and
-RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ANTHROPIC_API_KEY (trip planner), CLAUDE_MONTHLY_CREDITS, ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
+RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ANTHROPIC_API_KEY (trip planner), CLAUDE_MONTHLY_CREDITS, MAX_ACCOUNTS, MAX_SESSIONS, ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
 VAPID_PRIVATE_KEY, VAPID_SUBJECT, MAX_PAGES, ROUTES_PAGE_LIMIT, ALERT_CACHE_MS.
 The admin can also save AirLabs/AeroDataBox/Travelpayouts/Claude keys in Settings (server-wide).
 

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.68';
+const APP_VERSION = '2026-10-03.69';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4631,6 +4631,48 @@ function AdminKeys({ onSaved }) {
   );
 }
 
+// Admin: the most active accounts and signed-in devices Waypoint allows.
+function AdminLimits({ limits, onSaved }) {
+  const [users, setUsers] = useState(String(limits.maxUsers));
+  const [sessions, setSessions] = useState(String(limits.maxSessions));
+  const [msg, setMsg] = useState('');
+  useEffect(() => { setUsers(String(limits.maxUsers)); setSessions(String(limits.maxSessions)); }, [limits.maxUsers, limits.maxSessions]);
+  const save = async patch => {
+    setMsg('');
+    try { await postJSON('/api/admin/limits', patch, 'PUT'); setMsg('Saved.'); onSaved(); } catch (e) { setMsg(e.message); }
+  };
+  const bar = (n, max) => (
+    <div className="credit-bar" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.round(n / Math.max(1, max) * 100))}%`, background: n >= max ? 'var(--bad)' : undefined }} /></div>
+  );
+  return (
+    <section className="panel">
+      <h2>Limits</h2>
+      <p>Only you can see or change these, and you never count toward them. Lowering a limit doesn't remove anyone; it only stops new sign-ups or sign-ins until there's room.</p>
+      <div className="key-block">
+        <span className="lbl">Accounts</span>
+        {bar(limits.users, limits.maxUsers)}
+        <p className="meta-line"><b>{limits.users} of {limits.maxUsers}</b> active accounts{limits.users >= limits.maxUsers ? ': full, new people can\u2019t sign up' : ''}</p>
+        <div className="key-row">
+          <input type="number" inputMode="numeric" min="1" max="100000" value={users} onChange={e => setUsers(e.target.value)} aria-label="Most accounts" />
+          <button type="button" className="secondary" disabled={!users || users === String(limits.maxUsers)} onClick={() => save({ maxUsers: Number(users) })}>Save</button>
+        </div>
+        <p className="hint">Revoked accounts don't count. Deleting one frees a spot.</p>
+      </div>
+      <div className="key-block">
+        <span className="lbl">Devices signed in</span>
+        {bar(limits.sessions, limits.maxSessions)}
+        <p className="meta-line"><b>{limits.sessions} of {limits.maxSessions}</b> devices signed in{limits.sessions >= limits.maxSessions ? ': full' : ''}</p>
+        <div className="key-row">
+          <input type="number" inputMode="numeric" min="1" max="100000" value={sessions} onChange={e => setSessions(e.target.value)} aria-label="Most devices signed in" />
+          <button type="button" className="secondary" disabled={!sessions || sessions === String(limits.maxSessions)} onClick={() => save({ maxSessions: Number(sessions) })}>Save</button>
+        </div>
+        <p className="hint">One phone or browser = one device. When it's full, someone signing in on a new device signs out their oldest one; someone with no device signed in has to wait. Each person can have up to 10 devices. Signing out frees a spot; a device that's never signed out counts for 180 days.</p>
+      </div>
+      {msg && <p className="meta-line">{msg}</p>}
+    </section>
+  );
+}
+
 function AdminPanel({ active }) {
   const [state, setState] = useState({ status: 'loading' });
   const [msg, setMsg] = useState('');
@@ -4659,12 +4701,16 @@ function AdminPanel({ active }) {
             <li key={u.id} className={u.status === 'revoked' ? 'revoked' : ''}>
               <div><b>{u.name}</b> {u.status === 'revoked' && <span className="tag warn">Revoked</span>}</div>
               <div className="meta-line">{u.email}</div>
-              <div className="meta-line">Joined {when(u.created)}, last used {when(u.lastSeen)}</div>
+              <div className="meta-line">Joined {when(u.created)}, last used {when(u.lastSeen)}{u.status !== 'revoked' ? ` · ${u.devices || 0} device${u.devices === 1 ? '' : 's'} signed in` : ''}</div>
               <div className="actions">
                 {u.status === 'revoked'
                   ? <button type="button" className="secondary" onClick={() => act(() => postJSON(`/api/admin/users/${u.id}/restore`), `${u.name} can sign in again.`)}>Restore</button>
                   : <button type="button" className="secondary" onClick={() => confirm(`Revoke ${u.name}? They're signed out everywhere, can't sign back in, and their requests and answers are removed.`)
                       && act(() => postJSON(`/api/admin/users/${u.id}/revoke`), `${u.name} was revoked.`)}>Revoke</button>}
+                {u.status !== 'revoked' && u.devices > 0 && (
+                  <button type="button" className="link" onClick={() => confirm(`Sign ${u.name} out on all ${u.devices} device${u.devices === 1 ? '' : 's'}? They can sign back in.`)
+                    && act(() => postJSON(`/api/admin/users/${u.id}/signout`), `${u.name} was signed out everywhere.`)}>Sign out everywhere</button>
+                )}
                 <button type="button" className="link" onClick={() => confirm(`Delete ${u.name}'s account? They could sign up again if their email is still eligible.`)
                   && act(() => postJSON(`/api/admin/users/${u.id}`, null, 'DELETE'), 'Account deleted.')}>Delete</button>
               </div>
@@ -4674,6 +4720,7 @@ function AdminPanel({ active }) {
         </ul>
         {msg && <p className="meta-line">{msg}</p>}
       </section>
+      {state.limits && <AdminLimits limits={state.limits} onSaved={load} />}
       <section className="panel">
         <h2>Who can join</h2>
         <p>Anyone with an email at these airline domains can sign up. Approved emails let in family members or retirees with other addresses.</p>
