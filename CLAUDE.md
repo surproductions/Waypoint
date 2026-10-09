@@ -68,6 +68,10 @@ iPhone (often saved to the Home Screen).
   REGIONAL_BRANDS), connection search up to 3 stops with Pareto pruning.
 - lib/verify.js: corrects first flights against AeroDataBox's dated schedule
   (AirLabs patterns go stale across seasons, e.g. DL2235 07:25 vs 08:05).
+- Airport and airline boxes use CodeField (type-ahead): lists from /api/airports/list
+  (lib/airports.json) and /api/airlines/list (Travelpayouts free data file, saved 30 days,
+  merged with the curated AIRLINES list), cached on the phone a week. Only real codes are
+  accepted: pick a suggestion, type the code, or a city/name that clearly matches.
 - Flights tab (id 'flight') has a Flight / Departures / Arrivals switch (f.mode); the old
   Departures tab is gone from the bar. DeparturesTab takes dir 'dep' | 'arr' (state keys d.*
   / a.*). /api/arrivals mirrors /api/departures: AeroDataBox arrivals board, else AirLabs

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.36';
+const APP_VERSION = '2026-10-03.37';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -168,35 +168,181 @@ const AIRLINES = [
 const AIRLINE_NAMES = Object.fromEntries(AIRLINES.flatMap(g => g.list));
 const airlineName = code => AIRLINE_NAMES[code] || code;
 
-function AirlinePicker({ label, value, onChange, emptyLabel = 'Any airline' }) {
-  const [otherMode, setOther] = useState(false);
-  const other = otherMode || (Boolean(value) && !AIRLINE_NAMES[value]);
+/* ---------- airport and airline type-ahead ----------
+ * Lists load once (and stay on the phone a week), so typing is instant and free.
+ * A field only accepts a real code: pick a suggestion, type the code, or type a
+ * city or name that clearly matches; anything else is rejected.
+ */
+const PLACES_KEY = 'waypoint.places.v1';
+const places = { airports: null, airportBy: new Map(), airlines: null, airlineBy: new Map(), p: null, subs: new Set() };
+function setPlaces(d) {
+  if (d.airports?.length) {
+    places.airports = d.airports;
+    places.airportBy = new Map(d.airports.map(a => [a[0], a]));
+  }
+  const curated = AIRLINES.flatMap(g => g.list);
+  const extra = (d.airlines || []).filter(([c]) => !AIRLINE_NAMES[c]);
+  places.airlines = [...curated.map(([c, n]) => [c, n, 1]), ...extra.map(([c, n]) => [c, n, 0])];
+  places.airlineBy = new Map(places.airlines.map(a => [a[0], a]));
+  places.subs.forEach(f => f(n => n + 1));
+}
+function loadPlaces() {
+  if (places.p) return places.p;
+  try {
+    const hit = JSON.parse(localStorage.getItem(PLACES_KEY) || 'null');
+    if (hit && Date.now() - hit.t < 7 * 86400e3 && hit.airports?.length) { setPlaces(hit); places.p = Promise.resolve(); return places.p; }
+  } catch {}
+  places.p = Promise.all([
+    fetch('/api/airports/list').then(r => (r.ok ? r.json() : {})).catch(() => ({})),
+    fetch('/api/airlines/list').then(r => (r.ok ? r.json() : {})).catch(() => ({})),
+  ]).then(([a, l]) => {
+    const d = { t: Date.now(), airports: a.airports || [], airlines: l.airlines || [] };
+    setPlaces(d);
+    if (d.airports.length) { try { localStorage.setItem(PLACES_KEY, JSON.stringify(d)); } catch {} }
+    else places.p = null; // try again next time
+  });
+  return places.p;
+}
+function usePlaces() {
+  const [, force] = useState(0);
+  useEffect(() => { places.subs.add(force); loadPlaces(); return () => places.subs.delete(force); }, []);
+  return places;
+}
+const norm = v => String(v || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+// Best matches: exact code, code prefix, city/name prefix, word prefix, then anywhere; busiest first.
+function searchPlaces(kind, q, limit = 8) {
+  const list = kind === 'airport' ? places.airports : places.airlines;
+  if (!list || !q.trim()) return [];
+  const Q = q.trim().toUpperCase();
+  const t = norm(q.trim());
+  const out = [];
+  for (const row of list) {
+    const code = row[0];
+    const text = kind === 'airport' ? `${norm(row[1])} ${norm(row[2])}` : norm(row[1]);
+    let score = code === Q ? 0 : code.startsWith(Q) ? 1
+      : (kind === 'airport' ? norm(row[1]).startsWith(t) : text.startsWith(t)) ? 2
+      : text.split(/[\s\-/(),.']+/).some(w => w.startsWith(t)) ? 3
+      : text.includes(t) && t.length >= 3 ? 4 : -1;
+    if (score < 0) continue;
+    out.push([score, kind === 'airport' ? -row[4] : -row[2], row]);
+  }
+  out.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return out.slice(0, limit).map(x => x[2]);
+}
+const placeLabel = (kind, code) => {
+  const row = kind === 'airport' ? places.airportBy.get(code) : places.airlineBy.get(code);
+  if (!row) return kind === 'airline' && AIRLINE_NAMES[code] ? airlineName(code) : '';
+  return kind === 'airport' ? `${row[1]}${row[3] && row[3] !== 'US' ? `, ${row[3]}` : ''}` : row[1];
+};
+const isRealCode = (kind, code) => {
+  if (kind === 'airport') return places.airports ? places.airportBy.has(code) : /^[A-Z]{3}$/.test(code);
+  return places.airlineBy.size ? places.airlineBy.has(code) : /^[A-Z0-9]{2}$/.test(code);
+};
+
+function CodeField({ kind, label, value, onChange, placeholder, allowEmpty, big = true, emptyLabel }) {
+  usePlaces();
+  const inputRef = React.useRef(null);
+  const [text, setText] = useState(null); // null = not editing
+  const [box, setBox] = useState(null);
+  const [error, setError] = useState('');
+  const [active, setActive] = useState(0);
+  const editing = text != null;
+  const suggestions = editing ? searchPlaces(kind, text) : [];
+  const codeLen = kind === 'airport' ? 3 : 2;
+  const place = () => {
+    const r = inputRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    setBox({ top: r.bottom + 6, left: 12, right: 12, maxHeight: Math.max(160, vh - r.bottom - 16) });
+  };
+  // Bring the box near the top so the list has room above the iPhone keyboard.
+  const lift = () => {
+    const r = inputRef.current?.getBoundingClientRect();
+    if (r && r.top > window.innerHeight * 0.3) window.scrollBy(0, r.top - 90);
+  };
+  useEffect(() => {
+    if (!editing) return undefined;
+    const on = () => place();
+    window.addEventListener('scroll', on, true);
+    window.addEventListener('resize', on);
+    return () => { window.removeEventListener('scroll', on, true); window.removeEventListener('resize', on); };
+  }, [editing]);
+  const choose = code => {
+    onChange(code);
+    setText(null);
+    setError('');
+    inputRef.current?.blur();
+  };
+  const finish = () => {
+    if (!editing) return;
+    const raw = text.trim();
+    const Q = raw.toUpperCase();
+    if (!raw) {
+      if (allowEmpty) onChange('');
+      setText(null);
+      return;
+    }
+    if (Q.length === codeLen && isRealCode(kind, Q)) return choose(Q);
+    const top = searchPlaces(kind, raw, 2);
+    // Typed a full city or name that clearly points at one place: fill it in.
+    if (top.length && raw.length >= 3 && (top.length === 1 || norm(kind === 'airport' ? top[0][1] : top[0][1]).startsWith(norm(raw)))) {
+      return choose(top[0][0]);
+    }
+    setError(`No ${kind === 'airport' ? 'airport' : 'airline'} matches "${raw}". Pick one from the list.`);
+    setText(null);
+  };
+  const shown = editing ? text : value;
+  const name = !editing && value ? placeLabel(kind, value) : '';
   return (
-    <div className="field">
+    <div className="field code-field">
       <label className="field">
         <span>{label}</span>
-        <select value={other ? '__other' : value}
+        <input ref={inputRef} className={big ? 'code-input' : ''} value={shown || ''} placeholder={placeholder || emptyLabel || ''}
+          autoCapitalize="characters" autoCorrect="off" spellCheck="false" autoComplete="off" enterKeyHint="done"
+          role="combobox" aria-expanded={suggestions.length > 0} aria-autocomplete="list"
+          onFocus={e => { setText(value || ''); setError(''); setActive(0); lift(); place(); e.target.select(); setTimeout(place, 60); }}
           onChange={e => {
             const v = e.target.value;
-            if (v === '__other') { setOther(true); onChange(''); }
-            else { setOther(false); onChange(v); }
-          }}>
-          <option value="">{emptyLabel}</option>
-          {AIRLINES.map(g => (
-            <optgroup key={g.group} label={g.group}>
-              {g.list.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
-            </optgroup>
-          ))}
-          <option value="__other">Other airline (enter code)…</option>
-        </select>
+            setText(v); setActive(0); place();
+            const Q = v.trim().toUpperCase();
+            if (Q.length === codeLen && isRealCode(kind, Q)) onChange(Q);
+            else if (!v.trim() && allowEmpty) onChange('');
+          }}
+          onKeyDown={e => {
+            if (e.key === 'ArrowDown') { e.preventDefault(); setActive(i => Math.min(i + 1, suggestions.length - 1)); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(i => Math.max(i - 1, 0)); }
+            else if (e.key === 'Enter' && editing) {
+              e.preventDefault();
+              if (suggestions[active] && text.trim()) choose(suggestions[active][0]); else finish();
+            } else if (e.key === 'Escape') { setText(null); e.target.blur(); }
+          }}
+          onBlur={() => setTimeout(finish, 120)} />
       </label>
-      {other && (
-        <input value={value} maxLength={2} autoCapitalize="characters" autoCorrect="off"
-          spellCheck="false" placeholder="2-letter code, e.g. WN" aria-label={`${label} code`}
-          style={{ marginTop: 6 }} onChange={e => onChange(upper(e.target.value))} />
+      {name && <span className="code-name">{name}</span>}
+      {!name && !editing && !value && emptyLabel && <span className="code-name">{emptyLabel}</span>}
+      {error && <span className="code-error" role="alert">{error}</span>}
+      {editing && suggestions.length > 0 && box && (
+        <ul className="suggest" role="listbox" style={{ top: box.top, left: box.left, right: box.right, maxHeight: box.maxHeight }}>
+          {suggestions.map((row, i) => (
+            <li key={row[0]} role="option" aria-selected={i === active}>
+              <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => choose(row[0])}>
+                {kind === 'airline' ? <AirlineLogo code={row[0]} size={26} /> : <b className="sg-code">{row[0]}</b>}
+                <span className="sg-text">
+                  <span className="sg-main">{kind === 'airport' ? `${row[1]}${row[3] && row[3] !== 'US' ? `, ${row[3]}` : ''}` : row[1]}</span>
+                  <span className="sg-sub">{kind === 'airport' ? row[2] : row[0]}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
+}
+
+function AirlinePicker({ label, value, onChange, emptyLabel = 'Any airline' }) {
+  return <CodeField kind="airline" label={label} value={value} onChange={onChange} allowEmpty big={false}
+    placeholder={emptyLabel === 'None' ? 'Type an airline' : `${emptyLabel} (type to search)`} emptyLabel={emptyLabel} />;
 }
 
 /* Results saved on this phone, so repeating a search costs no requests. */
@@ -584,24 +730,14 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
       {mode === 'loads' ? <LoadsBoard settings={settings} onPrefillRequest={onPrefillRequest} /> : <>
       <form className="panel" onSubmit={search}>
         <div className="pair">
-          <label className="field">
-            <span>From</span>
-            <input className="code-input" value={from} maxLength={3} autoCapitalize="characters"
-              autoCorrect="off" spellCheck="false" placeholder="ATL"
-              onChange={e => setFrom(upper(e.target.value))} />
-          </label>
+          <CodeField kind="airport" label="From" value={from} onChange={setFrom} placeholder="ATL" />
           <button type="button" className="swap" aria-label="Swap From and To"
             onClick={() => { setFrom(to); setTo(from); }}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M7 4 3 8l4 4" /><path d="M3 8h14" /><path d="m17 20 4-4-4-4" /><path d="M21 16H7" />
             </svg>
           </button>
-          <label className="field">
-            <span>To</span>
-            <input className="code-input" value={to} maxLength={3} autoCapitalize="characters"
-              autoCorrect="off" spellCheck="false" placeholder="LHR"
-              onChange={e => setTo(upper(e.target.value))} />
-          </label>
+          <CodeField kind="airport" label="To" value={to} onChange={setTo} placeholder="LHR" />
         </div>
 
         <label className="check">
@@ -803,12 +939,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
     <>
       <form className="panel" onSubmit={load}>
         <div className="row">
-          <label className="field">
-            <span>Airport</span>
-            <input className="code-input" value={airport} maxLength={3} autoCapitalize="characters"
-              autoCorrect="off" spellCheck="false" placeholder="ATL"
-              onChange={e => setAirport(upper(e.target.value))} />
-          </label>
+          <CodeField kind="airport" label="Airport" value={airport} onChange={setAirport} placeholder="ATL" />
           <AirlinePicker label="Airline" value={airline} onChange={setAirline} emptyLabel="All airlines" />
         </div>
         <div className="row single">
@@ -2584,10 +2715,8 @@ function AskForm({ settings, onAsk, prefill }) {
         <div className="row">
           {mode === 'route' ? (
             <>
-              <label className="field"><span>From</span>
-                <input type="text" required maxLength={3} value={q.from} onChange={up('from')} placeholder="ATL" autoCapitalize="characters" autoCorrect="off" /></label>
-              <label className="field"><span>To</span>
-                <input type="text" required maxLength={3} value={q.to} onChange={up('to')} placeholder="LAX" autoCapitalize="characters" autoCorrect="off" /></label>
+              <CodeField kind="airport" label="From" value={q.from} onChange={v => setQ(x => ({ ...x, from: v }))} placeholder="ATL" big={false} />
+              <CodeField kind="airport" label="To" value={q.to} onChange={v => setQ(x => ({ ...x, to: v }))} placeholder="LAX" big={false} />
             </>
           ) : (
             <label className="field"><span>Flight</span>
@@ -2861,12 +2990,8 @@ function LoadsBoard({ settings, onPrefillRequest }) {
         <h2>Shared loads</h2>
         <p>Loads people posted from their airline's employee travel site. Best chances first.</p>
         <div className="row">
-          <label className="field"><span>From</span>
-            <input className="code-input" value={f.from} maxLength={3} placeholder="Any" autoCapitalize="characters" autoCorrect="off"
-              onChange={e => up({ from: upper(e.target.value) })} /></label>
-          <label className="field"><span>To</span>
-            <input className="code-input" value={f.to} maxLength={3} placeholder="Any" autoCapitalize="characters" autoCorrect="off"
-              onChange={e => up({ to: upper(e.target.value) })} /></label>
+          <CodeField kind="airport" label="From" value={f.from} onChange={v => up({ from: v })} placeholder="Any" allowEmpty />
+          <CodeField kind="airport" label="To" value={f.to} onChange={v => up({ to: v })} placeholder="Any" allowEmpty />
         </div>
         <div className="chips" role="group" aria-label="Day">
           {[['all', 'Any day'], ['today', 'Today'], ['tomorrow', 'Tomorrow']].map(([v, l]) => (
@@ -3417,12 +3542,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
         <h2>Defaults</h2>
         <p>Pre-filled when the app opens.</p>
         <div className="row">
-          <label className="field">
-            <span>Home airport</span>
-            <input className="code-input" value={settings.homeAirport} maxLength={3}
-              autoCapitalize="characters" autoCorrect="off" spellCheck="false"
-              onChange={e => update({ homeAirport: upper(e.target.value) })} />
-          </label>
+          <CodeField kind="airport" label="Home airport" value={settings.homeAirport} onChange={v => update({ homeAirport: v })} placeholder="ATL" />
           <AirlinePicker label="Usual airline" value={settings.homeAirline} emptyLabel="None"
             onChange={v => update({ homeAirline: v })} />
         </div>

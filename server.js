@@ -31,7 +31,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.36';
+const VERSION = '2026-10-03.37';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -500,6 +500,30 @@ app.get('/api/logo/:code', wrap(async (req, res) => {
   }
   if (!hit.body) return res.status(404).set('Cache-Control', 'public, max-age=3600').end();
   res.set({ 'Content-Type': hit.type, 'Cache-Control': 'public, max-age=2592000, immutable' }).send(hit.body);
+}));
+
+// Type-ahead lists. Airports come from lib/airports.json; airlines from Travelpayouts'
+// free data file (no token), saved for 30 days, so typing never costs API requests.
+app.get('/api/airports/list', (req, res) => {
+  res.set('Cache-Control', 'private, max-age=86400').json({ airports: places.list() });
+});
+let airlineList = null;
+app.get('/api/airlines/list', wrap(async (req, res) => {
+  if (!airlineList) airlineList = (await store.get('airlines:v1')) || null;
+  if (!airlineList) {
+    try {
+      const r = await fetch('https://api.travelpayouts.com/data/en/airlines.json', { signal: AbortSignal.timeout(10000) });
+      const raw = r.ok ? await r.json() : [];
+      const list = (Array.isArray(raw) ? raw : [])
+        .map(a => [String(a.code || '').toUpperCase(), String(a.name || a.name_translations?.en || '').trim()])
+        .filter(([c, n]) => /^[A-Z0-9]{2}$/.test(c) && n);
+      if (list.length > 100) {
+        airlineList = list;
+        await store.set('airlines:v1', list, 30 * 86400);
+      }
+    } catch {}
+  }
+  res.set('Cache-Control', 'private, max-age=86400').json({ airlines: airlineList || [] });
 }));
 
 app.get('/api/airport', (req, res) => {
