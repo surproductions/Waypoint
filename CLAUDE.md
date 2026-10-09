@@ -63,6 +63,11 @@ iPhone (often saved to the Home Screen).
   sits on the route (live position, else by time; nudged off the end dots); credits are
   behind a small "i" button (keep it; NASA/OSM ask for attribution); no extra
   API calls beyond /api/flight (cached 5 min on the phone).
+- Flight status pills (flightStatus/StatusPill in app.jsx): Cancelled, Diverted, Delayed Nm,
+  On time (live, within 3h), Scheduled, Departed (first 15 min), In the air, Landed, Arrived
+  (10+ min after landing); shown top right on the flight card, Flight info, Plan cards and
+  Departures/Arrivals rows. Progress bar and arc plane follow time (or live percent) and
+  update every minute.
 - Shared loads: FlightLoads (Loads sheet, flight screen) and Routes → Shared loads
   (LoadsBoard: filters, best-chance sort) read the Requests feed via useLoadsFeed (one
   fetch a minute at most). POST /api/requests/loads shares loads without a request.

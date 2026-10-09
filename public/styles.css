@@ -867,3 +867,34 @@ summary { cursor: pointer; color: var(--water); }
   -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
 }
 .map-credit.open { font-weight: 500; font-size: 11px; max-width: calc(100% - 20px); text-align: left; }
+
+/* ---------- flight status pills (top right of flight cards) ---------- */
+.st-pill {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap;
+  font-size: 15px; font-weight: 700; padding: 5px 12px 5px 10px; border-radius: 999px;
+}
+.st-pill i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.st-pill.small { font-size: 13px; padding: 3px 10px 3px 8px; }
+.st-pill.small i { width: 7px; height: 7px; }
+.t-ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.t-warn { color: #C48A00; background: color-mix(in srgb, #F5B800 18%, transparent); }
+:root[data-theme="dark"] .t-warn { color: #F5C542; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .t-warn { color: #F5C542; } }
+.t-bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 16%, transparent); }
+.t-info { color: var(--airway); background: color-mix(in srgb, var(--airway) 16%, transparent); }
+.t-muted { color: var(--ink-2); background: color-mix(in srgb, var(--ink-2) 14%, transparent); }
+.fl-top .st-pill { margin-left: auto; }
+.fl-info-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.fl-info-head h2 { margin: 0; }
+.seg-card-top .st-pill { margin-left: auto; }
+.seg-card-top .st-pill + .seg-chev { margin-left: 4px; }
+.dep-row .st-pill { margin-top: 4px; }
+
+/* progress bar and plane glide as the flight moves */
+.progress span { transition: width .8s ease; }
+
+/* Flight tab: loads and add to plan side by side */
+.flight-actions { display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 12px; }
+.flight-actions .loads-primary { margin: 0; }
+.add-plan { min-height: 48px; padding: 0 16px; font-size: 18px; width: 100%; }
+.add-plan.added { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }

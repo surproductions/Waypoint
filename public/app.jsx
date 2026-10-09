@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.40';
+const APP_VERSION = '2026-10-03.41';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -342,8 +342,8 @@ function CodeField({ kind, label, value, onChange, placeholder, allowEmpty, big 
 }
 
 function AirlinePicker({ label, value, onChange, emptyLabel = 'Any airline' }) {
-  return <CodeField kind="airline" label={label} value={value} onChange={onChange} allowEmpty big={false}
-    placeholder={emptyLabel === 'None' ? 'Type an airline' : `${emptyLabel} (type to search)`} emptyLabel={emptyLabel} />;
+  return <CodeField kind="airline" label={label} value={value} onChange={onChange} allowEmpty
+    placeholder={emptyLabel === 'None' ? 'None' : 'Any'} emptyLabel={emptyLabel} />;
 }
 
 /* Results saved on this phone, so repeating a search costs no requests. */
@@ -1081,7 +1081,15 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
                         {f.codeshareOf && `, operated as ${f.codeshareOf}`}
                         {f.alsoSoldAs?.length > 0 && `, also ${f.alsoSoldAs.slice(0, 2).join(', ')}`}
                       </div>
-                      {st && <div className={`status ${st.cls}`}>{st.text}</div>}
+                      {f.live && (
+                        <StatusPill small st={(() => {
+                          const ps = flightStatus({ status: f.live.status, depAbs: f.depAbs, arrAbs: f.arrAbs, depDelay: arriving ? null : f.live.delayed,
+                            arrDelay: arriving ? f.live.delayed : null, live: true });
+                          if (st && /^(Departed|Landed) \d/.test(st.text)) return { label: st.text, tone: ps.tone };
+                          if (arriving && f.live.delayed >= 15 && ps.tone !== 'bad' && !/Arrived|Landed/.test(ps.label)) return { label: `Delayed ${f.live.delayed}m`, tone: 'warn' };
+                          return ps;
+                        })()} />
+                      )}
                       {f.depTime && (
                         <OddsTag odds={legOdds({ depDate: seg.date, depTime: f.depTime, aircraft: f.aircraft },
                           { freq: state.data.flights.filter(x => otherOf(x) === otherOf(f)).length })} compact />
@@ -1258,6 +1266,40 @@ function flightClock(e, now = Date.now()) {
   };
 }
 
+// One plain status for a flight, from the airline's status, delays and the clock.
+// tone: ok (green), warn (amber), bad (red), info (blue), muted (grey).
+function flightStatus({ status, depAbs, arrAbs, depDelay, arrDelay, live }, now = Date.now()) {
+  const s = String(status || '').toLowerCase();
+  const mins = ms => Math.round(ms / 60000);
+  if (s.startsWith('cancel')) return { label: 'Cancelled', tone: 'bad' };
+  if (s === 'diverted') return { label: 'Diverted', tone: 'bad' };
+  if (s === 'incident') return { label: 'Incident', tone: 'bad' };
+  if (s === 'landed') {
+    return arrAbs && now - arrAbs > 10 * 60e3 ? { label: 'Arrived', tone: 'ok' } : { label: 'Landed', tone: 'ok' };
+  }
+  if (s === 'active' || s === 'en-route' || s === 'started') {
+    if (depAbs && now - depAbs < 15 * 60e3) return { label: 'Departed', tone: 'info' };
+    if (arrDelay >= 15) return { label: `In the air · ${arrDelay}m late`, tone: 'warn' };
+    return { label: 'In the air', tone: 'info' };
+  }
+  if (depDelay >= 15 && (!depAbs || now < depAbs + 60 * 60e3)) return { label: `Delayed ${depDelay}m`, tone: 'warn' };
+  if (depAbs && now < depAbs) {
+    if (live && depAbs - now < 3 * 3600e3) return { label: 'On time', tone: 'ok' };
+    return { label: 'Scheduled', tone: 'muted' };
+  }
+  // No live report, but by the clock it should be flying or done.
+  if (arrAbs && now > arrAbs) return { label: 'Arrived', tone: 'muted' };
+  if (depAbs && now > depAbs) return { label: 'In the air', tone: 'muted' };
+  return { label: 'Scheduled', tone: 'muted' };
+}
+const statusOfLeg = e => flightStatus({
+  status: e.status, depAbs: e.depAbs, arrAbs: e.arrAbs, depDelay: e.times?.depDelay, arrDelay: e.times?.arrDelay, live: e.live,
+});
+function StatusPill({ st, small }) {
+  if (!st) return null;
+  return <span className={`st-pill t-${st.tone}${small ? ' small' : ''}`}><i aria-hidden="true" />{st.label}</span>;
+}
+
 // The route arc: solid behind the plane, dashed ahead of it.
 function RouteArc({ progress }) {
   const P0 = [8, 46], P1 = [80, -6], P2 = [152, 46];
@@ -1279,6 +1321,8 @@ function RouteArc({ progress }) {
 
 function FlightHero({ e, flight, children }) {
   const ap = useAirports([e.dep, e.arr]);
+  const [, tick] = useState(0);
+  useEffect(() => { const id = setInterval(() => tick(n => n + 1), 60000); return () => clearInterval(id); }, []);
   const t = e.times;
   const depBest = fmtTime(t.actDep || t.estDep);
   const arrBest = fmtTime(t.actArr || t.estArr);
@@ -1294,7 +1338,7 @@ function FlightHero({ e, flight, children }) {
       <div className="fl-top">
         <AirlineLogo code={e.airline} size={30} />
         <span className="fl-no">{flight}{AIRLINE_NAMES[e.airline] ? <small> {airlineName(e.airline)}</small> : null}</span>
-        {statusLabel && <span className={`status-pill s-${e.status}`}>{statusLabel}</span>}
+        <StatusPill st={statusOfLeg(e)} />
       </div>
       <div className="fl-route">
         <div>
@@ -1331,7 +1375,10 @@ function FlightProgress({ e }) {
   const day = t.schedDep?.date;
   return (
     <section className="panel fl-info">
-      <h2>Flight info {day && <small>{fmtDay(day)}</small>}</h2>
+      <div className="fl-info-head">
+        <h2>Flight info {day && <small>{fmtDay(day)}</small>}</h2>
+        <StatusPill st={statusOfLeg(e)} small />
+      </div>
       <div className="meta-line">{e.duration ? `${fmtDur(e.duration)} flight time` : 'Flight time not listed'}</div>
       <div className="fl-big">
         <div><b>{fmtTime(t.actDep || t.estDep) || e.airlineSchedule?.schedDep || fmtTime(t.schedDep) || '—'}</b><span>{clock.dep}</span></div>
@@ -1639,7 +1686,7 @@ function LegDetail({ e, checked, flight, actions }) {
   );
 }
 
-function FlightTab({ settings, request, onLoads }) {
+function FlightTab({ settings, request, onLoads, onAddPlan, inPlan }) {
   const [airline, setAirline] = usePersisted('f.airline', settings.homeAirline || 'DL');
   const [number, setNumber] = usePersisted('f.number', '');
   const [date, setDate] = usePersisted('f.date', todayISO());
@@ -1702,17 +1749,28 @@ function FlightTab({ settings, request, onLoads }) {
             <h2>{airlineName(d.flight.slice(0, 2))} {d.flight}</h2>
             <span className="meta-line">{fmtDay(d.date)}</span>
           </div>
-          {d.legs.length > 0 && (
-            <button type="button" className="primary loads-primary"
-              onClick={() => onLoads({ segments: d.legs.map(e => ({
-                flight: d.flight, airline: e.airline, dep: e.dep, arr: e.arr,
-                date: e.times.schedDep?.date || d.date, time: e.airlineSchedule?.schedDep || e.times.schedDep?.time,
-                arrTime: e.airlineSchedule?.schedArr || e.times.schedArr?.time, depAbs: e.depAbs,
-                aircraft: e.aircraft?.type,
-              })) })}>
-              Check loads, backups and fares
-            </button>
-          )}
+          {d.legs.length > 0 && (() => {
+            const segs = d.legs.map(e => ({
+              flight: d.flight, airline: e.airline, dep: e.dep, arr: e.arr,
+              date: e.times.schedDep?.date || d.date, time: e.airlineSchedule?.schedDep || e.times.schedDep?.time,
+              arrTime: e.airlineSchedule?.schedArr || e.times.schedArr?.time, depAbs: e.depAbs, arrAbs: e.arrAbs,
+              arrDate: e.times.schedArr?.date, aircraft: e.aircraft?.type,
+            }));
+            const added = inPlan ? inPlan(segs) : false;
+            return (
+              <div className="flight-actions">
+                <button type="button" className="primary loads-primary" onClick={() => onLoads({ segments: segs })}>
+                  Check loads, backups and fares
+                </button>
+                {onAddPlan && (
+                  <button type="button" className={added ? 'secondary add-plan added' : 'secondary add-plan'} disabled={added}
+                    onClick={() => onAddPlan({ segments: segs })}>
+                    {added ? '✓ In your plan' : '+ Add to plan'}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
           {d.message && <div className="empty">{d.message}</div>}
           {d.liveNote && <p className="meta-line">{d.liveNote}</p>}
           {d.adbCheck?.found === false && (
@@ -2521,6 +2579,9 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                             <b>{s.flight}</b>
                             <span className="meta-line">{fmtDay(s.date)}</span>
                             <RatingTag mark={marks[segKey(s)]} />
+                            {st && !st.error && !st.missing && (
+                              <StatusPill small st={flightStatus({ status: st.status, depAbs: s.depAbs, arrAbs: s.arrAbs, depDelay: st.delay, live: true })} />
+                            )}
                             {onOpenFlight && <span className="seg-chev" aria-hidden="true">›</span>}
                           </span>
                           <TimeLine depTime={s.time} dep={s.dep} arrTime={s.arrTime} arr={s.arr}
@@ -3985,7 +4046,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
               <button type="button" key={v} role="tab" aria-selected={flightMode === v} onClick={() => setFlightMode(v)}>{l}</button>
             ))}
           </div>
-          <div hidden={flightMode !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} /></div>
+          <div hidden={flightMode !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} onAddPlan={addToPlan} inPlan={inPlan} /></div>
           <div hidden={flightMode !== 'dep'}><DeparturesTab dir="dep" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
           <div hidden={flightMode !== 'arr'}><DeparturesTab dir="arr" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
         </div>
