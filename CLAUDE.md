@@ -20,6 +20,10 @@ iPhone (often saved to the Home Screen).
   Standby "odds" are heuristics (lib/odds.js and the copy in public/app.jsx), not loads.
   The Plan tab's "Estimate check" compares them with the user's own Got on / Didn't get on
   taps, kept in the phone's localStorage (marks) only; never send or share it.
+- Only the admin manages API keys (lib/keys.js): keys saved on the admin screen (Upstash
+  cfg:keys) override the Render variables; keys sent from phones are ignored, and usage,
+  check-key and clear-cache are under /api/admin. The Claude connector's internal API
+  calls pass the sign-in gate with a per-process X-Internal token.
 - Bump the version in BOTH server.js (VERSION) and public/app.jsx (APP_VERSION) on
   every change; Settings shows both so the user can confirm a deploy went live.
   Format: 2026-10-03.N (increment N).
@@ -67,8 +71,7 @@ AIRLABS_API_KEY, AERODATABOX_KEY, TRAVELPAYOUTS_TOKEN, UPSTASH_REDIS_REST_URL,
 UPSTASH_REDIS_REST_TOKEN, ALERT_SECRET, MCP_SECRET, ADMIN_PASSWORD, MAIL_FROM and
 RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
 VAPID_PRIVATE_KEY, VAPID_SUBJECT, MAX_PAGES, ROUTES_PAGE_LIMIT, ALERT_CACHE_MS.
-Users can also enter their own AirLabs/AeroDataBox/Travelpayouts keys in Settings
-(stored on the phone and sent as X-AirLabs-Key, X-ADB-Key, X-TP-Token headers).
+The admin can also save AirLabs/AeroDataBox/Travelpayouts keys in Settings (server-wide).
 
 ## Known limits
 - AirLabs free keys return at most 50 rows per request with no further pages, so

@@ -1,12 +1,10 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.23';
+const APP_VERSION = '2026-10-03.24';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
 const STORE_KEY = 'waypoint.settings.v1';
 const DEFAULTS = {
-  apiKey: '',
-  adbKey: '',
   minConnect: 45,
   maxLayover: 12,
   maxHours: 48,
@@ -19,7 +17,6 @@ const DEFAULTS = {
   verifyRoutes: true,
   loadsUrl: '',
   saver: false,
-  tpToken: '',
   nights: 2,
   v: 2,
 };
@@ -28,6 +25,11 @@ function loadSettings() {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
     // v2: "Any airlines" became the default for connections.
     if ((saved.v || 1) < 2) { saved.connect = 'any'; saved.v = 2; }
+    // API keys now live on the server (admin only); forget any saved on this phone.
+    if (saved.apiKey || saved.adbKey || saved.tpToken) {
+      delete saved.apiKey; delete saved.adbKey; delete saved.tpToken;
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(saved)); } catch {}
+    }
     return { ...DEFAULTS, ...saved };
   } catch {
     return { ...DEFAULTS };
@@ -196,12 +198,12 @@ function pruneHttpCache(keep = 25) {
 }
 async function apiCached(path, params, settings, ttlMs) {
   const clean = Object.entries(params || {}).filter(([, v]) => v !== '' && v != null);
-  const id = `${HTTP_CACHE}${path}?${new URLSearchParams(clean)}${settings.adbKey ? '&adb' : ''}`;
+  const id = `${HTTP_CACHE}${path}?${new URLSearchParams(clean)}${settings.hasAdb ? '&adb' : ''}`;
   try {
     const hit = JSON.parse(localStorage.getItem(id) || 'null');
     if (hit && Date.now() - hit.t < ttlMs) return { ...hit.v, fromPhone: true };
   } catch {}
-  const v = await api(path, params, settings.apiKey, 'GET', settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {});
+  const v = await api(path, params);
   try {
     localStorage.setItem(id, JSON.stringify({ t: Date.now(), v }));
     pruneHttpCache();
@@ -524,9 +526,9 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request }) {
         query: { from, to, depart, ret, roundTrip, maxHours: settings.maxHours, maxAgeDays: settings.maxAgeDays },
       });
       // Starting prices load afterwards so results show right away.
-      if (settings.tpToken) {
+      if (settings.hasFares) {
         const params = { from, to, date: depart, ...(roundTrip ? { ret } : {}) };
-        api('/api/fares', params, '', 'GET', { 'X-TP-Token': settings.tpToken })
+        api('/api/fares', params)
           .then(f => setState(st => (st.status === 'done' ? { ...st, fares: f } : st)))
           .catch(err => setState(st => (st.status === 'done' ? { ...st, fares: { error: err.message } } : st)));
       }
@@ -619,7 +621,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request }) {
           </label>
         </div>
 
-        <button className="primary" type="submit" disabled={state.status === 'loading' || !settings.apiKey}>
+        <button className="primary" type="submit" disabled={state.status === 'loading' || !settings.hasAirLabs}>
           {state.status === 'loading' ? 'Searching…' : 'Search routes'}
         </button>
       </form>
@@ -790,12 +792,12 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
           </label>
         </div>
         <p className="hint">
-          {settings.adbKey
+          {settings.hasAdb
             ? 'Times are local to the airport. Each 12 hours of the window uses one AeroDataBox request.'
             : 'Times are local to the airport.'}
         </p>
         <button className="primary" type="submit"
-          disabled={state.status === 'loading' || (!settings.apiKey && !settings.adbKey)}>
+          disabled={state.status === 'loading' || (!settings.hasAirLabs && !settings.hasAdb)}>
           {state.status === 'loading' ? 'Loading…' : 'Show departures'}
         </button>
       </form>
@@ -1184,8 +1186,7 @@ function FlightTab({ settings, request, onLoads }) {
     }
     setState({ status: 'loading' });
     try {
-      const data = await api('/api/flight', { flight: al + num, date: d }, settings.apiKey, 'GET',
-        settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {});
+      const data = await api('/api/flight', { flight: al + num, date: d });
       setState({ status: 'done', data });
     } catch (err) {
       setState({ status: 'error', message: err.message });
@@ -1221,7 +1222,7 @@ function FlightTab({ settings, request, onLoads }) {
             <input type="date" value={date} onChange={e => setDate(e.target.value)} />
           </label>
         </div>
-        <button className="primary" type="submit" disabled={state.status === 'loading' || !settings.apiKey}>
+        <button className="primary" type="submit" disabled={state.status === 'loading' || !settings.hasAirLabs}>
           {state.status === 'loading' ? 'Loading…' : 'Show flight'}
         </button>
       </form>
@@ -1941,9 +1942,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
       if (seen.has(k)) continue;
       seen.add(k);
       try {
-        const d = await api('/api/flight', { flight: s.flight, date: s.date }, settings.apiKey, 'GET', {
-          ...(settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {}), ...(shareId ? { 'X-Share-Id': shareId } : {}),
-        });
+        const d = await api('/api/flight', { flight: s.flight, date: s.date }, '', 'GET', shareId ? { 'X-Share-Id': shareId } : {});
         const e = d.legs.find(x => x.dep === s.dep) || d.legs[0];
         next[k] = e ? {
           status: e.status, gate: e.gates?.depGate, terminal: e.gates?.depTerminal,
@@ -2195,7 +2194,7 @@ function AskForm({ settings, onAsk }) {
       : { from: q.from, to: q.to, date: q.date, airline: settings.homeAirline || '' };
     try {
       const d = await reqApi(settings, 'GET', `/flights?${new URLSearchParams(params)}`, null,
-        settings.apiKey ? { 'X-AirLabs-Key': settings.apiKey } : {});
+        {});
       setFound({ status: 'done', ...d });
       if (d.flights.length === 1) setPick(d.flights[0]);
     } catch (err) {
@@ -2363,7 +2362,7 @@ if (!window.__wpFetch) {
     const res = await window.__wpFetch(input, init);
     const url = typeof input === 'string' ? input : input?.url || '';
     if (res.status === 401 && /^\/api\/(?!auth\/)/.test(url.replace(location.origin, ''))) {
-      window.dispatchEvent(new Event('wp-signed-out'));
+      res.clone().json().then(d => d.signin && window.dispatchEvent(new Event('wp-signed-out'))).catch(() => {});
     }
     return res;
   };
@@ -2483,6 +2482,69 @@ function ListEditor({ label, items, placeholder, onSave }) {
   );
 }
 
+const KEY_INFO = [
+  ['airlabs', 'AirLabs (routes and flight times)', 'Needed for searches. Get a key from your airlabs.co dashboard. Free plan: 1,000 requests a month.'],
+  ['adb', 'AeroDataBox (departure boards, schedule checks)', 'Optional. rapidapi.com → AeroDataBox → free Basic plan → copy the X-RapidAPI-Key. 600 units a month.'],
+  ['tp', 'Travelpayouts (prices)', 'Optional. travelpayouts.com → Aviasales program → Tools → API → copy the token.'],
+];
+
+function AdminKeys({ onSaved }) {
+  const [info, setInfo] = useState(null);
+  const [draft, setDraft] = useState({});
+  const [msg, setMsg] = useState('');
+  const load = () => fetch('/api/admin/keys').then(r => r.json()).then(setInfo).catch(e => setMsg(e.message));
+  useEffect(() => { load(); }, []);
+  const save = async patch => {
+    setMsg('');
+    try {
+      const d = await postJSON('/api/admin/keys', patch, 'PUT');
+      setInfo(i => ({ ...i, keys: d.keys }));
+      setDraft({});
+      onSaved && onSaved(d.keys);
+      setMsg('Saved. Everyone now uses these keys.');
+    } catch (e) { setMsg(e.message); }
+  };
+  const test = async () => {
+    setMsg('Testing AirLabs…');
+    try { await api('/api/admin/check-key', {}); setMsg('AirLabs accepted the key.'); } catch (e) { setMsg(e.message); }
+  };
+  if (!info) return <section className="panel"><h2>API keys</h2><p className="meta-line">{msg || 'Loading…'}</p></section>;
+  return (
+    <section className="panel">
+      <h2>API keys</h2>
+      <p>Only you can see or change these. Everyone's searches use them, so nobody else needs a key.</p>
+      {!info.persistent && <div className="notice">The shared cache is off, so keys saved here are lost when the server sleeps. Keys set on Render still work.</div>}
+      {KEY_INFO.map(([k, label, help]) => {
+        const cur = info.keys[k];
+        return (
+          <div key={k} className="key-block">
+            <span className="lbl">{label}</span>
+            <p className="meta-line">
+              {cur.set ? `Set, ending in ${cur.last4} (${cur.source === 'app' ? 'saved here' : 'from Render'})` : 'Not set'}
+            </p>
+            <div className="key-row">
+              <input type="password" value={draft[k] || ''} autoCapitalize="off" autoCorrect="off" spellCheck="false"
+                placeholder={cur.set ? 'Paste a new key to replace it' : 'Paste the key'} aria-label={label}
+                onChange={e => setDraft({ ...draft, [k]: e.target.value.trim() })} />
+              <button type="button" className="secondary" disabled={!draft[k]} onClick={() => save({ [k]: draft[k] })}>Save</button>
+            </div>
+            {cur.source === 'app' && (
+              <button type="button" className="link" onClick={() => confirm('Remove the key saved here? The Render key (if any) is used instead.') && save({ [k]: '' })}>
+                Remove saved key
+              </button>
+            )}
+            <p className="hint">{help}</p>
+          </div>
+        );
+      })}
+      <div className="actions">
+        <button type="button" className="secondary" disabled={!info.keys.airlabs.set} onClick={test}>Test AirLabs key</button>
+      </div>
+      {msg && <p className="meta-line">{msg}</p>}
+    </section>
+  );
+}
+
 function AdminPanel({ active }) {
   const [state, setState] = useState({ status: 'loading' });
   const [msg, setMsg] = useState('');
@@ -2583,33 +2645,22 @@ function NumberField({ label, value, min, max, hint, onChange }) {
   );
 }
 
-function SettingsTab({ settings, update, active, onTestAlerts, account, admin, onRenamed, onSignOut }) {
-  const [reveal, setReveal] = useState(false);
-  const [check, setCheck] = useState(null);
+function SettingsTab({ settings, update, active, onTestAlerts, account, admin, onRenamed, onSignOut, onKeysChanged }) {
   const [cacheMsg, setCacheMsg] = useState('');
   const [serverVersion, setServerVersion] = useState('');
   const [usage, setUsage] = useState(null);
   const [alertMsg, setAlertMsg] = useState('');
   useEffect(() => {
-    api('/api/usage', {}, settings.apiKey, 'GET', settings.adbKey ? { 'X-ADB-Key': settings.adbKey } : {})
-      .then(setUsage).catch(() => setUsage({ airlabs: null, adb: null, sharedCache: false }));
-  }, [settings.apiKey, settings.adbKey, active]);
+    if (!admin || !active) return;
+    api('/api/admin/usage', {}).then(setUsage).catch(() => setUsage({ airlabs: null, adb: null, sharedCache: false }));
+  }, [admin, active]);
   useEffect(() => {
     fetch('/api/version').then(r => r.json()).then(d => setServerVersion(d.version)).catch(() => setServerVersion('unknown'));
   }, []);
 
-  async function testKey() {
-    setCheck({ status: 'loading' });
-    try {
-      await api('/api/check-key', {}, settings.apiKey);
-      setCheck({ status: 'ok', text: 'Key works. AirLabs accepted it.' });
-    } catch (err) {
-      setCheck({ status: 'error', text: err.message });
-    }
-  }
   async function clearCache() {
     try {
-      const r = await api('/api/cache', {}, '', 'DELETE');
+      const r = await api('/api/admin/cache', {}, '', 'DELETE');
       setCacheMsg(`Cleared ${r.cleared} saved lookup${r.cleared === 1 ? '' : 's'}.`);
     } catch (err) {
       setCacheMsg(err.message);
@@ -2621,48 +2672,10 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
       <AccountPanel account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} />
       {admin && <AdminPanel active={active} />}
 
-      <section className="panel">
-        <h2>AirLabs API key</h2>
-        <p>Saved only in this browser on this device. Get a key from your airlabs.co account dashboard.</p>
-        <div className="key-row">
-          <input type={reveal ? 'text' : 'password'} value={settings.apiKey} autoCapitalize="off"
-            autoCorrect="off" spellCheck="false" placeholder="Paste your API key"
-            aria-label="AirLabs API key"
-            onChange={e => { update({ apiKey: e.target.value.trim() }); setCheck(null); }} />
-          <button type="button" className="secondary" onClick={() => setReveal(r => !r)}>
-            {reveal ? 'Hide' : 'Show'}
-          </button>
-        </div>
-        <div className="actions">
-          <button type="button" className="secondary" disabled={!settings.apiKey || check?.status === 'loading'} onClick={testKey}>
-            {check?.status === 'loading' ? 'Testing…' : 'Test key'}
-          </button>
-          {check?.text && <span className={check.status === 'ok' ? 'ok-text' : 'warn-text'}>{check.text}</span>}
-        </div>
-      </section>
+      {admin && <AdminKeys onSaved={onKeysChanged} />}
 
       <section className="panel">
-        <h2>AeroDataBox key (for Departures)</h2>
-        <p>
-          Optional, but needed to see every departure at a busy airport. AirLabs' free plan stops at 50 flights.
-          To get a free key, sign up at rapidapi.com, open the AeroDataBox API, subscribe to the free Basic plan,
-          and copy your X-RapidAPI-Key here.
-        </p>
-        <input type="password" value={settings.adbKey} autoCapitalize="off" autoCorrect="off"
-          spellCheck="false" placeholder="Paste your RapidAPI key" aria-label="AeroDataBox RapidAPI key"
-          onChange={e => update({ adbKey: e.target.value.trim() })} />
-        <p className="hint">The free plan includes 600 units a month. A full day at one airport is two requests.</p>
-      </section>
-
-      <section className="panel">
-        <h2>Prices (Travelpayouts token)</h2>
-        <p>
-          Free. Sign up at travelpayouts.com, join the Aviasales program, then copy your API token from the
-          Tools → API section. Routes then show starting prices, one way or round trip.
-        </p>
-        <input type="password" value={settings.tpToken} autoCapitalize="off" autoCorrect="off" spellCheck="false"
-          placeholder="Paste your Travelpayouts token" aria-label="Travelpayouts token"
-          onChange={e => update({ tpToken: e.target.value.trim() })} />
+        <h2>Hotels</h2>
         <div className="row">
           <NumberField label="Hotel nights to check" min={1} max={14} value={settings.nights}
             onChange={v => update({ nights: v })} />
@@ -2689,6 +2702,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
         {alertMsg && <p className="meta-line">{alertMsg}</p>}
       </section>
 
+      {admin && (
       <section className="panel">
         <h2>Requests this month</h2>
         {usage ? (
@@ -2698,7 +2712,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
               <li><span>AeroDataBox</span><span className="seats">{usage.adb ?? '—'}</span></li>
             </ul>
             <p className="hint">
-              Counted for the keys on this phone{usage.sharedCache ? '' : ' since the server last started'}.
+              Counted for the server's keys{usage.sharedCache ? '' : ' since the server last started'}.
               AeroDataBox's free plan is 600 units, and some requests cost more than one unit, so check your
               RapidAPI dashboard for the exact figure.{' '}
               {usage.sharedCache
@@ -2707,15 +2721,16 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
             </p>
           </>
         ) : <p className="meta-line">Loading…</p>}
-        <label className="check">
-          <input type="checkbox" checked={settings.saver} onChange={e => update({ saver: e.target.checked })} />
-          Save requests: limit searches to 1 stop and skip schedule checks
-        </label>
       </section>
+      )}
 
       <section className="panel">
         <h2>Connections</h2>
         <p>Used by route searches.</p>
+        <label className="check">
+          <input type="checkbox" checked={settings.saver} onChange={e => update({ saver: e.target.checked })} />
+          Save requests: limit searches to 1 stop and skip schedule checks
+        </label>
         <div className="row">
           <NumberField label="Minimum connection (min)" min={15} max={360} value={settings.minConnect}
             onChange={v => update({ minConnect: v })} />
@@ -2772,14 +2787,16 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
         </div>
       </section>
 
-      <section className="panel">
-        <h2>Saved lookups</h2>
-        <p>Route data is cached on the server for 12 hours to save your AirLabs quota.</p>
-        <div className="actions">
-          <button type="button" className="secondary" onClick={clearCache}>Clear cache</button>
-          {cacheMsg && <span className="meta-line">{cacheMsg}</span>}
-        </div>
-      </section>
+      {admin && (
+        <section className="panel">
+          <h2>Saved lookups</h2>
+          <p>Flight data is cached on the server to save the AirLabs quota. Clearing it makes everyone's next searches use new requests.</p>
+          <div className="actions">
+            <button type="button" className="secondary" onClick={clearCache}>Clear cache</button>
+            {cacheMsg && <span className="meta-line">{cacheMsg}</span>}
+          </div>
+        </section>
+      )}
       <p className="meta-line">
         App version {APP_VERSION}, server version {serverVersion || 'checking…'}
         {serverVersion && serverVersion !== APP_VERSION && ' (reload the page to update)'}
@@ -2816,11 +2833,17 @@ const TABS = [
   },
 ];
 
-function App({ account: initialAccount, admin, onSignOut }) {
+function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const [account, setAccount] = useState(initialAccount);
+  const [serverKeys, setServerKeys] = useState(initialKeys || {});
+  const onKeysChanged = k => setServerKeys({ airlabs: k.airlabs.set, adb: k.adb.set, tp: k.tp.set });
   const onRenamed = name => setAccount(a => ({ ...a, name }));
-  const [settings, setSettings] = useState(loadSettings);
-  const [tab, setTab] = usePersisted('tab', () => (loadSettings().apiKey ? 'routes' : 'settings'));
+  const [stored, setSettings] = useState(loadSettings);
+  // Keys live on the server (the admin manages them); the app only needs to know which exist.
+  const settings = useMemo(() => ({
+    ...stored, hasAirLabs: Boolean(serverKeys.airlabs), hasAdb: Boolean(serverKeys.adb), hasFares: Boolean(serverKeys.tp),
+  }), [stored, serverKeys]);
+  const [tab, setTab] = usePersisted('tab', 'routes');
   const [lastLoads, setLastLoads] = usePersisted('lastLoads', null);
   const [toast, setToast] = useState('');
 
@@ -2984,7 +3007,7 @@ function App({ account: initialAccount, admin, onSignOut }) {
       const d = await reqApi(settings, 'POST', '', {
         flight: seg.flight, airline: seg.airline, dep: seg.dep, arr: seg.arr, date: seg.date, time: seg.time,
         note: seg.note, sig: seg.sig,
-      }, settings.apiKey ? { 'X-AirLabs-Key': settings.apiKey } : {});
+      });
       setToast(d.existed ? `Someone already asked about ${seg.flight}. See the Requests tab.` : `Asked for loads on ${seg.flight}. Answers show in the Requests tab.`);
       setRequestsKey(Date.now());
       return true;
@@ -3100,9 +3123,10 @@ function App({ account: initialAccount, admin, onSignOut }) {
       </header>
       <MarksContext.Provider value={marks}>
       <main>
-        {!settings.apiKey && !settings.adbKey && tab !== 'settings' && tab !== 'requests' && (
+        {!settings.hasAirLabs && !settings.hasAdb && tab !== 'settings' && tab !== 'requests' && (
           <div className="notice">
-            Add your AirLabs API key in <button className="link" onClick={() => setTab('settings')}>Settings</button> to start searching.
+            {admin ? <>Add the AirLabs key in <button className="link" onClick={() => setTab('settings')}>Settings</button> to turn on searches.</>
+              : "Flight searches aren't set up yet. The admin needs to add the flight data key."}
           </div>
         )}
         <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} request={routesRequest} /></div>
@@ -3117,7 +3141,7 @@ function App({ account: initialAccount, admin, onSignOut }) {
             onToast={setToast} onPush={requestPush} refreshKey={requestsKey} />
         </div>
         <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts}
-          account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} /></div>
+          account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} onKeysChanged={onKeysChanged} /></div>
       </main>
       </MarksContext.Provider>
       {sheet && (
@@ -3158,8 +3182,8 @@ function Root() {
   if (me.status === 'offline') {
     return <div className="app"><main><div className="empty">Can't reach Waypoint. Check your connection. <button className="link" onClick={check}>Try again</button></div></main></div>;
   }
-  if (!me.user) return <SignIn setup={me.setup} onSignedIn={d => setMe(m => ({ ...m, user: d.user, admin: d.admin }))} />;
-  return <App key={me.user.id} account={me.user} admin={me.admin} onSignOut={signOut} />;
+  if (!me.user) return <SignIn setup={me.setup} onSignedIn={() => check()} />;
+  return <App key={me.user.id} account={me.user} admin={me.admin} keys={me.keys} onSignOut={signOut} />;
 }
 
 const shareId = new URLSearchParams(location.search).get('share');

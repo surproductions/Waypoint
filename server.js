@@ -14,6 +14,7 @@ const fares = require('./lib/fares');
 const alerts = require('./lib/alerts');
 const requests = require('./lib/requests');
 const accounts = require('./lib/accounts');
+const keys = require('./lib/keys');
 const crypto = require('crypto');
 adb.onRequest(key => store.countRequest('adb', key));
 const cabins = require('./lib/cabins.json');
@@ -30,7 +31,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.23';
+const VERSION = '2026-10-03.24';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -42,6 +43,7 @@ app.get('/api/version', (req, res) => res.json({ version: VERSION }));
 
 /* ---------- sign-in: only verified airline emails (and the admin) can use the API ---------- */
 app.set('trust proxy', 1);
+const INTERNAL_TOKEN = crypto.randomBytes(24).toString('base64url'); // the Claude connector's own API calls
 const COOKIE = 'wp_session';
 const tokenOf = req => {
   const m = String(req.get('cookie') || '').match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`));
@@ -66,6 +68,7 @@ app.use('/api', async (req, res, next) => {
   try {
     req.auth = await accounts.session(tokenOf(req));
     if (req.auth) return next();
+    if (req.get('x-internal') && req.get('x-internal') === INTERNAL_TOKEN) return next();
     if (PUBLIC_API.some(r => r.test(req.path))) return next();
     if (req.method === 'GET' && /^\/share\/[^/]+$/.test(req.path)) return next();
     if (await sharedFlightAllowed(req)) return next();
@@ -91,7 +94,10 @@ const wrap = fn => (req, res) =>
     res.status(status).json({ error: err.message || 'The server hit an unexpected error.' });
   });
 
-app.get('/api/auth/me', (req, res) => res.json({ user: req.auth?.user || null, admin: Boolean(req.auth?.admin), setup: accounts.status() }));
+app.get('/api/auth/me', (req, res) => res.json({
+  user: req.auth?.user || null, admin: Boolean(req.auth?.admin), setup: accounts.status(),
+  keys: req.auth ? keys.available() : null,
+}));
 app.post('/api/auth/start', wrap(async (req, res) => {
   res.json(await accounts.start(req.body?.email, ipOf(req)));
 }));
@@ -133,13 +139,18 @@ app.delete('/api/admin/users/:id', wrap(async (req, res) => {
   await requests.purgeUser(String(req.params.id));
   res.json({ ok: true });
 }));
+app.get('/api/admin/keys', (req, res) => res.json({ keys: keys.summary(), persistent: keys.persistent() }));
+app.put('/api/admin/keys', wrap(async (req, res) => {
+  const b = req.body || {};
+  res.json({ keys: await keys.set({ airlabs: b.airlabs, adb: b.adb, tp: b.tp }) });
+}));
 app.put('/api/admin/rules', wrap(async (req, res) => {
   res.json(await accounts.setRules(req.body || {}));
 }));
 
 function apiKeyFrom(req) {
-  const key = (req.get('x-airlabs-key') || process.env.AIRLABS_API_KEY || '').trim();
-  if (!key) throw new HttpError('Add your AirLabs API key in Settings first.', 401);
+  const key = keys.get('airlabs');
+  if (!key) throw new HttpError("Flight data isn't set up yet. The admin needs to add the AirLabs key in Settings.", 503);
   return key;
 }
 
@@ -298,7 +309,7 @@ app.get('/api/search', wrap(async (req, res) => {
   const result = await findItineraries(opts, p => getRoutes(p, apiKey, stats));
 
   // Check first flights against the airline's real schedule for that date.
-  const adbKey = (req.get('x-adb-key') || process.env.AERODATABOX_KEY || '').trim();
+  const adbKey = keys.get('adb');
   let verify = null;
   if (adbKey && req.query.verify !== '0' && result.itineraries.length) {
     try {
@@ -335,7 +346,7 @@ app.get('/api/departures', wrap(async (req, res) => {
   const before = HHMM.test(req.query.before || '') ? req.query.before : '';
 
   // Preferred: AeroDataBox returns every flight in the chosen time window.
-  const adbKey = (req.get('x-adb-key') || process.env.AERODATABOX_KEY || '').trim();
+  const adbKey = keys.get('adb');
   if (adbKey) {
     const stats = { calls: 0, cached: 0, adb: 0 };
     const ck = `adb:${airport}:${airline}:${date}:${after}:${before}`;
@@ -391,8 +402,8 @@ app.get('/api/departures', wrap(async (req, res) => {
 
 /* ---------- starting prices (Travelpayouts) ---------- */
 app.get('/api/fares', wrap(async (req, res) => {
-  const token = (req.get('x-tp-token') || process.env.TRAVELPAYOUTS_TOKEN || '').trim();
-  if (!token) throw new HttpError('Add a Travelpayouts token in Settings to see prices.', 401);
+  const token = keys.get('tp');
+  if (!token) throw new HttpError("Prices aren't set up yet. The admin can add a Travelpayouts token in Settings.", 503);
   const from = airportCode(req.query.from, 'From');
   const to = airportCode(req.query.to, 'To');
   const date = isoDate(req.query.date);
@@ -472,14 +483,13 @@ app.get('/api/share/:id', wrap(async (req, res) => {
   const id = String(req.params.id || '');
   const entry = shares.get(id) || await store.get('share:' + id);
   if (!entry) throw new HttpError('This shared trip has expired or was not found.', 404);
-  res.json({ plan: entry.plan, updated: entry.updated, liveAvailable: Boolean(process.env.AIRLABS_API_KEY) });
+  res.json({ plan: entry.plan, updated: entry.updated, liveAvailable: Boolean(keys.get('airlabs')) });
 }));
 
 
 /* ---------- phone alerts ---------- */
 const ALERT_SECRET = (process.env.ALERT_SECRET || '').trim();
-const serverAirLabs = (process.env.AIRLABS_API_KEY || '').trim();
-const serverAdb = (process.env.AERODATABOX_KEY || '').trim();
+
 const ALERT_CACHE_MS = Number(process.env.ALERT_CACHE_MS) || 4 * 60e3; // shorter than the 10-minute schedule
 
 app.use(['/api/push', '/api/watch', '/api/alerts', '/api/requests'], (req, res, next) => { alerts.setSubject(req.get('host')); next(); });
@@ -489,7 +499,7 @@ app.get('/api/push/key', wrap(async (req, res) => {
   res.json({
     publicKey: k.publicKey,
     persistent: alerts.persistent(),
-    ready: Boolean(ALERT_SECRET && (serverAirLabs || serverAdb)),
+    ready: Boolean(ALERT_SECRET && (keys.get('airlabs') || keys.get('adb'))),
   });
 }));
 
@@ -654,6 +664,8 @@ app.post('/api/requests/push', wrap(async (req, res) => {
 // Called every 10 minutes by a free scheduler such as cron-job.org.
 app.get('/api/alerts/run', wrap(async (req, res) => {
   if (!ALERT_SECRET || req.query.secret !== ALERT_SECRET) throw new HttpError('Not allowed.', 403);
+  const serverAirLabs = keys.get('airlabs');
+  const serverAdb = keys.get('adb');
   const result = await alerts.run(async f => {
     let st = null;
     if (serverAirLabs) {
@@ -819,7 +831,7 @@ app.get('/api/flight', wrap(async (req, res) => {
   });
 
   // Cross-check against the airline's dated schedule when an AeroDataBox key is set.
-  const adbKey = (req.get('x-adb-key') || process.env.AERODATABOX_KEY || '').trim();
+  const adbKey = keys.get('adb');
   let adbCheck = null;
   if (adbKey) {
     try {
@@ -893,23 +905,23 @@ app.get('/api/flight', wrap(async (req, res) => {
   });
 }));
 
-app.get('/api/check-key', wrap(async (req, res) => {
+app.get('/api/admin/check-key', wrap(async (req, res) => {
   const apiKey = apiKeyFrom(req);
   const rows = await airlabs('airlines', { iata_code: 'DL' }, apiKey, { calls: 0 });
   res.json({ ok: true, sample: rows[0]?.name || null });
 }));
 
-app.delete('/api/cache', wrap(async (req, res) => {
+app.delete('/api/admin/cache', wrap(async (req, res) => {
   const n = cache.size;
   cache.clear();
   const shared = await store.clear().catch(() => 0);
   res.json({ cleared: n + shared });
 }));
 
-// This month's request counts for the keys on this phone.
-app.get('/api/usage', wrap(async (req, res) => {
-  const al = (req.get('x-airlabs-key') || '').trim();
-  const ad = (req.get('x-adb-key') || '').trim();
+// This month's request counts for the server's keys (admin screen).
+app.get('/api/admin/usage', wrap(async (req, res) => {
+  const al = keys.get('airlabs');
+  const ad = keys.get('adb');
   res.json({
     month: store.month(),
     airlabs: await store.usage('airlabs', al),
@@ -943,7 +955,7 @@ app.get('/api/ics', (req, res) => {
 });
 
 // Claude connector (MCP). Enabled when MCP_SECRET is set.
-const mcpOn = require('./lib/mcp').mount(app, { port: PORT });
+const mcpOn = require('./lib/mcp').mount(app, { port: PORT, internalToken: INTERNAL_TOKEN });
 
 app.listen(PORT, '0.0.0.0', () => {
   if (mcpOn) console.log('Claude connector ready at /mcp/<MCP_SECRET>');

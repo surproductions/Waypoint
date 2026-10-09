@@ -584,3 +584,5 @@ summary { cursor: pointer; color: var(--water); }
 .accounts .meta-line { margin: 2px 0 0; word-break: break-all; }
 .list-editor { margin-top: 14px; }
 .list-editor .row { grid-template-columns: 1fr auto; margin-top: 8px; }
+.key-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.key-block .key-row { margin-top: 6px; }
