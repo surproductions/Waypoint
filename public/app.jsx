@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.30';
+const APP_VERSION = '2026-10-03.31';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2780,7 +2780,7 @@ function FlightLoads({ seg, compact }) {
 function LoadsBoard({ settings, onPrefillRequest }) {
   const feed = useLoadsFeed();
   const { openFlight, addToPlan } = React.useContext(LoadsCtx);
-  const [f, setF] = usePersisted('lb.filter', { from: '', to: '', day: 'all', sort: 'best', waiting: false });
+  const [f, setF] = usePersisted('lb.filter', { from: '', to: '', day: 'all', date: '', sort: 'best', waiting: false });
   const [sharing, setSharing] = useState('');
   useEffect(() => { refreshLoads(true); }, []);
   const up = patch => setF({ ...f, ...patch });
@@ -2788,7 +2788,7 @@ function LoadsBoard({ settings, onPrefillRequest }) {
   const tomorrow = todayISO(1);
   const rows = (feed || [])
     .filter(r => (!f.from || r.dep === f.from) && (!f.to || r.arr === f.to))
-    .filter(r => f.day === 'all' || (f.day === 'today' ? r.date === today : r.date === tomorrow))
+    .filter(r => f.day === 'all' || r.date === (f.day === 'today' ? today : f.day === 'tomorrow' ? tomorrow : f.date))
     .filter(r => f.waiting || r.answers.length)
     .map(r => ({ r, a: latestAnswer(r), c: latestAnswer(r) && loadChance(latestAnswer(r)) }));
   const when = r => r.date + (r.time || '99:99');
@@ -2816,6 +2816,11 @@ function LoadsBoard({ settings, onPrefillRequest }) {
           {[['all', 'Any day'], ['today', 'Today'], ['tomorrow', 'Tomorrow']].map(([v, l]) => (
             <button type="button" key={v} className="chip" aria-pressed={f.day === v} onClick={() => up({ day: v })}>{l}</button>
           ))}
+          <label className={f.day === 'date' ? 'chip date-chip on' : 'chip date-chip'}>
+            <span>{f.day === 'date' && f.date ? fmtDay(f.date) : 'Pick a date'}</span>
+            <input type="date" min={today} value={f.date || ''} aria-label="Pick a date"
+              onChange={e => up(e.target.value ? { day: 'date', date: e.target.value } : { day: 'all', date: '' })} />
+          </label>
         </div>
         <div className="row">
           <label className="field"><span>Sort by</span>
@@ -2831,9 +2836,9 @@ function LoadsBoard({ settings, onPrefillRequest }) {
       {feed == null && <Loading text="Loading shared loads…" />}
       {feed != null && rows.length === 0 && (
         <div className="empty">
-          No shared loads{f.from || f.to ? ` for ${f.from || 'any airport'} to ${f.to || 'anywhere'}` : ''}{f.day !== 'all' ? ` ${f.day}` : ''}.
+          No shared loads{f.from || f.to ? ` for ${f.from || 'any airport'} to ${f.to || 'anywhere'}` : ''}{f.day === 'date' ? ` on ${fmtDay(f.date)}` : f.day !== 'all' ? ` ${f.day}` : ''}.
           <div className="actions center">
-            <button type="button" className="primary" onClick={() => onPrefillRequest({ from: f.from, to: f.to, date: f.day === 'tomorrow' ? tomorrow : today })}>
+            <button type="button" className="primary" onClick={() => onPrefillRequest({ from: f.from, to: f.to, date: f.day === 'tomorrow' ? tomorrow : f.day === 'date' ? f.date : today })}>
               Ask for loads{f.from && f.to ? ` ${f.from} to ${f.to}` : ''}
             </button>
           </div>
