@@ -61,7 +61,10 @@ iPhone (often saved to the Home Screen).
   answers to your requests (always), new requests (if Notify me = all), flight alerts for watched
   trips (watches now store the account id). Red badge = unread; tapping one marks it read and opens
   it (goUrl: ?tab=requests or ?flight=&date=); ✕ deletes one, "Clear all" (confirm) and "Mark all as
-  read". Polled once a minute while the app is visible.
+  read". Polled once a minute while the app is visible. Notifications about a flight carry expires =
+  2 hours after it lands (flightEndsAt in server.js: real arrAbs for watched-trip alerts, else the
+  departure in the airport's time zone plus flying time by distance at ~480 mph + 30 min) and leave
+  the bell then, like flights on Home; others keep 30 days.
 - Ask Waypoint (Assistant, chat-bubble icon in the header on every screen): a rule-based helper,
   no AI and no key. It matches words to: next/last flights on a route after/before a time
   (apiCached /api/search, nonstop unless "1 stop"), a flight's status (apiCached /api/flight),

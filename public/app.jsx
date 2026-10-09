@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.63';
+const APP_VERSION = '2026-10-03.64';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -5275,7 +5275,7 @@ function NotificationPanel({ inbox, onClose, onGo }) {
             ))}
           </ul>
         )}
-        <p className="hint">Kept for 30 days. Turn phone notifications on in Requests (Notify me) and on Home (Phone alerts).</p>
+        <p className="hint">Flight notifications clear 2 hours after the flight lands; others after 30 days. Turn phone notifications on in Requests (Notify me) and on Home (Phone alerts).</p>
       </div>
     </div>
   );

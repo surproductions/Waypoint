@@ -33,7 +33,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.63';
+const VERSION = '2026-10-03.64';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -700,8 +700,39 @@ const pushAll = list => Promise.all((list || []).map(async n => {
   const r = await alerts.send(n.subscription, n.payload);
   if (r.gone) await requests.dropPush(n.member);
 })).catch(() => {});
+// When a flight's notifications should leave the bell: 2 hours after it lands. Landing comes from the
+// real arrival time when known, else departure (local time at the airport) plus flying time by distance.
+function localToUtc(date, time, tz) {
+  const guess = Date.parse(`${date}T${time || '12:00'}:00Z`);
+  if (!tz || !Number.isFinite(guess)) return guess;
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+      .formatToParts(new Date(guess)).map(p => [p.type, p.value]));
+    const shown = Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:00Z`);
+    return guess - (shown - guess);
+  } catch { return guess; }
+}
+function flightEndsAt(f) {
+  if (!f) return null;
+  if (f.arrAbs) return f.arrAbs + 2 * 3600e3;
+  const a = places.info(f.dep), b = places.info(f.arr);
+  const dep = f.depAbs || localToUtc(f.date, f.time, a?.tz);
+  if (!Number.isFinite(dep)) return null;
+  let mins = 6 * 60;
+  if (a?.lat != null && b?.lat != null) {
+    const r = Math.PI / 180;
+    const h = Math.sin((b.lat - a.lat) * r / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin((b.lon - a.lon) * r / 2) ** 2;
+    const miles = 3958.8 * 2 * Math.asin(Math.sqrt(h));
+    mins = Math.round(miles / 8 + 30); // about 480 mph plus taxi and climb
+  }
+  return dep + (mins + 120) * 60e3;
+}
 // File notifications in each person's bell (whether or not their phone gets a push).
-const fileAll = list => Promise.all((list || []).map(n => inbox.add(n.member, n.payload, n.kind))).catch(() => {});
+const fileAll = (list, flight) => {
+  const expires = flightEndsAt(flight);
+  return Promise.all((list || []).map(n => inbox.add(n.member, n.payload, n.kind, expires))).catch(() => {});
+};
 // The finder is open to anyone, so cap searches per address to protect the AirLabs quota.
 const searches = new Map();
 function searchLimit(req) {
@@ -821,7 +852,7 @@ app.post('/api/requests', wrap(async (req, res) => {
   const b = req.body || {};
   const f = await verifiedFlight(req, b);
   const out = await requests.ask(me, { ...f, airline: b.airline || f.airline || f.flight.slice(0, 2) }, b.note);
-  await Promise.all([pushAll(out.notify), fileAll(out.inbox)]);
+  await Promise.all([pushAll(out.notify), fileAll(out.inbox, out.request)]);
   res.json({ request: out.request, existed: Boolean(out.existed) });
 }));
 app.post('/api/requests/loads', wrap(async (req, res) => {
@@ -829,12 +860,12 @@ app.post('/api/requests/loads', wrap(async (req, res) => {
   const b = req.body || {};
   const f = await verifiedFlight(req, b);
   const out = await requests.shareLoads(me, { ...f, airline: b.airline || f.airline || f.flight.slice(0, 2) }, b);
-  await Promise.all([pushAll(out.notify), fileAll(out.inbox)]);
+  await Promise.all([pushAll(out.notify), fileAll(out.inbox, out.request)]);
   res.json({ request: out.request });
 }));
 app.post('/api/requests/:id/answers', wrap(async (req, res) => {
   const out = await requests.answer(await member(req), String(req.params.id), req.body || {});
-  await Promise.all([pushAll(out.notify), fileAll(out.inbox)]);
+  await Promise.all([pushAll(out.notify), fileAll(out.inbox, out.request)]);
   res.json({ request: out.request });
 }));
 app.delete('/api/requests/:id/answers/:aid', wrap(async (req, res) => {
@@ -895,7 +926,7 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
       }
     }
     return st;
-  }, (userId, payload) => inbox.add(userId, payload, 'alert'));
+  }, (userId, payload, f) => inbox.add(userId, payload, 'alert', flightEndsAt(f)));
   res.json(result);
 }));
 
