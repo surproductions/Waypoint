@@ -13,9 +13,12 @@ iPhone (often saved to the Home Screen).
   (default delta.com) once (POST /api/auth/verify → { needsWork, ticket } → /api/auth/work/start and
   /work/verify). Only a hash of the work email (user.work { hash, domain }) is kept: one work email,
   one account; revoked accounts keep theirs blocked. Work-domain addresses can't start new accounts.
-  Addresses the admin approved skip the work step. Older accounts made with a work email still sign in
-  and see "Switch to a personal email" (Settings → Your account, ChangeEmail; /api/auth/email/start
-  and /verify), which turns the old address into their confirmed work email;
+  Addresses the admin approved skip the work step. Work emails never sign anyone in: checked only
+  against the allowed domains ("Who can join"). An older account still on a work email must move to a
+  personal one: signing in with it gives { needsPersonal, ticket } (no session) → /api/auth/move/start
+  and /move/verify; already signed-in ones get PersonalEmailGate (Root, user.usesWorkEmail) using
+  /api/auth/email/start and /verify. The old address becomes their confirmed work email (hash only).
+  Settings → Your account → Change sign-in email (personal addresses only);
   Face ID / Touch ID sign-in = passkeys (@simplewebauthn/server; browser side by hand in app.jsx:
   createPasskey, signInWithPasskey). Only the public key, id, counter and device name are stored on
   the account (user.passkeys, max 10); challenges live 5 min (au:ch:r:<id>, au:ch:a:<cid>). rpID/origin

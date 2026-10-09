@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.73';
+const APP_VERSION = '2026-10-03.74';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4434,6 +4434,13 @@ function SignIn({ setup, onSignedIn }) {
   const checkCode = run(async () => {
     const d = await postJSON('/api/auth/verify', { email, code, name });
     if (d.needsWork) { setTicket(d.ticket); setCode(''); setStep('work'); return; }
+    if (d.needsPersonal) { setTicket(d.ticket); setCode(''); setWork(email); setEmail(''); setStep('move'); return; }
+    finish(d);
+  });
+  const sendMove = run(async () => { await postJSON('/api/auth/move/start', { ticket, email }); setCode(''); setStep('movecode'); });
+  const checkMove = run(async () => {
+    const d = await postJSON('/api/auth/move/verify', { ticket, code });
+    try { localStorage.setItem('waypoint.email', d.user.email); } catch {}
     finish(d);
   });
   const sendWork = run(async () => { await postJSON('/api/auth/work/start', { ticket, email: work }); setCode(''); setStep('workcode'); });
@@ -4444,6 +4451,8 @@ function SignIn({ setup, onSignedIn }) {
     code: ['Check your email', null],
     work: ['Confirm you work for an airline', 'One last step, only this once: enter your airline work email and we’ll send it a code. Waypoint keeps your account on your personal email, so you keep it if you change jobs.'],
     workcode: ['Check your work email', null],
+    move: ['Switch to your personal email', 'Work emails are only used to confirm you work for an airline, not to sign in. Enter your personal email (like Gmail or iCloud) and you’ll sign in with that from now on. Everything in your account stays the same.'],
+    movecode: ['Check your personal email', null],
     offer: [`Sign in with ${bioName()} next time?`, `Skip the email code: Waypoint can use ${bioName()} on this ${deviceLabel()} instead. Your face or fingerprint never leaves your phone, and email codes still work.`],
     admin: ['Admin', 'Enter the admin password.'],
   };
@@ -4508,6 +4517,23 @@ function SignIn({ setup, onSignedIn }) {
               value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="••••••" aria-label="6-digit code" autoFocus />
             <button type="submit" className="auth-btn" disabled={busy || code.length !== 6}>{busy ? 'Checking…' : 'Finish'}</button>
             <button type="button" className="auth-link" onClick={() => { setStep('work'); setMsg(''); }}>Use a different work email</button>
+          </form>
+        )}
+        {step === 'move' && (
+          <form onSubmit={sendMove}>
+            <input className="auth-input" type="email" required autoComplete="email" autoCapitalize="off" autoCorrect="off"
+              spellCheck="false" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@gmail.com" aria-label="Personal email" autoFocus />
+            <button type="submit" className="auth-btn" disabled={busy || !email.trim()}>{busy ? 'Sending…' : 'Send code'}</button>
+            <p className="auth-foot">Your work email ({work}) stays on file as confirmed, so you won't need it again.</p>
+          </form>
+        )}
+        {step === 'movecode' && (
+          <form onSubmit={checkMove}>
+            <p className="auth-sub">We sent a code to <b>{email}</b>. It works for 15 minutes. Check junk if you don't see it.</p>
+            <input className="auth-input auth-code" type="text" inputMode="numeric" autoComplete="one-time-code" required maxLength={6}
+              value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="••••••" aria-label="6-digit code" autoFocus />
+            <button type="submit" className="auth-btn" disabled={busy || code.length !== 6}>{busy ? 'Checking…' : 'Finish'}</button>
+            <button type="button" className="auth-link" onClick={() => { setStep('move'); setMsg(''); }}>Use a different email</button>
           </form>
         )}
         {step === 'admin' && (
@@ -4681,12 +4707,9 @@ function ChangeEmail({ account, onChanged }) {
   });
   return (
     <div className="change-email">
-      {account.usesWorkEmail && !open && (
-        <div className="notice">Your account uses your work email. Switch to a personal email so you keep Waypoint if you change jobs. Your work email stays confirmed.</div>
-      )}
       {account.workDomain && <p className="meta-line">Work email confirmed ({account.workDomain}).</p>}
       {!open ? (
-        <button type="button" className="secondary" onClick={() => setOpen(true)}>{account.usesWorkEmail ? 'Switch to a personal email' : 'Change sign-in email'}</button>
+        <button type="button" className="secondary" onClick={() => setOpen(true)}>Change sign-in email</button>
       ) : !sent ? (
         <form className="row" onSubmit={send}>
           <input type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@gmail.com" autoCapitalize="off" autoCorrect="off" spellCheck="false" aria-label="New personal email" />
@@ -6559,6 +6582,52 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   );
 }
 
+// Signed in on an older account that still uses a work email: switch to a personal email before going on.
+function PersonalEmailGate({ account, onDone, onSignOut }) {
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [sent, setSent] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { window.hideSplash?.(); }, []);
+  const go = fn => async e => { e.preventDefault(); setBusy(true); setMsg(''); try { await fn(); } catch (err) { setMsg(err.message); } setBusy(false); };
+  const send = go(async () => { await postJSON('/api/auth/email/start', { email }); setSent(true); setCode(''); });
+  const check = go(async () => {
+    const d = await postJSON('/api/auth/email/verify', { code });
+    try { localStorage.setItem('waypoint.email', d.user.email); } catch {}
+    onDone();
+  });
+  return (
+    <div className="auth">
+      <div className="auth-hero">
+        <span className="auth-mark"><WaypointMark size={52} /></span>
+        <h1 className="auth-word">WAYPOINT</h1>
+      </div>
+      <div className="auth-sheet">
+        <h2>Switch to your personal email</h2>
+        <p className="auth-sub">Hi {account.name}. Waypoint accounts now use a personal email (like Gmail or iCloud), so you keep yours if you change jobs. Your work email ({account.email}) stays on file as confirmed. Everything else stays the same.</p>
+        {!sent ? (
+          <form onSubmit={send}>
+            <input className="auth-input" type="email" required autoComplete="email" autoCapitalize="off" autoCorrect="off" spellCheck="false"
+              value={email} onChange={e => setEmail(e.target.value)} placeholder="you@gmail.com" aria-label="Personal email" />
+            <button type="submit" className="auth-btn" disabled={busy || !email.trim()}>{busy ? 'Sending…' : 'Send code'}</button>
+          </form>
+        ) : (
+          <form onSubmit={check}>
+            <p className="auth-sub">We sent a code to <b>{email}</b>. Check junk if you don't see it.</p>
+            <input className="auth-input auth-code" type="text" inputMode="numeric" autoComplete="one-time-code" required maxLength={6}
+              value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="••••••" aria-label="6-digit code" autoFocus />
+            <button type="submit" className="auth-btn" disabled={busy || code.length !== 6}>{busy ? 'Checking…' : 'Finish'}</button>
+            <button type="button" className="auth-link" onClick={() => { setSent(false); setMsg(''); }}>Use a different email</button>
+          </form>
+        )}
+        {msg && <p className="auth-error" role="alert">{msg}</p>}
+        <button type="button" className="auth-link" onClick={onSignOut}>Sign out</button>
+      </div>
+    </div>
+  );
+}
+
 function Root() {
   const [me, setMe] = useState({ status: 'loading' });
   const check = () => fetch('/api/auth/me').then(r => r.json())
@@ -6580,6 +6649,7 @@ function Root() {
     return <div className="app"><main><div className="empty">Can't reach Waypoint. Check your connection. <button className="link" onClick={check}>Try again</button></div></main></div>;
   }
   if (!me.user) return <SignIn setup={me.setup} onSignedIn={() => { resetRouteSearch(); check(); }} />;
+  if (me.user.usesWorkEmail && !me.admin) return <PersonalEmailGate account={me.user} onDone={check} onSignOut={signOut} />;
   return <App key={me.user.id} account={me.user} admin={me.admin} keys={me.keys} onSignOut={signOut} />;
 }
 
