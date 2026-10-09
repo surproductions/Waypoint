@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.34';
+const APP_VERSION = '2026-10-03.35';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -45,11 +45,11 @@ function saveSettings(s) {
  * Delta's tool and back (even if iOS reloads the page) lands you where you were.
  */
 const STATE_KEY = 'waypoint.screen.';
-// Routes starts clean (home airport, today, nonstop, no results) each time the app
+// Routes and Shared loads start clean (home airport, today, nonstop, no results) each time the app
 // opens and on sign-in or sign-out, except when the phone reloads it just after you
 // opened your employee travel site to check loads.
 const ROUTE_KEYS = ['r.mode', 'r.from', 'r.to', 'r.depart', 'r.round', 'r.ret', 'r.stops', 'r.airline',
-  'r.state', 'r.dir', 'r.nearby', 'r.destFilter'];
+  'r.state', 'r.dir', 'r.nearby', 'r.destFilter', 'lb.filter'];
 function resetRouteSearch() {
   try { ROUTE_KEYS.forEach(k => localStorage.removeItem(STATE_KEY + k)); } catch {}
 }
@@ -2817,7 +2817,7 @@ function FlightLoads({ seg, compact }) {
 function LoadsBoard({ settings, onPrefillRequest }) {
   const feed = useLoadsFeed();
   const { openFlight, addToPlan, toast } = React.useContext(LoadsCtx);
-  const [f, setF] = usePersisted('lb.filter', { from: '', to: '', day: 'all', date: '', sort: 'best', waiting: false });
+  const [f, setF] = usePersisted('lb.filter', { from: settings.homeAirport || '', to: '', day: 'all', date: '', sort: 'best', waiting: false });
   const [sharing, setSharing] = useState('');
   useEffect(() => { refreshLoads(true); }, []);
   const up = patch => setF({ ...f, ...patch });
