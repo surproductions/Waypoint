@@ -68,6 +68,8 @@ iPhone (often saved to the Home Screen).
   (10+ min after landing); shown top right on the flight card, Flight info, Plan cards and
   Departures/Arrivals rows. Progress bar and arc plane follow time (or live percent) and
   update every minute.
+  Live times (timeTone) are red when later than scheduled, green when on time or early, plain
+  when there's no live time; the scheduled time shows struck through beneath.
 - PlaneCard (between Flight info and the map) shows the aircraft prominently: name, type,
   tail, age, engines and the cabin seat counts (replaces the old Aircraft/Cabins sections).
 - Shared loads: FlightLoads (Loads sheet, flight screen) and Routes → Shared loads

@@ -908,3 +908,11 @@ summary { cursor: pointer; color: var(--water); }
 .plane-facts { margin-top: 4px; color: var(--ink-2); font-size: 15px; }
 .plane-seats { margin-top: 14px; }
 .seat.total { background: transparent; }
+
+/* Live times: red when later than scheduled, green when on time or early. */
+.time-late { color: #FF6B5E !important; }
+.time-ok { color: #3FCF7F !important; }
+:root[data-theme="light"] .time-late { color: #D93A2B !important; }
+:root[data-theme="light"] .time-ok { color: #1F9D57 !important; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .time-late { color: #D93A2B !important; } :root:not([data-theme="dark"]) .time-ok { color: #1F9D57 !important; } }
+.fl-big s.was { display: block; font-size: 15px; color: var(--ink-2); margin-top: 2px; }

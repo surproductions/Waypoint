@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.42';
+const APP_VERSION = '2026-10-03.43';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1303,6 +1303,21 @@ function StatusPill({ st, small }) {
   return <span className={`st-pill t-${st.tone}${small ? ' small' : ''}`}><i aria-hidden="true" />{st.label}</span>;
 }
 
+// Red when a live/actual time is later than scheduled, green when on time or early.
+// No live time yet: no colour.
+function timeTone(best, sched, delay) {
+  if (!best) return '';
+  let diff = delay;
+  if (diff == null && sched) {
+    const m = v => Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5));
+    diff = m(best) - m(sched);
+    if (diff < -720) diff += 1440;
+    if (diff > 720) diff -= 1440;
+  }
+  if (diff == null) return '';
+  return diff > 0 ? 'time-late' : 'time-ok';
+}
+
 // The route arc: solid behind the plane, dashed ahead of it.
 function RouteArc({ progress }) {
   const P0 = [8, 46], P1 = [80, -6], P2 = [152, 46];
@@ -1346,7 +1361,7 @@ function FlightHero({ e, flight, children }) {
       <div className="fl-route">
         <div>
           <div className="fl-code">{e.dep}</div>
-          <div className="fl-time">{depBest || depSched || '—'}{depBest && depSched && depBest !== depSched && <s>{depSched}</s>}</div>
+          <div className="fl-time"><span className={timeTone(depBest, depSched, t.depDelay)}>{depBest || depSched || '—'}</span>{depBest && depSched && depBest !== depSched && <s>{depSched}</s>}</div>
           <div className="fl-city">{city(e.dep)}</div>
         </div>
         <div className="fl-arc">
@@ -1355,7 +1370,7 @@ function FlightHero({ e, flight, children }) {
         </div>
         <div className="fl-r">
           <div className="fl-code">{e.arr}</div>
-          <div className="fl-time">{arrBest || arrSched || '—'}{plus > 0 && <sup>+{plus}</sup>}{arrBest && arrSched && arrBest !== arrSched && <s>{arrSched}</s>}</div>
+          <div className="fl-time"><span className={timeTone(arrBest, arrSched, t.arrDelay)}>{arrBest || arrSched || '—'}</span>{plus > 0 && <sup>+{plus}</sup>}{arrBest && arrSched && arrBest !== arrSched && <s>{arrSched}</s>}</div>
           <div className="fl-city">{city(e.arr)}</div>
         </div>
       </div>
@@ -1384,8 +1399,26 @@ function FlightProgress({ e }) {
       </div>
       <div className="meta-line">{e.duration ? `${fmtDur(e.duration)} flight time` : 'Flight time not listed'}</div>
       <div className="fl-big">
-        <div><b>{fmtTime(t.actDep || t.estDep) || e.airlineSchedule?.schedDep || fmtTime(t.schedDep) || '—'}</b><span>{clock.dep}</span></div>
-        <div className="fl-r"><b>{fmtTime(t.actArr || t.estArr) || e.airlineSchedule?.schedArr || fmtTime(t.schedArr) || '—'}</b><span>{clock.arr}</span></div>
+        {(() => {
+          const dSched = e.airlineSchedule?.schedDep || fmtTime(t.schedDep);
+          const aSched = e.airlineSchedule?.schedArr || fmtTime(t.schedArr);
+          const dBest = fmtTime(t.actDep || t.estDep);
+          const aBest = fmtTime(t.actArr || t.estArr);
+          return (
+            <>
+              <div>
+                <b className={timeTone(dBest, dSched, t.depDelay)}>{dBest || dSched || '—'}</b>
+                {dBest && dSched && dBest !== dSched && <s className="was">{dSched}</s>}
+                <span>{clock.dep}</span>
+              </div>
+              <div className="fl-r">
+                <b className={timeTone(aBest, aSched, t.arrDelay)}>{aBest || aSched || '—'}</b>
+                {aBest && aSched && aBest !== aSched && <s className="was">{aSched}</s>}
+                <span>{clock.arr}</span>
+              </div>
+            </>
+          );
+        })()}
       </div>
       <div className="progress" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin="0" aria-valuemax="100">
         <span style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
