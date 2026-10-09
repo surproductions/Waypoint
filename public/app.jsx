@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.43';
+const APP_VERSION = '2026-10-03.44';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -252,11 +252,21 @@ function CodeField({ kind, label, value, onChange, placeholder, allowEmpty, big 
   const editing = text != null;
   const suggestions = editing ? searchPlaces(kind, text) : [];
   const codeLen = kind === 'airport' ? 3 : 2;
+  // The list hangs right under the box and scrolls with the page (iPhone moves
+  // fixed-position things around when the keyboard opens). It spans the screen
+  // width minus 12px each side, whichever column the box is in.
   const place = () => {
-    const r = inputRef.current?.getBoundingClientRect();
-    if (!r) return;
-    const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-    setBox({ top: r.bottom + 6, left: 12, right: 12, maxHeight: Math.max(160, vh - r.bottom - 16) });
+    const input = inputRef.current;
+    const field = input?.closest('.code-field');
+    if (!field) return;
+    const r = input.getBoundingClientRect();
+    const f = field.getBoundingClientRect();
+    const vv = window.visualViewport;
+    const vw = document.documentElement.clientWidth;
+    const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+    const width = Math.min(vw - 24, 616);
+    const left = Math.max(12, (vw - width) / 2) - f.left;
+    setBox({ top: r.bottom - f.top + 6, left, width, maxHeight: Math.max(160, bottom - r.bottom - 16) });
   };
   // Bring the box near the top so the list has room above the iPhone keyboard.
   const lift = () => {
@@ -268,7 +278,11 @@ function CodeField({ kind, label, value, onChange, placeholder, allowEmpty, big 
     const on = () => place();
     window.addEventListener('scroll', on, true);
     window.addEventListener('resize', on);
-    return () => { window.removeEventListener('scroll', on, true); window.removeEventListener('resize', on); };
+    window.visualViewport?.addEventListener('resize', on);
+    return () => {
+      window.removeEventListener('scroll', on, true); window.removeEventListener('resize', on);
+      window.visualViewport?.removeEventListener('resize', on);
+    };
   }, [editing]);
   const choose = code => {
     onChange(code);
@@ -291,7 +305,7 @@ function CodeField({ kind, label, value, onChange, placeholder, allowEmpty, big 
     if (top.length && raw.length >= 3 && (top.length === 1 || norm(kind === 'airport' ? top[0][1] : top[0][1]).startsWith(norm(raw)))) {
       return choose(top[0][0]);
     }
-    setError(`No ${kind === 'airport' ? 'airport' : 'airline'} matches "${raw}". Pick one from the list.`);
+    setError(`"${raw.slice(0, 8)}" not found. Pick from the list.`);
     setText(null);
   };
   const shown = editing ? text : value;
@@ -323,10 +337,10 @@ function CodeField({ kind, label, value, onChange, placeholder, allowEmpty, big 
       </label>
       {/* Always keep this line so boxes side by side stay the same height. */}
       {error
-        ? <span className="code-error" role="alert">{error}</span>
+        ? <span className="code-name code-error" role="alert" title={error}>{error}</span>
         : <span className="code-name">{name || (!editing && !value && emptyLabel) || '\u00a0'}</span>}
       {editing && suggestions.length > 0 && box && (
-        <ul className="suggest" role="listbox" style={{ top: box.top, left: box.left, right: box.right, maxHeight: box.maxHeight }}>
+        <ul className="suggest" role="listbox" style={{ top: box.top, left: box.left, width: box.width, maxHeight: box.maxHeight }}>
           {suggestions.map((row, i) => (
             <li key={row[0]} role="option" aria-selected={i === active}>
               <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => choose(row[0])}>

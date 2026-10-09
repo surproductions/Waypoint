@@ -810,9 +810,10 @@ summary { cursor: pointer; color: var(--water); }
 /* ---------- airport / airline type-ahead ---------- */
 .code-field { position: relative; min-width: 0; }
 .code-name { display: block; margin-top: 4px; font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.code-error { display: block; margin-top: 4px; font-size: 13px; color: var(--bad); }
+.code-name.code-error { color: var(--bad); height: auto; white-space: normal; }
+.code-field:focus-within { z-index: 60; }
 .suggest {
-  position: fixed; z-index: 60; list-style: none; margin: 0; padding: 6px;
+  position: absolute; z-index: 60; list-style: none; margin: 0; padding: 6px;
   max-height: min(50vh, 380px); overflow-y: auto; -webkit-overflow-scrolling: touch;
   background: var(--sheet); border: 1px solid var(--rule); border-radius: 16px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, .35); max-width: 616px;
@@ -828,7 +829,10 @@ summary { cursor: pointer; color: var(--water); }
 .sg-sub { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The name line under each code box is a fixed 22px, so the swap button sits centred on the boxes. */
 .code-name { line-height: 18px; height: 18px; }
-.pair .swap { margin-bottom: 31px; }
+/* Boxes line up along their tops, so a long note under one never pushes the other down. */
+.pair { align-items: start; }
+.pair .swap { margin: 29px 0 0; align-self: start; }
+@media (max-width: 380px) { .pair .swap { margin-top: 26px; } }
 
 /* ---------- flight card: bolder, Soar-style ---------- */
 .fl-code { font-size: 42px; color: var(--ink); }
