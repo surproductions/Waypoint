@@ -52,7 +52,7 @@
     };
     try { window.applyTheme((JSON.parse(localStorage.getItem('waypoint.settings.v1') || '{}').theme) || 'system'); } catch (e) {}
     window.__splashStart = Date.now();
-    // Called by the app once it has something to show; stays at least ~0.4s so it never flickers.
+    // Called by the app once it has something to show; stays at least ~0.9s so it never flickers.
     window.hideSplash = function () {
       var el = document.getElementById('splash');
       if (!el || el.dataset.out) return;
@@ -60,7 +60,7 @@
       setTimeout(function () {
         el.classList.add('out');
         setTimeout(function () { el.remove(); }, 300);
-      }, Math.max(0, 420 - (Date.now() - window.__splashStart)));
+      }, Math.max(0, 920 - (Date.now() - window.__splashStart)));
     };
   </script>
 </head>

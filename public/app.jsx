@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.38';
+const APP_VERSION = '2026-10-03.39';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1288,7 +1288,7 @@ function FlightHero({ e, flight, children }) {
   const clock = flightClock(e);
   const plus = t.schedDep && t.schedArr ? dayDiff(t.schedDep.date, t.schedArr.date) : 0;
   const city = c => ap[c]?.city || e.airportNames?.[c === e.dep ? 'dep' : 'arr'] || '';
-  const gate = v => <span className={v ? 'gate-chip' : 'gate-chip tbd'}>{v || 'TBD'}</span>;
+  const gate = (v, isGate) => <span className={`gate-chip${isGate ? ' gate' : ''}${v ? '' : ' tbd'}`}>{v || 'TBD'}</span>;
   return (
     <section className="panel fl-hero">
       <div className="fl-top">
@@ -1313,9 +1313,9 @@ function FlightHero({ e, flight, children }) {
         </div>
       </div>
       <div className="fl-gates">
-        <div><span className="lbl">Departs</span> Terminal {gate(e.gates.depTerminal)} Gate {gate(e.gates.depGate)}</div>
-        <div><span className="lbl">Arrives</span> Terminal {gate(e.gates.arrTerminal)} Gate {gate(e.gates.arrGate)}
-          {e.gates.baggage && <> Bags {gate(e.gates.baggage)}</>}</div>
+        <div><span className="lbl">Departs</span> Terminal {gate(e.gates.depTerminal)} Gate {gate(e.gates.depGate, true)}</div>
+        <div><span className="lbl">Arrives</span> Terminal {gate(e.gates.arrTerminal)} Gate {gate(e.gates.arrGate, true)}
+          {e.gates.baggage && <> Bags {gate(e.gates.baggage, true)}</>}</div>
       </div>
       {children}
     </section>
@@ -1408,11 +1408,28 @@ function FlightMap({ e }) {
     let watch = null;
     loadLeaflet().then(L => {
       if (!alive || !ref.current) return;
-      map = L.map(ref.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: true });
-      ref.current.classList.toggle('map-dark', isDarkTheme());
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      map = L.map(ref.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: true, maxZoom: 10 });
+      // Dark mode: NASA's "Earth at night" city lights (free, no key). If those tiles
+      // don't load, fall back to OpenStreetMap darkened with CSS. Light mode: OpenStreetMap.
+      const osm = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 12, attribution: '© OpenStreetMap contributors',
-      }).addTo(map);
+      });
+      if (isDarkTheme()) {
+        const night = L.tileLayer('https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', {
+          maxNativeZoom: 8, maxZoom: 10, attribution: 'Imagery: NASA Earth Observatory / GIBS',
+        });
+        let fails = 0;
+        night.on('tileerror', () => {
+          if (++fails === 3 && map) {
+            map.removeLayer(night);
+            ref.current?.classList.add('map-dark');
+            osm().addTo(map);
+          }
+        });
+        night.addTo(map);
+      } else {
+        osm().addTo(map);
+      }
       const color = getComputedStyle(document.documentElement).getPropertyValue('--airway').trim() || '#4DA3FF';
       const pts = greatCircle([A.lat, A.lon], [B.lat, B.lon]);
       const prog = e.position?.percent != null ? e.position.percent / 100 : flightClock(e).progress;

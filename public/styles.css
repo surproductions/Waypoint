@@ -829,3 +829,21 @@ summary { cursor: pointer; color: var(--water); }
 /* The name line under each code box is a fixed 22px, so the swap button sits centred on the boxes. */
 .code-name { line-height: 18px; height: 18px; }
 .pair .swap { margin-bottom: 31px; }
+
+/* ---------- flight card: bolder, Soar-style ---------- */
+.fl-code { font-size: 42px; color: var(--ink); }
+.fl-time { font-size: 20px; font-weight: 700; }
+.fl-arc { color: var(--airway); }
+.fl-top .status-pill {
+  font-size: 15px; font-weight: 700; padding: 5px 12px 5px 10px;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.fl-top .status-pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.fl-top .status-pill.s-scheduled { background: color-mix(in srgb, var(--airway) 16%, transparent); color: var(--airway); }
+/* Gates stand out in amber; terminals stay calm. */
+.gate-chip { background: color-mix(in srgb, var(--airway) 18%, transparent); color: var(--airway); }
+.gate-chip.gate { background: #F5C542; color: #1F1600; }
+.gate-chip.gate.tbd { background: color-mix(in srgb, #F5C542 22%, transparent); color: #C99A00; }
+:root[data-theme="dark"] .gate-chip.gate.tbd { color: #F5C542; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gate-chip.gate.tbd { color: #F5C542; } }
+.fl-map-card .fl-map { background: #04070F; }
