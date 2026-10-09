@@ -1332,3 +1332,10 @@ summary { cursor: pointer; color: var(--water); }
 .device-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--rule); }
 .device-list li:first-child { border-top: 0; }
 .device-list .tag { margin-left: 8px; }
+
+.notice.bad { border-color: var(--bad); color: var(--ink); background: color-mix(in srgb, var(--bad) 12%, var(--sheet)); }
+.a2hs-steps { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 12px; }
+.a2hs-steps li { display: flex; gap: 12px; align-items: flex-start; line-height: 1.45; }
+.a2hs-n { flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--airway); color: var(--on-airway); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+.a2hs-ico { display: inline-grid; place-items: center; vertical-align: -4px; color: var(--airway); }
+.banner-links { display: inline-flex; gap: 14px; }

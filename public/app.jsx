@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.70';
+const APP_VERSION = '2026-10-03.71';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -134,8 +134,16 @@ async function api(path, params, apiKey, method = 'GET', extraHeaders = {}) {
   });
   let data = {};
   try { data = await res.json(); } catch {}
-  if (!res.ok) throw new Error(data.error || `Request failed (HTTP ${res.status}).`);
+  if (!res.ok) {
+    if (res.status === 429 && /flight lookups|flight data/i.test(data.error || '')) quotaEvent(data.error);
+    throw new Error(data.error || `Request failed (HTTP ${res.status}).`);
+  }
+  if (data && data.quotaNotice) quotaEvent(data.quotaNotice);
   return data;
+}
+// A flight-data limit stopped a live lookup: the app shows why (toast) and refreshes the banner.
+function quotaEvent(msg) {
+  try { window.dispatchEvent(new CustomEvent('wp-quota', { detail: msg })); } catch {}
 }
 
 /* ---------- airlines ---------- */
@@ -395,6 +403,7 @@ async function apiCached(path, params, settings, ttlMs) {
     if (hit && Date.now() - hit.t < ttlMs) return { ...hit.v, fromPhone: true };
   } catch {}
   const v = await api(path, params);
+  if (v && v.quotaNotice) return v; // partial (limit reached): don't keep it
   try {
     localStorage.setItem(id, JSON.stringify({ t: Date.now(), v }));
     pruneHttpCache();
@@ -4882,6 +4891,151 @@ function AdminCredits() {
   );
 }
 
+// Flight data limits: the admin sees each service's monthly use and sets the limits
+// (monthly per service, daily live lookups per person); everyone else sees their lookups today.
+function FlightDataLimits({ admin, active, usage }) {
+  const [q, setQ] = useState(null);
+  const [draft, setDraft] = useState({});
+  const [msg, setMsg] = useState('');
+  const load = () => fetch('/api/quota').then(r => r.json()).then(d => { setQ(d); setDraft({}); }).catch(() => {});
+  useEffect(() => { if (active) load(); }, [active]);
+  if (!q) return null;
+  if (!admin) {
+    if (!q.daily) return null;
+    return (
+      <section className="panel">
+        <h2>Flight lookups today</h2>
+        <div className="credit-bar" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.round(q.daily.used / Math.max(1, q.daily.limit) * 100))}%` }} /></div>
+        <p className="meta-line"><b>{Math.max(0, q.daily.limit - q.daily.used)} of {q.daily.limit}</b> live lookups left today</p>
+        <p className="hint">Searches, flight status and departure boards that need fresh data use one each. Results someone already looked up recently are free. More tomorrow.</p>
+      </section>
+    );
+  }
+  const val = k => (draft[k] ?? String(q.settings[k]));
+  const save = async () => {
+    setMsg('');
+    try {
+      const body = Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, Number(v)]));
+      const d = await postJSON('/api/admin/quota', body, 'PUT');
+      setQ(d); setDraft({}); setMsg('Saved.');
+    } catch (e) { setMsg(e.message); }
+  };
+  const changed = Object.keys(draft).some(k => draft[k] !== String(q.settings[k]));
+  return (
+    <section className="panel">
+      <h2>Flight data limits</h2>
+      <p>Live lookups pause when a service reaches its monthly limit, until the 1st; saved results keep working. Your bell gets a note at 70%, 90% and 100%. Set each limit to your plan's size, or 0 for no limit.</p>
+      {(q.services || []).map(sv => {
+        const pct = sv.limit ? Math.min(100, Math.round(sv.used / sv.limit * 100)) : 0;
+        return (
+          <div className="key-block" key={sv.id}>
+            <span className="lbl">{sv.name} this month</span>
+            {sv.limit > 0 && <div className="credit-bar" aria-hidden="true"><span style={{ width: `${pct}%`, background: pct >= 90 ? 'var(--bad)' : pct >= 70 ? 'var(--warn)' : undefined }} /></div>}
+            <p className="meta-line"><b>{sv.used.toLocaleString()}</b>{sv.limit ? ` of ${sv.limit.toLocaleString()} (${pct}%)` : ' (no limit set)'}{sv.limit && sv.used >= sv.limit ? ': paused' : ''}</p>
+            <div className="key-row">
+              <input type="number" inputMode="numeric" min="0" value={val(sv.id)} aria-label={`${sv.name} monthly limit`}
+                onChange={e => setDraft({ ...draft, [sv.id]: e.target.value })} />
+            </div>
+          </div>
+        );
+      })}
+      {!(q.services || []).length && <p className="meta-line">No flight data keys are set yet.</p>}
+      <div className="key-block">
+        <span className="lbl">Live lookups per person, each day</span>
+        <div className="key-row">
+          <input type="number" inputMode="numeric" min="0" value={val('daily')} aria-label="Live lookups per person each day"
+            onChange={e => setDraft({ ...draft, daily: e.target.value })} />
+        </div>
+        <p className="hint">A search, flight status or departure board that needs fresh data uses one; results already saved are free. Past the limit, that person sees saved results only until tomorrow. You have no daily limit. 0 turns it off.</p>
+      </div>
+      <div className="actions"><button type="button" className="secondary" disabled={!changed} onClick={save}>Save limits</button></div>
+      {msg && <p className="meta-line">{msg}</p>}
+      <p className="hint">
+        Counted for the server's keys{usage?.sharedCache === false ? ' since the server last started' : ''}. AeroDataBox counts some requests
+        as more than one unit, so if you're unsure set its limit a bit under your plan's units and check your RapidAPI dashboard.
+      </p>
+    </section>
+  );
+}
+
+// Shown at the top of every tab: paused flight data (everyone), or the admin's 70%+ warning.
+function QuotaBanner({ admin, onSettings }) {
+  const [q, setQ] = useState(null);
+  const [hide, setHide] = useState('');
+  useEffect(() => {
+    let alive = true;
+    const load = () => fetch('/api/quota').then(r => r.json()).then(d => { if (alive) setQ(d); }).catch(() => {});
+    load();
+    const t = setInterval(load, 10 * 60e3);
+    window.addEventListener('wp-quota', load);
+    return () => { alive = false; clearInterval(t); window.removeEventListener('wp-quota', load); };
+  }, []);
+  if (!q) return null;
+  let text = '', tone = 'notice';
+  if (q.paused?.length) {
+    text = `Live flight lookups are paused until ${q.refill}: this month's flight data is used up. Saved results, your flights on Home and everything else still work.`;
+    tone = 'notice bad';
+  } else if (admin) {
+    const hot = (q.services || []).filter(s => s.limit && s.used >= s.limit * 0.7);
+    if (hot.length) text = hot.map(s => `${s.name}: ${Math.round(s.used / s.limit * 100)}% of this month's limit used.`).join(' ');
+  }
+  if (!text || hide === text) return null;
+  return (
+    <div className={tone} role="status">
+      {text}{' '}
+      <span className="banner-links">
+        {admin && <button type="button" className="link" onClick={onSettings}>Flight data limits</button>}
+        <button type="button" className="link" onClick={() => setHide(text)}>Hide</button>
+      </span>
+    </div>
+  );
+}
+
+// First open in Safari on iPhone (not from the Home Screen): how to add Waypoint as an app.
+const A2HS_KEY = 'wp.a2hs';
+const isStandalone = () => window.navigator.standalone === true || Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function HomeScreenGuide({ open, onClose }) {
+  const [android, setAndroid] = useState(null);
+  useEffect(() => {
+    const h = e => { e.preventDefault(); setAndroid(e); };
+    window.addEventListener('beforeinstallprompt', h);
+    return () => window.removeEventListener('beforeinstallprompt', h);
+  }, []);
+  if (!open) return null;
+  const ios = isIOS();
+  const chrome = /CriOS/.test(navigator.userAgent);
+  return (
+    <div className="sheet-wrap" role="dialog" aria-modal="true" aria-label="Add Waypoint to your Home Screen" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="sheet a2hs">
+        <div className="sheet-head">
+          <h2>Add Waypoint to your Home Screen</h2>
+          <button type="button" className="link" onClick={onClose}>Close</button>
+        </div>
+        <p>It opens full screen like an app, with its own icon, and it's needed for phone alerts on iPhone.</p>
+        {isStandalone() ? <p className="meta-line">You're already using Waypoint from your Home Screen. 👍</p> : ios ? (
+          <ol className="a2hs-steps">
+            <li><span className="a2hs-n">1</span><span>Tap the <b>Share</b> button {chrome ? 'at the top right, next to the address' : 'at the bottom of Safari'} <span className="a2hs-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 2.5l4.2 4.2-1.4 1.4L13 6.3V15h-2V6.3L9.2 8.1 7.8 6.7 12 2.5zM5 10h3v2H6v8h12v-8h-2v-2h3a1 1 0 011 1v10a1 1 0 01-1 1H5a1 1 0 01-1-1V11a1 1 0 011-1z"/></svg></span> (a square with an arrow pointing up). {chrome ? '' : 'If you don’t see the bar, scroll up a little or tap the bottom of the screen.'}</span></li>
+            <li><span className="a2hs-n">2</span><span>Scroll down the list and tap <b>Add to Home Screen</b> <span className="a2hs-ico" aria-hidden="true">⊞</span>. If it's not there, tap <b>Edit Actions</b> at the bottom to add it.</span></li>
+            <li><span className="a2hs-n">3</span><span>Turn on <b>Open as Web App</b> if you see it, then tap <b>Add</b> at the top right.</span></li>
+            <li><span className="a2hs-n">4</span><span>Open Waypoint from the new icon on your Home Screen. You'll stay signed in.</span></li>
+          </ol>
+        ) : android ? (
+          <div className="actions">
+            <button type="button" onClick={async () => { android.prompt(); try { await android.userChoice; } catch {} setAndroid(null); onClose(); }}>Install Waypoint</button>
+          </div>
+        ) : (
+          <ol className="a2hs-steps">
+            <li><span className="a2hs-n">1</span><span>Open the browser menu (⋮ or the Share button).</span></li>
+            <li><span className="a2hs-n">2</span><span>Tap <b>Add to Home Screen</b> or <b>Install app</b>.</span></li>
+          </ol>
+        )}
+        <p className="hint">You can open this guide again any time from Settings → Add to Home Screen.</p>
+      </div>
+    </div>
+  );
+}
+
 function SettingsTab({ settings, update, active, onTestAlerts, account, admin, onRenamed, onSignOut, onKeysChanged }) {
   const [cacheMsg, setCacheMsg] = useState('');
   const [serverVersion, setServerVersion] = useState('');
@@ -4918,6 +5072,12 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
           ))}
         </div>
       </section>
+      <section className="panel">
+        <h2>Add to Home Screen</h2>
+        <p>{isStandalone() ? 'You\u2019re using Waypoint from your Home Screen.' : 'Use Waypoint like an app: full screen, its own icon, and phone alerts on iPhone.'}</p>
+        <div className="actions"><button type="button" className="secondary" onClick={() => window.dispatchEvent(new Event('wp-a2hs'))}>Show me how</button></div>
+      </section>
+
       {admin && <AdminPanel active={active} />}
 
       {admin && <AdminKeys onSaved={onKeysChanged} />}
@@ -4957,27 +5117,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
         {alertMsg && <p className="meta-line">{alertMsg}</p>}
       </section>
 
-      {admin && (
-      <section className="panel">
-        <h2>Requests this month</h2>
-        {usage ? (
-          <>
-            <ul className="cabins">
-              <li><span>AirLabs</span><span className="seats">{usage.airlabs ?? '—'}<small> of 1,000</small></span></li>
-              <li><span>AeroDataBox</span><span className="seats">{usage.adb ?? '—'}</span></li>
-            </ul>
-            <p className="hint">
-              Counted for the server's keys{usage.sharedCache ? '' : ' since the server last started'}.
-              AeroDataBox's free plan is 600 units, and some requests cost more than one unit, so check your
-              RapidAPI dashboard for the exact figure.{' '}
-              {usage.sharedCache
-                ? 'Shared cache is on: saved lookups survive restarts.'
-                : 'Shared cache is off, so saved lookups are lost whenever the server sleeps. See the README to turn it on.'}
-            </p>
-          </>
-        ) : <p className="meta-line">Loading…</p>}
-      </section>
-      )}
+      <FlightDataLimits admin={admin} active={active} usage={usage} />
 
       <section className="panel">
         <h2>Connections</h2>
@@ -5114,6 +5254,8 @@ const HELP = [
   { k: ['map', 'places', 'visited', 'been', 'countries'], a: 'The Map tab shows places you\'ve been. Type an airport or city, pick it, then tap "Add to map".', tab: 'map' },
   { k: ['appearance', 'settings', 'profile', 'dark', 'light', 'mode', 'theme', 'color', 'icon', 'sign', 'out'], a: 'Tap your profile icon at the top right for icon color, Appearance (System, Light, Dark), your home airport and airline, All settings, and Sign out.' },
   { k: ['home', 'airport', 'default', 'airline', 'usual'], a: 'Set your home airport and usual airline from your profile icon (top right) → Your defaults. Routes and Flights start from them.' },
+  { k: ['screen', 'install', 'homescreen', 'icon', 'add'], a: 'To use Waypoint like an app on iPhone: in Safari tap Share (the square with an up arrow), then Add to Home Screen, then Add. Open it from the new icon. Settings → Add to Home Screen shows the steps with pictures.' },
+  { k: ['lookups', 'limit', 'paused', 'quota', 'lookup'], a: 'Flight data is shared by everyone and has a monthly allowance. Each person gets a number of live lookups a day (searches, status, boards that need fresh data); results someone looked up recently are free. If the month\u2019s data runs out, live lookups pause until the 1st, but saved results and Home keep working. Settings shows your lookups left today.' },
   { k: ['credits', 'claude', 'credit'], a: 'When the admin has turned on Claude, trip plans from Ask Waypoint use a few Claude credits each (1 credit is about 1 cent). Everyone (the admin too, if they set a limit) gets a monthly allowance; each plan tells you how many it used and how many are left, and Settings → Claude credits shows the total. When they run out, trip ideas come from the free built-in guide until the 1st of next month.' },
   { k: ['alerts', 'notifications', 'notify', 'push'], a: 'Phone alerts are on automatically for every flight on Home (delays, gate changes, cancellations). Far from departure they’re checked every 30 minutes, then every 10 in the last 3 hours. For another flight, look it up in Flights and tap "Alert me about this flight". For requests, choose Notify me in the Requests tab. On iPhone, add Waypoint to your Home Screen first.' },
   { k: ['family', 'share', 'link'], a: 'On Home, tap "Share with family" under a trip to copy a link that shows your flights and live times without signing in.' },
@@ -5660,6 +5802,28 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   // Departures moved inside the Flight tab.
   useEffect(() => { if (tab === 'departures') { setTab('flight'); setFlightMode('dep'); } }, [tab]);
   const [toast, setToast] = useState('');
+  // Flight-data limit notices: say why results are only saved ones (at most once a minute per message).
+  const lastQuota = React.useRef({ msg: '', t: 0 });
+  useEffect(() => {
+    const h = e => {
+      const msg = e.detail || '';
+      if (msg && (msg !== lastQuota.current.msg || Date.now() - lastQuota.current.t > 60e3)) { setToast(msg); lastQuota.current = { msg, t: Date.now() }; }
+    };
+    window.addEventListener('wp-quota', h);
+    return () => window.removeEventListener('wp-quota', h);
+  }, []);
+  // Home Screen guide: shown once on the first open in a phone browser; Settings can reopen it.
+  const [a2hs, setA2hs] = useState(false);
+  useEffect(() => {
+    const open = () => setA2hs(true);
+    window.addEventListener('wp-a2hs', open);
+    let seen = true;
+    try { seen = Boolean(localStorage.getItem(A2HS_KEY)); } catch {}
+    const phone = /iPhone|iPod|Android.+Mobile/.test(navigator.userAgent);
+    const t = !seen && phone && !isStandalone() ? setTimeout(open, 1500) : null;
+    return () => { window.removeEventListener('wp-a2hs', open); if (t) clearTimeout(t); };
+  }, []);
+  const closeA2hs = () => { setA2hs(false); try { localStorage.setItem(A2HS_KEY, String(Date.now())); } catch {} };
   const [profileOpen, setProfileOpen] = useState(false);
   const [homeInfo, setHomeInfo] = useState(false);
   const [quickAdd, setQuickAdd] = useState(false);
@@ -5671,6 +5835,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     let qs;
     try { qs = new URL(url || '/', location.origin).searchParams; } catch { return; }
     if (qs.get('tab') === 'requests') { setTab('requests'); setRequestsKey(Date.now()); }
+    else if (qs.get('tab') === 'settings') openSettings();
     else if (qs.get('flight') && qs.get('date')) {
       setFlightRequest({ flight: qs.get('flight'), date: qs.get('date'), n: Date.now() });
       setTab('flight'); setFlightMode('flight');
@@ -6138,6 +6303,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       <LoadsCtx.Provider value={loadsActions}>
       <MarksContext.Provider value={marks}>
       <main>
+        <QuotaBanner admin={admin} onSettings={openSettings} />
         {!settings.hasAirLabs && !settings.hasAdb && tab !== 'settings' && tab !== 'requests' && tab !== 'map' && (
           <div className="notice">
             {admin ? <>Add the AirLabs key in <button className="link" onClick={openSettings}>Settings</button> to turn on searches.</>
@@ -6198,6 +6364,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
           onOpenTravelNet={openTravelNet} onAskLoads={askLoads} onAddPlan={addToPlan} />
       )}
       {toast && <div className="toast" role="status">{toast}</div>}
+      <HomeScreenGuide open={a2hs} onClose={closeA2hs} />
       </LoadsCtx.Provider>
       <nav className="tabbar" aria-label="Sections">
         {TABS.filter(t => !t.hidden).map(t => (

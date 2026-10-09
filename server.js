@@ -20,7 +20,12 @@ const requests = require('./lib/requests');
 const accounts = require('./lib/accounts');
 const keys = require('./lib/keys');
 const crypto = require('crypto');
-adb.onRequest(key => store.countRequest('adb', key));
+const quota = require('./lib/quota');
+adb.onRequest(key => quota.gate('adb', key));
+adb.onFull(() => quota.providerFull('adb'));
+quota.setKeyLookup(service => keys.get(service));
+// Quota warnings (70%, 90%, used up) go to the admin's bell.
+quota.onWarn(payload => inbox.add('admin', payload, 'info'));
 const cabins = require('./lib/cabins.json');
 
 const app = express();
@@ -35,7 +40,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.70';
+const VERSION = '2026-10-03.71';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -81,6 +86,22 @@ app.use('/api', async (req, res, next) => {
     next(e);
   }
 });
+// Flight-data quotas (lib/quota.js): each API request runs in a context that knows who asked.
+// Lookups by people (not the admin) count toward the daily limit; when a limit stops a live
+// lookup, the answer carries quotaNotice so the app can say why results are only saved ones.
+const LOOKUPS = /^\/(search|flight|departures|arrivals|requests\/flights)$/;
+app.use('/api', async (req, res, next) => {
+  let ctx;
+  try {
+    ctx = await quota.begin(req.auth?.user?.id, Boolean(req.auth?.admin), req.method === 'GET' && LOOKUPS.test(req.path));
+  } catch { return next(); }
+  const json = res.json.bind(res);
+  res.json = body => json(ctx.blocked && body && typeof body === 'object' && !Array.isArray(body) && !body.error
+    ? { ...body, quotaNotice: ctx.blocked } : body);
+  res.on('finish', () => { quota.end(ctx); });
+  quota.als.run(ctx, next);
+});
+
 
 
 
@@ -178,8 +199,8 @@ function apiKeyFrom(req) {
 
 async function airlabsData(endpoint, params, apiKey, stats, whole = false) {
   const qs = new URLSearchParams({ ...params, api_key: apiKey });
+  await quota.gate('airlabs', apiKey);
   stats.calls++;
-  store.countRequest('airlabs', apiKey);
   let res;
   try {
     res = await fetch(`${BASE}/${endpoint}?${qs}`);
@@ -194,6 +215,7 @@ async function airlabsData(endpoint, params, apiKey, stats, whole = false) {
   }
   if (data && data.error) {
     const msg = data.error.message || data.error.code || 'unknown error';
+    if (/limit|quota|exceed/i.test(msg) && !/key|auth|token/i.test(msg)) throw quota.providerFull('airlabs');
     throw new HttpError(`AirLabs: ${msg}`, /key|auth|token/i.test(msg) ? 401 : 502);
   }
   if (!res.ok) throw new HttpError(`AirLabs returned HTTP ${res.status}.`, 502);
@@ -1189,6 +1211,17 @@ app.delete('/api/admin/cache', wrap(async (req, res) => {
   cache.clear();
   const shared = await store.clear().catch(() => 0);
   res.json({ cleared: n + shared });
+}));
+
+// Flight-data limits: everyone sees whether lookups are paused and their lookups today;
+// the admin also sees each service's use and sets the limits.
+app.get('/api/quota', wrap(async (req, res) => {
+  res.json(await quota.status(req.auth?.user?.id, Boolean(req.auth?.admin)));
+}));
+app.put('/api/admin/quota', wrap(async (req, res) => {
+  const b = req.body || {};
+  try { await quota.setSettings({ airlabs: b.airlabs, adb: b.adb, daily: b.daily }); } catch (e) { throw new HttpError(e.message); }
+  res.json(await quota.status(req.auth.user.id, true));
 }));
 
 // This month's request counts for the server's keys (admin screen).

@@ -188,6 +188,23 @@ iPhone (often saved to the Home Screen).
 - lib/aerodatabox.js: RapidAPI, 1 req/sec queue; departures and arrivals boards by 12h windows,
   flight by number/date, flights by tail number (where's my plane).
 - lib/store.js: optional Upstash Redis shared cache (gzip), usage counters.
+- lib/quota.js: flight-data limits. Every /api request runs in an AsyncLocalStorage context
+  (middleware after sign-in); airlabsData and the AeroDataBox request hook call quota.gate() before
+  each upstream call (it counts the request, replacing store.countRequest there). Monthly limit per
+  service (cfg:quota airlabs/adb, defaults 1000/600, 0 = none): at 100% live lookups pause until the
+  1st (QuotaError 429; cached results still served), and a provider's own "quota exceeded" reply does
+  the same. The admin's bell (inbox 'admin') gets notes at 70/90/100% (qw:<service>:<month>, once each).
+  Daily live lookups per person (cfg:quota.daily, default 30, 0 = off; lk:<id>:<date>): GET /api/search,
+  /flight, /departures, /arrivals, /requests/flights that made an upstream call count one; past the
+  limit only cached results (QuotaError otherwise); the admin and alerts.run aren't limited. Responses
+  a limit cut short carry quotaNotice; api() turns it (and the 429 error) into a 'wp-quota' event →
+  toast, and apiCached doesn't keep them. QuotaBanner (top of main) shows "paused" to everyone and the
+  admin's 70%+ warning; GET /api/quota, PUT /api/admin/quota; Settings → Flight data limits (admin;
+  replaces "Requests this month") or "Flight lookups today" (everyone else).
+- Home Screen guide (HomeScreenGuide): opens once (localStorage wp.a2hs) on a phone browser that isn't
+  running from the Home Screen; iPhone steps (Share → Add to Home Screen → Add; Chrome on iPhone:
+  Share at the top), Android uses beforeinstallprompt. Settings → Add to Home Screen ("Show me how",
+  'wp-a2hs' event) reopens it.
 - lib/alerts.js + public/sw.js: Web Push alerts. cron-job.org calls
   /api/alerts/run?secret=ALERT_SECRET every 10 min. VAPID keys live in Upstash;
   the VAPID subject is the site's https address (Apple rejects placeholders).
