@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.75';
+const APP_VERSION = '2026-10-03.76';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -6638,8 +6638,17 @@ function PersonalEmailGate({ account, onDone, onSignOut }) {
   );
 }
 
+// After signing in (or any switch between sign-in and the app) start at the very top: the iPhone
+// keyboard on the sign-in screen leaves the page scrolled, which hid the header under the status bar.
+function scrollTopNow() {
+  const top = () => { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; };
+  top(); requestAnimationFrame(top); setTimeout(top, 300);
+}
+
 function Root() {
   const [me, setMe] = useState({ status: 'loading' });
+  const screen = me.user ? (me.user.usesWorkEmail && !me.admin ? 'gate' : 'app') : 'signin';
+  useEffect(() => { if (me.status === 'done') scrollTopNow(); }, [screen, me.status]);
   const check = () => fetch('/api/auth/me').then(r => r.json())
     .then(d => setMe({ status: 'done', ...d })).catch(() => setMe({ status: 'offline' }));
   useEffect(() => {
@@ -6658,7 +6667,7 @@ function Root() {
   if (me.status === 'offline') {
     return <div className="app"><main><div className="empty">Can't reach Waypoint. Check your connection. <button className="link" onClick={check}>Try again</button></div></main></div>;
   }
-  if (!me.user) return <SignIn setup={me.setup} onSignedIn={() => { resetRouteSearch(); check(); }} />;
+  if (!me.user) return <SignIn setup={me.setup} onSignedIn={() => { document.activeElement?.blur?.(); resetRouteSearch(); check(); }} />;
   if (me.user.usesWorkEmail && !me.admin) return <PersonalEmailGate account={me.user} onDone={check} onSignOut={signOut} />;
   return <App key={me.user.id} account={me.user} admin={me.admin} keys={me.keys} onSignOut={signOut} />;
 }
