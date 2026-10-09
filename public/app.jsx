@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.48';
+const APP_VERSION = '2026-10-03.49';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -3595,13 +3595,116 @@ function SignIn({ setup, onSignedIn }) {
   );
 }
 
-function AccountPanel({ account, admin, onRenamed, onSignOut }) {
+/* ---------- profile icon (top right) ---------- */
+const AVATAR_COLORS = ['#2F7DF6', '#7C5CFA', '#E5487A', '#F0663A', '#E8A317', '#2FAE6B', '#14A3B8', '#5B6B8C'];
+// Same person, same color: picked from their account id until they choose one.
+function defaultAvatarColor(account) {
+  const id = String(account?.id || account?.email || account?.name || 'x');
+  let h = 0;
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
+}
+const avatarColor = (settings, account) => settings.avatarColor || defaultAvatarColor(account);
+const initialOf = account => (String(account?.name || account?.email || '?').trim()[0] || '?').toUpperCase();
+
+function Avatar({ account, settings, size = 38 }) {
+  return (
+    <span className="avatar" aria-hidden="true"
+      style={{ width: size, height: size, fontSize: Math.round(size * 0.46), background: avatarColor(settings, account) }}>
+      {initialOf(account)}
+    </span>
+  );
+}
+
+function AvatarColors({ account, settings, update }) {
+  const current = avatarColor(settings, account);
+  return (
+    <div className="avatar-colors" role="group" aria-label="Profile icon color">
+      {AVATAR_COLORS.map(c => (
+        <button type="button" key={c} className="swatch" style={{ background: c }} aria-label={`Color ${c}`}
+          aria-pressed={current === c} onClick={() => update({ avatarColor: c })} />
+      ))}
+    </div>
+  );
+}
+
+// Tap the profile icon: quick options, plus a way into the full Settings screen.
+function ProfileMenu({ account, admin, settings, update, onSettings, onSignOut, onClose }) {
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  return (
+    <div className="profile-layer" onClick={onClose}>
+      <div className="profile-menu" role="dialog" aria-label="Your profile" onClick={e => e.stopPropagation()}>
+        <div className="pm-head">
+          <Avatar account={account} settings={settings} size={52} />
+          <div className="pm-who">
+            <b>{account.name}</b>
+            <span>{admin ? 'Admin' : account.email}</span>
+          </div>
+          <button type="button" className="pm-close" aria-label="Close" onClick={onClose}>✕</button>
+        </div>
+
+        <div className="pm-section">
+          <span className="lbl">Icon color</span>
+          <AvatarColors account={account} settings={settings} update={update} />
+        </div>
+
+        <div className="pm-section">
+          <span className="lbl">Appearance</span>
+          <div className="theme-pick" role="group" aria-label="Appearance">
+            {[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([v, label]) => (
+              <button type="button" key={v} className="chip" aria-pressed={(settings.theme || 'system') === v}
+                onClick={() => update({ theme: v })}>{label}</button>
+            ))}
+          </div>
+        </div>
+
+        <div className="pm-section">
+          <span className="lbl">Your defaults</span>
+          <div className="row">
+            <CodeField kind="airport" label="Home airport" value={settings.homeAirport} onChange={v => update({ homeAirport: v })} placeholder="ATL" />
+            <AirlinePicker label="Usual airline" value={settings.homeAirline} emptyLabel="None" onChange={v => update({ homeAirline: v })} />
+          </div>
+        </div>
+
+        <div className="pm-links">
+          <button type="button" onClick={onSettings}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+              <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4" />
+            </svg>
+            All settings<span className="seg-chev" aria-hidden="true">›</span>
+          </button>
+          <button type="button" className="pm-signout" onClick={() => { if (window.confirm('Sign out of Waypoint?')) onSignOut(); }}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M10 5H5v14h5M15 8l4 4-4 4M19 12H9" />
+            </svg>
+            Sign out
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AccountPanel({ account, admin, onRenamed, onSignOut, settings, update }) {
   const [renaming, setRenaming] = useState(false);
   const [msg, setMsg] = useState('');
   return (
     <section className="panel">
       <h2>Your account</h2>
-      <p>Signed in as <b>{account.name}</b>{admin ? ' (admin)' : <> with {account.email}</>}.</p>
+      <div className="acct-row">
+        {settings && <Avatar account={account} settings={settings} size={48} />}
+        <p>Signed in as <b>{account.name}</b>{admin ? ' (admin)' : <> with {account.email}</>}.</p>
+      </div>
+      {settings && update && (
+        <>
+          <span className="lbl">Profile icon color</span>
+          <AvatarColors account={account} settings={settings} update={update} />
+        </>
+      )}
       {renaming && <NameForm initial={account.name} button="Save" onSave={async n => {
         try { await renameAccount(n); onRenamed(n); setRenaming(false); } catch (e) { setMsg(e.message); }
       }} />}
@@ -3821,7 +3924,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
 
   return (
     <>
-      <AccountPanel account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} />
+      <AccountPanel account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} settings={settings} update={update} />
 
       <section className="panel">
         <h2>Appearance</h2>
@@ -3986,7 +4089,7 @@ const TABS = [
     icon: <path d="M4 5h16v10H9l-5 4V5Zm4 4h8M8 12h5" />,
   },
   {
-    id: 'settings', label: 'Settings', title: 'Account and preferences',
+    id: 'settings', hidden: true, label: 'Settings', title: 'Account and preferences',
     icon: <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4" />,
   },
 ];
@@ -4007,6 +4110,10 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   // Departures moved inside the Flight tab.
   useEffect(() => { if (tab === 'departures') { setTab('flight'); setFlightMode('dep'); } }, [tab]);
   const [toast, setToast] = useState('');
+  const [profileOpen, setProfileOpen] = useState(false);
+  // Settings opens from the profile icon as its own screen; Back returns to the tab you were on.
+  const backTab = React.useRef('plan');
+  const openSettings = () => { if (tab !== 'settings') backTab.current = tab; setTab('settings'); window.scrollTo(0, 0); };
 
   useEffect(() => {
     if (!toast) return;
@@ -4291,15 +4398,26 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   return (
     <div className="app">
       <header className="top">
-        <h1>Waypoint</h1>
-        <p>{active.title}</p>
+        <div className="top-left">
+          <h1>Waypoint</h1>
+          <p>{active.title}</p>
+        </div>
+        <button type="button" className="avatar-btn" aria-label="Your profile and settings" aria-expanded={profileOpen}
+          onClick={() => setProfileOpen(true)}>
+          <Avatar account={account} settings={settings} />
+        </button>
       </header>
+      {profileOpen && (
+        <ProfileMenu account={account} admin={admin} settings={settings} update={update}
+          onSettings={() => { setProfileOpen(false); openSettings(); }}
+          onSignOut={onSignOut} onClose={() => setProfileOpen(false)} />
+      )}
       <LoadsCtx.Provider value={loadsActions}>
       <MarksContext.Provider value={marks}>
       <main>
         {!settings.hasAirLabs && !settings.hasAdb && tab !== 'settings' && tab !== 'requests' && (
           <div className="notice">
-            {admin ? <>Add the AirLabs key in <button className="link" onClick={() => setTab('settings')}>Settings</button> to turn on searches.</>
+            {admin ? <>Add the AirLabs key in <button className="link" onClick={openSettings}>Settings</button> to turn on searches.</>
               : "Flight searches aren't set up yet. The admin needs to add the flight data key."}
           </div>
         )}
@@ -4327,7 +4445,12 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
           <RequestsTab settings={settings} account={account} onRenamed={onRenamed} active={tab === 'requests'} onOpenTravelNet={openTravelNet} onAsk={askLoads}
             onToast={setToast} onPush={requestPush} refreshKey={requestsKey} prefill={requestPrefill} />
         </div>
-        <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts}
+        <div hidden={tab !== 'settings'}>
+          <div className="settings-bar">
+            <button type="button" className="back-btn" onClick={() => { setTab(backTab.current || 'plan'); window.scrollTo(0, 0); }}>‹ Back</button>
+            <h2>Settings</h2>
+          </div>
+          <SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts}
           account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} onKeysChanged={onKeysChanged} /></div>
       </main>
       </MarksContext.Provider>

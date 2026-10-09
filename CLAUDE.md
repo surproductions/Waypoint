@@ -61,6 +61,10 @@ iPhone (often saved to the Home Screen).
   themselves 2 hours after their last flight lands (live landing time when known; a flight with
   no live report gets one cached check first, or waits 8 hours). The gate on a card is labelled
   "Departs <airport>".
+- Settings is not in the tab bar (Home, Routes, Flights, Requests). The profile icon top right
+  (Avatar: first letter of the name on settings.avatarColor, else a colour picked from the account id)
+  opens ProfileMenu: icon colour, Appearance, home airport/usual airline, All settings (the
+  'settings' tab as its own screen with Back to the previous tab) and Sign out (confirms).
 - Routes and Flights start clean on every app open and on sign-in/out (resetRouteSearch
   clears the r.*, lb.filter, f.* (not f.mode), d.* and a.* screen keys, so every date is today): home airport, today, nonstop only, no results; Shared
   loads filters go back to From = home airport, any day, best chance. Exception: a reload
