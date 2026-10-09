@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.60';
+const APP_VERSION = '2026-10-03.61';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1085,6 +1085,14 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
             <p className="meta-line">
               {state.data.fromPhone ? 'Saved on this phone, no requests used' : <>From AeroDataBox: {state.data.stats.adb || 0} new request{state.data.stats.adb === 1 ? '' : 's'}</>}
               {state.data.stats.cached ? ', from cache' : ''}
+              {(() => {
+                // Where gates came from, so "Gate TBD" everywhere can be told apart from a problem.
+                const g = state.data.gateInfo;
+                if (!g || g.notToday) return null;
+                if (g.error) return `. Gates: couldn't check AirLabs (${g.error}).`;
+                if (g.rows == null) return g.had ? `. Gates for ${g.had} flights.` : null;
+                return `. Gates: ${g.had + g.added} of ${state.data.flights.length} flights (AirLabs had ${g.withGate} gates in ${g.rows} rows).`;
+              })()}
             </p>
           ) : (
             <Stats stats={state.data.stats} fromPhone={state.data.fromPhone} />

@@ -32,7 +32,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.60';
+const VERSION = '2026-10-03.61';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -341,30 +341,37 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 // AeroDataBox often leaves gates out. On today's board, fill them in from AirLabs' live
 // schedule (one request per airport and direction, shared for 10 minutes).
+// Returns { flights, gateInfo } so the board can say where gates came from (or why not).
 async function addGates(flights, airport, airline, date, dir, req, stats) {
   const tz = places.info(airport)?.tz;
   let today = date;
   try { if (tz) today = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date()); } catch {}
-  if (date !== today || !flights.some(f => !f.live?.gate)) return flights;
+  const had = flights.filter(f => f.live?.gate).length;
+  if (date !== today) return { flights, gateInfo: { had, notToday: true } };
+  if (had === flights.length) return { flights, gateInfo: { had } };
   let apiKey;
-  try { apiKey = apiKeyFrom(req); } catch { return flights; }
+  try { apiKey = apiKeyFrom(req); } catch { return { flights, gateInfo: { had, error: 'no AirLabs key' } }; }
   try {
     const field = dir === 'dep' ? 'dep_iata' : 'arr_iata';
     const params = airline ? { [field]: airport, airline_iata: airline } : { [field]: airport };
     const sched = await cached(`gates:${dir}:${airport}:${airline}`, 10 * 60e3, stats, () => airlabs('schedules', params, apiKey, stats));
     const by = new Map();
+    let withGate = 0;
     for (const x of sched) {
       const when = dir === 'dep' ? x.dep_time : x.arr_time;
       if (when && when.slice(0, 10) !== date) continue;
       const gate = dir === 'dep' ? x.dep_gate : x.arr_gate;
       const term = dir === 'dep' ? x.dep_terminal : x.arr_terminal;
       if (!gate && !term) continue;
+      if (gate) withGate++;
       by.set(x.flight_iata, { gate, term, baggage: x.arr_baggage });
       if (x.cs_flight_iata) by.set(x.cs_flight_iata, { gate, term, baggage: x.arr_baggage });
     }
-    return flights.map(f => {
+    let added = 0;
+    const out = flights.map(f => {
       const g = by.get(f.flight);
       if (!g) return f;
+      if (!f.live?.gate && g.gate) added++;
       const termKey = dir === 'dep' ? 'depTerminal' : 'arrTerminal';
       return {
         ...f,
@@ -372,8 +379,9 @@ async function addGates(flights, airport, airline, date, dir, req, stats) {
         live: { ...(f.live || {}), gate: f.live?.gate || g.gate || null, baggage: f.live?.baggage || (dir === 'arr' ? g.baggage : null) || null },
       };
     });
-  } catch {
-    return flights;
+    return { flights: out, gateInfo: { had, rows: sched.length, withGate, added } };
+  } catch (e) {
+    return { flights, gateInfo: { had, error: e.message } };
   }
 }
 
@@ -389,10 +397,10 @@ app.get('/api/departures', wrap(async (req, res) => {
   if (adbKey) {
     const stats = { calls: 0, cached: 0, adb: 0 };
     const ck = `adb:${airport}:${airline}:${date}:${after}:${before}`;
-    let flights = await cached(ck, 5 * 60e3, stats,
+    const flights = await cached(ck, 5 * 60e3, stats,
       () => adb.departures({ airport, date, after, before, airline, key: adbKey }, stats));
-    flights = await addGates(flights, airport, airline, date, 'dep', req, stats);
-    return res.json({ provider: 'AeroDataBox', flights, live: true, truncated: false, stats });
+    const g = await addGates(flights, airport, airline, date, 'dep', req, stats);
+    return res.json({ provider: 'AeroDataBox', flights: g.flights, gateInfo: g.gateInfo, live: true, truncated: false, stats });
   }
 
   const apiKey = apiKeyFrom(req);
@@ -452,10 +460,10 @@ app.get('/api/arrivals', wrap(async (req, res) => {
   const adbKey = keys.get('adb');
   if (adbKey) {
     const stats = { calls: 0, cached: 0, adb: 0 };
-    let flights = await cached(`adbarr:${airport}:${airline}:${date}:${after}:${before}`, 5 * 60e3, stats,
+    const flights = await cached(`adbarr:${airport}:${airline}:${date}:${after}:${before}`, 5 * 60e3, stats,
       () => adb.arrivals({ airport, date, after, before, airline, key: adbKey }, stats));
-    flights = await addGates(flights, airport, airline, date, 'arr', req, stats);
-    return res.json({ provider: 'AeroDataBox', flights, live: true, truncated: false, stats });
+    const g = await addGates(flights, airport, airline, date, 'arr', req, stats);
+    return res.json({ provider: 'AeroDataBox', flights: g.flights, gateInfo: g.gateInfo, live: true, truncated: false, stats });
   }
 
   const apiKey = apiKeyFrom(req);
