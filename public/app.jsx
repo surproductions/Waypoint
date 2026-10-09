@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.54';
+const APP_VERSION = '2026-10-03.55';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2227,6 +2227,85 @@ function LegDetail({ e, checked, flight, actions }) {
   );
 }
 
+// Plan segments from a /api/flight answer (one per leg).
+const segsFromFlight = d => d.legs.map(e => ({
+  flight: d.flight, airline: e.airline, dep: e.dep, arr: e.arr,
+  date: e.times.schedDep?.date || d.date, time: e.airlineSchedule?.schedDep || e.times.schedDep?.time,
+  arrTime: e.airlineSchedule?.schedArr || e.times.schedArr?.time, depAbs: e.depAbs, arrAbs: e.arrAbs,
+  arrDate: e.times.schedArr?.date, aircraft: e.aircraft?.type,
+}));
+
+// Home's + button: look up a flight by number and add it straight to Home.
+function QuickAdd({ settings, onAdd, inPlan, onClose, onRoutes }) {
+  const [q, setQ] = useState({ airline: settings.homeAirline || 'DL', number: '', date: todayISO() });
+  const [st, setSt] = useState({ status: 'idle' });
+  const numRef = React.useRef(null);
+  useEffect(() => { setTimeout(() => numRef.current?.focus(), 250); }, []);
+  const find = async e => {
+    e.preventDefault();
+    if (!q.airline || !q.number) return;
+    setSt({ status: 'loading' });
+    try {
+      const d = await apiCached('/api/flight', { flight: q.airline + q.number, date: q.date }, settings, 5 * 60e3);
+      setSt(d.legs?.length ? { status: 'done', d } : { status: 'error', message: d.message || `No ${q.airline}${q.number} found on ${fmtDay(q.date)}.` });
+    } catch (err) {
+      setSt({ status: 'error', message: err.message });
+    }
+  };
+  return (
+    <div className="profile-layer" onClick={onClose}>
+      <div className="profile-menu quick-add" role="dialog" aria-label="Add a flight to Home" onClick={e => e.stopPropagation()}>
+        <div className="pm-head">
+          <b className="qa-title">Add a flight</b>
+          <button type="button" className="pm-close" aria-label="Close" onClick={onClose}>✕</button>
+        </div>
+        <form onSubmit={find}>
+          <div className="row">
+            <AirlinePicker label="Airline" value={q.airline} onChange={v => setQ({ ...q, airline: v })} emptyLabel="Choose an airline" />
+            <label className="field">
+              <span>Flight number</span>
+              <input ref={numRef} className="code-input" value={q.number} inputMode="numeric" maxLength={5} placeholder="1234"
+                onChange={e => setQ({ ...q, number: upper(e.target.value) })} />
+            </label>
+          </div>
+          <div className="row single">
+            <label className="field"><span>Date</span>
+              <input type="date" value={q.date} onChange={e => setQ({ ...q, date: e.target.value })} /></label>
+          </div>
+          <button className="primary" type="submit" disabled={st.status === 'loading' || !q.number || (!settings.hasAirLabs && !settings.hasAdb)}>
+            {st.status === 'loading' ? 'Finding…' : 'Find flight'}
+          </button>
+        </form>
+        {st.status === 'error' && <p className="meta-line warn-text">{st.message}</p>}
+        {st.status === 'done' && (() => {
+          const segs = segsFromFlight(st.d);
+          const added = inPlan(segs);
+          return (
+            <div className="log-found qa-found">
+              <div>
+                <AirlineLogo code={segs[0].airline || st.d.flight.slice(0, 2)} size={26} />
+                <div>
+                  <b>{st.d.flight}</b> {segs[0].dep} → {segs[segs.length - 1].arr}
+                  <div className="meta-line">{fmtDay(segs[0].date)}{segs[0].time ? ` · ${segs[0].time}` : ''}{segs[segs.length - 1].arrTime ? `–${segs[segs.length - 1].arrTime}` : ''}</div>
+                </div>
+              </div>
+              <button type="button" className="primary" disabled={added} onClick={() => { onAdd({ segments: segs }); onClose(); }}>
+                {added ? '✓ On Home' : '+ Add'}
+              </button>
+            </div>
+          );
+        })()}
+        <div className="pm-links">
+          <button type="button" onClick={() => { onClose(); onRoutes(); }}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M5 19c3-9 11-5 14-14M5 19a2 2 0 1 0 0-.01M19 5a2 2 0 1 0 0-.01" /></svg>
+            Don't know the flight? Search routes<span className="seg-chev" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFlown }) {
   const [airline, setAirline] = usePersisted('f.airline', settings.homeAirline || 'DL');
   const [number, setNumber] = usePersisted('f.number', '');
@@ -2311,12 +2390,7 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
             <span className="meta-line">{fmtDay(d.date)}</span>
           </div>
           {d.legs.length > 0 && (() => {
-            const segs = d.legs.map(e => ({
-              flight: d.flight, airline: e.airline, dep: e.dep, arr: e.arr,
-              date: e.times.schedDep?.date || d.date, time: e.airlineSchedule?.schedDep || e.times.schedDep?.time,
-              arrTime: e.airlineSchedule?.schedArr || e.times.schedArr?.time, depAbs: e.depAbs, arrAbs: e.arrAbs,
-              arrDate: e.times.schedArr?.date, aircraft: e.aircraft?.type,
-            }));
+            const segs = segsFromFlight(d);
             const added = inPlan ? inPlan(segs) : false;
             return (
               <div className="flight-actions">
@@ -3316,10 +3390,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
   }
   return (
     <>
-      <p className="meta-line">
-        Your trips. Flights around today update by themselves every few minutes. Tap a flight for full details.
-        {!readOnly && ' Flights leave this list by themselves 2 hours after they land.'}
-      </p>
+      {readOnly && <p className="meta-line">Flights around today update by themselves every few minutes.</p>}
       {!readOnly && (
         <div className={`select-bar${selecting ? ' on' : ''}`}>
           {!selecting ? (
@@ -4620,6 +4691,8 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   useEffect(() => { if (tab === 'departures') { setTab('flight'); setFlightMode('dep'); } }, [tab]);
   const [toast, setToast] = useState('');
   const [profileOpen, setProfileOpen] = useState(false);
+  const [homeInfo, setHomeInfo] = useState(false);
+  const [quickAdd, setQuickAdd] = useState(false);
   // Settings opens from the profile icon as its own screen; Back returns to the tab you were on.
   const backTab = React.useRef('plan');
   const openSettings = () => { if (tab !== 'settings') backTab.current = tab; setTab('settings'); window.scrollTo(0, 0); };
@@ -4892,7 +4965,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       return [...ps, { key, title: tripTitle(trip), options: [{ segments: segs }] }]
         .sort((a, b) => a.key.slice(-10).localeCompare(b.key.slice(-10)));
     });
-    setToast(`Added to your plan for ${tripTitle(trip)}.`);
+    setToast(`Added to Home: ${tripTitle(trip)}.`);
   };
 
   const openTravelNet = seg => {
@@ -4928,15 +5001,40 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   return (
     <div className="app">
       <header className="top">
-        <div className="top-left">
-          <h1>Waypoint</h1>
-          <p>{active.title}</p>
-        </div>
+        <h1>{active.label}</h1>
+        {tab === 'plan' && (
+          <>
+            <button type="button" className="icon-btn" aria-label="About Home" aria-expanded={homeInfo}
+              onClick={() => setHomeInfo(v => !v)}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.5v.01" />
+              </svg>
+            </button>
+            <button type="button" className="icon-btn icon-btn-primary" aria-label="Add a flight" onClick={() => setQuickAdd(true)}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
+          </>
+        )}
         <button type="button" className="avatar-btn" aria-label="Your profile and settings" aria-expanded={profileOpen}
           onClick={() => setProfileOpen(true)}>
           <Avatar account={account} settings={settings} />
         </button>
       </header>
+      {tab === 'plan' && homeInfo && (
+        <div className="home-info" role="note">
+          <p>Your trips for upcoming travel days, with a first choice and backups.</p>
+          <ul>
+            <li>Flights around today update by themselves every few minutes.</li>
+            <li>Tap a flight for full details, or + to add one by flight number.</li>
+            <li>Flights leave Home by themselves 2 hours after they land. Tap "I flew this" to keep them in My flights.</li>
+          </ul>
+          <button type="button" className="link" onClick={() => setHomeInfo(false)}>Got it</button>
+        </div>
+      )}
+      {quickAdd && (
+        <QuickAdd settings={settings} onAdd={addToPlan} inPlan={inPlan} onClose={() => setQuickAdd(false)}
+          onRoutes={() => { setTab('routes'); window.scrollTo(0, 0); }} />
+      )}
       {profileOpen && (
         <ProfileMenu account={account} admin={admin} settings={settings} update={update}
           onSettings={() => { setProfileOpen(false); openSettings(); }}
@@ -4981,7 +5079,6 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         <div hidden={tab !== 'settings'}>
           <div className="settings-bar">
             <button type="button" className="back-btn" onClick={() => { setTab(backTab.current || 'plan'); window.scrollTo(0, 0); }}>‹ Back</button>
-            <h2>Settings</h2>
           </div>
           <SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts}
           account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} onKeysChanged={onKeysChanged} /></div>

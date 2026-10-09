@@ -1093,3 +1093,26 @@ summary { cursor: pointer; color: var(--water); }
 .tail-flight .meta-line { margin: 0 0 0 auto; }
 .flew-tag { font-size: 14px; font-weight: 600; }
 .segmented.mode-switch button { font-size: 14px; }
+
+/* ---------- header: screen name, quick icons, profile ---------- */
+.top { align-items: center; gap: 10px; padding: 14px 0 10px; }
+.top h1 { flex: 1; min-width: 0; font-size: 34px; }
+.icon-btn {
+  width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 50%; cursor: pointer;
+  background: var(--sheet); border: 1px solid var(--rule); color: var(--ink-2); padding: 0;
+}
+.icon-btn svg { width: 22px; height: 22px; }
+.icon-btn[aria-expanded="true"] { color: var(--airway); border-color: var(--airway); }
+.icon-btn-primary { background: var(--airway); border-color: var(--airway); color: var(--on-airway); }
+.home-info {
+  margin: 0 0 12px; padding: 14px 16px; border-radius: 16px; background: var(--sheet); border: 1px solid var(--rule);
+  font-size: 15px; animation: pm-in .16s ease-out both; transform-origin: top right;
+}
+.home-info p { margin: 0 0 6px; font-weight: 600; }
+.home-info ul { margin: 0 0 6px; padding-left: 18px; color: var(--ink-2); }
+.home-info li { margin: 4px 0; }
+.qa-title { font: 700 24px var(--display); }
+.quick-add form { margin-top: 10px; }
+.qa-found > div:first-child { display: flex; align-items: center; gap: 10px; }
+.settings-bar { margin: 0 0 12px; }
+.log-found .primary { white-space: nowrap; }

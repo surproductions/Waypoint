@@ -49,6 +49,10 @@ iPhone (often saved to the Home Screen).
   blue (--airway) for anything highlighted; colors are CSS variables in styles.css.
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
   via window.applyTheme in index.html, applied before first paint.
+- Header: no "Waypoint" title; each screen shows its tab label big (Home, Routes, Flights, Map,
+  Requests, Settings) with the profile icon top right. On Home also an ⓘ button (tips, shown on
+  tap) and a + button (QuickAdd: airline + flight number + date → add straight to Home, or go
+  to Routes).
 - Home (tab id 'plan', the old Plan tab) is the first tab and opens on every app open ('tab' is in
   ROUTE_KEYS). Saved flights show as PlanFlightCard, laid out like the flight screen's FlightHero
   (logo, status pill, big codes, arc, live times red/green with the scheduled time struck through,
