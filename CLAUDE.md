@@ -65,6 +65,12 @@ iPhone (often saved to the Home Screen).
   (Avatar: first letter of the name on settings.avatarColor, else a colour picked from the account id)
   opens ProfileMenu: icon colour, Appearance, home airport/usual airline, All settings (the
   'settings' tab as its own screen with Back to the previous tab) and Sign out (confirms).
+- My flights (Flights tab, f.mode 'log', FlightLog): a logbook of flights taken, kept on the phone
+  only (screen key 'flown', not reset). Saved via "✈ I flew this" on a Flights lookup (uses that
+  lookup's legs, no extra call), "I flew this" on Home (apiCached /api/flight, keeps aircraft + tail),
+  or added by hand (lookup by airline/number/date, else From/To + optional aircraft and tail).
+  Views: Places (country, then cities with their flights), Flights (newest first), Aircraft
+  (grouped by type; AircraftSheet shows details, seats and each tail number with its flights).
 - Map tab (id 'map', PlacesTab): places you've been, added by hand (CodeField airport/city + Add to
   map), kept on the phone only (screen key 'visited', not reset). PlacesWorldMap uses the same
   NASA/OSM tiles as FlightMap; the home airport is a gold dot with thin lines to each place; code

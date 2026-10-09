@@ -1051,3 +1051,45 @@ summary { cursor: pointer; color: var(--water); }
 .map-pop .leaflet-popup-content-wrapper { background: var(--sheet); color: var(--ink); border-radius: 12px; }
 .map-pop .leaflet-popup-tip { background: var(--sheet); }
 .map-pop .leaflet-popup-content { margin: 10px 14px; font: 500 14px var(--text); }
+
+/* ---------- My flights (logbook) ---------- */
+.log-flight { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.log-flight:last-child { border-bottom: 0; }
+.log-flight-main { flex: 1; min-width: 0; }
+.log-flight-main b { font-size: 16px; }
+.log-route { font-weight: 600; margin-left: 4px; }
+.log-flight-main .meta-line { margin: 2px 0 0; }
+.log-country .places-country { margin-bottom: 4px; }
+.log-city { border-top: 1px solid var(--rule); }
+.log-city summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 0;
+  cursor: pointer; list-style: none; font-size: 16px;
+}
+.log-city summary::-webkit-details-marker { display: none; }
+.log-city summary b { color: var(--airway); margin-left: 4px; }
+.log-city summary small {
+  min-width: 28px; text-align: center; padding: 2px 8px; border-radius: 999px;
+  background: var(--airway-soft); color: var(--airway); font-weight: 700; font-size: 13px;
+}
+.log-city[open] summary small { background: var(--airway); color: var(--on-airway); }
+.log-found { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 12px; border-radius: 14px; background: var(--paper); border: 1px solid var(--rule); }
+.log-found .primary { width: auto; min-height: 44px; padding: 0 18px; margin: 0; }
+.ac-grid { display: grid; gap: 10px; }
+.ac-card {
+  display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; column-gap: 12px; align-items: center;
+  width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; margin: 0;
+}
+.ac-card .ac-count { grid-row: span 2; font: 700 26px/1 var(--display); color: var(--airway); min-width: 44px; }
+.ac-card b { font-size: 18px; }
+.ac-card .meta-line { margin: 2px 0 0; grid-column: 2; }
+.ac-card .seg-chev { grid-row: 1 / span 2; grid-column: 3; }
+.ac-name { font-size: 24px !important; line-height: 1.15; }
+.ac-sheet .plane-facts { margin: 10px 0 0; }
+.tail-card { margin-top: 10px; padding: 12px; border-radius: 14px; background: var(--paper); border: 1px solid var(--rule); }
+.tail-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.tail-reg { font: 700 22px/1 var(--display); letter-spacing: .04em; }
+.tail-top .meta-line { margin: 0; }
+.tail-flight { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 15px; flex-wrap: wrap; }
+.tail-flight .meta-line { margin: 0 0 0 auto; }
+.flew-tag { font-size: 14px; font-weight: 600; }
+.segmented.mode-switch button { font-size: 14px; }

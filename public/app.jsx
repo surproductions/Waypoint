@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.53';
+const APP_VERSION = '2026-10-03.54';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1636,6 +1636,292 @@ function FlightMap({ e }) {
   );
 }
 
+/* ---------- My flights (logbook) ----------
+ * Flights you've been on, saved on this phone only: from a Flights lookup, from Home
+ * ("I flew this"), or added by hand. Each keeps the aircraft and tail number when known.
+ */
+const flownId = f => `${f.flight}|${f.date}|${f.dep}`;
+// One saved flight from a /api/flight leg (aircraft and tail come with it).
+function flownFromLeg(flight, date, e) {
+  const t = e.times || {};
+  const ac = e.aircraft || {};
+  return {
+    flight, airline: e.airline || flight.slice(0, 2), date: t.schedDep?.date || date,
+    dep: e.dep, arr: e.arr,
+    time: e.airlineSchedule?.schedDep || t.schedDep?.time || '', arrTime: e.airlineSchedule?.schedArr || t.schedArr?.time || '',
+    duration: e.duration || null,
+    aircraft: { type: ac.type || '', name: ac.name || '', reg: ac.reg || '', age: ac.age ?? null, built: ac.built || null,
+      engine: ac.engine || '', engineCount: ac.engineCount || null, manufacturer: ac.manufacturer || '' },
+    cabin: e.cabin || null,
+    added: Date.now(),
+  };
+}
+const flownFromSeg = s => ({
+  flight: s.flight, airline: s.airline || s.flight.slice(0, 2), date: s.date, dep: s.dep, arr: s.arr,
+  time: s.time || '', arrTime: s.arrTime || '',
+  duration: s.depAbs && s.arrAbs ? Math.round((s.arrAbs - s.depAbs) / 60000) : null,
+  aircraft: { type: s.aircraft || '', name: '', reg: '' }, cabin: null, added: Date.now(),
+});
+const aircraftLabel = a => (a && (a.name || a.type)) || 'Aircraft not listed';
+const airportOf = code => {
+  const r = places.airportBy.get(code);
+  return r ? { city: r[1] || code, country: r[3] || '', lat: r[5], lon: r[6] } : { city: code, country: '', lat: null, lon: null };
+};
+const flightMiles = f => {
+  const a = airportOf(f.dep), b = airportOf(f.arr);
+  return a.lat != null && b.lat != null ? milesBetween(a, b) : 0;
+};
+
+function AircraftSheet({ group, onClose }) {
+  const first = group.flights[0];
+  const a = first.aircraft || {};
+  const cab = group.flights.map(f => f.cabin).find(Boolean);
+  const tails = [...new Set(group.flights.map(f => f.aircraft?.reg).filter(Boolean))];
+  const noTail = group.flights.filter(f => !f.aircraft?.reg);
+  const facts = [a.name && a.type ? a.type : null, a.manufacturer || null,
+    a.engine ? `${a.engineCount ? a.engineCount + ' × ' : ''}${a.engine}` : null].filter(Boolean);
+  return (
+    <div className="profile-layer" onClick={onClose}>
+      <div className="profile-menu ac-sheet" role="dialog" aria-label={group.label} onClick={e => e.stopPropagation()}>
+        <div className="pm-head">
+          <div className="pm-who">
+            <span>You've flown it {group.flights.length} time{group.flights.length === 1 ? '' : 's'}</span>
+            <b className="ac-name">{group.label}</b>
+          </div>
+          <button type="button" className="pm-close" aria-label="Close" onClick={onClose}>✕</button>
+        </div>
+        {facts.length > 0 && <p className="plane-facts">{facts.join(' · ')}</p>}
+        {cab && (
+          <div className="seat-chips plane-seats">
+            {cab.classes.map(c => <span key={c.name} className="seat"><b>{c.seats != null ? c.seats : '?'}</b>{c.name}</span>)}
+            {cab.total != null && <span className="seat total"><b>{cab.total}</b>Seats</span>}
+          </div>
+        )}
+        <div className="pm-section">
+          <span className="lbl">Tail numbers</span>
+          {tails.length === 0 && <p className="meta-line">No tail numbers saved yet. They're saved when the airline reports the plane, usually on the day of the flight.</p>}
+          {tails.map(reg => {
+            const list = group.flights.filter(f => f.aircraft?.reg === reg);
+            const ac = list[0].aircraft;
+            return (
+              <div key={reg} className="tail-card">
+                <div className="tail-top">
+                  <b className="tail-reg">{reg}</b>
+                  <span className="meta-line">
+                    {[ac.age != null ? `${ac.age} years old` : ac.built ? `Built ${ac.built}` : null, `${list.length} flight${list.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}
+                  </span>
+                </div>
+                {list.map(f => (
+                  <div key={flownId(f)} className="tail-flight">
+                    <AirlineLogo code={f.airline} size={20} /> <b>{f.flight}</b> {f.dep} → {f.arr} <span className="meta-line">{fmtDay(f.date)}</span>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+          {noTail.length > 0 && tails.length > 0 && (
+            <p className="meta-line">{noTail.length} more flight{noTail.length === 1 ? '' : 's'} on this type without a tail number.</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FlightLog({ settings, flown, setFlown, onToast }) {
+  usePlaces();
+  const [view, setView] = usePersisted('log.view', 'places');
+  const [openAc, setOpenAc] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [q, setQ] = useState({ airline: settings.homeAirline || 'DL', number: '', date: todayISO() });
+  const [found, setFound] = useState({ status: 'idle' });
+  const [manual, setManual] = useState(null);
+  const sorted = flown.slice().sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+  const has = f => flown.some(x => flownId(x) === flownId(f));
+  const save = f => {
+    if (has(f)) { onToast(`${f.flight} on ${fmtDay(f.date)} is already in My flights.`); return; }
+    setFlown(list => [...list, f]);
+    onToast(`Saved ${f.flight} ${f.dep}→${f.arr} to My flights.`);
+  };
+  const remove = f => {
+    if (!window.confirm(`Remove ${f.flight} ${f.dep}→${f.arr} on ${fmtDay(f.date)} from My flights?`)) return;
+    setFlown(list => list.filter(x => flownId(x) !== flownId(f)));
+  };
+  const find = async e => {
+    e.preventDefault();
+    if (!q.airline || !q.number) return;
+    setFound({ status: 'loading' });
+    try {
+      const d = await apiCached('/api/flight', { flight: q.airline + q.number, date: q.date }, settings, 24 * 3600e3);
+      setFound(d.legs?.length ? { status: 'done', d } : { status: 'none' });
+    } catch (err) {
+      setFound({ status: 'none', error: err.message });
+    }
+  };
+
+  // Places: country, then cities, counting every flight that touched them.
+  const visits = new Map();
+  sorted.forEach(f => [f.dep, f.arr].forEach(code => {
+    const ap = airportOf(code);
+    const cc = ap.country || '??';
+    if (!visits.has(cc)) visits.set(cc, new Map());
+    const cities = visits.get(cc);
+    const key = `${ap.city}|${code}`;
+    if (!cities.has(key)) cities.set(key, { city: ap.city, code, flights: [] });
+    if (!cities.get(key).flights.includes(f)) cities.get(key).flights.push(f);
+  }));
+  const countryList = [...visits.entries()].map(([cc, cities]) => ({
+    cc, cities: [...cities.values()].sort((a, b) => b.flights.length - a.flights.length || a.city.localeCompare(b.city)),
+    flights: new Set([...cities.values()].flatMap(c => c.flights)).size,
+  })).sort((a, b) => b.flights - a.flights || countryName(a.cc).localeCompare(countryName(b.cc)));
+
+  const acGroups = [...sorted.reduce((m, f) => {
+    const label = aircraftLabel(f.aircraft);
+    if (!m.has(label)) m.set(label, { label, flights: [] });
+    m.get(label).flights.push(f);
+    return m;
+  }, new Map()).values()].sort((a, b) => b.flights.length - a.flights.length || a.label.localeCompare(b.label));
+
+  const miles = sorted.reduce((n, f) => n + flightMiles(f), 0);
+  const flightRow = f => (
+    <div key={flownId(f)} className="log-flight">
+      <AirlineLogo code={f.airline} size={28} />
+      <div className="log-flight-main">
+        <div><b>{f.flight}</b> <span className="log-route">{f.dep} → {f.arr}</span></div>
+        <div className="meta-line">
+          {[fmtDay(f.date), f.time || null, aircraftLabel(f.aircraft) !== 'Aircraft not listed' ? aircraftLabel(f.aircraft) : null, f.aircraft?.reg || null].filter(Boolean).join(' · ')}
+        </div>
+      </div>
+      <button type="button" className="link" onClick={() => remove(f)} aria-label={`Remove ${f.flight}`}>Remove</button>
+    </div>
+  );
+
+  return (
+    <>
+      <div className="places-stats">
+        <div><b>{flown.length}</b><span>flight{flown.length === 1 ? '' : 's'}</span></div>
+        <div><b>{countryList.filter(c => c.cc !== '??').length}</b><span>countries</span></div>
+        <div><b>{miles ? miles.toLocaleString() : '—'}</b><span>miles flown</span></div>
+      </div>
+
+      {!adding ? (
+        <button type="button" className="secondary add-plan" onClick={() => setAdding(true)}>+ Add a flight you took</button>
+      ) : (
+        <section className="panel">
+          <div className="sheet-head">
+            <h2>Add a flight you took</h2>
+            <button type="button" className="link" onClick={() => { setAdding(false); setFound({ status: 'idle' }); setManual(null); }}>Close</button>
+          </div>
+          {!manual ? (
+            <form onSubmit={find}>
+              <div className="row">
+                <AirlinePicker label="Airline" value={q.airline} onChange={v => setQ({ ...q, airline: v })} emptyLabel="Choose an airline" />
+                <label className="field">
+                  <span>Flight number</span>
+                  <input className="code-input" value={q.number} inputMode="numeric" maxLength={5} placeholder="1234"
+                    onChange={e => setQ({ ...q, number: upper(e.target.value) })} />
+                </label>
+              </div>
+              <div className="row single">
+                <label className="field"><span>Date</span>
+                  <input type="date" value={q.date} max={todayISO()} onChange={e => setQ({ ...q, date: e.target.value })} /></label>
+              </div>
+              <button className="primary" type="submit" disabled={found.status === 'loading' || !q.number}>
+                {found.status === 'loading' ? 'Finding…' : 'Find flight'}
+              </button>
+              {found.status === 'done' && found.d.legs.map(e => {
+                const f = flownFromLeg(found.d.flight, found.d.date, e);
+                return (
+                  <div key={e.dep} className="log-found">
+                    <div>
+                      <b>{f.flight}</b> {f.dep} → {f.arr} <span className="meta-line">{f.time}{f.arrTime ? `–${f.arrTime}` : ''}</span>
+                      <div className="meta-line">{[aircraftLabel(f.aircraft), f.aircraft.reg].filter(Boolean).join(' · ')}</div>
+                    </div>
+                    <button type="button" className="primary" disabled={has(f)} onClick={() => save(f)}>{has(f) ? '✓ Saved' : 'Save'}</button>
+                  </div>
+                );
+              })}
+              {found.status === 'none' && (
+                <p className="meta-line warn-text">
+                  {found.error ? `Couldn't find it: ${found.error}` : "Couldn't find that flight on that date."} You can add it by hand instead.
+                </p>
+              )}
+              <button type="button" className="link" onClick={() => setManual({ from: '', to: '', type: '', reg: '' })}>Add it by hand instead</button>
+            </form>
+          ) : (
+            <div>
+              <div className="row">
+                <CodeField kind="airport" label="From" value={manual.from} onChange={v => setManual({ ...manual, from: v })} />
+                <CodeField kind="airport" label="To" value={manual.to} onChange={v => setManual({ ...manual, to: v })} />
+              </div>
+              <div className="row">
+                <label className="field"><span>Aircraft (optional)</span>
+                  <input value={manual.type} placeholder="Airbus A321" onChange={e => setManual({ ...manual, type: e.target.value })} /></label>
+                <label className="field"><span>Tail number (optional)</span>
+                  <input value={manual.reg} placeholder="N123DN" autoCapitalize="characters" onChange={e => setManual({ ...manual, reg: e.target.value.toUpperCase() })} /></label>
+              </div>
+              <p className="meta-line">Flight {q.airline}{q.number || '—'} on {fmtDay(q.date)}.</p>
+              <div className="actions">
+                <button type="button" className="primary" disabled={!manual.from || !manual.to || !q.airline || !q.number}
+                  onClick={() => {
+                    save({ flight: q.airline + q.number, airline: q.airline, date: q.date, dep: manual.from, arr: manual.to, time: '', arrTime: '',
+                      duration: null, aircraft: { name: manual.type.trim(), type: '', reg: manual.reg.trim() }, cabin: null, added: Date.now() });
+                    setManual(null);
+                  }}>Save flight</button>
+                <button type="button" className="link" onClick={() => setManual(null)}>Back to search</button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {flown.length === 0 ? (
+        <div className="empty">
+          No flights yet. Add one above, tap "I flew this" on a flight you looked up, or on a flight on Home.
+        </div>
+      ) : (
+        <>
+          <div className="segmented mode-switch" role="tablist">
+            {[['places', 'Places'], ['flights', 'Flights'], ['aircraft', 'Aircraft']].map(([v, l]) => (
+              <button type="button" key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>{l}</button>
+            ))}
+          </div>
+          {view === 'places' && countryList.map(c => (
+            <section key={c.cc} className="panel log-country">
+              <div className="places-country"><span className="flag" aria-hidden="true">{flagOf(c.cc)}</span>
+                {c.cc === '??' ? 'Other' : countryName(c.cc)}<small>{c.flights} flight{c.flights === 1 ? '' : 's'}</small></div>
+              {c.cities.map(city => (
+                <details key={city.code} className="log-city">
+                  <summary><span>{city.city} <b>{city.code}</b></span><small>{city.flights.length}</small></summary>
+                  {city.flights.map(flightRow)}
+                </details>
+              ))}
+            </section>
+          ))}
+          {view === 'flights' && <section className="panel">{sorted.map(flightRow)}</section>}
+          {view === 'aircraft' && (
+            <div className="ac-grid">
+              {acGroups.map(g => {
+                const tails = new Set(g.flights.map(f => f.aircraft?.reg).filter(Boolean)).size;
+                return (
+                  <button type="button" key={g.label} className="panel ac-card" onClick={() => setOpenAc(g)}>
+                    <span className="ac-count">{g.flights.length}×</span>
+                    <b>{g.label}</b>
+                    <span className="meta-line">{tails ? `${tails} tail number${tails === 1 ? '' : 's'}` : 'No tail numbers yet'}</span>
+                    <span className="seg-chev" aria-hidden="true">›</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <p className="hint">My flights are saved on this phone only.</p>
+        </>
+      )}
+      {openAc && <AircraftSheet group={openAc} onClose={() => setOpenAc(null)} />}
+    </>
+  );
+}
+
 /* ---------- Map: places you've been ----------
  * You add places by hand (an airport or city); they're kept on this phone only.
  * Same NASA imagery as the flight map, falling back to OpenStreetMap.
@@ -1941,7 +2227,7 @@ function LegDetail({ e, checked, flight, actions }) {
   );
 }
 
-function FlightTab({ settings, request, onLoads, onAddPlan, inPlan }) {
+function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFlown }) {
   const [airline, setAirline] = usePersisted('f.airline', settings.homeAirline || 'DL');
   const [number, setNumber] = usePersisted('f.number', '');
   const [date, setDate] = usePersisted('f.date', todayISO());
@@ -2043,6 +2329,15 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan }) {
                     {added ? '✓ In your plan' : '+ Add to plan'}
                   </button>
                 )}
+                {onFlew && (() => {
+                  const done = isFlown(segs);
+                  return (
+                    <button type="button" className={done ? 'secondary add-plan added' : 'secondary add-plan'} disabled={done}
+                      onClick={() => onFlew(segs, d.legs)}>
+                      {done ? '✓ In My flights' : '✈ I flew this'}
+                    </button>
+                  );
+                })()}
               </div>
             );
           })()}
@@ -2849,7 +3144,7 @@ function PlanFlightCard({ s, st, mark, onOpen, picked }) {
   );
 }
 
-function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true }) {
+function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown }) {
   const [status, setStatus] = useState({});
   const [busy, setBusy] = useState('');
 
@@ -3100,6 +3395,9 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                   })}
                   {!readOnly && !selecting && <div className="plan-actions">
                     <button type="button" className="loads-btn compact" onClick={() => onLoads({ segments: o.segments })}>Loads</button>
+                    {onFlew && (isFlown(o.segments)
+                      ? <span className="ok-text flew-tag">✓ Flown</span>
+                      : <button type="button" className="link" onClick={() => onFlew(o.segments)}>I flew this</button>)}
                     <button type="button" className="link" onClick={() => move(pi, oi, -1)} disabled={oi === 0}>Move up</button>
                     <button type="button" className="link" onClick={() => move(pi, oi, 1)} disabled={oi === p.options.length - 1}>Move down</button>
                     <button type="button" className="link" onClick={() => removeOption(pi, oi)}>Remove</button>
@@ -4350,6 +4648,27 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
 
   const [marks, setMarks] = usePersisted('marks', {});
   const [plans, setPlans] = usePersisted('plans', []);
+  const [flown, setFlown] = usePersisted('flown', []);
+  const isFlown = segs => segs.every(s => flown.some(f => f.flight === s.flight && f.date === s.date && f.dep === s.dep));
+  // Save flights to My flights; reuses the phone's copy of the flight so the aircraft and tail come along.
+  const logFlights = async (segs, legs) => {
+    const out = [];
+    for (const s of segs) {
+      let f = null;
+      const e = legs ? legs.find(x => x.dep === s.dep) : null;
+      if (e) f = flownFromLeg(s.flight, s.date, e);
+      else {
+        try {
+          const d = await apiCached('/api/flight', { flight: s.flight, date: s.date }, settings, 6 * 3600e3);
+          const leg = d.legs?.find(x => x.dep === s.dep);
+          if (leg) f = flownFromLeg(s.flight, s.date, leg);
+        } catch {}
+      }
+      out.push({ ...(f || flownFromSeg(s)), date: s.date, dep: s.dep, arr: s.arr });
+    }
+    setFlown(list => [...list, ...out.filter(f => !list.some(x => flownId(x) === flownId(f)))]);
+    setToast(`Saved ${out.map(f => f.flight).join(' + ')} to My flights (Flights → My flights).`);
+  };
   const [sheet, setSheet] = usePersisted('sheet', null);
   const setMark = (key, patch) => setMarks(m => ({ ...m, [key]: { ...(m[key] || {}), ...patch } }));
 
@@ -4637,17 +4956,19 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
 
         <div hidden={tab !== 'flight'}>
           <div className="segmented mode-switch three" role="tablist">
-            {[['flight', 'Flight'], ['dep', 'Departures'], ['arr', 'Arrivals']].map(([v, l]) => (
+            {[['flight', 'Flight'], ['dep', 'Departures'], ['arr', 'Arrivals'], ['log', 'My flights']].map(([v, l]) => (
               <button type="button" key={v} role="tab" aria-selected={flightMode === v} onClick={() => setFlightMode(v)}>{l}</button>
             ))}
           </div>
-          <div hidden={flightMode !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} onAddPlan={addToPlan} inPlan={inPlan} /></div>
+          <div hidden={flightMode !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} onAddPlan={addToPlan} inPlan={inPlan}
+            onFlew={logFlights} isFlown={isFlown} /></div>
+          <div hidden={flightMode !== 'log'}><FlightLog settings={settings} flown={flown} setFlown={setFlown} onToast={setToast} /></div>
           <div hidden={flightMode !== 'dep'}><DeparturesTab dir="dep" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
           <div hidden={flightMode !== 'arr'}><DeparturesTab dir="arr" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
         </div>
         <div hidden={tab !== 'plan'}>
           <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow}
-            active={tab === 'plan'}
+            active={tab === 'plan'} onFlew={logFlights} isFlown={isFlown}
             onOpenFlight={seg => { setFlightRequest({ flight: seg.flight, date: seg.date, n: Date.now() }); setFlightMode('flight'); setTab('flight'); window.scrollTo(0, 0); }}
             onGo={t => { setTab(t); if (t === 'flight') setFlightMode('flight'); window.scrollTo(0, 0); }}
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
