@@ -1025,3 +1025,5 @@ summary { cursor: pointer; color: var(--water); }
 }
 .acct-row { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
 .acct-row p { margin: 0; }
+.fare-big small { font-size: .5em; font-weight: 600; margin-right: 4px; letter-spacing: 0; }
+.req-head { margin: 22px 0 10px; font-size: 22px; }

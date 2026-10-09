@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.50';
+const APP_VERSION = '2026-10-03.51';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2183,9 +2183,9 @@ function FareBanner({ fares, settings }) {
   const al = settings.homeAirline && fares.byAirline?.[settings.homeAirline];
   return (
     <div className="fares">
-      <span className="fare-big">${fares.cheapest.price}</span>
+      <span className="fare-big"><small>from</small> ${fares.cheapest.price}</span>
       <span>
-        {fares.roundTrip ? 'round trip' : 'one way'}, starting price
+        {fares.roundTrip ? 'round trip' : 'one way'}, lowest recent price; yours could be higher
         {fares.cheapest.airline ? ` (${airlineName(fares.cheapest.airline)}${fares.cheapest.stops ? `, ${stopsLabel(fares.cheapest.stops).toLowerCase()}` : ', nonstop'})` : ''}
         {fares.cheapestNonstop && fares.cheapestNonstop !== fares.cheapest ? `. Nonstop from $${fares.cheapestNonstop.price}` : ''}
         {al ? `. ${airlineName(settings.homeAirline)} from $${al}` : ''}.
@@ -3231,6 +3231,7 @@ function RequestsTab({ settings, account, onRenamed, active, onOpenTravelNet, on
   const ask = async v => { const ok = await onAsk(v); if (ok) load(); return ok; };
   return (
     <>
+      <AskForm settings={settings} onAsk={ask} prefill={prefill} />
       {renaming ? (
         <section className="panel"><NameForm initial={account.name} onSave={rename} button="Save" /></section>
       ) : (
@@ -3246,11 +3247,11 @@ function RequestsTab({ settings, account, onRenamed, active, onOpenTravelNet, on
         ))}
       </div>
       {!d.persistent && <div className="notice">The shared cache is off, so requests disappear when the server sleeps.</div>}
-      {d.requests.length === 0 && <div className="empty">No open requests. Ask below, or from any flight's Loads screen.</div>}
+      <h2 className="req-head">Open requests{d.requests.length ? ` (${d.requests.length})` : ''}</h2>
+      {d.requests.length === 0 && <div className="empty">No open requests. Ask above, or from any flight's Loads screen.</div>}
       {d.requests.map(r => (
         <RequestCard key={r.id} r={r} settings={settings} onOpenTravelNet={onOpenTravelNet} onChanged={load} onToast={onToast} />
       ))}
-      <AskForm settings={settings} onAsk={ask} prefill={prefill} />
       <p className="hint">Everyone signed in to Waypoint can see requests and answers. They're deleted the day after the flight.</p>
     </>
   );
