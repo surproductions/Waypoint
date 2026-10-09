@@ -53,6 +53,12 @@ iPhone (often saved to the Home Screen).
   Requests, Settings) with the profile icon top right. On Home also an ⓘ button (tips, shown on
   tap) and a + button (QuickAdd: airline + flight number + date → add straight to Home, or go
   to Routes).
+- Ask Waypoint (Assistant, chat-bubble icon in the header on every screen): a rule-based helper,
+  no AI and no key. It matches words to: next/last flights on a route after/before a time
+  (apiCached /api/search, nonstop unless "1 stop"), a flight's status (apiCached /api/flight),
+  shared loads (the Requests feed via refreshLoads/loadsFor, nothing else), or a HELP topic
+  (first keyword weighs most). It remembers the last flight ("that flight", "the second one").
+  The chat lives in App state for the session only.
 - Home (tab id 'plan', the old Plan tab) is the first tab and opens on every app open ('tab' is in
   ROUTE_KEYS). Saved flights show as PlanFlightCard, laid out like the flight screen's FlightHero
   (logo, status pill, big codes, arc, live times red/green with the scheduled time struck through,

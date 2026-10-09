@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.55';
+const APP_VERSION = '2026-10-03.56';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4642,6 +4642,349 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
   );
 }
 
+/* ---------- Ask Waypoint: a helper that answers from the app's own data (no AI) ----------
+ * It understands a few kinds of questions by their words: how to use the app, the next
+ * flights on a route after a time, a flight's status, and shared loads for a flight.
+ * It remembers the last flight it talked about, so "any loads for that flight?" works.
+ * Flight answers use the same cached searches as the rest of the app; loads come from the
+ * Requests feed (what people typed in), never from anywhere else.
+ */
+const HELP = [
+  { k: ['add', 'home', 'save', 'plan', 'trip'], a: 'To add a flight to Home: tap the blue + at the top of Home and enter the flight number, or tap + on any flight in Routes, or "+ Add to plan" on a flight in the Flights tab.', tab: 'plan' },
+  { k: ['delete', 'remove', 'clear', 'deleting', 'removing'], a: 'On Home, tap Remove under a flight, or "Delete trip" for the whole day. To remove several at once, tap "Select flights to delete", pick them (or Select all) and tap Delete. Flights also leave Home by themselves 2 hours after they land.' },
+  { k: ['ask', 'request', 'loads', 'someone'], a: 'To ask for loads: open the Requests tab and use "Ask for loads" at the top. Find the flight by route or number, pick it, then ask. Anyone signed in can answer with what they see on their employee travel site.', tab: 'requests' },
+  { k: ['share', 'answer', 'post', 'loads', 'give'], a: 'To share loads: open a request in the Requests tab and tap "Answer with loads", or open a flight\'s Loads screen and share what you saw. Shared loads are deleted the day after the flight.', tab: 'requests' },
+  { k: ['shared', 'board', 'best', 'chance', 'green', 'yellow', 'red'], a: 'Routes → Shared loads lists every flight people have shared loads for. Green means 5+ more open seats than people on standby, yellow 0–4, red more people than seats.', tab: 'routes' },
+  { k: ['route', 'routes', 'search', 'connection', 'connections', 'stop', 'stops'], a: 'Use the Routes tab: pick From, To and a date, choose Nonstop or 1–3+ stops, then Search routes. Tap a result for full details or + to add it to Home.', tab: 'routes' },
+  { k: ['status', 'gate', 'delay', 'delayed', 'track', 'flight', 'number'], a: 'Open the Flights tab, enter the airline and flight number, and tap Show flight for live times, gates, the plane and a map. You can also ask me, e.g. "status of DL1034".', tab: 'flight' },
+  { k: ['departures', 'arrivals', 'board', 'airport'], a: 'Flights → Departures or Arrivals shows an airport\'s board for a day. Filter by airline and time.', tab: 'flight' },
+  { k: ['my', 'flights', 'flew', 'logbook', 'history', 'tail', 'aircraft'], a: 'Flights → My flights is your logbook. Tap "I flew this" on Home or on a looked-up flight, or "+ Add a flight you took". Views: Places, Flights and Aircraft (with tail numbers).', tab: 'flight' },
+  { k: ['map', 'places', 'visited', 'been', 'countries'], a: 'The Map tab shows places you\'ve been. Type an airport or city, pick it, then tap "Add to map".', tab: 'map' },
+  { k: ['appearance', 'settings', 'profile', 'dark', 'light', 'mode', 'theme', 'color', 'icon', 'sign', 'out'], a: 'Tap your profile icon at the top right for icon color, Appearance (System, Light, Dark), your home airport and airline, All settings, and Sign out.' },
+  { k: ['home', 'airport', 'default', 'airline', 'usual'], a: 'Set your home airport and usual airline from your profile icon (top right) → Your defaults. Routes and Flights start from them.' },
+  { k: ['alerts', 'notifications', 'notify', 'push'], a: 'Phone alerts: on Home, tap "Phone alerts" under a trip for delays, gate changes and cancellations. For requests, choose Notify me in the Requests tab. On iPhone, add Waypoint to your Home Screen first.' },
+  { k: ['family', 'share', 'link'], a: 'On Home, tap "Share with family" under a trip to copy a link that shows your flights and live times without signing in.' },
+  { k: ['estimate', 'odds', 'standby', 'light', 'moderate', 'heavy'], a: 'Standby estimates (Light, Moderate, Heavy) are guesses from the day, time, season and plane size, not real loads. Real loads are only on your employee travel site, or shared by others in Requests.' },
+  { k: ['travel', 'site', 'employee', 'check', 'loads'], a: 'Tap "Copy … and check loads" on a flight: Waypoint copies the flight number and opens your employee travel site, where you search the route and date. Change which site opens in All settings → Employee travel site.' },
+  { k: ['price', 'fare', 'fares', 'cost'], a: 'Prices on Routes are recent fares from Aviasales and say "from" because yours could be higher. They\'re a guide only.' },
+];
+// Short words that look like airline codes ("at 6", "on 5"); only count them typed as DL1234.
+const NOT_AIRLINE = new Set(['AT', 'ON', 'IN', 'TO', 'IS', 'IT', 'OR', 'AN', 'AS', 'AM', 'PM', 'BY', 'OF', 'MY', 'UP', 'NO', 'SO', 'DO', 'GO', 'BE', 'HE', 'WE', 'ME', 'US', 'IF']);
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+function parseDate(t) {
+  const s = t.toLowerCase();
+  if (/\btomorrow\b/.test(s)) return todayISO(1);
+  if (/\btoday\b|\btonight\b/.test(s)) return todayISO();
+  const wd = WEEKDAYS.findIndex(w => new RegExp(`\\b${w}\\b`).test(s));
+  if (wd >= 0) { const diff = (wd - new Date().getDay() + 7) % 7; return todayISO(diff); }
+  let m = s.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b/);
+  let mon, day;
+  if (m) { mon = MONTHS.indexOf(m[1]) + 1; day = Number(m[2]); }
+  else if ((m = s.match(/\b(\d{1,2})\/(\d{1,2})\b/))) { mon = Number(m[1]); day = Number(m[2]); }
+  if (!mon || !day || day > 31) return null;
+  const now = new Date();
+  let y = now.getFullYear();
+  const iso = `${y}-${pad(mon)}-${pad(day)}`;
+  if (iso < todayISO(-1)) y += 1;
+  return `${y}-${pad(mon)}-${pad(day)}`;
+}
+// "after 6:17 am", "before 5pm", "after 18:30"
+function parseTime(t) {
+  const m = t.toLowerCase().match(/\b(after|before|from|past|around|at)\s+(\d{1,2})(?::?(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?/);
+  if (!m) return null;
+  let h = Number(m[2]);
+  const min = Number(m[3] || 0);
+  const ap = (m[4] || '').replace(/\./g, '');
+  if (ap === 'pm' && h < 12) h += 12;
+  if (ap === 'am' && h === 12) h = 0;
+  if (h > 23 || min > 59) return null;
+  return { dir: m[1] === 'before' ? 'before' : 'after', hm: `${pad(h)}:${pad(min)}` };
+}
+const fmt12 = hm => {
+  if (!hm) return '';
+  const h = Number(hm.slice(0, 2)), m = hm.slice(3, 5);
+  return `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`;
+};
+function parseFlight(t) {
+  const m = t.match(/\b([A-Za-z]{2}|[A-Za-z]\d|\d[A-Za-z])\s?(\d{1,4})\b/g) || [];
+  for (const x of m) {
+    const mm = x.match(/^([A-Za-z0-9]{2})(\s?)(\d{1,4})$/);
+    if (!mm) continue;
+    const al = mm[1].toUpperCase();
+    // "at 6" or "on 12": a word, not a flight. "AT 6" or "at6" is still taken as a flight.
+    if (NOT_AIRLINE.has(al) && (mm[2] || mm[1] !== al)) continue;
+    if (places.airlineBy.has(al) || AIRLINE_NAMES[al]) return al + mm[3];
+  }
+  return null;
+}
+// Airports by code ("ATL") or city ("atlanta", "new york") after "from"/"to", or "ATL to JFK".
+function airportFrom(text) {
+  const raw = text.trim().replace(/[?.!,]+$/, '');
+  if (!raw) return null;
+  const Q = raw.toUpperCase();
+  if (/^[A-Z]{3}$/.test(Q) && places.airportBy.has(Q)) return Q;
+  const top = searchPlaces('airport', raw, 1);
+  return top.length ? top[0][0] : null;
+}
+function parseRoute(t, home) {
+  const stop = '(?=\\s+(?:after|before|on|at|around|tomorrow|today|tonight|this|next|in|with|nonstop|direct|for|by|leaving|departing|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\b|[?.!,]|$)';
+  let m = t.match(new RegExp(`\\bfrom\\s+(.+?)\\s+to\\s+(.+?)${stop}`, 'i'));
+  if (m) return { from: airportFrom(m[1]), to: airportFrom(m[2]) };
+  m = t.match(/\b([A-Za-z]{3})\s*(?:to|-|→|>)\s*([A-Za-z]{3})\b/);
+  if (m) {
+    const a = m[1].toUpperCase(), b = m[2].toUpperCase();
+    if (places.airportBy.has(a) && places.airportBy.has(b)) return { from: a, to: b };
+  }
+  m = t.match(new RegExp(`\\bto\\s+(.+?)${stop}`, 'i'));
+  if (m && home) { const to = airportFrom(m[1]); if (to && to !== home) return { from: home, to }; }
+  return null;
+}
+const hasWord = (t, words) => words.some(w => new RegExp(`\\b${w}\\b`, 'i').test(t));
+
+function answerHelp(t) {
+  const words = t.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+  let best = null, score = 0;
+  HELP.forEach(h => {
+    // The first word of each topic is its main one ("delete", "map") and counts most.
+    const s = h.k.reduce((n, k, i) => n + (words.includes(k) ? (i === 0 ? 3 : 1) : 0), 0);
+    if (s > score) { score = s; best = h; }
+  });
+  return score ? best : null;
+}
+
+const ASSIST_START = [
+  'When is the next flight from ATL to JFK after 6:17 am?',
+  'Status of DL1034',
+  'Any loads for that flight?',
+  'How do I ask for loads?',
+];
+
+function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, onAsk, chat, setChat }) {
+  usePlaces();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const listRef = React.useRef(null);
+  const ctx = React.useRef(chat.ctx || {});
+  useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' }); }, [chat.msgs.length, busy]);
+  const say = (msg) => setChat(c => ({ ...c, msgs: [...c.msgs, msg], ctx: { ...ctx.current } }));
+  const remember = seg => { ctx.current.flight = seg; };
+  const canSearch = settings.hasAirLabs || settings.hasAdb;
+
+  async function nextFlights(t, route) {
+    const date = parseDate(t) || ctx.current.date || todayISO();
+    const when = parseTime(t);
+    const stops = /\b(1|one)\s*stop|connect/i.test(t) ? 1 : 0;
+    const airline = (() => {
+      const m = t.match(/\bon\s+([a-z ]+?)(?:\s+(?:after|before|from|tomorrow|today)|[?.!]|$)/i);
+      if (!m) return '';
+      const hit = searchPlaces('airline', m[1].trim(), 1);
+      return hit.length ? hit[0][0] : '';
+    })();
+    if (!canSearch) return say({ from: 'bot', text: "Flight searches aren't set up yet. The admin needs to add the flight data key." });
+    const d = await apiCached('/api/search', {
+      from: route.from, to: route.to, date, maxStops: stops, airline,
+      maxHours: settings.maxHours, minConnect: settings.minConnect, maxLayover: settings.maxLayover,
+      breadth: settings.breadth, connect: settings.connect, maxAgeDays: settings.maxAgeDays,
+      hideDeparted: '0', verify: settings.verifyRoutes && !settings.saver ? '1' : '0',
+    }, settings, 6 * 3600e3);
+    let list = d.itineraries.slice().sort((a, b) => a.depAbs - b.depAbs);
+    const isToday = date === todayISO();
+    const cutoff = when ? when.hm : null;
+    const first = it => it.legs[0];
+    if (cutoff && when.dir === 'after') list = list.filter(it => first(it).depTime > cutoff);
+    else if (cutoff && when.dir === 'before') list = list.filter(it => first(it).depTime < cutoff).reverse();
+    else if (isToday && !hasWord(t, ['first', 'earliest', 'all'])) list = list.filter(it => !it.depAbs || it.depAbs > Date.now());
+    const last = hasWord(t, ['last', 'latest']);
+    if (last) list = list.slice(-3).reverse();
+    const shown = list.slice(0, 4);
+    ctx.current.date = date;
+    const kind = stops ? 'flights (up to 1 stop)' : 'nonstop flights';
+    const whenTxt = cutoff ? ` ${when.dir} ${fmt12(cutoff)}` : isToday && !last ? ' still to leave' : '';
+    if (!shown.length) {
+      const all = d.itineraries.slice().sort((a, b) => a.depAbs - b.depAbs);
+      const lastOne = all[all.length - 1];
+      return say({
+        from: 'bot',
+        text: `I couldn't find ${kind} from ${route.from} to ${route.to}${whenTxt} on ${fmtDay(date)}.` +
+          (lastOne ? ` The last one that day leaves at ${fmt12(first(lastOne).depTime)} (${lastOne.legs.map(l => l.flight).join(' + ')}).` : '') +
+          (stops ? '' : ' Try "with 1 stop", or another day.'),
+      });
+    }
+    const segsList = shown.map(it => it.legs.map(toSeg));
+    remember(segsList[0][0]);
+    ctx.current.list = segsList;
+    say({
+      from: 'bot',
+      text: `${last ? 'Last' : 'Next'} ${kind} from ${route.from} to ${route.to}${whenTxt} on ${fmtDay(date)}:`,
+      trips: segsList,
+      foot: 'Times are local. Ask "any loads for that flight?" about the first one, or tap a flight.',
+    });
+  }
+
+  async function flightStatus2(seg) {
+    if (!canSearch) return say({ from: 'bot', text: "Flight lookups aren't set up yet. The admin needs to add the flight data key." });
+    const d = await apiCached('/api/flight', { flight: seg.flight, date: seg.date }, settings, 5 * 60e3);
+    const e = d.legs?.find(x => !seg.dep || x.dep === seg.dep) || d.legs?.[0];
+    if (!e) return say({ from: 'bot', text: d.message || `I couldn't find ${seg.flight} on ${fmtDay(seg.date)}.` });
+    const s = { ...segsFromFlight(d).find(x => x.dep === e.dep), date: seg.date };
+    remember(s);
+    const st = statusOfLeg(e);
+    const t = e.times || {};
+    const dep = fmtTime(t.actDep || t.estDep) || e.airlineSchedule?.schedDep || fmtTime(t.schedDep);
+    const arr = fmtTime(t.actArr || t.estArr) || e.airlineSchedule?.schedArr || fmtTime(t.schedArr);
+    const g = e.gates || {};
+    const bits = [
+      `${st.label}.`,
+      dep ? `${t.actDep ? 'Left' : 'Leaves'} ${e.dep} at ${fmt12(dep)}${g.depGate ? ` from gate ${g.depGate}` : ''}${g.depTerminal ? ` (terminal ${g.depTerminal})` : ''}.` : '',
+      arr ? `${t.actArr ? 'Arrived' : 'Arrives'} ${e.arr} at ${fmt12(arr)}${g.arrGate ? `, gate ${g.arrGate}` : ''}.` : '',
+      e.aircraft?.name || e.aircraft?.type ? `Plane: ${e.aircraft.name || e.aircraft.type}${e.aircraft.reg ? ` (${e.aircraft.reg})` : ''}.` : '',
+    ].filter(Boolean);
+    say({ from: 'bot', text: `${seg.flight} ${e.dep} → ${e.arr}, ${fmtDay(seg.date)}: ${bits.join(' ')}`, trips: [[s]] });
+  }
+
+  async function loadsAnswer(seg) {
+    const feed = (await refreshLoads(true)) || [];
+    const r = loadsFor(feed, seg) || (!seg.date ? feed.find(x => x.flight === seg.flight) : null);
+    const day = seg.date ? ` on ${fmtDay(seg.date)}` : '';
+    if (!r || !r.answers.length) {
+      return say({
+        from: 'bot',
+        text: r ? `${seg.flight}${day} has a request for loads, but nobody has answered yet.`
+          : `Nobody has shared loads for ${seg.flight}${day} yet.`,
+        ask: r ? null : seg,
+        foot: 'Loads come only from what people share in Requests. Your employee travel site has the real numbers.',
+      });
+    }
+    const a = r.answers[r.answers.length - 1];
+    const ch = loadChance(a);
+    const parts = [a.first != null && `First ${a.first}`, a.comfort != null && `Comfort+ ${a.comfort}`, a.main != null && `Main ${a.main}`,
+      a.standby != null && `${a.standby} on standby`].filter(Boolean).join(' · ');
+    const ago = Math.max(1, Math.round((Date.now() - a.at) / 60000));
+    const agoTxt = ago < 60 ? `${ago} min ago` : `${Math.round(ago / 60)} h ago`;
+    say({
+      from: 'bot',
+      text: `Latest shared loads for ${r.flight} ${r.dep} → ${r.arr}, ${fmtDay(r.date)}: ${parts || 'a note only'}${a.note ? ` ("${a.note}")` : ''}. ` +
+        `${ch ? `${ch.label}: ${ch.detail}. ` : ''}Shared by ${a.byName}, ${agoTxt}.` +
+        (r.answers.length > 1 ? ` ${r.answers.length} answers in total; see the Requests tab.` : ''),
+      tone: ch?.level,
+    });
+  }
+
+  async function reply(t) {
+    const lower = t.toLowerCase();
+    const flightNo = parseFlight(t);
+    const route = parseRoute(t, settings.homeAirport);
+    const date = parseDate(t);
+    const pick = lower.match(/\b(?:the\s+)?(first|second|third|1st|2nd|3rd|#?[1-4])\b(?:\s+one)?/);
+    const fromList = () => {
+      if (!ctx.current.list || !pick) return null;
+      const i = { first: 0, '1st': 0, second: 1, '2nd': 1, third: 2, '3rd': 2 }[pick[1]] ?? Number(pick[1].replace('#', '')) - 1;
+      return ctx.current.list[i]?.[0] || null;
+    };
+    const refersBack = /\b(that|this|it|same)\b/.test(lower) || pick;
+    const target = flightNo ? { flight: flightNo, airline: flightNo.slice(0, 2), date: date || ctx.current.flight?.date || todayISO() }
+      : (refersBack && (fromList() || ctx.current.flight)) || null;
+
+    if (/^(hi|hello|hey|yo|good (morning|afternoon|evening))\b/.test(lower)) {
+      return say({ from: 'bot', text: 'Hi! Ask me about flights, loads, or how to use Waypoint.', chips: ASSIST_START });
+    }
+    if (/\b(thanks|thank you|thx|ty)\b/.test(lower)) return say({ from: 'bot', text: 'Anytime. Safe travels!' });
+
+    const wantsLoads = hasWord(lower, ['loads', 'load', 'seats', 'open seats', 'standby list', 'nonrev', 'non-rev', 'space']) && !hasWord(lower, ['how do i', 'how to', 'how can']);
+    const wantsStatus = hasWord(lower, ['status', 'on time', 'delayed', 'delay', 'late', 'gate', 'where is', 'landed', 'departed', 'cancelled', 'canceled', 'tail', 'plane']);
+    const wantsFlights = route && (hasWord(lower, ['next', 'flights', 'flight', 'first', 'last', 'latest', 'earliest', 'after', 'before', 'when', 'what', 'any', 'nonstop', 'direct']) || true);
+    const howTo = /\b(how|where|what is|what's|can i|do i|help|explain)\b/.test(lower);
+
+    if (wantsLoads && !howTo) {
+      if (!target) return say({ from: 'bot', text: 'Which flight? Say a flight number, like "loads for DL1034 tomorrow", or ask me for flights on a route first.' });
+      if (!target.dep && ctx.current.flight && ctx.current.flight.flight === target.flight) Object.assign(target, { dep: ctx.current.flight.dep, arr: ctx.current.flight.arr, time: ctx.current.flight.time });
+      remember({ ...ctx.current.flight, ...target });
+      return loadsAnswer(target);
+    }
+    if (wantsStatus && target && !howTo) return flightStatus2(target);
+    if (route && route.from && route.to && !howTo) return nextFlights(t, route);
+    if (route && (!route.from || !route.to)) return say({ from: 'bot', text: "I couldn't tell which airports you mean. Try codes, like \"next flight from ATL to JFK after 6 pm\"." });
+    if (flightNo && !howTo) return flightStatus2(target);
+    const h = answerHelp(t);
+    if (h) return say({ from: 'bot', text: h.a, go: h.tab });
+    return say({
+      from: 'bot',
+      text: "I'm not sure about that one. I can find flights on a route, check a flight's status, look up shared loads, or explain how to use the app. Try one of these:",
+      chips: ASSIST_START,
+    });
+  }
+
+  async function send(q) {
+    const t = (q ?? text).trim();
+    if (!t || busy) return;
+    setText('');
+    setChat(c => ({ ...c, msgs: [...c.msgs, { from: 'me', text: t }] }));
+    setBusy(true);
+    try { await reply(t); } catch (err) { say({ from: 'bot', text: `Something went wrong: ${err.message}` }); }
+    setBusy(false);
+  }
+
+  const tripRow = (segs, i) => {
+    const s = segs[0], l = segs[segs.length - 1];
+    const added = inPlan(segs);
+    return (
+      <div key={i} className="as-trip">
+        <button type="button" className="as-trip-main" onClick={() => { remember(s); onOpenFlight(s); }}>
+          <AirlineLogo code={s.airline || s.flight.slice(0, 2)} size={26} />
+          <span>
+            <b>{fmt12(s.time)}</b> → {fmt12(l.arrTime)}{l.arrDate && l.arrDate !== s.date ? ' +1' : ''}
+            <span className="meta-line">{segs.map(x => x.flight).join(' + ')} · {s.dep} → {l.arr}{segs.length > 1 ? ` · ${segs.length - 1} stop` : ''}</span>
+          </span>
+        </button>
+        <button type="button" className={added ? 'plus-btn added' : 'plus-btn'} disabled={added} aria-label="Add to Home"
+          onClick={() => onAddPlan({ segments: segs })}>{added ? '✓' : '+'}</button>
+      </div>
+    );
+  };
+
+  return (
+    <div className="assist" role="dialog" aria-label="Ask Waypoint">
+      <div className="assist-head">
+        <b>Ask Waypoint</b>
+        <span className="meta-line">Answers from Waypoint's flight data and shared loads</span>
+        <button type="button" className="pm-close" aria-label="Close" onClick={onClose}>✕</button>
+      </div>
+      <div className="assist-list" ref={listRef}>
+        {chat.msgs.map((m, i) => (
+          <div key={i} className={`as-msg ${m.from === 'me' ? 'me' : 'bot'}${m.tone ? ` tone-${m.tone}` : ''}`}>
+            <div className="as-bubble">
+              <p>{m.text}</p>
+              {m.trips && <div className="as-trips">{m.trips.map(tripRow)}</div>}
+              {m.ask && (m.ask.dep ? (
+                <button type="button" className="loads-btn" onClick={() => onAsk(m.ask)}>Ask for loads on {m.ask.flight}</button>
+              ) : (
+                <button type="button" className="link" onClick={() => onGo('requests')}>Ask for loads in Requests ›</button>
+              ))}
+              {m.go && <button type="button" className="link" onClick={() => { onGo(m.go); }}>Take me there ›</button>}
+              {m.foot && <p className="as-foot">{m.foot}</p>}
+            </div>
+            {m.chips && (
+              <div className="as-chips">
+                {m.chips.map(c => <button type="button" key={c} className="chip" onClick={() => send(c)}>{c}</button>)}
+              </div>
+            )}
+          </div>
+        ))}
+        {busy && <div className="as-msg bot"><div className="as-bubble as-typing"><i /><i /><i /></div></div>}
+      </div>
+      <form className="assist-input" onSubmit={e => { e.preventDefault(); send(); }}>
+        <input value={text} onChange={e => setText(e.target.value)} placeholder="Ask about a flight, loads or the app"
+          enterKeyHint="send" autoComplete="off" />
+        <button type="submit" className="send-btn" disabled={!text.trim() || busy} aria-label="Send">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+        </button>
+      </form>
+    </div>
+  );
+}
+
 /* ---------- shell ---------- */
 const TABS = [
   {
@@ -4693,6 +5036,11 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [homeInfo, setHomeInfo] = useState(false);
   const [quickAdd, setQuickAdd] = useState(false);
+  const [assistOpen, setAssistOpen] = useState(false);
+  const [assistChat, setAssistChat] = useState({
+    msgs: [{ from: 'bot', text: "Hi! I can find flights on a route, check a flight's status, look up shared loads, or explain how to use Waypoint.", chips: ASSIST_START }],
+    ctx: {},
+  });
   // Settings opens from the profile icon as its own screen; Back returns to the tab you were on.
   const backTab = React.useRef('plan');
   const openSettings = () => { if (tab !== 'settings') backTab.current = tab; setTab('settings'); window.scrollTo(0, 0); };
@@ -5015,6 +5363,11 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
             </button>
           </>
         )}
+        <button type="button" className="icon-btn" aria-label="Ask Waypoint" onClick={() => setAssistOpen(true)}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 5h16v11H9l-5 4V5Z" /><path d="M9 10h.01M12 10h.01M15 10h.01" />
+          </svg>
+        </button>
         <button type="button" className="avatar-btn" aria-label="Your profile and settings" aria-expanded={profileOpen}
           onClick={() => setProfileOpen(true)}>
           <Avatar account={account} settings={settings} />
@@ -5030,6 +5383,12 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
           </ul>
           <button type="button" className="link" onClick={() => setHomeInfo(false)}>Got it</button>
         </div>
+      )}
+      {assistOpen && (
+        <Assistant settings={settings} chat={assistChat} setChat={setAssistChat} onClose={() => setAssistOpen(false)}
+          onGo={t => { setAssistOpen(false); if (t === 'flight') setFlightMode('flight'); setTab(t); window.scrollTo(0, 0); }}
+          onOpenFlight={seg => openFlight(seg.flight, seg.date, seg)} onAddPlan={addToPlan} inPlan={inPlan}
+          onAsk={seg => askLoads(seg).then(() => refreshLoads(true))} />
       )}
       {quickAdd && (
         <QuickAdd settings={settings} onAdd={addToPlan} inPlan={inPlan} onClose={() => setQuickAdd(false)}
