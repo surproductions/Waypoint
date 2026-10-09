@@ -35,7 +35,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.69';
+const VERSION = '2026-10-03.70';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -106,12 +106,12 @@ app.post('/api/auth/start', wrap(async (req, res) => {
   res.json(await accounts.start(req.body?.email, ipOf(req)));
 }));
 app.post('/api/auth/verify', wrap(async (req, res) => {
-  const out = await accounts.verify(req.body?.email, req.body?.code, req.body?.name);
+  const out = await accounts.verify(req.body?.email, req.body?.code, req.body?.name, req.get('user-agent'));
   setSession(req, res, out.token, false);
   res.json({ user: out.user, admin: false });
 }));
 app.post('/api/auth/admin', wrap(async (req, res) => {
-  const out = await accounts.adminLogin(req.body?.password, ipOf(req));
+  const out = await accounts.adminLogin(req.body?.password, ipOf(req), req.get('user-agent'));
   setSession(req, res, out.token, true);
   res.json({ user: out.user, admin: true });
 }));
@@ -119,6 +119,15 @@ app.post('/api/auth/signout', wrap(async (req, res) => {
   await accounts.endSession(tokenOf(req));
   setSession(req, res, '', false);
   res.json({ ok: true });
+}));
+// Your devices: list, sign out one (by id) or 'others'. This device can't be removed here (use Sign out).
+app.get('/api/auth/devices', wrap(async (req, res) => {
+  if (!req.auth) throw new HttpError('Please sign in.', 401);
+  res.json({ devices: await accounts.devices(req.auth.user.id, tokenOf(req)) });
+}));
+app.delete('/api/auth/devices/:id', wrap(async (req, res) => {
+  if (!req.auth) throw new HttpError('Please sign in.', 401);
+  res.json(await accounts.removeDevice(req.auth.user.id, tokenOf(req), String(req.params.id).slice(0, 20)));
 }));
 app.post('/api/auth/name', wrap(async (req, res) => {
   if (!req.auth) throw new HttpError('Please sign in.', 401);

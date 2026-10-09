@@ -201,6 +201,9 @@ iPhone (often saved to the Home Screen).
   are full, a person already signed in elsewhere swaps out their oldest device; someone with none waits.
   Each account lists its sessions as { h, exp } (old plain hashes are looked up once), max 10 per person;
   sign-out removes the entry; the admin can "Sign out everywhere" per account.
+  Your devices (Settings → Your account, DeviceList; GET /api/auth/devices, DELETE /api/auth/devices/:id|others):
+  each person sees their signed-in devices (name from the user-agent, e.g. "iPhone · Safari", sign-in date,
+  "This device") and can sign out any other one, or all others.
 - lib/requests.js: load requests (Requests tab) tied to accounts; the feed is one
   Upstash key (rq:feed), push subscriptions rq:subs (off / answers / all). Limits: 10
   open requests per person, 40 flight searches per IP per hour.

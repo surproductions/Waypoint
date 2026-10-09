@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.69';
+const APP_VERSION = '2026-10-03.70';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4519,6 +4519,41 @@ function ProfileMenu({ account, admin, settings, update, onSettings, onSignOut, 
   );
 }
 
+// Your devices: every phone or browser signed in to this account; sign any other one out.
+function DeviceList() {
+  const [list, setList] = useState(null);
+  const [msg, setMsg] = useState('');
+  useEffect(() => { fetch('/api/auth/devices').then(r => r.json()).then(d => setList(d.devices || [])).catch(() => setList([])); }, []);
+  const remove = async (id, label) => {
+    if (!confirm(id === 'others' ? 'Sign out all your other devices? You stay signed in here.' : `Sign out ${label}?`)) return;
+    try {
+      const d = await postJSON(`/api/auth/devices/${encodeURIComponent(id)}`, null, 'DELETE');
+      setList(d.devices); setMsg(d.ended ? `Signed out ${d.ended} device${d.ended === 1 ? '' : 's'}.` : 'Nothing to sign out.');
+    } catch (e) { setMsg(e.message); }
+  };
+  if (!list) return null;
+  const others = list.filter(d => !d.current).length;
+  return (
+    <div className="devices">
+      <span className="lbl">Your devices ({list.length})</span>
+      <ul className="device-list">
+        {list.map(d => (
+          <li key={d.id}>
+            <div>
+              <b>{d.name}</b>{d.current && <span className="tag">This device</span>}
+              <div className="meta-line">{d.at ? `Signed in ${new Date(d.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}` : 'Signed in earlier'}</div>
+            </div>
+            {!d.current && <button type="button" className="link" onClick={() => remove(d.id, d.name)}>Sign out</button>}
+          </li>
+        ))}
+      </ul>
+      {others > 1 && <button type="button" className="secondary" onClick={() => remove('others')}>Sign out all other devices</button>}
+      <p className="hint">Each phone or browser you sign in on counts as one device (up to 10). Sign out ones you don't use any more.</p>
+      {msg && <p className="meta-line">{msg}</p>}
+    </div>
+  );
+}
+
 function AccountPanel({ account, admin, onRenamed, onSignOut, settings, update }) {
   const [renaming, setRenaming] = useState(false);
   const [msg, setMsg] = useState('');
@@ -4543,6 +4578,7 @@ function AccountPanel({ account, admin, onRenamed, onSignOut, settings, update }
         <button type="button" className="secondary" onClick={onSignOut}>Sign out</button>
       </div>
       {msg && <p className="warn-text">{msg}</p>}
+      <DeviceList />
     </section>
   );
 }
@@ -4666,7 +4702,7 @@ function AdminLimits({ limits, onSaved }) {
           <input type="number" inputMode="numeric" min="1" max="100000" value={sessions} onChange={e => setSessions(e.target.value)} aria-label="Most devices signed in" />
           <button type="button" className="secondary" disabled={!sessions || sessions === String(limits.maxSessions)} onClick={() => save({ maxSessions: Number(sessions) })}>Save</button>
         </div>
-        <p className="hint">One phone or browser = one device. When it's full, someone signing in on a new device signs out their oldest one; someone with no device signed in has to wait. Each person can have up to 10 devices. Signing out frees a spot; a device that's never signed out counts for 180 days.</p>
+        <p className="hint">One phone or browser = one device. When it's full, someone signing in on a new device signs out their oldest one; someone with no device signed in has to wait. Each person can have up to 10 devices and can sign their own out in Settings → Your account. Signing out frees a spot; a device that's never signed out counts for 180 days.</p>
       </div>
       {msg && <p className="meta-line">{msg}</p>}
     </section>

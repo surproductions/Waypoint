@@ -1326,3 +1326,9 @@ summary { cursor: pointer; color: var(--water); }
 
 .credit-bar { height: 8px; border-radius: 999px; background: var(--rule); overflow: hidden; margin: 6px 0; }
 .credit-bar span { display: block; height: 100%; background: var(--airway); border-radius: inherit; }
+
+.devices { margin-top: 14px; }
+.device-list { list-style: none; padding: 0; margin: 6px 0 10px; }
+.device-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--rule); }
+.device-list li:first-child { border-top: 0; }
+.device-list .tag { margin-left: 8px; }
