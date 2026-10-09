@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.26';
+const APP_VERSION = '2026-10-03.27';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -249,11 +249,42 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
   const first = it.legs[0];
   const last = it.legs[it.legs.length - 1];
   const totalDays = dayDiff(first.depDate, last.arrDate);
+  const legMeta = (l, i) => (
+    <div className="leg-meta">
+      <AirlineLogo code={l.airline} size={18} />
+      <button type="button" className="flight-link" onClick={() => onOpenFlight(l.flight, l.depDate)}>
+        {AIRLINE_NAMES[l.airline] ? `${airlineName(l.airline)} ` : ''}{l.flight}
+      </button>
+      <LoadsButton flight={l.flight} date={l.depDate} compact
+        onLoads={() => onLoads({
+          segments: it.legs.map((x, k) => ({ ...toSeg(x), est: odds?.legs[k].level })),
+          focus: i,
+        })} />
+      {marks[segKey(toSeg(l))]?.checked && <span className="ok-text">Checked</span>}
+      <RatingTag mark={marks[segKey(toSeg(l))]} />
+      <span>{fmtDur(l.duration)}</span>
+      {l.aircraft && <span>{l.aircraft}</span>}
+      {l.depTerminal && <span>Terminal {l.depTerminal}</span>}
+      {l.codeshareOf && <span>Operated as {l.codeshareOf}</span>}
+      {l.alsoSoldAs?.length > 0 && <span>Also sold as {l.alsoSoldAs.slice(0, 3).join(', ')}</span>}
+      {odds && it.legs.length > 1 && <OddsTag odds={odds.legs[i]} compact />}
+      {l.verified === 'corrected' && (
+        <span className="warn-text">Time corrected from airline schedule (AirLabs had {l.airlabsDep})</span>
+      )}
+      {l.verified === 'match' && <span className="ok-text">On airline schedule</span>}
+      {l.updated && Date.now() - Date.parse(l.updated) > 30 * 86400000 && (
+        <span className="warn-text">Schedule data from {fmtDay(l.updated)}</span>
+      )}
+    </div>
+  );
   return (
     <article className="itin">
-      <div className="itin-head">
-        <div className="itin-total">{fmtDur(it.totalMin)}</div>
-        <div className="itin-stops">
+      <div className="itin-top">
+        <div className="itin-airlines">
+          {[...new Set(it.legs.map(l => l.airline))].slice(0, 3).map(a => <AirlineLogo key={a} code={a} size={28} />)}
+          <b>{it.legs.map(l => l.flight).join(' · ')}</b>
+        </div>
+        <div className="itin-tags">
           {price && (
             <span className={price.exact ? 'price-tag' : 'price-tag approx'}
               title={price.exact ? 'Recent fare for this flight' : 'Starting price for this airline'}>
@@ -261,15 +292,11 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
             </span>
           )}
           {showDest && <span className="tag">to {showDest}</span>}
-          {stopsLabel(it.stops)}
-          {it.stops > 0 && ` via ${it.airports.slice(1, -1).join(', ')}`}
         </div>
       </div>
-      <div className="itin-span">
-        Leaves {fmtDay(first.depDate)} {first.depTime}, arrives {fmtDay(last.arrDate)} {last.arrTime}
-        {last.arrUtc && ' UTC'}
-        {totalDays > 0 && <sup>+{totalDays}</sup>}
-      </div>
+      <TimeLine depTime={first.depTime} dep={first.dep} arrTime={`${last.arrTime}${last.arrUtc ? ' UTC' : ''}`} arr={last.arr}
+        plus={totalDays} mid={<>{fmtDur(it.totalMin)}<small>{it.stops ? `${stopsLabel(it.stops)} · ${it.airports.slice(1, -1).join(', ')}` : 'Nonstop'}</small></>} />
+      <div className="itin-span">{fmtDay(first.depDate)}</div>
       {odds && (
         <div className="odds-row">
           <span className="lbl">Standby estimate</span> <OddsTag odds={odds.trip} />
@@ -281,6 +308,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
             : `If you miss it: ${later} later option${later === 1 ? '' : 's'} today`}
         </div>
       )}
+      {it.legs.length === 1 ? <div className="itin-single">{legMeta(first, 0)}</div> : (
       <ol className="airway">
         {it.legs.map((l, i) => {
           const plus = dayDiff(first.depDate, l.arrDate);
@@ -296,31 +324,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
                   <b>{l.arr}</b> {l.arrTime}{l.arrUtc && ' UTC'}
                   {plus > 0 && <sup>+{plus}</sup>}
                 </div>
-                <div className="leg-meta">
-                  <button type="button" className="flight-link" onClick={() => onOpenFlight(l.flight, l.depDate)}>
-                    {AIRLINE_NAMES[l.airline] ? `${airlineName(l.airline)} ` : ''}{l.flight}
-                  </button>
-                  <LoadsButton flight={l.flight} date={l.depDate} compact
-                    onLoads={() => onLoads({
-                      segments: it.legs.map((x, k) => ({ ...toSeg(x), est: odds?.legs[k].level })),
-                      focus: i,
-                    })} />
-                  {marks[segKey(toSeg(l))]?.checked && <span className="ok-text">Checked</span>}
-                  <RatingTag mark={marks[segKey(toSeg(l))]} />
-                  <span>{fmtDur(l.duration)}</span>
-                  {l.aircraft && <span>{l.aircraft}</span>}
-                  {l.depTerminal && <span>Terminal {l.depTerminal}</span>}
-                  {l.codeshareOf && <span>Operated as {l.codeshareOf}</span>}
-                  {l.alsoSoldAs?.length > 0 && <span>Also sold as {l.alsoSoldAs.slice(0, 3).join(', ')}</span>}
-                  {odds && it.legs.length > 1 && <OddsTag odds={odds.legs[i]} compact />}
-                  {l.verified === 'corrected' && (
-                    <span className="warn-text">Time corrected from airline schedule (AirLabs had {l.airlabsDep})</span>
-                  )}
-                  {l.verified === 'match' && <span className="ok-text">On airline schedule</span>}
-                  {l.updated && Date.now() - Date.parse(l.updated) > 30 * 86400000 && (
-                    <span className="warn-text">Schedule data from {fmtDay(l.updated)}</span>
-                  )}
-                </div>
+                {legMeta(l, i)}
               </li>
               {lay && (
                 <li className="layover">
@@ -341,6 +345,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
         })}
         <li className="dest"><b>{last.arr}</b></li>
       </ol>
+      )}
     </article>
   );
 }
@@ -888,7 +893,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
                     onClick={() => onOpenFlight(f.flight, q.date)}>
                     <div className="dep-time">{f.depTime}</div>
                     <div>
-                      <div className="dep-dest">{f.arr}</div>
+                      <div className="dep-dest"><AirlineLogo code={f.airline} size={22} /> {f.arr}</div>
                       <div className="dep-sub">
                         {f.flight}
                         {!q.airline && AIRLINE_NAMES[f.airline] && ` ${airlineName(f.airline)}`}
@@ -1028,7 +1033,229 @@ function ScheduleCheck({ e }) {
   return <p className="meta-line ok-text">Matches the airline's schedule for this date.</p>;
 }
 
-function LegDetail({ e, checked }) {
+/* ---------- airline logos, time lines, flight card and map ---------- */
+const logoFailed = new Set();
+function AirlineLogo({ code, size = 28 }) {
+  const c = String(code || '').toUpperCase();
+  const [bad, setBad] = useState(() => !/^[A-Z0-9]{2}$/.test(c) || logoFailed.has(c));
+  if (bad) {
+    const hue = [...(c || '?')].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7);
+    return (
+      <span className="al-logo al-fallback" aria-hidden="true"
+        style={{ width: size, height: size, fontSize: Math.round(size * 0.4), background: `hsl(${hue} 45% 40%)` }}>{c || '?'}</span>
+    );
+  }
+  return (
+    <img className="al-logo" src={`/api/logo/${c}`} width={size} height={size} alt="" loading="lazy"
+      onError={() => { logoFailed.add(c); setBad(true); }} />
+  );
+}
+
+// "06:00 ATL ——— 1h 34m ——— 08:16 JFK"
+function TimeLine({ depTime, dep, arrTime, arr, mid, plus }) {
+  return (
+    <div className="tl">
+      <div className="tl-end"><b>{depTime || '—'}</b><span>{dep}</span></div>
+      <div className="tl-mid"><i /><span>{mid}</span><i /></div>
+      <div className="tl-end tl-r"><b>{arrTime || '—'}{plus > 0 && <sup>+{plus}</sup>}</b><span>{arr}</span></div>
+    </div>
+  );
+}
+
+const fmtSpan = min => (min >= 2880 ? `${Math.round(min / 1440)} days` : fmtDur(Math.max(0, Math.round(min))));
+function flightClock(e, now = Date.now()) {
+  const dep = e.depAbs;
+  const arr = e.arrAbs;
+  const mins = ms => (ms - now) / 60000;
+  return {
+    dep: dep && now < dep ? `Departs in ${fmtSpan(mins(dep))}` : e.status === 'scheduled' && !e.live ? 'Scheduled' : 'Departed',
+    arr: arr && now < arr ? `Arrives in ${fmtSpan(mins(arr))}` : arr ? (e.status === 'landed' || now > arr ? 'Arrived' : '') : '',
+    progress: dep && arr && arr > dep ? Math.min(1, Math.max(0, (now - dep) / (arr - dep))) : 0,
+  };
+}
+
+// The route arc: solid behind the plane, dashed ahead of it.
+function RouteArc({ progress }) {
+  const P0 = [8, 46], P1 = [80, -6], P2 = [152, 46];
+  const t = Math.min(0.9, Math.max(0.14, progress));
+  const lerp = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+  const A = lerp(P0, P1, t), B = lerp(P1, P2, t), M = lerp(A, B, t);
+  const ang = (Math.atan2(B[1] - A[1], B[0] - A[0]) * 180) / Math.PI + 90;
+  return (
+    <svg viewBox="0 0 160 54" className="fl-arc-svg" aria-hidden="true">
+      <path d={`M${P0} Q${A} ${M}`} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+      <path d={`M${M} Q${B} ${P2}`} fill="none" stroke="currentColor" strokeWidth="2.5" strokeDasharray="5 6" strokeLinecap="round" opacity=".7" />
+      <circle cx={P0[0]} cy={P0[1]} r="5" fill="currentColor" /><circle cx={P2[0]} cy={P2[1]} r="5" fill="currentColor" />
+      <g transform={`translate(${M[0]} ${M[1]}) rotate(${ang})`}>
+        <path d="M0-9c1.2 0 2 1 2 2.2v5l9 5.2v2.6L2 3.4v5.2l3 2.1v2.1L0 11.6l-5 1.2v-2.1l3-2.1V3.4L-11 6v-2.6l9-5.2v-5C-2-8-1.2-9 0-9Z" className="fl-plane" />
+      </g>
+    </svg>
+  );
+}
+
+function FlightHero({ e, flight, children }) {
+  const ap = useAirports([e.dep, e.arr]);
+  const t = e.times;
+  const depBest = fmtTime(t.actDep || t.estDep);
+  const arrBest = fmtTime(t.actArr || t.estArr);
+  const depSched = e.airlineSchedule?.schedDep || fmtTime(t.schedDep);
+  const arrSched = e.airlineSchedule?.schedArr || fmtTime(t.schedArr);
+  const statusLabel = e.status ? STATUS[e.status] || e.status : null;
+  const clock = flightClock(e);
+  const plus = t.schedDep && t.schedArr ? dayDiff(t.schedDep.date, t.schedArr.date) : 0;
+  const city = c => ap[c]?.city || e.airportNames?.[c === e.dep ? 'dep' : 'arr'] || '';
+  const gate = v => <span className={v ? 'gate-chip' : 'gate-chip tbd'}>{v || 'TBD'}</span>;
+  return (
+    <section className="panel fl-hero">
+      <div className="fl-top">
+        <AirlineLogo code={e.airline} size={30} />
+        <span className="fl-no">{flight}{AIRLINE_NAMES[e.airline] ? <small> {airlineName(e.airline)}</small> : null}</span>
+        {statusLabel && <span className={`status-pill s-${e.status}`}>{statusLabel}</span>}
+      </div>
+      <div className="fl-route">
+        <div>
+          <div className="fl-code">{e.dep}</div>
+          <div className="fl-time">{depBest || depSched || '—'}{depBest && depSched && depBest !== depSched && <s>{depSched}</s>}</div>
+          <div className="fl-city">{city(e.dep)}</div>
+        </div>
+        <div className="fl-arc">
+          <RouteArc progress={clock.progress} />
+          {e.duration && <span>{fmtDur(e.duration)}</span>}
+        </div>
+        <div className="fl-r">
+          <div className="fl-code">{e.arr}</div>
+          <div className="fl-time">{arrBest || arrSched || '—'}{plus > 0 && <sup>+{plus}</sup>}{arrBest && arrSched && arrBest !== arrSched && <s>{arrSched}</s>}</div>
+          <div className="fl-city">{city(e.arr)}</div>
+        </div>
+      </div>
+      <div className="fl-gates">
+        <div><span className="lbl">Departs</span> Terminal {gate(e.gates.depTerminal)} Gate {gate(e.gates.depGate)}</div>
+        <div><span className="lbl">Arrives</span> Terminal {gate(e.gates.arrTerminal)} Gate {gate(e.gates.arrGate)}
+          {e.gates.baggage && <> Bags {gate(e.gates.baggage)}</>}</div>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function FlightProgress({ e }) {
+  const t = e.times;
+  const [, tick] = useState(0);
+  useEffect(() => { const id = setInterval(() => tick(n => n + 1), 60000); return () => clearInterval(id); }, []);
+  const clock = flightClock(e);
+  const pct = e.position?.percent != null ? e.position.percent : clock.progress * 100;
+  const day = t.schedDep?.date;
+  return (
+    <section className="panel fl-info">
+      <h2>Flight info {day && <small>{fmtDay(day)}</small>}</h2>
+      <div className="meta-line">{e.duration ? `${fmtDur(e.duration)} flight time` : 'Flight time not listed'}</div>
+      <div className="fl-big">
+        <div><b>{fmtTime(t.actDep || t.estDep) || e.airlineSchedule?.schedDep || fmtTime(t.schedDep) || '—'}</b><span>{clock.dep}</span></div>
+        <div className="fl-r"><b>{fmtTime(t.actArr || t.estArr) || e.airlineSchedule?.schedArr || fmtTime(t.schedArr) || '—'}</b><span>{clock.arr}</span></div>
+      </div>
+      <div className="progress" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin="0" aria-valuemax="100">
+        <span style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
+      </div>
+      {(t.depDelay > 0 || t.arrDelay > 0) && (
+        <p className="warn-text">Running late{t.depDelay ? `: leaving ${t.depDelay} min behind schedule` : ''}{t.arrDelay ? `, arriving ${t.arrDelay} min late` : ''}.</p>
+      )}
+      <p className="hint">Times are local to each airport.{!e.live && ' Live times, gates and status appear close to departure.'}</p>
+    </section>
+  );
+}
+
+// Map: Leaflet (loaded only when needed) with CARTO tiles that match the theme.
+let leafletP = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve(window.L);
+  if (!leafletP) {
+    leafletP = new Promise((resolve, reject) => {
+      const css = document.createElement('link');
+      css.rel = 'stylesheet';
+      css.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css';
+      document.head.appendChild(css);
+      const js = document.createElement('script');
+      js.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js';
+      js.onload = () => resolve(window.L);
+      js.onerror = () => { leafletP = null; reject(new Error('Map unavailable')); };
+      document.head.appendChild(js);
+    });
+  }
+  return leafletP;
+}
+const isDarkTheme = () => {
+  const t = document.documentElement.dataset.theme;
+  return t === 'dark' || (t !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+};
+// Great-circle points between two [lat, lon] pairs, so long routes curve like real tracks.
+function greatCircle([la1, lo1], [la2, lo2], n = 64) {
+  const r = Math.PI / 180;
+  const p1 = [Math.cos(la1 * r) * Math.cos(lo1 * r), Math.cos(la1 * r) * Math.sin(lo1 * r), Math.sin(la1 * r)];
+  const p2 = [Math.cos(la2 * r) * Math.cos(lo2 * r), Math.cos(la2 * r) * Math.sin(lo2 * r), Math.sin(la2 * r)];
+  const d = Math.acos(Math.min(1, p1[0] * p2[0] + p1[1] * p2[1] + p1[2] * p2[2]));
+  if (!d) return [[la1, lo1], [la2, lo2]];
+  const out = [];
+  for (let i = 0; i <= n; i++) {
+    const f = i / n, a = Math.sin((1 - f) * d) / Math.sin(d), b = Math.sin(f * d) / Math.sin(d);
+    const x = a * p1[0] + b * p2[0], y = a * p1[1] + b * p2[1], z = a * p1[2] + b * p2[2];
+    out.push([Math.atan2(z, Math.hypot(x, y)) / r, Math.atan2(y, x) / r]);
+  }
+  return out;
+}
+const bearing = ([la1, lo1], [la2, lo2]) => {
+  const r = Math.PI / 180;
+  const y = Math.sin((lo2 - lo1) * r) * Math.cos(la2 * r);
+  const x = Math.cos(la1 * r) * Math.sin(la2 * r) - Math.sin(la1 * r) * Math.cos(la2 * r) * Math.cos((lo2 - lo1) * r);
+  return (Math.atan2(y, x) / r + 360) % 360;
+};
+
+function FlightMap({ e }) {
+  const ref = React.useRef(null);
+  const ap = useAirports([e.dep, e.arr]);
+  const A = ap[e.dep];
+  const B = ap[e.arr];
+  const [failed, setFailed] = useState(false);
+  const live = e.position && e.position.lat != null ? [e.position.lat, e.position.lng, e.position.heading] : null;
+  useEffect(() => {
+    if (!A || !B || !ref.current) return undefined;
+    let map = null;
+    let alive = true;
+    loadLeaflet().then(L => {
+      if (!alive || !ref.current) return;
+      map = L.map(ref.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: true });
+      L.tileLayer(`https://{s}.basemaps.cartocdn.com/${isDarkTheme() ? 'dark_all' : 'light_all'}/{z}/{x}/{y}{r}.png`, {
+        subdomains: 'abcd', maxZoom: 12, attribution: '© OpenStreetMap contributors © CARTO',
+      }).addTo(map);
+      const color = getComputedStyle(document.documentElement).getPropertyValue('--airway').trim() || '#4DA3FF';
+      const pts = greatCircle([A.lat, A.lon], [B.lat, B.lon]);
+      const prog = e.position?.percent != null ? e.position.percent / 100 : flightClock(e).progress;
+      const k = Math.round(prog * (pts.length - 1));
+      if (k > 0) L.polyline(pts.slice(0, k + 1), { color, weight: 3, opacity: 0.95 }).addTo(map);
+      L.polyline(pts.slice(k), { color, weight: 3, opacity: 0.8, dashArray: '6 8' }).addTo(map);
+      [A, B].forEach(p => L.circleMarker([p.lat, p.lon], { radius: 6, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1 })
+        .addTo(map).bindTooltip(p.code, { permanent: true, direction: 'top', offset: [0, -8], className: 'map-label' }));
+      let pos = live ? [live[0], live[1]] : prog > 0 && prog < 1 ? pts[k] : null;
+      if (pos) {
+        const head = live && live[2] != null ? live[2] : bearing(pts[Math.max(0, k - 1)], pts[Math.min(pts.length - 1, k + 1)]);
+        const icon = L.divIcon({
+          className: 'map-plane', iconSize: [30, 30], iconAnchor: [15, 15],
+          html: `<svg viewBox="-12 -12 24 24" width="30" height="30" style="transform:rotate(${head}deg)"><path d="M0-9c1.2 0 2 1 2 2.2v5l9 5.2v2.6L2 3.4v5.2l3 2.1v2.1L0 11.6l-5 1.2v-2.1l3-2.1V3.4L-11 6v-2.6l9-5.2v-5C-2-8-1.2-9 0-9Z"/></svg>`,
+        });
+        L.marker(pos, { icon, interactive: false }).addTo(map);
+      }
+      map.fitBounds(L.latLngBounds(pts), { padding: [36, 36] });
+    }).catch(() => setFailed(true));
+    return () => { alive = false; if (map) map.remove(); };
+  }, [A && A.code, B && B.code, live && live.join(',')]);
+  if (failed || (A === null || B === null)) return null;
+  return (
+    <section className="panel fl-map-card">
+      <div ref={ref} className="fl-map" role="img" aria-label={`Map of the route from ${e.dep} to ${e.arr}`} />
+    </section>
+  );
+}
+
+function LegDetail({ e, checked, flight, actions }) {
   const t = e.times;
   const depBest = t.actDep || t.estDep;
   const arrBest = t.actArr || t.estArr;
@@ -1036,43 +1263,12 @@ function LegDetail({ e, checked }) {
   const cab = e.cabin;
   const ac = e.aircraft;
   return (
+    <>
+    <FlightHero e={e} flight={flight || ''}>{actions}</FlightHero>
+    <FlightProgress e={e} />
+    <FlightMap e={e} />
     <article className="panel detail">
-      <div className="route-hero">
-        <div>
-          <div className="hero-code">{e.dep}</div>
-          <div className="meta-line">{e.airportNames?.dep || ''}</div>
-        </div>
-        <div className="hero-mid">
-          {e.duration && <span>{fmtDur(e.duration)}</span>}
-          <span className="hero-line" aria-hidden="true" />
-          {statusLabel && <span className={`status-pill s-${e.status}`}>{statusLabel}</span>}
-        </div>
-        <div className="hero-right">
-          <div className="hero-code">{e.arr}</div>
-          <div className="meta-line">{e.airportNames?.arr || ''}</div>
-        </div>
-      </div>
-
       {checked && <ScheduleCheck e={e} />}
-
-      <table className="times">
-        <thead>
-          <tr><th scope="col"><span className="sr">Event</span></th><th scope="col">Scheduled</th><th scope="col">{t.actDep || t.actArr ? 'Actual' : 'Estimated'}</th></tr>
-        </thead>
-        <tbody>
-          <tr>
-            <th scope="row">Departs</th>
-            <td>{fmtTime(t.schedDep)}</td>
-            <td>{fmtTime(depBest) || '—'}{t.depDelay ? <span className="warn-text"> +{t.depDelay}m</span> : null}</td>
-          </tr>
-          <tr>
-            <th scope="row">Arrives</th>
-            <td>{fmtTime(t.schedArr)}{t.schedDep && t.schedArr && dayDiff(t.schedDep.date, t.schedArr.date) > 0 && <sup>+{dayDiff(t.schedDep.date, t.schedArr.date)}</sup>}</td>
-            <td>{fmtTime(arrBest) || '—'}{t.arrDelay ? <span className="warn-text"> +{t.arrDelay}m</span> : null}</td>
-          </tr>
-        </tbody>
-      </table>
-      <p className="meta-line">Times are local to each airport.{!e.live && ' Live times, gates and status appear close to departure.'}</p>
       <p className="odds-row">
         <span className="lbl">Standby estimate</span>{' '}
         <OddsTag odds={legOdds({ depDate: e.times.schedDep?.date, depTime: e.airlineSchedule?.schedDep || e.times.schedDep?.time, aircraft: e.aircraft.type })} />
@@ -1080,11 +1276,6 @@ function LegDetail({ e, checked }) {
       <p className="hint">An estimate from the day, season, time and plane size. It's not real load data; check TravelNet for that.</p>
 
       <KV rows={[
-        ['Departure terminal', e.gates.depTerminal],
-        ['Departure gate', e.gates.depGate],
-        ['Arrival terminal', e.gates.arrTerminal],
-        ['Arrival gate', e.gates.arrGate],
-        ['Baggage claim', e.gates.baggage],
         ['Operated as', e.codeshareOf],
         ['Schedule data updated', e.scheduleUpdated ? fmtDay(e.scheduleUpdated) : null],
       ]} />
@@ -1106,11 +1297,6 @@ function LegDetail({ e, checked }) {
       {e.position && (
         <section className="sub">
           <h3>In flight</h3>
-          {e.position.percent != null && (
-            <div className="progress" role="progressbar" aria-valuenow={e.position.percent} aria-valuemin="0" aria-valuemax="100">
-              <span style={{ width: `${Math.min(100, Math.max(0, e.position.percent))}%` }} />
-            </div>
-          )}
           <KV rows={[
             ['Altitude', e.position.altFt != null ? `${e.position.altFt.toLocaleString()} ft` : null],
             ['Ground speed', e.position.speedKt != null ? `${e.position.speedKt} kt` : null],
@@ -1171,6 +1357,7 @@ function LegDetail({ e, checked }) {
         </div>
       </section>
     </article>
+    </>
   );
 }
 
@@ -1257,7 +1444,7 @@ function FlightTab({ settings, request, onLoads }) {
             </div>
           )}
           {d.adbCheck?.error && <p className="meta-line">Couldn't check the airline's schedule: {d.adbCheck.error}</p>}
-          {d.legs.map((e, i) => <LegDetail key={i} e={e} checked={d.adbCheck?.found === true} />)}
+          {d.legs.map((e, i) => <LegDetail key={i} e={e} flight={d.flight} checked={d.adbCheck?.found === true} />)}
           {d.runDays?.length > 0 && d.legs.length > 0 && (
             <p className="meta-line">Scheduled on: {d.runDays.map(x => x[0].toUpperCase() + x.slice(1)).join(', ')}</p>
           )}
@@ -1915,8 +2102,63 @@ function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTra
   );
 }
 
+/* ---------- one flight, full screen (opened from Plan) ---------- */
+function FlightSheet({ seg, settings, onClose, onOpenTravelNet, onAskLoads }) {
+  const [state, setState] = useState({ status: 'loading' });
+  useEffect(() => {
+    let alive = true;
+    apiCached('/api/flight', { flight: seg.flight, date: seg.date }, settings, 5 * 60e3)
+      .then(d => alive && setState({ status: 'done', d }))
+      .catch(err => alive && setState({ status: 'error', error: err.message }));
+    return () => { alive = false; };
+  }, [seg.flight, seg.date]);
+  useEffect(() => {
+    const esc = ev => ev.key === 'Escape' && onClose();
+    document.addEventListener('keydown', esc);
+    document.body.style.overflow = 'hidden';
+    return () => { document.removeEventListener('keydown', esc); document.body.style.overflow = ''; };
+  }, []);
+  const d = state.d;
+  const e = d && (d.legs.find(x => x.dep === seg.dep) || d.legs[0]);
+  const share = async () => {
+    const text = `${seg.flight} ${seg.dep} to ${seg.arr}, ${fmtDay(seg.date)}${seg.time ? ` at ${seg.time}` : ''}`;
+    try {
+      if (navigator.share) await navigator.share({ title: seg.flight, text });
+      else { await navigator.clipboard?.writeText(text); }
+    } catch {}
+  };
+  const future = !seg.depAbs || seg.depAbs > Date.now();
+  const actions = (
+    <div className="fl-actions">
+      <button type="button" onClick={() => onOpenTravelNet(seg)}><span aria-hidden="true">↗</span> Check loads in TravelNet</button>
+      {future && <button type="button" onClick={() => onAskLoads(seg)}><span aria-hidden="true">✦</span> Ask others for loads</button>}
+      {seg.depAbs && seg.depAbs - Date.now() > 3600e3 && (
+        <a href={reminderUrl(seg, 3, 'Check loads')}><span aria-hidden="true">⏰</span> Remind me 3 hours before</a>
+      )}
+    </div>
+  );
+  return (
+    <div className="fl-sheet" role="dialog" aria-modal="true" aria-label={`Flight ${seg.flight}`}>
+      <div className="fl-sheet-inner">
+        <div className="fl-bar">
+          <button type="button" className="round-btn" onClick={onClose} aria-label="Close">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+          <button type="button" className="round-btn" onClick={share} aria-label="Share">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" /></svg>
+          </button>
+        </div>
+        {state.status === 'loading' && <Loading text={`Loading ${seg.flight}…`} />}
+        {state.status === 'error' && <div className="error">{state.error}</div>}
+        {d && !e && <div className="empty">{d.message || `${seg.flight} isn't on the schedule for that date.`}</div>}
+        {e && <LegDetail e={e} flight={d.flight} checked={d.adbCheck?.found === true} actions={actions} />}
+      </div>
+    </div>
+  );
+}
+
 /* ---------- standby plan ---------- */
-function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId }) {
+function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight }) {
   const [status, setStatus] = useState({});
   const [busy, setBusy] = useState('');
 
@@ -1990,8 +2232,18 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                     const st = status[segKey(s)];
                     return (
                       <div key={segKey(s)} className="plan-seg">
-                        <b>{s.flight}</b> {s.dep} {s.time} to {s.arr} {s.arrTime || ''}
-                        <RatingTag mark={marks[segKey(s)]} />
+                        <button type="button" className="seg-card" disabled={!onOpenFlight} onClick={() => onOpenFlight && onOpenFlight(s)}>
+                          <span className="seg-card-top">
+                            <AirlineLogo code={s.airline || s.flight.slice(0, 2)} size={24} />
+                            <b>{s.flight}</b>
+                            <span className="meta-line">{fmtDay(s.date)}</span>
+                            <RatingTag mark={marks[segKey(s)]} />
+                            {onOpenFlight && <span className="seg-chev" aria-hidden="true">›</span>}
+                          </span>
+                          <TimeLine depTime={s.time} dep={s.dep} arrTime={s.arrTime} arr={s.arr}
+                            plus={s.arrDate && s.arrDate !== s.date ? dayDiff(s.date, s.arrDate) : 0}
+                            mid={s.depAbs && s.arrAbs ? fmtDur(Math.round((s.arrAbs - s.depAbs) / 60000)) : ''} />
+                        </button>
                         {(() => {
                           // Delay rescue: does a late flight break the next connection?
                           const k = o.segments.indexOf(s);
@@ -2158,7 +2410,7 @@ function RequestCard({ r, settings, onOpenTravelNet, onChanged, onToast }) {
   return (
     <section className="panel request">
       <div className="sheet-head">
-        <h2>{r.flight} {r.dep} to {r.arr}</h2>
+        <h2 className="req-title"><AirlineLogo code={r.airline || r.flight.slice(0, 2)} size={26} /> {r.flight} {r.dep} to {r.arr}</h2>
         {r.answers.length > 0 ? <span className="tag ok">{r.answers.length} answer{r.answers.length === 1 ? '' : 's'}</span>
           : <span className="tag warn">Waiting</span>}
       </div>
@@ -2246,7 +2498,9 @@ function AskForm({ settings, onAsk }) {
               {found.flights.map(f => (
                 <li key={f.flight + f.dep + f.time}>
                   <button type="button" className="pick" aria-pressed={pick?.sig === f.sig} onClick={() => setPick(f)}>
-                    <b>{f.flight}</b> {f.dep} {f.time} to {f.arr} {f.arrTime}
+                    <span className="pick-top"><AirlineLogo code={f.airline} size={22} /><b>{f.flight}</b></span>
+                    <TimeLine depTime={f.time} dep={f.dep} arrTime={f.arrTime} arr={f.arr}
+                      mid={f.depAbs && f.arrAbs ? fmtDur(Math.round((f.arrAbs - f.depAbs) / 60000)) : ''} />
                     <span className="meta-line">
                       {fmtDay(f.date)}{f.aircraft ? ` · ${f.aircraft}` : ''}{f.operatedBy ? ` · flown as ${f.operatedBy}` : ''}
                     </span>
@@ -2928,6 +3182,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const openTrip = trip => setSheet(trip);
   const [pushInfo, setPushInfo] = useState(null);
   const [requestsKey, setRequestsKey] = useState(0);
+  const [flightSheet, setFlightSheet] = useState(null);
   useEffect(() => {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     fetch('/api/push/key').then(r => r.json()).then(setPushInfo).catch(() => {});
@@ -3186,6 +3441,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         <div hidden={tab !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} /></div>
         <div hidden={tab !== 'plan'}>
           <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow}
+            onOpenFlight={seg => setFlightSheet(seg)}
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
         <div hidden={tab !== 'requests'}>
@@ -3200,6 +3456,10 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         <TripSheet trip={sheet} settings={settings} marks={marks} setMark={setMark} plans={plans}
           onAddPlan={addToPlan} onOpenTravelNet={openTravelNet} onStaffTraveler={openStaffTraveler} onAskLoads={askLoads}
           onClose={() => setSheet(null)} />
+      )}
+      {flightSheet && (
+        <FlightSheet seg={flightSheet} settings={settings} onClose={() => setFlightSheet(null)}
+          onOpenTravelNet={openTravelNet} onAskLoads={askLoads} />
       )}
       {toast && <div className="toast" role="status">{toast}</div>}
       <nav className="tabbar" aria-label="Sections">

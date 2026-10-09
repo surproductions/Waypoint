@@ -12,7 +12,8 @@ iPhone (often saved to the Home Screen).
   at an allowed airline domain (default delta.com) or an address the admin approved;
   the admin signs in with ADMIN_PASSWORD and can revoke, restore and delete accounts.
   Public without sign-in: /api/version, /api/auth/*, /api/push/key, /api/alerts/run,
-  /api/ics, family links (/api/share/:id, plus /api/flight for flights in that plan).
+  /api/ics, /api/logo/:code, family links (/api/share/:id, plus /api/flight for flights in
+  that plan).
 - Load requests (lib/requests.js) are one feed shared by every signed-in account
   (the user chose this over private groups). People
   type what they saw in TravelNet; requests plus answers are deleted the day after the
@@ -45,6 +46,11 @@ iPhone (often saved to the Home Screen).
   blue (--airway) for anything highlighted; colors are CSS variables in styles.css.
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
   via window.applyTheme in index.html, applied before first paint.
+- Flight UI: AirlineLogo (from /api/logo/:code, a server cache of pics.avs.io; falls back
+  to a code badge), TimeLine rows, FlightHero/FlightProgress/FlightMap at the top of
+  LegDetail (Flight tab, and FlightSheet opened by tapping a flight in Plan). The map is
+  Leaflet loaded on demand from cdnjs with CARTO tiles matching the theme (attribution
+  required); no extra API calls beyond /api/flight (cached 5 min on the phone).
 - lib/engine.js: routes (AirLabs weekly patterns), codeshare dedupe onto the
   operating flight (regional carriers shown under their mainline brand via
   REGIONAL_BRANDS), connection search up to 3 stops with Pareto pruning.

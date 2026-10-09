@@ -31,7 +31,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.26';
+const VERSION = '2026-10-03.27';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -63,7 +63,7 @@ async function sharedFlightAllowed(req) {
   const flight = String(req.query.flight || '').toUpperCase();
   return Boolean(entry?.plan?.options?.some(o => o.segments.some(s => s.flight === flight && s.date === req.query.date)));
 }
-const PUBLIC_API = [/^\/version$/, /^\/auth\//, /^\/push\/key$/, /^\/alerts\/run$/, /^\/ics$/];
+const PUBLIC_API = [/^\/version$/, /^\/auth\//, /^\/push\/key$/, /^\/alerts\/run$/, /^\/ics$/, /^\/logo\/[A-Z0-9]{2}$/];
 app.use('/api', async (req, res, next) => {
   try {
     req.auth = await accounts.session(tokenOf(req));
@@ -420,6 +420,26 @@ app.get('/api/nearby', (req, res) => {
   const radius = num(req.query.miles, 150, 25, 400);
   res.json({ airport: places.info(code), nearby: places.nearby(code, radius, 4) });
 });
+
+// Airline logos (Travelpayouts' free logo CDN), cached here so phones load them fast.
+const logos = new Map();
+app.get('/api/logo/:code', wrap(async (req, res) => {
+  const code = String(req.params.code || '').toUpperCase();
+  if (!/^[A-Z0-9]{2}$/.test(code)) throw new HttpError('Bad airline code.', 400);
+  let hit = logos.get(code);
+  if (!hit || (!hit.body && Date.now() - hit.t > 6 * 3600e3)) {
+    hit = { t: Date.now(), body: null };
+    try {
+      const r = await fetch(`https://pics.avs.io/120/120/${code}@2x.png`, { signal: AbortSignal.timeout(6000) });
+      const type = r.headers.get('content-type') || '';
+      if (r.ok && type.startsWith('image/')) hit = { t: Date.now(), body: Buffer.from(await r.arrayBuffer()), type };
+    } catch {}
+    if (logos.size > 400) logos.clear();
+    logos.set(code, hit);
+  }
+  if (!hit.body) return res.status(404).set('Cache-Control', 'public, max-age=3600').end();
+  res.set({ 'Content-Type': hit.type, 'Cache-Control': 'public, max-age=2592000, immutable' }).send(hit.body);
+}));
 
 app.get('/api/airport', (req, res) => {
   const codes = String(req.query.codes || '').toUpperCase().split(',').filter(c => /^[A-Z]{3}$/.test(c)).slice(0, 20);

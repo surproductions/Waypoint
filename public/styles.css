@@ -651,3 +651,104 @@ summary { cursor: pointer; color: var(--water); }
 /* ---------- appearance ---------- */
 .theme-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
 .theme-pick .chip { justify-content: center; text-align: center; }
+
+/* ---------- airline logos and time lines ---------- */
+.al-logo {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  border-radius: 8px; background: #fff; object-fit: contain; vertical-align: middle;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.al-fallback { color: #fff; font-weight: 700; letter-spacing: .02em; font-family: var(--text); }
+.tl { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; margin-top: 10px; }
+.tl-end { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.tl-end b { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.tl-end span { color: var(--ink-2); font-size: 14px; font-weight: 500; }
+.tl-r { justify-content: flex-end; }
+.tl-mid { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink-2); font-size: 13px; font-weight: 500; }
+.tl-mid i { flex: 1; height: 1px; background: var(--rule); min-width: 8px; }
+.tl-mid span { display: flex; flex-direction: column; align-items: center; text-align: center; line-height: 1.25; white-space: nowrap; }
+.tl-mid small { font-size: 11px; color: var(--ink-2); }
+@media (max-width: 360px) { .tl-end b { font-size: 19px; } .tl { gap: 6px; } }
+
+/* search result cards */
+.itin-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.itin-airlines { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.itin-airlines .al-logo + .al-logo { margin-left: -14px; }
+.itin-airlines b { font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.itin-tags { display: flex; gap: 6px; align-items: center; flex: none; }
+.leg-meta .al-logo { margin-right: -2px; }
+.dep-dest { display: flex; align-items: center; gap: 8px; }
+.req-title { display: flex; align-items: center; gap: 10px; }
+.pick-top { display: flex; align-items: center; gap: 8px; }
+.pick .tl { margin-top: 6px; }
+.pick .tl-end b { font-size: 18px; }
+
+/* plan flight cards */
+.seg-card {
+  display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+  background: var(--sheet); border: 1px solid var(--rule); border-radius: 16px; padding: 12px 14px; margin: 4px 0;
+}
+.seg-card:disabled { cursor: default; }
+.seg-card:active:not(:disabled) { transform: scale(.99); }
+.seg-card-top { display: flex; align-items: center; gap: 8px; }
+.seg-card-top b { font-size: 16px; }
+.seg-card-top .meta-line { margin: 0; }
+.seg-chev { margin-left: auto; font-size: 24px; line-height: 1; color: var(--ink-2); }
+
+/* ---------- full-screen flight view ---------- */
+.fl-sheet {
+  position: fixed; inset: 0; z-index: 40; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  background: var(--paper); animation: fl-in .22s ease-out both;
+}
+@keyframes fl-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+.fl-sheet-inner { max-width: 640px; margin: 0 auto; padding: calc(10px + env(safe-area-inset-top, 0px)) 16px calc(32px + env(safe-area-inset-bottom, 0px)); }
+.fl-bar { display: flex; justify-content: space-between; margin-bottom: 8px; }
+.round-btn {
+  width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
+  background: var(--sheet); color: var(--ink); border: 1px solid var(--rule);
+}
+.fl-hero { padding: 18px; }
+.fl-top { display: flex; align-items: center; gap: 10px; }
+.fl-no { font-weight: 600; font-size: 16px; color: var(--ink-2); }
+.fl-no small { font-weight: 500; font-size: 14px; }
+.fl-top .status-pill { margin-left: auto; }
+.fl-route { display: grid; grid-template-columns: auto 1fr auto; align-items: start; gap: 8px; margin-top: 12px; }
+.fl-r { text-align: right; }
+.fl-code { font: 700 36px/1 var(--display); letter-spacing: .02em; }
+.fl-time { margin-top: 6px; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fl-time s { margin-left: 6px; font-weight: 400; font-size: 14px; color: var(--ink-2); }
+.fl-city { color: var(--ink-2); font-size: 14px; line-height: 1.3; max-width: 34vw; }
+.fl-arc { display: flex; flex-direction: column; align-items: center; color: var(--airway); min-width: 0; }
+.fl-arc-svg { width: 100%; max-width: 170px; height: auto; overflow: visible; }
+.fl-plane { fill: var(--ink); }
+.fl-arc span { margin-top: -4px; color: var(--ink-2); font-size: 14px; font-weight: 600; }
+.fl-gates { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--rule); display: grid; gap: 8px; font-size: 14px; color: var(--ink-2); }
+.fl-gates .lbl { display: inline-block; min-width: 62px; }
+.gate-chip {
+  display: inline-block; min-width: 40px; text-align: center; margin: 0 6px 0 2px; padding: 2px 10px; border-radius: 999px;
+  background: var(--airway); color: var(--on-airway); font-weight: 700; font-size: 14px;
+}
+.gate-chip.tbd { background: var(--airway-soft); color: var(--airway); }
+.fl-actions { display: grid; margin-top: 14px; border-top: 1px solid var(--rule); }
+.fl-actions button, .fl-actions a {
+  display: flex; align-items: center; gap: 12px; text-align: left; padding: 13px 2px; font: 500 16px var(--text);
+  background: none; border: 0; border-bottom: 1px solid var(--rule); color: var(--ink); text-decoration: none; cursor: pointer;
+}
+.fl-actions > :last-child { border-bottom: 0; padding-bottom: 2px; }
+.fl-actions span { color: var(--airway); width: 20px; text-align: center; }
+.fl-info h2 small { font-family: var(--text); font-weight: 400; font-size: 16px; color: var(--ink-2); margin-left: 6px; }
+.fl-big { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; }
+.fl-big b { display: block; font-size: 34px; line-height: 1.1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fl-big span { color: var(--ink-2); font-size: 14px; }
+.fl-info .progress { height: 10px; border-radius: 6px; border: 0; background: var(--airway-soft); margin: 14px 0 6px; }
+.fl-map-card { padding: 0; overflow: hidden; }
+.fl-map { height: 260px; width: 100%; background: var(--paper); }
+.leaflet-container { font-family: var(--text); }
+.map-label { background: var(--sheet); color: var(--ink); border: 0; font-weight: 700; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
+.map-label::before { display: none; }
+.map-plane svg path { fill: var(--ink); stroke: var(--paper); stroke-width: 1; }
+
+.itin-single { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.itin-single .leg-meta { margin: 0; }
+.seg-card .tl-end b { font-size: 19px; }
+.seg-card .tl { gap: 6px; }
