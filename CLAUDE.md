@@ -56,10 +56,12 @@ iPhone (often saved to the Home Screen).
 - Flight UI: AirlineLogo (from /api/logo/:code?v=2, a server cache of gstatic/kiwi/avs logos,
   square marks first; falls back to a code badge), TimeLine rows, FlightHero/FlightProgress/FlightMap at the top of
   LegDetail (Flight tab, and FlightSheet opened by tapping a flight in Plan, Routes results,
-  Departures or Shared loads). The map is Leaflet loaded on demand from cdnjs: dark mode
-  uses NASA GIBS VIIRS_Black_Marble night-lights tiles (free, no key, native zoom 8),
-  falling back after 3 tile errors to OpenStreetMap CSS-darkened; light mode uses
-  OpenStreetMap (attribution required); no extra
+  Departures or Shared loads). The map is Leaflet loaded on demand from cdnjs, aiming for
+  an Apple Maps look without MapKit: NASA GIBS BlueMarble_ShadedRelief_Bathymetry daytime
+  imagery (free, no key, native zoom 8) in both themes, falling back after 3 tile errors to
+  OpenStreetMap; big-city labels from /api/airports/list (rows carry lat/lon); the plane
+  sits on the route (live position, else by time; nudged off the end dots); credits are
+  behind a small "i" button (keep it; NASA/OSM ask for attribution); no extra
   API calls beyond /api/flight (cached 5 min on the phone).
 - Shared loads: FlightLoads (Loads sheet, flight screen) and Routes → Shared loads
   (LoadsBoard: filters, best-chance sort) read the Requests feed via useLoadsFeed (one

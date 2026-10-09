@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.39';
+const APP_VERSION = '2026-10-03.40';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -173,7 +173,7 @@ const airlineName = code => AIRLINE_NAMES[code] || code;
  * A field only accepts a real code: pick a suggestion, type the code, or type a
  * city or name that clearly matches; anything else is rejected.
  */
-const PLACES_KEY = 'waypoint.places.v1';
+const PLACES_KEY = 'waypoint.places.v2';
 const places = { airports: null, airportBy: new Map(), airlines: null, airlineBy: new Map(), p: null, subs: new Set() };
 function setPlaces(d) {
   if (d.airports?.length) {
@@ -1394,12 +1394,22 @@ const bearing = ([la1, lo1], [la2, lo2]) => {
   return (Math.atan2(y, x) / r + 360) % 360;
 };
 
+// Apple Maps-like look without MapKit: NASA's daytime Blue Marble imagery (green and
+// brown land, deep-blue oceans with depth; free, no key) in both light and dark mode,
+// with city names along the route. Falls back to OpenStreetMap if NASA doesn't load.
+const NASA_DAY = ['default', '2004-08-01'].map(t =>
+  `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/${t}/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg`);
+const PLANE_PATH = 'M0-9c1.2 0 2 1 2 2.2v5l9 5.2v2.6L2 3.4v5.2l3 2.1v2.1L0 11.6l-5 1.2v-2.1l3-2.1V3.4L-11 6v-2.6l9-5.2v-5C-2-8-1.2-9 0-9Z';
+
 function FlightMap({ e }) {
   const ref = React.useRef(null);
   const ap = useAirports([e.dep, e.arr]);
+  usePlaces();
   const A = ap[e.dep];
   const B = ap[e.arr];
   const [failed, setFailed] = useState(false);
+  const [credit, setCredit] = useState('');
+  const [showCredit, setShowCredit] = useState(false);
   const live = e.position && e.position.lat != null ? [e.position.lat, e.position.lng, e.position.heading] : null;
   useEffect(() => {
     if (!A || !B || !ref.current) return undefined;
@@ -1408,47 +1418,85 @@ function FlightMap({ e }) {
     let watch = null;
     loadLeaflet().then(L => {
       if (!alive || !ref.current) return;
-      map = L.map(ref.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: true, maxZoom: 10 });
-      // Dark mode: NASA's "Earth at night" city lights (free, no key). If those tiles
-      // don't load, fall back to OpenStreetMap darkened with CSS. Light mode: OpenStreetMap.
-      const osm = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 12, attribution: '© OpenStreetMap contributors',
-      });
-      if (isDarkTheme()) {
-        const night = L.tileLayer('https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', {
-          maxNativeZoom: 8, maxZoom: 10, attribution: 'Imagery: NASA Earth Observatory / GIBS',
-        });
+      map = L.map(ref.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: false, maxZoom: 8 });
+      // Try NASA imagery; after a few failed tiles move to the next source.
+      const sources = [
+        ...NASA_DAY.map(url => ({ url, opts: { maxNativeZoom: 8, maxZoom: 8 }, credit: 'Imagery: NASA Blue Marble (NASA Earth Observatory / GIBS)' })),
+        { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', opts: { maxZoom: 8 }, credit: '© OpenStreetMap contributors', osm: true },
+      ];
+      const use = n => {
+        const src = sources[n];
+        const layer = L.tileLayer(src.url, src.opts);
         let fails = 0;
-        night.on('tileerror', () => {
-          if (++fails === 3 && map) {
-            map.removeLayer(night);
-            ref.current?.classList.add('map-dark');
-            osm().addTo(map);
-          }
+        layer.on('tileerror', () => {
+          if (++fails === 3 && map && n + 1 < sources.length) { map.removeLayer(layer); use(n + 1); }
         });
-        night.addTo(map);
-      } else {
-        osm().addTo(map);
-      }
-      const color = getComputedStyle(document.documentElement).getPropertyValue('--airway').trim() || '#4DA3FF';
+        ref.current?.classList.toggle('map-dark', Boolean(src.osm) && isDarkTheme());
+        setCredit(src.credit);
+        layer.addTo(map).bringToBack();
+      };
+      use(0);
+
       const pts = greatCircle([A.lat, A.lon], [B.lat, B.lon]);
-      const prog = e.position?.percent != null ? e.position.percent / 100 : flightClock(e).progress;
+      const prog = e.position?.percent != null ? Math.min(1, Math.max(0, e.position.percent / 100)) : flightClock(e).progress;
       const k = Math.round(prog * (pts.length - 1));
-      if (k > 0) L.polyline(pts.slice(0, k + 1), { color, weight: 3, opacity: 0.95 }).addTo(map);
-      L.polyline(pts.slice(k), { color, weight: 3, opacity: 0.8, dashArray: '6 8' }).addTo(map);
-      [A, B].forEach(p => L.circleMarker([p.lat, p.lon], { radius: 6, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1 })
-        .addTo(map).bindTooltip(p.code, { permanent: true, direction: 'top', offset: [0, -8], className: 'map-label' }));
-      let pos = live ? [live[0], live[1]] : prog > 0 && prog < 1 ? pts[k] : null;
-      if (pos) {
-        const head = live && live[2] != null ? live[2] : bearing(pts[Math.max(0, k - 1)], pts[Math.min(pts.length - 1, k + 1)]);
-        const icon = L.divIcon({
-          className: 'map-plane', iconSize: [30, 30], iconAnchor: [15, 15],
-          html: `<svg viewBox="-12 -12 24 24" width="30" height="30" style="transform:rotate(${head}deg)"><path d="M0-9c1.2 0 2 1 2 2.2v5l9 5.2v2.6L2 3.4v5.2l3 2.1v2.1L0 11.6l-5 1.2v-2.1l3-2.1V3.4L-11 6v-2.6l9-5.2v-5C-2-8-1.2-9 0-9Z"/></svg>`,
-        });
-        L.marker(pos, { icon, interactive: false }).addTo(map);
-      }
+      // Flown part solid, the rest dashed; a soft glow underneath like Apple's route lines.
+      L.polyline(pts, { color: '#ffffff', weight: 7, opacity: 0.18 }).addTo(map);
+      if (k > 0) L.polyline(pts.slice(0, k + 1), { color: '#5AB2FF', weight: 3.5, opacity: 1 }).addTo(map);
+      if (k < pts.length - 1) L.polyline(pts.slice(k), { color: '#CFE6FF', weight: 3, opacity: 0.95, dashArray: '2 8', lineCap: 'round' }).addTo(map);
+      [A, B].forEach(p => L.circleMarker([p.lat, p.lon], { radius: 7, color: '#ffffff', weight: 3, fillColor: '#2F8CFF', fillOpacity: 1 })
+        .addTo(map).bindTooltip(p.code, { permanent: true, direction: 'top', offset: [0, -9], className: 'map-label' }));
+
+      // The plane is always on the route: at the start before departure, moving along it
+      // in the air (live position when the airline reports one), at the end once landed.
+      // Nudge it a little along the line at either end so it doesn't hide the airport dot.
+      const kp = Math.min(pts.length - 4, Math.max(3, k));
+      const pos = live ? [live[0], live[1]] : pts[kp];
+      const head = live && live[2] != null ? live[2]
+        : bearing(pts[kp - 1], pts[kp + 1]);
+      L.marker(pos, {
+        interactive: false, zIndexOffset: 1000,
+        icon: L.divIcon({
+          className: 'map-plane', iconSize: [36, 36], iconAnchor: [18, 18],
+          html: `<svg viewBox="-13 -13 26 26" width="36" height="36" style="transform:rotate(${head}deg)"><path d="${PLANE_PATH}"/></svg>`,
+        }),
+      }).addTo(map);
+
       const bounds = L.latLngBounds(pts);
-      const fit = () => { map.invalidateSize(); map.fitBounds(bounds, { padding: [36, 36] }); };
+      let cityLayer = null;
+      // A few big-city names near the route, spaced out, like Apple Maps at this zoom.
+      const labelCities = () => {
+        if (cityLayer) map.removeLayer(cityLayer);
+        cityLayer = L.layerGroup().addTo(map);
+        if (!places.airports) return;
+        const view = map.getBounds();
+        // Airport dots and their code boxes above them are taken.
+        const used = [A, B].flatMap(p => {
+          const d = map.latLngToContainerPoint([p.lat, p.lon]);
+          return [d, { x: d.x, y: d.y - 28 }, { x: d.x - 40, y: d.y - 28 }, { x: d.x - 40, y: d.y }];
+        });
+        const seen = new Set([A.city, B.city].filter(Boolean));
+        let n = 0;
+        for (const row of places.airports) {
+          if (n >= 7) break;
+          const [, city, , , routes, lat, lon] = row;
+          if (lat == null || !city || seen.has(city) || routes < 40 || !view.contains([lat, lon])) continue;
+          const pt = map.latLngToContainerPoint([lat, lon]);
+          const size = map.getSize();
+          const width = city.length * 8 + 16;
+          // Keep the whole label inside the map and away from other labels.
+          if (pt.x < 6 || pt.x + width > size.x - 6 || pt.y < 14 || pt.y > size.y - 30) continue;
+          if (used.some(u => Math.abs(u.x - pt.x) < 90 && Math.abs(u.y - pt.y) < 26)) continue;
+          used.push(pt);
+          seen.add(city);
+          n++;
+          L.marker([lat, lon], {
+            interactive: false,
+            icon: L.divIcon({ className: 'map-city', iconSize: null, iconAnchor: [4, 4], html: `<i></i><span>${city.replace(/[<>&]/g, '')}</span>` }),
+          }).addTo(cityLayer);
+        }
+      };
+      const fit = () => { map.invalidateSize(); map.fitBounds(bounds, { padding: [40, 40], maxZoom: 7 }); labelCities(); };
       fit();
       // The map may start hidden (another tab) or change size; redraw whenever its box changes.
       if (window.ResizeObserver) {
@@ -1464,11 +1512,15 @@ function FlightMap({ e }) {
       }
     }).catch(() => setFailed(true));
     return () => { alive = false; if (watch) watch.disconnect(); if (map) map.remove(); };
-  }, [A && A.code, B && B.code, live && live.join(',')]);
+  }, [A && A.code, B && B.code, live && live.join(','), Boolean(places.airports)]);
   if (failed || (A === null || B === null)) return null;
   return (
     <section className="panel fl-map-card">
       <div ref={ref} className="fl-map" role="img" aria-label={`Map of the route from ${e.dep} to ${e.arr}`} />
+      {credit && (
+        <button type="button" className={showCredit ? 'map-credit open' : 'map-credit'} onClick={() => setShowCredit(!showCredit)}
+          aria-label="Map credits">{showCredit ? credit : 'i'}</button>
+      )}
     </section>
   );
 }

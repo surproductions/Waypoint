@@ -846,4 +846,24 @@ summary { cursor: pointer; color: var(--water); }
 .gate-chip.gate.tbd { background: color-mix(in srgb, #F5C542 22%, transparent); color: #C99A00; }
 :root[data-theme="dark"] .gate-chip.gate.tbd { color: #F5C542; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gate-chip.gate.tbd { color: #F5C542; } }
-.fl-map-card .fl-map { background: #04070F; }
+.fl-map-card .fl-map { background: #0A2342; }
+
+/* ---------- map: Apple-Maps-like daytime globe look ---------- */
+.fl-map-card { position: relative; }
+.fl-map { height: 300px; }
+.map-label { background: rgba(255, 255, 255, .95); color: #0F1B33; border-radius: 8px; padding: 2px 8px; font-weight: 800; letter-spacing: .02em; }
+.map-city { display: flex !important; align-items: center; gap: 5px; white-space: nowrap; pointer-events: none; width: auto !important; height: auto !important; }
+.map-city i { display: inline-block; width: 8px; height: 8px; min-width: 8px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px rgba(15, 27, 51, .55); flex: none; }
+.map-city span {
+  color: #fff; font: 700 13px var(--text); letter-spacing: .01em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .85), 0 0 6px rgba(0, 0, 0, .55);
+}
+.map-plane svg { filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .55)); overflow: visible; }
+.map-plane svg path { fill: #fff; stroke: #0F1B33; stroke-width: .8; }
+.map-credit {
+  position: absolute; right: 10px; bottom: 10px; z-index: 2; cursor: pointer;
+  min-width: 22px; height: 22px; border-radius: 11px; border: 0; padding: 0 7px;
+  background: rgba(0, 0, 0, .45); color: rgba(255, 255, 255, .9); font: 600 12px/22px var(--text);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.map-credit.open { font-weight: 500; font-size: 11px; max-width: calc(100% - 20px); text-align: left; }
