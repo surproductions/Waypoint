@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.44';
+const APP_VERSION = '2026-10-03.45';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -45,10 +45,12 @@ function saveSettings(s) {
  * Delta's tool and back (even if iOS reloads the page) lands you where you were.
  */
 const STATE_KEY = 'waypoint.screen.';
-// Routes and Shared loads start clean (home airport, today, nonstop, no results) each time the app
+// Home is the first screen; Routes and Shared loads start clean (home airport, today, nonstop, no results) each time the app
 // opens and on sign-in or sign-out, except when the phone reloads it just after you
 // opened your employee travel site to check loads.
 const ROUTE_KEYS = ['r.mode', 'r.from', 'r.to', 'r.depart', 'r.round', 'r.ret', 'r.stops', 'r.airline',
+  // The app opens on Home.
+  'tab',
   'r.state', 'r.dir', 'r.nearby', 'r.destFilter', 'lb.filter',
   // Flights tab: flight lookup, departures and arrivals all start fresh on today.
   'f.airline', 'f.number', 'f.date', 'f.state',
@@ -2556,7 +2558,78 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
 }
 
 /* ---------- standby plan ---------- */
-function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight }) {
+// A saved flight on Home, laid out like the flight screen's top card.
+// st is the live status from "Refresh live status" (or undefined before that).
+function PlanFlightCard({ s, st, mark, onOpen }) {
+  const ap = useAirports([s.dep, s.arr]);
+  const [, tick] = useState(0);
+  useEffect(() => { const id = setInterval(() => tick(n => n + 1), 60000); return () => clearInterval(id); }, []);
+  const live = st && !st.error && !st.missing ? st : null;
+  const airline = s.airline || s.flight.slice(0, 2);
+  const depSched = (live && live.sched) || s.time;
+  const arrSched = (live && live.arrSched) || s.arrTime;
+  const depBest = live && live.est;
+  const arrBest = live && live.arrEst;
+  const delay = (live && live.delay) || 0;
+  const now = Date.now();
+  const dep = s.depAbs ? s.depAbs + delay * 60000 : null;
+  const arr = s.arrAbs ? s.arrAbs + ((live && live.arrDelay) ?? delay) * 60000 : null;
+  const progress = dep && arr && arr > dep ? Math.min(1, Math.max(0, (now - dep) / (arr - dep))) : 0;
+  const plus = s.arrDate && s.arrDate !== s.date ? dayDiff(s.date, s.arrDate) : 0;
+  const st2 = live ? flightStatus({ status: live.status, depAbs: s.depAbs, arrAbs: s.arrAbs, depDelay: live.delay, arrDelay: live.arrDelay, live: true })
+    : flightStatus({ depAbs: s.depAbs, arrAbs: s.arrAbs });
+  const city = c => ap[c]?.city || '';
+  const gate = (v, isGate) => <span className={`gate-chip${isGate ? ' gate' : ''}${v ? '' : ' tbd'}`}>{v || 'TBD'}</span>;
+  const timeCell = (best, sched, d, extra) => (
+    <div className="fl-time">
+      <span className={timeTone(best, sched, d)}>{best || sched || '—'}</span>{extra}
+      {best && sched && best !== sched && <s>{sched}</s>}
+    </div>
+  );
+  return (
+    <button type="button" className="panel fl-hero plan-card" disabled={!onOpen} onClick={onOpen}>
+      <span className="fl-top">
+        <AirlineLogo code={airline} size={30} />
+        <span className="fl-no">{s.flight}{AIRLINE_NAMES[airline] ? <small> {airlineName(airline)}</small> : null}</span>
+        <StatusPill st={st2} small />
+      </span>
+      <span className="fl-route">
+        <span>
+          <span className="fl-code">{s.dep}</span>
+          {timeCell(depBest, depSched, live?.delay)}
+          <span className="fl-city">{city(s.dep)}</span>
+        </span>
+        <span className="fl-arc">
+          <RouteArc progress={progress} />
+          {s.depAbs && s.arrAbs ? <span>{fmtDur(Math.round((s.arrAbs - s.depAbs) / 60000))}</span> : null}
+        </span>
+        <span className="fl-r">
+          <span className="fl-code">{s.arr}</span>
+          {timeCell(arrBest, arrSched, live?.arrDelay, plus > 0 ? <sup>+{plus}</sup> : null)}
+          <span className="fl-city">{city(s.arr)}</span>
+        </span>
+      </span>
+      <span className="plan-card-foot">
+        <span className="meta-line">{fmtDay(s.date)}</span>
+        <RatingTag mark={mark} />
+        {live && (live.gate || live.terminal) ? (
+          <span className="plan-gates">
+            {live.terminal && <>Terminal {gate(live.terminal)}</>}
+            Gate {gate(live.gate, true)}
+          </span>
+        ) : null}
+        {onOpen && <span className="seg-chev" aria-hidden="true">›</span>}
+      </span>
+      {st && (st.error || st.missing) && (
+        <span className="meta-line warn-text">
+          {st.error ? `Couldn't update: ${st.error}` : 'Not on the airline schedule for this date'}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo }) {
   const [status, setStatus] = useState({});
   const [busy, setBusy] = useState('');
 
@@ -2590,6 +2663,9 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
           est: e.times?.estDep?.time || e.times?.actDep?.time || e.airlineSchedule?.revisedDep || null,
           sched: e.airlineSchedule?.schedDep || e.times?.schedDep?.time,
           delay: e.times?.depDelay,
+          arrEst: e.times?.actArr?.time || e.times?.estArr?.time || e.airlineSchedule?.revisedArr || null,
+          arrSched: e.airlineSchedule?.schedArr || e.times?.schedArr?.time,
+          arrDelay: e.times?.arrDelay,
         } : { missing: true };
         if (d.adbCheck?.found === false) next[k] = { missing: true };
       } catch (err) {
@@ -2604,19 +2680,28 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
   if (!plans.length) {
     return (
       <>
-        <div className="empty">
-          No plans yet. Open Loads on any flight and tap Add to plan, or add backups from the Backups view.
-          Your plan lists your first choice and fallbacks for a travel day.
-        </div>
+        <section className="panel home-empty">
+          <h2>No trips yet</h2>
+          <p className="meta-line">
+            Find a flight and tap + to add it here. Your trips show your first choice and backups for each travel day,
+            with live times and gates.
+          </p>
+          {onGo && (
+            <div className="home-go">
+              <button type="button" className="primary" onClick={() => onGo('routes')}>Find routes</button>
+              <button type="button" className="secondary" onClick={() => onGo('flight')}>Look up a flight</button>
+            </div>
+          )}
+        </section>
         {check}
       </>
     );
   }
   return (
     <>
-      <p className="meta-line">Order your options, then refresh on travel day for live times and gates.</p>
+      <p className="meta-line">Your trips. Tap Refresh live status on travel day for live times and gates.</p>
       {plans.map((p, pi) => (
-        <section className="panel" key={p.key}>
+        <section className="plan-trip" key={p.key}>
           <div className="sheet-head">
             <h2>{p.title}</h2>
             {!readOnly && <button type="button" className="link" onClick={() => removePlan(pi)}>Delete</button>}
@@ -2624,27 +2709,17 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
           <ol className="plan-opts">
             {p.options.map((o, oi) => (
               <li key={o.segments.map(segKey).join('>')}>
-                <div className="plan-letter">{String.fromCharCode(65 + oi)}</div>
+                <div className="plan-opt-head">
+                  <span className="plan-letter">{String.fromCharCode(65 + oi)}</span>
+                  <b>{oi === 0 ? 'First choice' : `Backup ${oi}`}</b>
+                  {o.segments.length > 1 && <span className="meta-line">{o.segments.length - 1} stop{o.segments.length > 2 ? 's' : ''}</span>}
+                </div>
                 <div className="plan-body">
                   {o.segments.map(s => {
                     const st = status[segKey(s)];
                     return (
                       <div key={segKey(s)} className="plan-seg">
-                        <button type="button" className="seg-card" disabled={!onOpenFlight} onClick={() => onOpenFlight && onOpenFlight(s)}>
-                          <span className="seg-card-top">
-                            <AirlineLogo code={s.airline || s.flight.slice(0, 2)} size={24} />
-                            <b>{s.flight}</b>
-                            <span className="meta-line">{fmtDay(s.date)}</span>
-                            <RatingTag mark={marks[segKey(s)]} />
-                            {st && !st.error && !st.missing && (
-                              <StatusPill small st={flightStatus({ status: st.status, depAbs: s.depAbs, arrAbs: s.arrAbs, depDelay: st.delay, live: true })} />
-                            )}
-                            {onOpenFlight && <span className="seg-chev" aria-hidden="true">›</span>}
-                          </span>
-                          <TimeLine depTime={s.time} dep={s.dep} arrTime={s.arrTime} arr={s.arr}
-                            plus={s.arrDate && s.arrDate !== s.date ? dayDiff(s.date, s.arrDate) : 0}
-                            mid={s.depAbs && s.arrAbs ? fmtDur(Math.round((s.arrAbs - s.depAbs) / 60000)) : ''} />
-                        </button>
+                        <PlanFlightCard s={s} st={st} mark={marks[segKey(s)]} onOpen={onOpenFlight ? () => onOpenFlight(s) : null} />
                         {(() => {
                           // Delay rescue: does a late flight break the next connection?
                           const k = o.segments.indexOf(s);
@@ -2667,19 +2742,6 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                             </div>
                           );
                         })()}
-                        {st && (
-                          <div className={st.missing || st.error || st.delay ? 'meta-line warn-text' : 'meta-line ok-text'}>
-                            {st.error ? `Couldn't update: ${st.error}`
-                              : st.missing ? 'Not on the airline schedule for this date'
-                              : [
-                                st.status ? (STATUS[st.status] || st.status) : 'Scheduled',
-                                st.sched && st.sched !== s.time ? `now ${st.sched}` : null,
-                                st.est ? `est. ${st.est}` : null,
-                                st.delay ? `+${st.delay}m` : null,
-                                st.gate ? `gate ${st.gate}` : (st.terminal ? `terminal ${st.terminal}` : null),
-                              ].filter(Boolean).join(', ')}
-                          </div>
-                        )}
                       </div>
                     );
                   })}
@@ -3757,6 +3819,10 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
 /* ---------- shell ---------- */
 const TABS = [
   {
+    id: 'plan', label: 'Home', title: 'Your trips',
+    icon: <path d="M3.5 11 12 4l8.5 7M6 9.5V20h4.5v-5.5h3V20H18V9.5" />,
+  },
+  {
     id: 'routes', label: 'Routes', title: 'Find routes and connections',
     icon: <path d="M5 19c3-9 11-5 14-14M5 19a2 2 0 1 0 0-.01M19 5a2 2 0 1 0 0-.01" />,
   },
@@ -3767,10 +3833,6 @@ const TABS = [
   {
     id: 'flight', label: 'Flights', title: 'Flights, departures and arrivals',
     icon: <path d="M12 2.5c.8 0 1.4.7 1.4 1.5v5.2l7.1 4.1v2l-7.1-2.1v4.6l2.1 1.5v1.7L12 20.2 8.5 21v-1.7l2.1-1.5v-4.6l-7.1 2.1v-2l7.1-4.1V4c0-.8.6-1.5 1.4-1.5Z" />,
-  },
-  {
-    id: 'plan', label: 'Plan', title: 'Your standby plans',
-    icon: <path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" />,
   },
   {
     id: 'requests', label: 'Requests', title: 'Ask for and share loads',
@@ -3792,7 +3854,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const settings = useMemo(() => ({
     ...stored, hasAirLabs: Boolean(serverKeys.airlabs), hasAdb: Boolean(serverKeys.adb), hasFares: Boolean(serverKeys.tp),
   }), [stored, serverKeys]);
-  const [tab, setTab] = usePersisted('tab', 'routes');
+  const [tab, setTab] = usePersisted('tab', 'plan');
   const [lastLoads, setLastLoads] = usePersisted('lastLoads', null);
   const [flightMode, setFlightMode] = usePersisted('f.mode', 'flight');
   // Departures moved inside the Flight tab.
@@ -4109,7 +4171,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         </div>
         <div hidden={tab !== 'plan'}>
           <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow}
-            onOpenFlight={seg => setFlightSheet(seg)}
+            onOpenFlight={seg => setFlightSheet(seg)} onGo={t => { setTab(t); if (t === 'flight') setFlightMode('flight'); window.scrollTo(0, 0); }}
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
         <div hidden={tab !== 'requests'}>

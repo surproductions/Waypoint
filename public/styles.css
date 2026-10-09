@@ -920,3 +920,36 @@ summary { cursor: pointer; color: var(--water); }
 :root[data-theme="light"] .time-ok { color: #1F9D57 !important; }
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .time-late { color: #D93A2B !important; } :root:not([data-theme="dark"]) .time-ok { color: #1F9D57 !important; } }
 .fl-big s.was { display: block; font-size: 15px; color: var(--ink-2); margin-top: 2px; }
+
+/* ---------- Home (saved trips): cards match the flight screen ---------- */
+.plan-opts > li { display: block; padding: 4px 0 8px; border-bottom: 0; }
+.plan-opt-head { display: flex; align-items: center; gap: 10px; margin: 8px 0 8px; }
+.plan-opt-head b { font-size: 17px; }
+.plan-opt-head .meta-line { margin: 0; }
+.plan-opt-head .plan-letter { width: 28px; height: 28px; font-size: 16px; }
+.plan-card {
+  display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+  background: var(--paper); margin: 0 0 10px;
+}
+.plan-card:disabled { cursor: default; }
+.plan-card:active:not(:disabled) { transform: scale(.99); }
+.plan-card .fl-route > span, .plan-card .fl-code, .plan-card .fl-time, .plan-card .fl-city { display: block; }
+.plan-card .fl-top .st-pill { margin-left: auto; }
+.plan-card-foot {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule);
+}
+.plan-card-foot .meta-line { margin: 0; }
+.plan-card-foot .seg-chev { margin-left: auto; }
+.plan-gates { font-size: 14px; color: var(--ink-2); }
+.plan-card > .warn-text { display: block; margin-top: 8px; }
+.home-empty h2 { margin-top: 0; }
+.home-go { display: grid; gap: 10px; margin-top: 14px; }
+/* Each trip is a heading with flight cards under it (no card inside a card). */
+.plan-trip { margin: 6px 0 26px; }
+.plan-trip > .sheet-head h2 { font-size: 24px; }
+.plan-card { background: var(--sheet); }
+.plan-card .fl-no { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-actions { margin: -2px 0 6px 4px; }
+.plan-trip > .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.plan-trip > .actions .secondary { min-height: 44px; padding: 6px 8px; font-size: 14px; line-height: 1.2; }

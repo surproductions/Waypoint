@@ -49,6 +49,10 @@ iPhone (often saved to the Home Screen).
   blue (--airway) for anything highlighted; colors are CSS variables in styles.css.
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
   via window.applyTheme in index.html, applied before first paint.
+- Home (tab id 'plan', the old Plan tab) is the first tab and opens on every app open ('tab' is in
+  ROUTE_KEYS). Saved flights show as PlanFlightCard, laid out like the flight screen's FlightHero
+  (logo, status pill, big codes, arc, times red/green after Refresh live status, gates); no extra
+  API calls until the user taps Refresh.
 - Routes and Flights start clean on every app open and on sign-in/out (resetRouteSearch
   clears the r.*, lb.filter, f.* (not f.mode), d.* and a.* screen keys, so every date is today): home airport, today, nonstop only, no results; Shared
   loads filters go back to From = home airport, any day, best chance. Exception: a reload
