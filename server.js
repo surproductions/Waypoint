@@ -11,6 +11,7 @@ const { buildSchedule, verifyItineraries } = require('./lib/verify');
 const store = require('./lib/store');
 const explore = require('./lib/explore');
 const inbox = require('./lib/inbox');
+const credits = require('./lib/credits');
 const tripPlanner = require('./lib/tripplanner');
 const places = require('./lib/places');
 const fares = require('./lib/fares');
@@ -34,7 +35,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.66';
+const VERSION = '2026-10-03.67';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -142,7 +143,10 @@ app.delete('/api/admin/users/:id', wrap(async (req, res) => {
   await requests.purgeUser(String(req.params.id));
   res.json({ ok: true });
 }));
-app.get('/api/admin/keys', (req, res) => res.json({ keys: keys.summary(), persistent: keys.persistent() }));
+app.get('/api/admin/keys', (req, res) => res.json({ keys: keys.summary(), persistent: keys.persistent(), credits: { monthly: credits.monthly() } }));
+app.put('/api/admin/credits', wrap(async (req, res) => {
+  try { res.json(await credits.setMonthly(req.body?.monthly)); } catch (e) { throw new HttpError(e.message); }
+}));
 app.put('/api/admin/keys', wrap(async (req, res) => {
   const b = req.body || {};
   res.json({ keys: await keys.set({ airlabs: b.airlabs, adb: b.adb, tp: b.tp, claude: b.claude }) });
@@ -685,12 +689,29 @@ app.post('/api/trip-plan', wrap(async (req, res) => {
   const u = planUses.get(who);
   const used = u && u.hour === hour ? u.n : 0;
   if (used >= 15) throw new HttpError('That’s a lot of trip ideas for one hour. Try again a bit later.', 429);
+  // Monthly Claude credits (lib/credits.js): out of credits → the free built-in guide.
+  const uid = req.auth?.user?.id;
+  const admin = Boolean(req.auth?.admin);
+  const before = uid && keys.get('claude') ? await credits.status(uid, admin) : null;
   const out = await tripPlanner.plan({
     text: String(b.text || '').slice(0, 800), answers: b.answers && typeof b.answers === 'object' ? b.answers : {},
     home: /^[A-Z]{3}$/.test(String(b.home || '')) ? b.home : '', skip: Boolean(b.skip),
+    claude: !before || admin || before.left > 0,
+    claudeNote: `You've used all ${before?.limit ?? 0} of your Claude credits this month, so these come from Waypoint's built-in guide. Credits refill on ${fmtResets(before?.resets)}.`,
   });
   if (!out.ask) planUses.set(who, { hour, n: used + 1 });
-  res.json(out);
+  const { usage, ...rest } = out;
+  if (out.source === 'claude' && uid) {
+    const spent = credits.cost(usage);
+    await credits.spend(uid, spent);
+    rest.credits = { spent, ...await credits.status(uid, admin) };
+  } else if (before) rest.credits = { spent: 0, ...before };
+  res.json(rest);
+}));
+
+const fmtResets = d => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }) : 'the 1st');
+app.get('/api/credits', wrap(async (req, res) => {
+  res.json({ claude: Boolean(keys.get('claude')), ...await credits.status(req.auth.user.id, Boolean(req.auth.admin)) });
 }));
 
 // The notification bell: list, mark read (one or 'all'), delete (one or 'all').

@@ -1323,3 +1323,6 @@ summary { cursor: pointer; color: var(--water); }
 .ti-actions .link:disabled { text-decoration: none; }
 .chip-quiet { opacity: .75; }
 .mode-switch button { font-size: 13px; }
+
+.credit-bar { height: 8px; border-radius: 999px; background: var(--rule); overflow: hidden; margin: 6px 0; }
+.credit-bar span { display: block; height: 100%; background: var(--airway); border-radius: inherit; }

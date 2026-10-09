@@ -55,7 +55,9 @@ iPhone (often saved to the Home Screen).
   Phone alerts switch). Once notifications are allowed, an App effect keeps one /api/watch per trip in
   step with Home (watchSig: trips and their flights), saves plan.watch, and deletes watches for trips
   that left Home. iPhone only asks permission from a tap, so adding a flight (addToPlan) asks once;
-  trips without a watch show "Turn on phone alerts". Flights not on Home: "🔔 Alert me about this
+  trips without a watch show "Turn on phone alerts". To save AirLabs requests, alerts.run checks a flight
+  every 30 min while it's more than 3h before departure or cruising with 1h+ to go (lastCheck, per flight),
+  else every 10 min. Flights not on Home: "🔔 Alert me about this
   flight" on a Flights lookup (flightAlerts screen key, its own one-option watch); hidden for flights
   already on Home.
 - Tab bar: a floating frosted pill (inset 12px, rounded, blurred), the active tab on its own rounded
@@ -88,6 +90,11 @@ iPhone (often saved to the Home Screen).
   (claude-opus-5-5, effort medium, server-side fallbacks "default"); on no key or any error it scores
   the built-in guide lib/destinations.js (typical highs by month, wet and busy months, cost, food,
   ideas → day-by-day itinerary, each idea once then free days) and says why it fell back.
+  Claude credits (lib/credits.js, GET /api/credits, PUT /api/admin/credits): each person gets a monthly
+  allowance (admin setting cfg:credits, else CLAUDE_MONTHLY_CREDITS, default 50; 1 credit = 1 cent from
+  Claude's token usage at $4/$20 per M); spent in cr:<id>:<YYYY-MM>, refilled on the 1st (UTC). Out of
+  credits → the built-in guide with a note. Each Claude plan says what it used and what's left; Settings →
+  Claude credits shows the total; the admin has no limit and sets the allowance under API keys.
   TripIdea cards: day-by-day plan, Save itinerary (screen key 'itineraries', on the phone), Flights
   home → airport. Saved ones live in Map → Saved trips.
 - Home (tab id 'plan', the old Plan tab) is the first tab and opens on every app open ('tab' is in
@@ -206,7 +213,7 @@ iPhone (often saved to the Home Screen).
 ## Render environment variables
 AIRLABS_API_KEY, AERODATABOX_KEY, TRAVELPAYOUTS_TOKEN, UPSTASH_REDIS_REST_URL,
 UPSTASH_REDIS_REST_TOKEN, ALERT_SECRET, MCP_SECRET, ADMIN_PASSWORD, MAIL_FROM and
-RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ANTHROPIC_API_KEY (trip planner), ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
+RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ANTHROPIC_API_KEY (trip planner), CLAUDE_MONTHLY_CREDITS, ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
 VAPID_PRIVATE_KEY, VAPID_SUBJECT, MAX_PAGES, ROUTES_PAGE_LIMIT, ALERT_CACHE_MS.
 The admin can also save AirLabs/AeroDataBox/Travelpayouts/Claude keys in Settings (server-wide).
 

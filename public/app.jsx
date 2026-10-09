@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.66';
+const APP_VERSION = '2026-10-03.67';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4622,6 +4622,7 @@ function AdminKeys({ onSaved }) {
           </div>
         );
       })}
+      {info.keys.claude?.set && <AdminCredits />}
       <div className="actions">
         <button type="button" className="secondary" disabled={!info.keys.airlabs.set} onClick={test}>Test AirLabs key</button>
       </div>
@@ -4731,6 +4732,56 @@ function NumberField({ label, value, min, max, hint, onChange }) {
   );
 }
 
+// "This plan used 9 Claude credits. 41 of 50 left this month (more on November 1)."
+const fmtRefill = d => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }) : 'the 1st');
+function creditLine(c) {
+  if (!c) return '';
+  const used = c.spent ? `This plan used ${c.spent} Claude credit${c.spent === 1 ? '' : 's'}. ` : '';
+  if (c.unlimited) return c.spent ? `${used}(Admin: no monthly limit.)` : '';
+  if (!c.spent) return '';
+  return `${used}${c.left} of ${c.limit} left this month${c.left ? '' : ', so the next plans use the built-in guide'} (more on ${fmtRefill(c.resets)}).`;
+}
+
+function ClaudeCredits({ active }) {
+  const [c, setC] = useState(null);
+  useEffect(() => { if (active) fetch('/api/credits').then(r => r.json()).then(setC).catch(() => {}); }, [active]);
+  if (!c || !c.claude) return null;
+  const pct = c.unlimited || !c.limit ? 0 : Math.min(100, Math.round(c.used / c.limit * 100));
+  return (
+    <section className="panel">
+      <h2>Claude credits</h2>
+      <p>Ask Waypoint can plan trips with Claude. Each plan uses a few credits (1 credit is about 1 cent). When they run out, trip ideas come from Waypoint's built-in guide until they refill.</p>
+      {c.unlimited ? <p className="meta-line">Admin: no monthly limit. Used {c.used} credits in {c.plans} plan{c.plans === 1 ? '' : 's'} this month.</p> : (
+        <>
+          <div className="credit-bar" aria-hidden="true"><span style={{ width: `${pct}%` }} /></div>
+          <p className="meta-line"><b>{c.left} of {c.limit}</b> left this month · {c.plans} plan{c.plans === 1 ? '' : 's'} so far · refills {fmtRefill(c.resets)}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function AdminCredits() {
+  const [n, setN] = useState('');
+  const [msg, setMsg] = useState('');
+  useEffect(() => { fetch('/api/admin/keys').then(r => r.json()).then(d => setN(String(d.credits?.monthly ?? ''))).catch(() => {}); }, []);
+  const save = async () => {
+    try { const d = await postJSON('/api/admin/credits', { monthly: Number(n) }, 'PUT'); setN(String(d.monthly)); setMsg(`Saved. Everyone gets ${d.monthly} credits a month.`); }
+    catch (e) { setMsg(e.message); }
+  };
+  return (
+    <div className="key-block">
+      <span className="lbl">Claude credits per person, each month</span>
+      <div className="key-row">
+        <input type="number" inputMode="numeric" min="0" max="10000" value={n} onChange={e => setN(e.target.value)} aria-label="Claude credits per person each month" />
+        <button type="button" className="secondary" disabled={n === ''} onClick={save}>Save</button>
+      </div>
+      <p className="hint">1 credit = 1 cent of Claude cost; a plan usually uses 8–15. 50 credits ≈ 4–6 plans, so 100 people cost at most about $50 a month. You have no limit. 0 turns Claude off for everyone else.</p>
+      {msg && <p className="meta-line">{msg}</p>}
+    </div>
+  );
+}
+
 function SettingsTab({ settings, update, active, onTestAlerts, account, admin, onRenamed, onSignOut, onKeysChanged }) {
   const [cacheMsg, setCacheMsg] = useState('');
   const [serverVersion, setServerVersion] = useState('');
@@ -4770,6 +4821,8 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
       {admin && <AdminPanel active={active} />}
 
       {admin && <AdminKeys onSaved={onKeysChanged} />}
+
+      <ClaudeCredits active={active} />
 
       <section className="panel">
         <h2>Hotels</h2>
@@ -4961,7 +5014,8 @@ const HELP = [
   { k: ['map', 'places', 'visited', 'been', 'countries'], a: 'The Map tab shows places you\'ve been. Type an airport or city, pick it, then tap "Add to map".', tab: 'map' },
   { k: ['appearance', 'settings', 'profile', 'dark', 'light', 'mode', 'theme', 'color', 'icon', 'sign', 'out'], a: 'Tap your profile icon at the top right for icon color, Appearance (System, Light, Dark), your home airport and airline, All settings, and Sign out.' },
   { k: ['home', 'airport', 'default', 'airline', 'usual'], a: 'Set your home airport and usual airline from your profile icon (top right) → Your defaults. Routes and Flights start from them.' },
-  { k: ['alerts', 'notifications', 'notify', 'push'], a: 'Phone alerts are on automatically for every flight on Home (delays, gate changes, cancellations). For another flight, look it up in Flights and tap "Alert me about this flight". For requests, choose Notify me in the Requests tab. On iPhone, add Waypoint to your Home Screen first.' },
+  { k: ['credits', 'claude', 'credit'], a: 'When the admin has turned on Claude, trip plans from Ask Waypoint use a few Claude credits each (1 credit is about 1 cent). Everyone gets a monthly allowance; each plan tells you how many it used and how many are left, and Settings → Claude credits shows the total. When they run out, trip ideas come from the free built-in guide until the 1st of next month.' },
+  { k: ['alerts', 'notifications', 'notify', 'push'], a: 'Phone alerts are on automatically for every flight on Home (delays, gate changes, cancellations). Far from departure they’re checked every 30 minutes, then every 10 in the last 3 hours. For another flight, look it up in Flights and tap "Alert me about this flight". For requests, choose Notify me in the Requests tab. On iPhone, add Waypoint to your Home Screen first.' },
   { k: ['family', 'share', 'link'], a: 'On Home, tap "Share with family" under a trip to copy a link that shows your flights and live times without signing in.' },
   { k: ['estimate', 'odds', 'standby', 'light', 'moderate', 'heavy'], a: 'Standby estimates (Light, Moderate, Heavy) are guesses from the day, time, season and plane size, not real loads. Real loads are only on your employee travel site, or shared by others in Requests.' },
   { k: ['travel', 'site', 'employee', 'check', 'loads'], a: 'Tap "Copy … and check loads" on a flight: Waypoint copies the flight number and opens your employee travel site, where you search the route and date. Change which site opens in All settings → Employee travel site.' },
@@ -5191,8 +5245,8 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
       from: 'bot',
       text: d.source === 'claude' ? (d.summary || 'Here are three ideas, planned with Claude:') : 'Here are three ideas that fit, from Waypoint’s travel guide:',
       plan: { picks: d.picks, source: d.source, prefs: d.prefs },
-      foot: d.note || (d.source === 'claude' ? 'Planned by Claude. Check details before you go.'
-        : 'Typical weather and seasons, not a forecast. Tap a place for its day-by-day plan.'),
+      foot: [d.note || (d.source === 'claude' ? 'Planned by Claude. Check details before you go.'
+        : 'Typical weather and seasons, not a forecast. Tap a place for its day-by-day plan.'), creditLine(d.credits)].filter(Boolean).join(' '),
     });
   }
   async function answerPlan(key, value, label) {
