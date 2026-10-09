@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.74';
+const APP_VERSION = '2026-10-03.75';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4517,6 +4517,16 @@ function SignIn({ setup, onSignedIn }) {
               value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="••••••" aria-label="6-digit code" autoFocus />
             <button type="submit" className="auth-btn" disabled={busy || code.length !== 6}>{busy ? 'Checking…' : 'Finish'}</button>
             <button type="button" className="auth-link" onClick={() => { setStep('work'); setMsg(''); }}>Use a different work email</button>
+            <details className="auth-help">
+              <summary>Didn't get the code?</summary>
+              <p>Airline email systems often hold emails from new senders. Give it 2–3 minutes, then check <b>Junk</b> and any <b>Quarantine</b> or "held messages" email from your company's mail filter, and release it if you find it.</p>
+              <button type="button" className="auth-link" disabled={busy} onClick={async () => {
+                setBusy(true); setMsg('');
+                try { await postJSON('/api/auth/work/start', { ticket, email: work }); setMsg('Sent a new code. Use the newest one.'); } catch (e) { setMsg(e.message); }
+                setBusy(false);
+              }}>Send a new code</button>
+              <p>Still nothing? Ask the person who invited you to approve your personal email in Waypoint; then you can join without the work email.</p>
+            </details>
           </form>
         )}
         {step === 'move' && (

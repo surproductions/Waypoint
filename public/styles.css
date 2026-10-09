@@ -1342,3 +1342,6 @@ summary { cursor: pointer; color: var(--water); }
 .change-email { margin: 12px 0 4px; display: grid; gap: 8px; justify-items: start; }
 .change-email .notice, .change-email form { justify-self: stretch; }
 .auth-btn.auth-btn-alt { background: transparent; color: var(--airway); border: 1.5px solid var(--airway); margin-top: 10px; }
+.auth-help { margin-top: 6px; color: var(--ink-2); font-size: 14px; line-height: 1.45; text-align: left; }
+.auth-help summary { color: var(--airway); cursor: pointer; text-align: center; padding: 6px; font-weight: 500; }
+.auth-help p { margin: 8px 0; }
