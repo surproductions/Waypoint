@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.24';
+const APP_VERSION = '2026-10-03.25';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2368,6 +2368,32 @@ if (!window.__wpFetch) {
   };
 }
 
+function WaypointMark({ size = 56 }) {
+  return (
+    <svg viewBox="0 0 64 64" width={size} height={size} aria-hidden="true">
+      <circle cx="32" cy="32" r="28" fill="none" stroke="#F3DDE9" strokeOpacity=".28" strokeWidth="2" />
+      <path d="M32 5 L37.5 26.5 L59 32 L37.5 37.5 L32 59 L26.5 37.5 L5 32 L26.5 26.5 Z" fill="#EB78B4" />
+      <circle cx="32" cy="32" r="4.5" fill="#1B2A47" />
+    </svg>
+  );
+}
+
+// A route drawn like a chart airway: two fixes, a dashed great-circle arc, a plane on it.
+function RouteArt() {
+  return (
+    <svg className="auth-art" viewBox="0 0 320 120" aria-hidden="true">
+      <path className="arc" d="M24 96 Q160 -8 296 70" fill="none" stroke="#EB78B4" strokeWidth="2.5" strokeDasharray="6 7" strokeLinecap="round" />
+      <circle cx="24" cy="96" r="6" fill="#F7F9F5" /><circle cx="24" cy="96" r="12" fill="none" stroke="#F7F9F5" strokeOpacity=".3" />
+      <circle cx="296" cy="70" r="6" fill="#F7F9F5" /><circle cx="296" cy="70" r="12" fill="none" stroke="#F7F9F5" strokeOpacity=".3" />
+      <g transform="translate(176 32) rotate(12)">
+        <path d="M0-9c1.2 0 2 1 2 2.2v5l9 5.2v2.6L2 3.4v5.2l3 2.1v2.1L0 11.6l-5 1.2v-2.1l3-2.1V3.4L-11 6v-2.6l9-5.2v-5C-2-8-1.2-9 0-9Z" fill="#F7F9F5" />
+      </g>
+      <text x="24" y="118" fill="#A3AFC4" fontSize="11" textAnchor="middle" fontFamily="inherit">ATL</text>
+      <text x="296" y="92" fill="#A3AFC4" fontSize="11" textAnchor="middle" fontFamily="inherit">SEA</text>
+    </svg>
+  );
+}
+
 function SignIn({ setup, onSignedIn }) {
   const [step, setStep] = useState('email');
   const [email, setEmail] = useState(() => { try { return localStorage.getItem('waypoint.email') || ''; } catch { return ''; } });
@@ -2377,6 +2403,13 @@ function SignIn({ setup, onSignedIn }) {
   const [password, setPassword] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  // Admin sign-in has no visible link: tap the logo 7 times within 4 seconds.
+  const taps = React.useRef([]);
+  const secretTap = () => {
+    const now = Date.now();
+    taps.current = [...taps.current.filter(t => now - t < 4000), now];
+    if (taps.current.length >= 7) { taps.current = []; setMsg(''); setStep('admin'); }
+  };
   const run = fn => async e => {
     e.preventDefault();
     setBusy(true); setMsg('');
@@ -2392,54 +2425,59 @@ function SignIn({ setup, onSignedIn }) {
   });
   const checkCode = run(async () => onSignedIn(await postJSON('/api/auth/verify', { email, code, name })));
   const adminIn = run(async () => onSignedIn(await postJSON('/api/auth/admin', { password })));
+  const titles = {
+    email: ['Welcome', 'Sign in with your airline work email. We’ll send you a 6-digit code.'],
+    code: ['Check your email', null],
+    admin: ['Admin', 'Enter the admin password.'],
+  };
+  const [title, sub] = titles[step];
   return (
-    <div className="app">
-      <header className="top"><h1>Waypoint</h1><p>Standby trip planning</p></header>
-      <main>
-        <section className="panel">
-          {step === 'email' && (
-            <form onSubmit={sendCode}>
-              <h2>Sign in</h2>
-              <p>Waypoint is for airline employees. Enter your work email and we'll send you a 6-digit code.</p>
-              {!setup?.mail && <div className="notice">Email sign-in isn't set up on the server yet. The admin can still sign in below.</div>}
-              <label className="field"><span>Work email</span>
-                <input type="email" required autoComplete="email" autoCapitalize="off" autoCorrect="off" spellCheck="false"
-                  value={email} onChange={e => setEmail(e.target.value)} placeholder="you@delta.com" /></label>
-              <div className="actions"><button type="submit" className="primary" disabled={busy}>{busy ? 'Sending…' : 'Email me a code'}</button></div>
-            </form>
-          )}
-          {step === 'code' && (
-            <form onSubmit={checkCode}>
-              <h2>Check your email</h2>
-              <p>We sent a code to <b>{email}</b>. It works for 15 minutes. Check your junk folder if you don't see it.</p>
-              <label className="field"><span>6-digit code</span>
-                <input type="text" inputMode="numeric" autoComplete="one-time-code" required maxLength={6}
-                  value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="123456" /></label>
-              {needsName && (
-                <label className="field"><span>Your name (shown with your requests and answers)</span>
-                  <input type="text" required maxLength={30} value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Sam" /></label>
-              )}
-              <div className="actions">
-                <button type="submit" className="primary" disabled={busy || code.length !== 6}>{busy ? 'Checking…' : 'Sign in'}</button>
-                <button type="button" className="link" onClick={() => setStep('email')}>Use a different email</button>
-              </div>
-            </form>
-          )}
-          {step === 'admin' && (
-            <form onSubmit={adminIn}>
-              <h2>Admin sign in</h2>
-              <label className="field"><span>Admin password</span>
-                <input type="password" required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label>
-              <div className="actions">
-                <button type="submit" className="primary" disabled={busy}>{busy ? 'Checking…' : 'Sign in'}</button>
-                <button type="button" className="link" onClick={() => setStep('email')}>Back</button>
-              </div>
-            </form>
-          )}
-          {msg && <p className="warn-text">{msg}</p>}
-        </section>
-        {step !== 'admin' && <p className="hint">Family member or retiree? Ask the admin to approve your email first. <button type="button" className="link" onClick={() => setStep('admin')}>Admin sign in</button></p>}
-      </main>
+    <div className="auth">
+      <div className="auth-hero">
+        <button type="button" className="auth-mark" onClick={secretTap} aria-label="Waypoint">
+          <WaypointMark size={52} />
+        </button>
+        <h1 className="auth-word">WAYPOINT</h1>
+        <p className="auth-tag">Plan standby trips. Share loads with crew.</p>
+        <RouteArt />
+      </div>
+      <div className="auth-sheet">
+        <h2>{title}</h2>
+        {sub && <p className="auth-sub">{sub}</p>}
+        {step === 'email' && (
+          <form onSubmit={sendCode}>
+            {!setup?.mail && <div className="notice">Email sign-in isn't set up on the server yet.</div>}
+            <input className="auth-input" type="email" required autoComplete="email" autoCapitalize="off" autoCorrect="off"
+              spellCheck="false" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@delta.com" aria-label="Work email" />
+            <button type="submit" className="auth-btn" disabled={busy || !email.trim()}>{busy ? 'Sending…' : 'Continue'}</button>
+          </form>
+        )}
+        {step === 'code' && (
+          <form onSubmit={checkCode}>
+            <p className="auth-sub">We sent a code to <b>{email}</b>. It works for 15 minutes. Check junk if you don't see it.</p>
+            <input className="auth-input auth-code" type="text" inputMode="numeric" autoComplete="one-time-code" required maxLength={6}
+              value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="••••••" aria-label="6-digit code" autoFocus />
+            {needsName && (
+              <input className="auth-input" type="text" required maxLength={30} value={name} onChange={e => setName(e.target.value)}
+                placeholder="Your name (shown on requests)" aria-label="Your name" />
+            )}
+            <button type="submit" className="auth-btn" disabled={busy || code.length !== 6 || (needsName && !name.trim())}>
+              {busy ? 'Checking…' : 'Sign in'}
+            </button>
+            <button type="button" className="auth-link" onClick={() => { setStep('email'); setMsg(''); }}>Use a different email</button>
+          </form>
+        )}
+        {step === 'admin' && (
+          <form onSubmit={adminIn}>
+            <input className="auth-input" type="password" required autoComplete="current-password" value={password}
+              onChange={e => setPassword(e.target.value)} placeholder="Password" aria-label="Admin password" autoFocus />
+            <button type="submit" className="auth-btn" disabled={busy || !password}>{busy ? 'Checking…' : 'Sign in'}</button>
+            <button type="button" className="auth-link" onClick={() => { setStep('email'); setMsg(''); setPassword(''); }}>Back</button>
+          </form>
+        )}
+        {msg && <p className="auth-error" role="alert">{msg}</p>}
+        {step === 'email' && <p className="auth-foot">For airline employees. Family member or retiree? Ask the person who invited you to approve your email.</p>}
+      </div>
     </div>
   );
 }
@@ -2603,6 +2641,7 @@ function AdminPanel({ active }) {
 /* ---------- family view of a shared plan ---------- */
 function SharedView({ id }) {
   const [state, setState] = useState({ status: 'loading' });
+  useEffect(() => { window.hideSplash?.(); }, []);
   useEffect(() => {
     fetch(`/api/share/${encodeURIComponent(id)}`).then(async r => {
       const d = await r.json();
@@ -3178,7 +3217,8 @@ function Root() {
     await fetch('/api/auth/signout', { method: 'POST' }).catch(() => {});
     setMe(m => ({ ...m, user: null, admin: false }));
   };
-  if (me.status === 'loading') return <div className="app"><main><Loading text="Starting Waypoint…" /></main></div>;
+  useEffect(() => { if (me.status !== 'loading') window.hideSplash?.(); }, [me.status]);
+  if (me.status === 'loading') return null;
   if (me.status === 'offline') {
     return <div className="app"><main><div className="empty">Can't reach Waypoint. Check your connection. <button className="link" onClick={check}>Try again</button></div></main></div>;
   }
