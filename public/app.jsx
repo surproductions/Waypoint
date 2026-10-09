@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.35';
+const APP_VERSION = '2026-10-03.36';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -721,10 +721,10 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
 }
 
 /* ---------- airline departures ---------- */
-function statusText(live) {
+function statusText(live, arriving) {
   if (!live) return null;
   if (live.status === 'cancelled') return { text: 'Cancelled', cls: 'warn-text' };
-  if (live.actual) return { text: `Departed ${live.actual}`, cls: 'ok-text' };
+  if (live.actual) return { text: `${arriving ? 'Landed' : 'Departed'} ${live.actual}`, cls: 'ok-text' };
   if (live.delayed) return { text: `Delayed ${live.delayed}m${live.estimated ? `, est. ${live.estimated}` : ''}`, cls: 'warn-text' };
   if (live.status === 'active') return { text: 'In the air', cls: 'ok-text' };
   if (live.status === 'landed') return { text: 'Landed', cls: 'ok-text' };
@@ -739,16 +739,22 @@ const TIME_WINDOWS = [
   ['Night', '21:00', '04:59'],
 ];
 
-function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
+// Departures (dir 'dep') or arrivals (dir 'arr') at one airport, same layout.
+function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep' }) {
+  const arriving = dir === 'arr';
+  const P = arriving ? 'a.' : 'd.';
+  const word = arriving ? 'arrival' : 'departure';
+  const timeOf = x => (arriving ? x.arrTime : x.depTime);
+  const otherOf = x => (arriving ? x.dep : x.arr);
   const marks = React.useContext(MarksContext);
-  const [airport, setAirport] = usePersisted('d.airport', settings.homeAirport || 'ATL');
-  const [airline, setAirline] = usePersisted('d.airline', settings.homeAirline || 'DL');
-  const [date, setDate] = usePersisted('d.date', todayISO());
-  const [filter, setFilter] = usePersisted('d.filter', '');
-  const [after, setAfter] = usePersisted('d.after', '');
-  const [before, setBefore] = usePersisted('d.before', '');
-  const [state, setState] = usePersisted('d.state', { status: 'idle' });
-  const [view, setView] = usePersisted('d.view', 'time');
+  const [airport, setAirport] = usePersisted(P + 'airport', settings.homeAirport || 'ATL');
+  const [airline, setAirline] = usePersisted(P + 'airline', settings.homeAirline || 'DL');
+  const [date, setDate] = usePersisted(P + 'date', todayISO());
+  const [filter, setFilter] = usePersisted(P + 'filter', '');
+  const [after, setAfter] = usePersisted(P + 'after', '');
+  const [before, setBefore] = usePersisted(P + 'before', '');
+  const [state, setState] = usePersisted(P + 'state', { status: 'idle' });
+  const [view, setView] = usePersisted(P + 'view', 'time');
 
   async function load(e) {
     e.preventDefault();
@@ -758,7 +764,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
     }
     setState({ status: 'loading' });
     try {
-      const data = await apiCached('/api/departures',
+      const data = await apiCached(arriving ? '/api/arrivals' : '/api/departures',
         { airport, airline, date, after, before, maxAgeDays: settings.maxAgeDays }, settings, 10 * 60e3);
       setState({ status: 'done', data, query: { airport, airline, date, after, before } });
     } catch (err) {
@@ -776,11 +782,11 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
       return (!a || t >= a) && (!b || t <= b);
     };
     const rows = state.data.flights.filter(x =>
-      inWindow(x.depTime) &&
-      (!f || x.arr.includes(f) || x.flight.replace(/\s/g, '').includes(f.replace(/\s/g, ''))));
+      timeOf(x) && inWindow(timeOf(x)) &&
+      (!f || otherOf(x).includes(f) || x.flight.replace(/\s/g, '').includes(f.replace(/\s/g, ''))));
     const map = new Map();
     rows.forEach(r => {
-      const h = r.depTime.slice(0, 2);
+      const h = timeOf(r).slice(0, 2);
       if (!map.has(h)) map.set(h, []);
       map.get(h).push(r);
     });
@@ -812,8 +818,8 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
           </label>
         </div>
         <div className="block">
-          <span className="lbl" id="time-label">Departure time</span>
-          <div className="chips" role="group" aria-labelledby="time-label">
+          <span className="lbl" id={`time-label-${dir}`}>{arriving ? 'Arrival time' : 'Departure time'}</span>
+          <div className="chips" role="group" aria-labelledby={`time-label-${dir}`}>
             {TIME_WINDOWS.map(([label, a, b]) => (
               <button type="button" key={label} className="chip" aria-pressed={isWindow(a, b)}
                 onClick={() => setWindow(a, b)}>{label}</button>
@@ -822,11 +828,11 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
         </div>
         <div className="row">
           <label className="field">
-            <span>Leaving after</span>
+            <span>{arriving ? 'Arriving after' : 'Leaving after'}</span>
             <input type="time" value={after} onChange={e => setAfter(e.target.value)} />
           </label>
           <label className="field">
-            <span>Leaving before</span>
+            <span>{arriving ? 'Arriving before' : 'Leaving before'}</span>
             <input type="time" value={before} onChange={e => setBefore(e.target.value)} />
           </label>
         </div>
@@ -837,23 +843,23 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
         </p>
         <button className="primary" type="submit"
           disabled={state.status === 'loading' || (!settings.hasAirLabs && !settings.hasAdb)}>
-          {state.status === 'loading' ? 'Loading…' : 'Show departures'}
+          {state.status === 'loading' ? 'Loading…' : arriving ? 'Show arrivals' : 'Show departures'}
         </button>
       </form>
 
-      {state.status === 'loading' && <Loading text="Loading the departure schedule…" />}
+      {state.status === 'loading' && <Loading text={`Loading the ${word} schedule…`} />}
       {state.status === 'error' && <div className="error" role="alert">{state.message}</div>}
 
       {state.status === 'done' && (
         <section aria-live="polite">
           <div className="results-head">
-            <h2>{q.airline ? airlineName(q.airline) : 'All airlines'} from {q.airport}</h2>
+            <h2>{q.airline ? airlineName(q.airline) : 'All airlines'} {arriving ? 'into' : 'from'} {q.airport}</h2>
             <span className="meta-line">
               {fmtDay(q.date)}{(q.after || q.before) && `, ${q.after || '00:00'} to ${q.before || '23:59'}`}
             </span>
           </div>
           <p className="meta-line">
-            Tap a flight for details. {total} scheduled departure{total === 1 ? '' : 's'}
+            Tap a flight for details. {total} scheduled {word}{total === 1 ? '' : 's'}
             {state.data.live ? ', with live status for today' : ''}
           </p>
           {state.data.provider === 'AeroDataBox' ? (
@@ -873,20 +879,20 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
           {state.data.freeCap && (
             <div className="error" role="alert">
               AirLabs' free plan only returns 50 flights per search, so this list is incomplete.
-              Add a free AeroDataBox key in Settings to see every departure.
+              Add a free AeroDataBox key in Settings to see every {word}.
             </div>
           )}
           {state.data.truncated && !state.data.freeCap && (
             <div className="error" role="alert">
               AirLabs stopped sending results partway through
               {state.data.reachedDest ? ` (destinations up to ${state.data.reachedDest})` : ''}, so some
-              flights are missing. Add an AeroDataBox key in Settings to see every departure.
+              flights are missing. Add an AeroDataBox key in Settings to see every {word}.
             </div>
           )}
           {total > 0 && (
             <div className="panel filters">
               <label className="field">
-                <span>Filter by destination or flight</span>
+                <span>Filter by {arriving ? 'origin' : 'destination'} or flight</span>
                 <input value={filter} autoCapitalize="characters" autoCorrect="off" spellCheck="false"
                   placeholder="e.g. LAX or DL1234" onChange={e => setFilter(e.target.value)} />
               </label>
@@ -898,61 +904,74 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
               </p>
             </div>
           )}
-          {total > 0 && (
+          {total > 0 && !arriving && (
             <div className="segmented" role="tablist">
               <button role="tab" aria-selected={view === 'time'} onClick={() => setView('time')}>By time</button>
               <button role="tab" aria-selected={view === 'dest'} onClick={() => setView('dest')}>By destination</button>
             </div>
           )}
-          {view === 'dest' && total > 0 && (
+          {view === 'dest' && total > 0 && !arriving && (
             <Destinations flights={groups.flatMap(([, r]) => r)} from={q.airport} date={q.date} onExplore={onExplore} />
           )}
           {total > 0 && shownCount === 0 && (
-            <div className="empty">No departures match these filters.</div>
+            <div className="empty">No {word}s match these filters.</div>
           )}
           {total === 0 && (
             <div className="empty">
-              No {q.airline ? airlineName(q.airline) + ' ' : ''}departures from {q.airport} are scheduled on {fmtDay(q.date)}. Check the airport code, or choose All airlines to see every carrier.
+              No {q.airline ? airlineName(q.airline) + ' ' : ''}{word}s {arriving ? 'into' : 'from'} {q.airport} are scheduled on {fmtDay(q.date)}. Check the airport code, or choose All airlines to see every carrier.
             </div>
           )}
-          {view === 'time' && groups.map(([hour, rows]) => (
+          {(view === 'time' || arriving) && groups.map(([hour, rows]) => (
             <div key={hour}>
               <h3 className="hour">{hour}:00</h3>
               {rows.map(f => {
-                const st = statusText(f.live);
+                const st = statusText(f.live, arriving);
+                // The flight as a trip segment: arrivals left their origin, maybe the day before.
+                const seg = arriving
+                  ? { flight: f.flight, airline: f.airline, dep: f.dep, arr: q.airport, date: f.depDate || q.date, time: f.depTime,
+                    arrTime: f.arrTime, depAbs: f.depAbs, arrAbs: f.arrAbs, aircraft: f.aircraft }
+                  : { flight: f.flight, airline: f.airline, dep: q.airport, arr: f.arr, date: q.date, time: f.depTime,
+                    arrTime: f.arrTime, depAbs: f.depAbs, aircraft: f.aircraft };
                 return (
-                  <div className="dep-item" key={f.flight + f.depTime} id={legKey(f.flight, q.date)}>
+                  <div className="dep-item" key={f.flight + timeOf(f)} id={legKey(f.flight, seg.date)}>
                   <button type="button" className="dep-row"
-                    onClick={() => onOpenFlight(f.flight, q.date, { dep: q.airport, arr: f.arr, airline: f.airline, time: f.depTime, depAbs: f.depAbs, aircraft: f.aircraft })}>
-                    <div className="dep-time">{f.depTime}</div>
+                    onClick={() => onOpenFlight(f.flight, seg.date, seg)}>
+                    <div className="dep-time">{timeOf(f)}</div>
                     <div>
-                      <div className="dep-dest"><AirlineLogo code={f.airline} size={22} /> {f.arr}</div>
+                      <div className="dep-dest"><AirlineLogo code={f.airline} size={22} /> {arriving && <span className="dep-from">from</span>}{otherOf(f)}</div>
                       <div className="dep-sub">
                         {f.flight}
                         {!q.airline && AIRLINE_NAMES[f.airline] && ` ${airlineName(f.airline)}`}
                         {f.aircraft && `, ${f.aircraft}`}
                         {f.live?.gate && `, gate ${f.live.gate}`}
-                        {!f.live?.gate && f.depTerminal && `, terminal ${f.depTerminal}`}
+                        {!f.live?.gate && (arriving ? f.arrTerminal : f.depTerminal) && `, terminal ${arriving ? f.arrTerminal : f.depTerminal}`}
+                        {arriving && f.live?.baggage && `, bags ${f.live.baggage}`}
                         {f.codeshareOf && `, operated as ${f.codeshareOf}`}
                         {f.alsoSoldAs?.length > 0 && `, also ${f.alsoSoldAs.slice(0, 2).join(', ')}`}
                       </div>
                       {st && <div className={`status ${st.cls}`}>{st.text}</div>}
-                      <OddsTag odds={legOdds({ depDate: q.date, depTime: f.depTime, aircraft: f.aircraft },
-                        { freq: state.data.flights.filter(x => x.arr === f.arr).length })} compact />
+                      {f.depTime && (
+                        <OddsTag odds={legOdds({ depDate: seg.date, depTime: f.depTime, aircraft: f.aircraft },
+                          { freq: state.data.flights.filter(x => otherOf(x) === otherOf(f)).length })} compact />
+                      )}
                     </div>
                     <div className="dep-right">
-                      <div className="arrive">
-                        {f.arrTime}{f.arrUtc && ' UTC'}{f.arrDays > 0 && <sup>+{f.arrDays}</sup>}
-                      </div>
-                      {fmtDur(f.duration)}
+                      {arriving ? (
+                        <div className="arrive">
+                          {f.depTime ? <><small>left </small>{f.depTime}</> : '—'}{f.depDays > 0 && <sup>−{f.depDays}</sup>}
+                        </div>
+                      ) : (
+                        <div className="arrive">
+                          {f.arrTime}{f.arrUtc && ' UTC'}{f.arrDays > 0 && <sup>+{f.arrDays}</sup>}
+                        </div>
+                      )}
+                      {f.duration ? fmtDur(f.duration) : ''}
                     </div>
                   </button>
                   <div className="dep-loads">
-                    <LoadsButton flight={f.flight} date={q.date}
-                      onLoads={() => onLoads({ segments: [{ flight: f.flight, airline: f.airline, dep: q.airport, arr: f.arr,
-                        date: q.date, time: f.depTime, arrTime: f.arrTime, depAbs: f.depAbs, aircraft: f.aircraft }] })} />
-                    {marks[`${f.flight}|${q.date}`]?.checked && <span className="ok-text">Checked</span>}
-                    <RatingTag mark={marks[`${f.flight}|${q.date}`]} />
+                    <LoadsButton flight={f.flight} date={seg.date} onLoads={() => onLoads({ segments: [seg] })} />
+                    {marks[`${f.flight}|${seg.date}`]?.checked && <span className="ok-text">Checked</span>}
+                    <RatingTag mark={marks[`${f.flight}|${seg.date}`]} />
                   </div>
                   </div>
                 );
@@ -3434,11 +3453,11 @@ const TABS = [
     icon: <path d="M5 19c3-9 11-5 14-14M5 19a2 2 0 1 0 0-.01M19 5a2 2 0 1 0 0-.01" />,
   },
   {
-    id: 'departures', label: 'Departures', title: 'Airline departures by airport',
+    id: 'departures', hidden: true, label: 'Departures', title: 'Airline departures by airport',
     icon: <path d="M3 20h18M4 14l3.5 1.5L17 11c1.5-.6 3 .2 3 1s-1 1.4-2 1.8L8 18l-4-4Zm6-5L7 5l2-.5 5 3.5" />,
   },
   {
-    id: 'flight', label: 'Flight', title: 'Flight details, aircraft and weather',
+    id: 'flight', label: 'Flights', title: 'Flights, departures and arrivals',
     icon: <path d="M12 2.5c.8 0 1.4.7 1.4 1.5v5.2l7.1 4.1v2l-7.1-2.1v4.6l2.1 1.5v1.7L12 20.2 8.5 21v-1.7l2.1-1.5v-4.6l-7.1 2.1v-2l7.1-4.1V4c0-.8.6-1.5 1.4-1.5Z" />,
   },
   {
@@ -3467,6 +3486,9 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   }), [stored, serverKeys]);
   const [tab, setTab] = usePersisted('tab', 'routes');
   const [lastLoads, setLastLoads] = usePersisted('lastLoads', null);
+  const [flightMode, setFlightMode] = usePersisted('f.mode', 'flight');
+  // Departures moved inside the Flight tab.
+  useEffect(() => { if (tab === 'departures') { setTab('flight'); setFlightMode('dep'); } }, [tab]);
   const [toast, setToast] = useState('');
 
   useEffect(() => {
@@ -3512,7 +3534,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     }
     if (qs.get('flight') && qs.get('date')) {
       setFlightRequest({ flight: qs.get('flight'), date: qs.get('date'), n: Date.now() });
-      setTab('flight');
+      setTab('flight'); setFlightMode('flight');
       history.replaceState(null, '', '/');
     }
   }, []);
@@ -3766,8 +3788,17 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         )}
         <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} request={routesRequest}
           onAddPlan={addToPlan} inPlan={inPlan} onPrefillRequest={prefillRequest} /></div>
-        <div hidden={tab !== 'departures'}><DeparturesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
-        <div hidden={tab !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} /></div>
+
+        <div hidden={tab !== 'flight'}>
+          <div className="segmented mode-switch three" role="tablist">
+            {[['flight', 'Flight'], ['dep', 'Departures'], ['arr', 'Arrivals']].map(([v, l]) => (
+              <button type="button" key={v} role="tab" aria-selected={flightMode === v} onClick={() => setFlightMode(v)}>{l}</button>
+            ))}
+          </div>
+          <div hidden={flightMode !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} /></div>
+          <div hidden={flightMode !== 'dep'}><DeparturesTab dir="dep" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
+          <div hidden={flightMode !== 'arr'}><DeparturesTab dir="arr" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
+        </div>
         <div hidden={tab !== 'plan'}>
           <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow}
             onOpenFlight={seg => setFlightSheet(seg)}
@@ -3793,7 +3824,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       {toast && <div className="toast" role="status">{toast}</div>}
       </LoadsCtx.Provider>
       <nav className="tabbar" aria-label="Sections">
-        {TABS.map(t => (
+        {TABS.filter(t => !t.hidden).map(t => (
           <button key={t.id} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               {t.icon}

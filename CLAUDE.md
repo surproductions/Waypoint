@@ -68,7 +68,11 @@ iPhone (often saved to the Home Screen).
   REGIONAL_BRANDS), connection search up to 3 stops with Pareto pruning.
 - lib/verify.js: corrects first flights against AeroDataBox's dated schedule
   (AirLabs patterns go stale across seasons, e.g. DL2235 07:25 vs 08:05).
-- lib/aerodatabox.js: RapidAPI, 1 req/sec queue; departures board by 12h windows,
+- Flights tab (id 'flight') has a Flight / Departures / Arrivals switch (f.mode); the old
+  Departures tab is gone from the bar. DeparturesTab takes dir 'dep' | 'arr' (state keys d.*
+  / a.*). /api/arrivals mirrors /api/departures: AeroDataBox arrivals board, else AirLabs
+  routes by arr_iata via engine.arrivalsForDay (flights can leave the day before).
+- lib/aerodatabox.js: RapidAPI, 1 req/sec queue; departures and arrivals boards by 12h windows,
   flight by number/date, flights by tail number (where's my plane).
 - lib/store.js: optional Upstash Redis shared cache (gzip), usage counters.
 - lib/alerts.js + public/sw.js: Web Push alerts. cron-job.org calls

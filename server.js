@@ -2,7 +2,7 @@
 const express = require('express');
 const path = require('path');
 const {
-  findItineraries, departuresForDay, localParts, dayStart,
+  findItineraries, departuresForDay, arrivalsForDay, localParts, dayStart,
   normalizeRoute, operatesOn, instanceOn, hhmm, isStale, DAYS,
 } = require('./lib/engine');
 const weather = require('./lib/weather');
@@ -31,7 +31,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.35';
+const VERSION = '2026-10-03.36';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -399,6 +399,60 @@ app.get('/api/departures', wrap(async (req, res) => {
   });
 }));
 
+
+// Arrivals board: same sources as departures (AeroDataBox first, else AirLabs patterns).
+app.get('/api/arrivals', wrap(async (req, res) => {
+  const airport = airportCode(req.query.airport, 'Airport');
+  const airline = airlineCode(req.query.airline);
+  const date = isoDate(req.query.date);
+  const after = HHMM.test(req.query.after || '') ? req.query.after : '';
+  const before = HHMM.test(req.query.before || '') ? req.query.before : '';
+
+  const adbKey = keys.get('adb');
+  if (adbKey) {
+    const stats = { calls: 0, cached: 0, adb: 0 };
+    const flights = await cached(`adbarr:${airport}:${airline}:${date}:${after}:${before}`, 5 * 60e3, stats,
+      () => adb.arrivals({ airport, date, after, before, airline, key: adbKey }, stats));
+    return res.json({ provider: 'AeroDataBox', flights, live: true, truncated: false, stats });
+  }
+
+  const apiKey = apiKeyFrom(req);
+  const stats = { calls: 0, cached: 0, truncated: false };
+  const { rows, complete } = await getRoutes({ arr_iata: airport, airline_iata: airline }, apiKey, stats);
+  if (!complete) stats.truncated = true;
+  const { flights, stale } = arrivalsForDay(rows, airport, date, airline, num(req.query.maxAgeDays, 60, 0, 3650));
+
+  // On the current local day, layer in live status from the schedules API.
+  let live = false;
+  if (flights.length && flights[0].arrAbs && Math.abs(flights[0].arrAbs - Date.now()) < 36 * 3600e3) {
+    try {
+      const params = airline ? { arr_iata: airport, airline_iata: airline } : { arr_iata: airport };
+      const sched = await cached(`schedarr:${airport}:${airline}`, LIVE_TTL_MS, stats, () =>
+        airlabs('schedules', params, apiKey, stats));
+      const byFlight = new Map(sched.map(x => [x.flight_iata, x]));
+      for (const f of flights) {
+        const x = byFlight.get(f.flight);
+        if (!x) continue;
+        f.live = {
+          status: x.status || null,
+          delayed: x.arr_delayed ?? x.delayed ?? null,
+          gate: x.arr_gate || null,
+          baggage: x.arr_baggage || null,
+          estimated: (x.arr_estimated || '').slice(11, 16) || null,
+          actual: (x.arr_actual || '').slice(11, 16) || null,
+        };
+      }
+      live = true;
+    } catch (e) {
+      if (e.status === 401) throw e;
+    }
+  }
+  res.json({
+    provider: 'AirLabs', flights, live, truncated: stats.truncated,
+    freeCap: !complete && rows.length === 50, staleSkipped: stale,
+    stats: { calls: stats.calls, cached: stats.cached },
+  });
+}));
 
 /* ---------- starting prices (Travelpayouts) ---------- */
 app.get('/api/fares', wrap(async (req, res) => {
