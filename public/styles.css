@@ -1221,3 +1221,28 @@ summary { cursor: pointer; color: var(--water); }
 .dep-row { column-gap: 12px; }
 .dep-time { min-width: 62px; font-size: 22px; }
 .dep-right .arrive { white-space: nowrap; }
+
+/* ---------- floating pill tab bar ---------- */
+.tabbar {
+  left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  max-width: 560px; margin: 0 auto; padding: 6px; gap: 2px;
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 999px;
+  background: color-mix(in srgb, var(--sheet) 72%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(22px); backdrop-filter: saturate(180%) blur(22px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .06);
+}
+.tabbar button {
+  min-height: 54px; padding: 6px 0 5px; gap: 3px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; letter-spacing: .01em;
+  transition: background .2s ease, color .2s ease;
+}
+.tabbar button[aria-current="page"] {
+  color: var(--airway);
+  background: color-mix(in srgb, var(--airway) 14%, color-mix(in srgb, var(--ink) 6%, transparent));
+}
+.tabbar button:active { transform: scale(.96); }
+.tabbar svg { width: 25px; height: 25px; }
+.app { padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); }
+.toast { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+:root[data-theme="light"] .tabbar { box-shadow: 0 8px 24px rgba(15, 27, 51, .14); }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .tabbar { box-shadow: 0 8px 24px rgba(15, 27, 51, .14); } }

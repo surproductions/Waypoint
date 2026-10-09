@@ -49,6 +49,8 @@ iPhone (often saved to the Home Screen).
   blue (--airway) for anything highlighted; colors are CSS variables in styles.css.
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
   via window.applyTheme in index.html, applied before first paint.
+- Tab bar: a floating frosted pill (inset 12px, rounded, blurred), the active tab on its own rounded
+  blue-tinted highlight; .app bottom padding and the toast sit above it.
 - Header: no "Waypoint" title; each screen shows its tab label big (Home, Routes, Flights, Map,
   Requests, Settings) with the profile icon top right. On Home also an ⓘ button (tips, shown on
   tap) and a + button (QuickAdd: airline + flight number + date → add straight to Home, or go
