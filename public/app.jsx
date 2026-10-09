@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.65';
+const APP_VERSION = '2026-10-03.66';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2226,7 +2226,7 @@ function ExploreView({ settings, visited, onAddPlace, onFlights }) {
   );
 }
 
-function PlacesTab({ settings, active, onExplore }) {
+function PlacesTab({ settings, active, onExplore, savedTrips = [], onRemoveTrip, onPlan }) {
   usePlaces();
   const [visited, setVisited] = usePersisted('visited', []);
   const [view, setView] = usePersisted('map.view', 'mine');
@@ -2269,8 +2269,35 @@ function PlacesTab({ settings, active, onExplore }) {
     <div className="segmented mode-switch" role="tablist">
       <button type="button" role="tab" aria-selected={view === 'mine'} onClick={() => setView('mine')}>My map</button>
       <button type="button" role="tab" aria-selected={view === 'explore'} onClick={() => setView('explore')}>Explore</button>
+      <button type="button" role="tab" aria-selected={view === 'trips'} onClick={() => setView('trips')}>Saved trips</button>
     </div>
   );
+  if (view === 'trips') {
+    return (
+      <>
+        {viewSwitch}
+        {savedTrips.length === 0 ? (
+          <section className="panel home-empty">
+            <h2>No saved trips yet</h2>
+            <p className="meta-line">Ask Waypoint can plan a trip for you: say something like "somewhere sunny and not too busy with good food" and save the itinerary you like.</p>
+            <div className="home-go"><button type="button" className="primary" onClick={onPlan}>Plan a trip</button></div>
+          </section>
+        ) : (
+          <>
+            <button type="button" className="secondary add-plan" onClick={onPlan}>+ Plan another trip</button>
+            <div className="plan-picks saved-trips">
+              {savedTrips.map(t => (
+                <TripIdea key={t.id} pick={t} home={settings.homeAirport}
+                  onFlights={code => onExplore({ from: settings.homeAirport, to: code, date: todayISO() })}
+                  onRemove={() => onRemoveTrip(t.id)} />
+              ))}
+            </div>
+            <p className="hint">Saved on this phone. Typical weather and seasons, not a forecast.</p>
+          </>
+        )}
+      </>
+    );
+  }
   if (view === 'explore') {
     return (
       <>
@@ -4543,6 +4570,7 @@ const KEY_INFO = [
   ['airlabs', 'AirLabs (routes and flight times)', 'Needed for searches. Get a key from your airlabs.co dashboard. Free plan: 1,000 requests a month.'],
   ['adb', 'AeroDataBox (departure boards, schedule checks)', 'Optional. rapidapi.com → AeroDataBox → free Basic plan → copy the X-RapidAPI-Key. 600 units a month.'],
   ['tp', 'Travelpayouts (prices)', 'Optional. travelpayouts.com → Aviasales program → Tools → API → copy the token.'],
+  ['claude', 'Claude (trip planner)', 'Optional. console.anthropic.com → API keys → create a key. With it, Ask Waypoint plans trips with Claude; without it, it uses the built-in guide. Each plan costs a few cents.'],
 ];
 
 function AdminKeys({ onSaved }) {
@@ -4874,6 +4902,45 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
   );
 }
 
+/* ---------- trip ideas (planner results and saved trips) ---------- */
+function TripIdea({ pick, home, saved, onSave, onFlights, onRemove, open: startOpen }) {
+  const [open, setOpen] = useState(Boolean(startOpen));
+  return (
+    <div className="trip-idea">
+      <button type="button" className="ti-head" onClick={() => setOpen(v => !v)} aria-expanded={open}>
+        <span className="ti-title">
+          <b>{pick.city} <span className="flag" aria-hidden="true">{flagOf(pick.country)}</span></b>
+          <span className="meta-line">{[pick.airport, pick.cost, pick.weather].filter(Boolean).join(' · ')}</span>
+        </span>
+        <span className="seg-chev" aria-hidden="true">{open ? '⌃' : '⌄'}</span>
+      </button>
+      <p className="ti-why">{pick.why}</p>
+      <div className="ti-tags">
+        {pick.crowds && <span className="ti-tag">{pick.crowds}</span>}
+        {pick.food && <span className="ti-tag">Food: {pick.food}</span>}
+      </div>
+      {open && (
+        <>
+          <ol className="ti-days">
+            {pick.days.map(d => (
+              <li key={d.day}><b>Day {d.day}: {d.title}</b><span>{d.plan}</span></li>
+            ))}
+          </ol>
+          {pick.standbyTip && <p className="ti-tip">✈︎ {pick.standbyTip}</p>}
+        </>
+      )}
+      <div className="ti-actions">
+        {!open && <button type="button" className="link" onClick={() => setOpen(true)}>Day-by-day plan</button>}
+        {onSave && <button type="button" className={saved ? 'link ok-text' : 'link'} disabled={saved} onClick={onSave}>{saved ? '✓ Saved' : 'Save itinerary'}</button>}
+        {onFlights && pick.airport && home && home !== pick.airport && (
+          <button type="button" className="link" onClick={() => onFlights(pick.airport)}>Flights {home} → {pick.airport}</button>
+        )}
+        {onRemove && <button type="button" className="link danger-link" onClick={onRemove}>Delete</button>}
+      </div>
+    </div>
+  );
+}
+
 /* ---------- Ask Waypoint: a helper that answers from the app's own data (no AI) ----------
  * It understands a few kinds of questions by their words: how to use the app, the next
  * flights on a route after a time, a flight's status, and shared loads for a flight.
@@ -4898,6 +4965,7 @@ const HELP = [
   { k: ['family', 'share', 'link'], a: 'On Home, tap "Share with family" under a trip to copy a link that shows your flights and live times without signing in.' },
   { k: ['estimate', 'odds', 'standby', 'light', 'moderate', 'heavy'], a: 'Standby estimates (Light, Moderate, Heavy) are guesses from the day, time, season and plane size, not real loads. Real loads are only on your employee travel site, or shared by others in Requests.' },
   { k: ['travel', 'site', 'employee', 'check', 'loads'], a: 'Tap "Copy … and check loads" on a flight: Waypoint copies the flight number and opens your employee travel site, where you search the route and date. Change which site opens in All settings → Employee travel site.' },
+  { k: ['plan', 'trip', 'itinerary', 'vacation', 'ideas', 'saved'], a: 'Ask me to plan a trip, like "plan a trip somewhere sunny and not too busy with good food under $1500". I ask a few quick questions, suggest three places with a day-by-day plan, and you can save the one you like. Saved trips are in Map → Saved trips.', tab: 'map' },
   { k: ['price', 'fare', 'fares', 'cost'], a: 'Prices on Routes are recent fares from Aviasales and say "from" because yours could be higher. They\'re a guide only.' },
 ];
 // Short words that look like airline codes ("at 6", "on 5"); only count them typed as DL1234.
@@ -4987,13 +5055,14 @@ function answerHelp(t) {
 }
 
 const ASSIST_START = [
+  'Plan a trip somewhere sunny, not too busy, with good food',
   'When is the next flight from ATL to JFK after 6:17 am?',
   'Status of DL1034',
   'Any loads for that flight?',
   'How do I ask for loads?',
 ];
 
-function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, onAsk, chat, setChat }) {
+function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, onAsk, chat, setChat, savedTrips = [], onSaveTrip, onFindFlights }) {
   usePlaces();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -5104,8 +5173,53 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
     });
   }
 
+  /* ---- trip planner: a few quick questions, then ideas with itineraries ---- */
+  async function runPlanner(extra = {}) {
+    const pl = ctx.current.planner;
+    const d = await fetch('/api/trip-plan', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: pl.text, answers: pl.answers, home: settings.homeAirport || '', ...extra }),
+    }).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Trip planner unavailable'); return j; });
+    if (d.ask) {
+      // Asked the same thing again after a typed answer: take "doesn't matter" and move on.
+      if (pl.asked === d.ask.key && pl.typed) { pl.answers[d.ask.key] = d.ask.options[d.ask.options.length - 1][0]; pl.typed = false; return runPlanner(extra); }
+      pl.asked = d.ask.key; pl.typed = false;
+      return say({ from: 'bot', text: d.ask.question, planAsk: d.ask });
+    }
+    ctx.current.planner = null;
+    say({
+      from: 'bot',
+      text: d.source === 'claude' ? (d.summary || 'Here are three ideas, planned with Claude:') : 'Here are three ideas that fit, from Waypoint’s travel guide:',
+      plan: { picks: d.picks, source: d.source, prefs: d.prefs },
+      foot: d.note || (d.source === 'claude' ? 'Planned by Claude. Check details before you go.'
+        : 'Typical weather and seasons, not a forecast. Tap a place for its day-by-day plan.'),
+    });
+  }
+  async function answerPlan(key, value, label) {
+    const pl = ctx.current.planner;
+    if (!pl || busy) return;
+    setChat(c => ({ ...c, msgs: [...c.msgs, { from: 'me', text: label }] }));
+    setBusy(true);
+    try {
+      if (key === '__skip') await runPlanner({ skip: true });
+      else { pl.answers[key] = value; await runPlanner(); }
+    } catch (err) { say({ from: 'bot', text: `Something went wrong: ${err.message}` }); }
+    setBusy(false);
+  }
+
   async function reply(t) {
     const lower = t.toLowerCase();
+    // In the middle of planning: a typed reply answers the last question.
+    if (ctx.current.planner && !/^(stop|cancel|never ?mind)\b/.test(lower)) {
+      ctx.current.planner.text += ` ${t}`;
+      ctx.current.planner.typed = true;
+      return runPlanner();
+    }
+    if (ctx.current.planner) { ctx.current.planner = null; return say({ from: 'bot', text: 'OK, stopped planning. Ask me anything else.' }); }
+    if (/\b(plan (a |my |me a )?(trip|vacation|getaway|holiday)|trip ideas?|where should (i|we) (go|travel|fly)|somewhere (with|that|warm|sunny|cheap|quiet|to)|recommend (a |some )?(place|destination|trip)|vacation ideas?|getaway|holiday ideas?)\b/.test(lower)) {
+      ctx.current.planner = { text: t, answers: {} };
+      return runPlanner();
+    }
     const flightNo = parseFlight(t);
     const route = parseRoute(t, settings.homeAirport);
     const date = parseDate(t);
@@ -5200,6 +5314,22 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
             {m.chips && (
               <div className="as-chips">
                 {m.chips.map(c => <button type="button" key={c} className="chip" onClick={() => send(c)}>{c}</button>)}
+              </div>
+            )}
+            {m.planAsk && i === chat.msgs.length - 1 && (
+              <div className="as-chips">
+                {m.planAsk.options.map(([v, l]) => (
+                  <button type="button" key={String(v)} className="chip" onClick={() => answerPlan(m.planAsk.key, v, l)}>{l}</button>
+                ))}
+                <button type="button" className="chip chip-quiet" onClick={() => answerPlan('__skip', null, 'Skip the questions')}>Skip the questions</button>
+              </div>
+            )}
+            {m.plan && (
+              <div className="plan-picks">
+                {m.plan.picks.map((pk, k) => (
+                  <TripIdea key={k} pick={pk} home={settings.homeAirport} saved={savedTrips.some(x => x.city === pk.city && x.days.length === pk.days.length)}
+                    onSave={() => onSaveTrip(pk, m.plan)} onFlights={onFindFlights} />
+                ))}
               </div>
             )}
           </div>
@@ -5363,7 +5493,7 @@ const TABS = [
 function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const [account, setAccount] = useState(initialAccount);
   const [serverKeys, setServerKeys] = useState(initialKeys || {});
-  const onKeysChanged = k => setServerKeys({ airlabs: k.airlabs.set, adb: k.adb.set, tp: k.tp.set });
+  const onKeysChanged = k => setServerKeys({ airlabs: k.airlabs.set, adb: k.adb.set, tp: k.tp.set, claude: k.claude?.set });
   const onRenamed = name => setAccount(a => ({ ...a, name }));
   const [stored, setSettings] = useState(loadSettings);
   // Keys live on the server (the admin manages them); the app only needs to know which exist.
@@ -5426,6 +5556,12 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const [marks, setMarks] = usePersisted('marks', {});
   const [plans, setPlans] = usePersisted('plans', []);
   const [flown, setFlown] = usePersisted('flown', []);
+  // Trip ideas saved from Ask Waypoint's planner (on this phone; shown in Map → Saved trips).
+  const [savedTrips, setSavedTrips] = usePersisted('itineraries', []);
+  const saveTrip = (pick, plan) => {
+    setSavedTrips(list => [{ ...pick, id: Date.now().toString(36), saved: Date.now(), month: plan?.prefs?.month ?? null, source: plan?.source || 'guide' }, ...list].slice(0, 30));
+    setToast(`Saved your ${pick.city} itinerary (Map → Saved trips).`);
+  };
   const isFlown = segs => segs.every(s => flown.some(f => f.flight === s.flight && f.date === s.date && f.dep === s.dep));
   // Save flights to My flights; reuses the phone's copy of the flight so the aircraft and tail come along.
   const logFlights = async (segs, legs) => {
@@ -5832,7 +5968,9 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         <Assistant settings={settings} chat={assistChat} setChat={setAssistChat} onClose={() => setAssistOpen(false)}
           onGo={t => { setAssistOpen(false); if (t === 'flight') setFlightMode('flight'); setTab(t); window.scrollTo(0, 0); }}
           onOpenFlight={seg => openFlight(seg.flight, seg.date, seg)} onAddPlan={addToPlan} inPlan={inPlan}
-          onAsk={seg => askLoads(seg).then(() => refreshLoads(true))} />
+          onAsk={seg => askLoads(seg).then(() => refreshLoads(true))}
+          savedTrips={savedTrips} onSaveTrip={saveTrip}
+          onFindFlights={code => { setAssistOpen(false); openExplore({ from: settings.homeAirport, to: code, date: todayISO() }); }} />
       )}
       {quickAdd && (
         <QuickAdd settings={settings} onAdd={addToPlan} inPlan={inPlan} onClose={() => setQuickAdd(false)}
@@ -5880,7 +6018,9 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
             onGo={t => { setTab(t); if (t === 'flight') setFlightMode('flight'); window.scrollTo(0, 0); }}
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
-        <div hidden={tab !== 'map'}><PlacesTab settings={settings} active={tab === 'map'} onExplore={openExplore} /></div>
+        <div hidden={tab !== 'map'}><PlacesTab settings={settings} active={tab === 'map'} onExplore={openExplore}
+          savedTrips={savedTrips} onRemoveTrip={id => { if (window.confirm('Delete this saved itinerary?')) setSavedTrips(l => l.filter(x => x.id !== id)); }}
+          onPlan={() => { setAssistOpen(true); }} /></div>
         <div hidden={tab !== 'requests'}>
           <RequestsTab settings={settings} account={account} onRenamed={onRenamed} active={tab === 'requests'} onOpenTravelNet={openTravelNet} onAsk={askLoads}
             onToast={setToast} onPush={requestPush} refreshKey={requestsKey} prefill={requestPrefill} />

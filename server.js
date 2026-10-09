@@ -11,6 +11,7 @@ const { buildSchedule, verifyItineraries } = require('./lib/verify');
 const store = require('./lib/store');
 const explore = require('./lib/explore');
 const inbox = require('./lib/inbox');
+const tripPlanner = require('./lib/tripplanner');
 const places = require('./lib/places');
 const fares = require('./lib/fares');
 const alerts = require('./lib/alerts');
@@ -33,7 +34,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.65';
+const VERSION = '2026-10-03.66';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -144,7 +145,7 @@ app.delete('/api/admin/users/:id', wrap(async (req, res) => {
 app.get('/api/admin/keys', (req, res) => res.json({ keys: keys.summary(), persistent: keys.persistent() }));
 app.put('/api/admin/keys', wrap(async (req, res) => {
   const b = req.body || {};
-  res.json({ keys: await keys.set({ airlabs: b.airlabs, adb: b.adb, tp: b.tp }) });
+  res.json({ keys: await keys.set({ airlabs: b.airlabs, adb: b.adb, tp: b.tp, claude: b.claude }) });
 }));
 app.put('/api/admin/rules', wrap(async (req, res) => {
   res.json(await accounts.setRules(req.body || {}));
@@ -672,6 +673,24 @@ app.post('/api/watch', wrap(async (req, res) => {
 app.delete('/api/watch/:id', wrap(async (req, res) => {
   await alerts.remove(String(req.params.id));
   res.json({ ok: true });
+}));
+
+// Trip planner (Ask Waypoint): asks for missing details, then suggests places with itineraries.
+// Claude when the admin saved a key (limited per person, since it costs money), else the built-in guide.
+const planUses = new Map();
+app.post('/api/trip-plan', wrap(async (req, res) => {
+  const b = req.body || {};
+  const who = req.auth?.user?.id || clientIp(req);
+  const hour = Math.floor(Date.now() / 3600e3);
+  const u = planUses.get(who);
+  const used = u && u.hour === hour ? u.n : 0;
+  if (used >= 15) throw new HttpError('That’s a lot of trip ideas for one hour. Try again a bit later.', 429);
+  const out = await tripPlanner.plan({
+    text: String(b.text || '').slice(0, 800), answers: b.answers && typeof b.answers === 'object' ? b.answers : {},
+    home: /^[A-Z]{3}$/.test(String(b.home || '')) ? b.home : '', skip: Boolean(b.skip),
+  });
+  if (!out.ask) planUses.set(who, { hour, n: used + 1 });
+  res.json(out);
 }));
 
 // The notification bell: list, mark read (one or 'all'), delete (one or 'all').

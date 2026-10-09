@@ -1301,3 +1301,25 @@ summary { cursor: pointer; color: var(--water); }
 .icon-btn svg { width: 21px; height: 21px; }
 .icon-btn { color: var(--ink); }
 .icon-btn-primary svg { width: 20px; height: 20px; }
+
+/* ---------- trip ideas ---------- */
+.plan-picks { display: grid; gap: 10px; margin-top: 10px; }
+.trip-idea { padding: 12px 14px; border-radius: 16px; background: var(--paper); border: 1px solid var(--rule); }
+.saved-trips .trip-idea { background: var(--sheet); }
+.ti-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 0;
+  background: none; border: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.ti-title { display: flex; flex-direction: column; min-width: 0; }
+.ti-title b { font-size: 18px; }
+.ti-title .meta-line { margin: 2px 0 0; font-size: 13px; }
+.ti-why { margin: 8px 0 6px; font-size: 15px; line-height: 1.45; }
+.ti-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.ti-tag { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--airway-soft); color: var(--airway); }
+.ti-days { margin: 10px 0 4px; padding-left: 0; list-style: none; display: grid; gap: 8px; }
+.ti-days li { display: flex; flex-direction: column; gap: 2px; padding-left: 12px; border-left: 3px solid var(--airway-soft); font-size: 14px; }
+.ti-days li b { font-size: 14px; }
+.ti-days li span { color: var(--ink-2); }
+.ti-tip { margin: 8px 0 0; font-size: 13px; color: var(--ok); }
+.ti-actions { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font-size: 14px; }
+.ti-actions .link:disabled { text-decoration: none; }
+.chip-quiet { opacity: .75; }
+.mode-switch button { font-size: 13px; }

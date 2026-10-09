@@ -80,6 +80,16 @@ iPhone (often saved to the Home Screen).
   shared loads (the Requests feed via refreshLoads/loadsFor, nothing else), or a HELP topic
   (first keyword weighs most). It remembers the last flight ("that flight", "the second one").
   The chat lives in App state for the session only.
+- Trip planner (Ask Waypoint: "plan a trip…", "where should I go", "somewhere sunny…"; server
+  lib/tripplanner.js, POST /api/trip-plan, max 15 plans per person per hour): parsePrefs reads weather,
+  crowds (incl. "isn't too busy"), budget ($ amounts), interests, region, month, days from the words;
+  QUESTIONS asks only what's missing (chips, or "Skip the questions"). With the admin's Claude key
+  (keys 'claude' / ANTHROPIC_API_KEY, @anthropic-ai/sdk) Claude writes 3 picks via structured output
+  (claude-opus-5-5, effort medium, server-side fallbacks "default"); on no key or any error it scores
+  the built-in guide lib/destinations.js (typical highs by month, wet and busy months, cost, food,
+  ideas → day-by-day itinerary, each idea once then free days) and says why it fell back.
+  TripIdea cards: day-by-day plan, Save itinerary (screen key 'itineraries', on the phone), Flights
+  home → airport. Saved ones live in Map → Saved trips.
 - Home (tab id 'plan', the old Plan tab) is the first tab and opens on every app open ('tab' is in
   ROUTE_KEYS). Saved flights show as PlanFlightCard, laid out like the flight screen's FlightHero
   (logo, status pill, big codes, arc, live times red/green with the scheduled time struck through,
@@ -196,9 +206,9 @@ iPhone (often saved to the Home Screen).
 ## Render environment variables
 AIRLABS_API_KEY, AERODATABOX_KEY, TRAVELPAYOUTS_TOKEN, UPSTASH_REDIS_REST_URL,
 UPSTASH_REDIS_REST_TOKEN, ALERT_SECRET, MCP_SECRET, ADMIN_PASSWORD, MAIL_FROM and
-RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
+RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ANTHROPIC_API_KEY (trip planner), ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
 VAPID_PRIVATE_KEY, VAPID_SUBJECT, MAX_PAGES, ROUTES_PAGE_LIMIT, ALERT_CACHE_MS.
-The admin can also save AirLabs/AeroDataBox/Travelpayouts keys in Settings (server-wide).
+The admin can also save AirLabs/AeroDataBox/Travelpayouts/Claude keys in Settings (server-wide).
 
 ## Known limits
 - AirLabs free keys return at most 50 rows per request with no further pages, so
