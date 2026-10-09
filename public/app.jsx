@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.49';
+const APP_VERSION = '2026-10-03.50';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -286,15 +286,23 @@ function CodeField({ kind, label, value, onChange, placeholder, allowEmpty, big 
       window.visualViewport?.removeEventListener('resize', on);
     };
   }, [editing]);
+  // On iPhone, tapping a suggestion can close the keyboard (blur) before the tap lands.
+  // The pending "finish what was typed" step must not then undo the pick.
+  const blurTimer = React.useRef(null);
+  const textRef = React.useRef(null);
+  textRef.current = text;
   const choose = code => {
+    clearTimeout(blurTimer.current);
+    textRef.current = null;
     onChange(code);
     setText(null);
     setError('');
     inputRef.current?.blur();
   };
   const finish = () => {
-    if (!editing) return;
-    const raw = text.trim();
+    const typed = textRef.current;
+    if (typed == null) return;
+    const raw = typed.trim();
     const Q = raw.toUpperCase();
     if (!raw) {
       if (allowEmpty) onChange('');
@@ -335,7 +343,7 @@ function CodeField({ kind, label, value, onChange, placeholder, allowEmpty, big 
               if (suggestions[active] && text.trim()) choose(suggestions[active][0]); else finish();
             } else if (e.key === 'Escape') { setText(null); e.target.blur(); }
           }}
-          onBlur={() => setTimeout(finish, 120)} />
+          onBlur={() => { clearTimeout(blurTimer.current); blurTimer.current = setTimeout(finish, 250); }} />
       </label>
       {/* Always keep this line so boxes side by side stay the same height. */}
       {error
@@ -345,7 +353,8 @@ function CodeField({ kind, label, value, onChange, placeholder, allowEmpty, big 
         <ul className="suggest" role="listbox" style={{ top: box.top, left: box.left, width: box.width, maxHeight: box.maxHeight }}>
           {suggestions.map((row, i) => (
             <li key={row[0]} role="option" aria-selected={i === active}>
-              <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => choose(row[0])}>
+              <button type="button" onMouseDown={e => e.preventDefault()} onPointerDown={() => clearTimeout(blurTimer.current)}
+                onClick={() => choose(row[0])}>
                 {kind === 'airline' ? <AirlineLogo code={row[0]} size={26} /> : <b className="sg-code">{row[0]}</b>}
                 <span className="sg-text">
                   <span className="sg-main">{kind === 'airport' ? `${row[1]}${row[3] && row[3] !== 'US' ? `, ${row[3]}` : ''}` : row[1]}</span>
@@ -1755,7 +1764,17 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan }) {
   // After a lookup, slide the page up so the flight card shows in full under the form.
   useEffect(() => {
     if (!scrollTo || state.status !== 'done') return;
-    requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+    // Scroll the window by hand (iPhone ignores scroll-margin in some versions), then once
+    // more after the card's pictures and map settle, in case the page grew above it.
+    const go = smooth => {
+      const el = resultsRef.current;
+      if (!el || el.offsetParent === null) return;
+      const top = el.getBoundingClientRect().top + window.scrollY - 12;
+      if (Math.abs(window.scrollY - top) > 4) window.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+    };
+    const t1 = setTimeout(() => go(true), 60);
+    const t2 = setTimeout(() => go(false), 700);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [scrollTo, state.status]);
 
   async function load(al, num, d, cached) {
