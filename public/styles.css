@@ -655,8 +655,7 @@ summary { cursor: pointer; color: var(--water); }
 /* ---------- airline logos and time lines ---------- */
 .al-logo {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
-  border-radius: 8px; background: #fff; object-fit: contain; vertical-align: middle;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent);
+  border-radius: 6px; background: transparent; object-fit: contain; vertical-align: middle;
 }
 .al-fallback { color: #fff; font-weight: 700; letter-spacing: .02em; font-family: var(--text); }
 .tl { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; margin-top: 10px; }
@@ -673,7 +672,7 @@ summary { cursor: pointer; color: var(--water); }
 /* search result cards */
 .itin-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .itin-airlines { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.itin-airlines .al-logo + .al-logo { margin-left: -14px; }
+.itin-airlines .al-logo + .al-logo { margin-left: -6px; }
 .itin-airlines b { font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .itin-tags { display: flex; gap: 6px; align-items: center; flex: none; }
 .leg-meta .al-logo { margin-right: -2px; }
