@@ -1254,3 +1254,5 @@ summary { cursor: pointer; color: var(--water); }
 .dep-tags .gate-chip.small, .dep-tags .odds { padding: 2px 6px; font-size: 12px; white-space: nowrap; }
 .dep-tags .gate-chip.small i, .dep-tags .odds-pre { font-size: 10px; }
 .dep-tags { gap: 3px; } .dep-tags .gate-chip.small, .dep-tags .odds { padding: 2px 5px; } .dep-row { column-gap: 10px; }
+/* Clear the iPhone's soft blur under the status bar when scrolled to the top. */
+.top { padding-top: 30px; }
