@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.47';
+const APP_VERSION = '2026-10-03.48';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2570,7 +2570,7 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
 /* ---------- standby plan ---------- */
 // A saved flight on Home, laid out like the flight screen's top card.
 // st is the live status from "Refresh live status" (or undefined before that).
-function PlanFlightCard({ s, st, mark, onOpen }) {
+function PlanFlightCard({ s, st, mark, onOpen, picked }) {
   const ap = useAirports([s.dep, s.arr]);
   const [, tick] = useState(0);
   useEffect(() => { const id = setInterval(() => tick(n => n + 1), 60000); return () => clearInterval(id); }, []);
@@ -2600,7 +2600,7 @@ function PlanFlightCard({ s, st, mark, onOpen }) {
     </div>
   );
   return (
-    <button type="button" className="panel fl-hero plan-card" disabled={!onOpen} onClick={onOpen}>
+    <button type="button" className={`panel fl-hero plan-card${picked ? ' picked' : ''}`} disabled={!onOpen} onClick={onOpen}>
       <span className="fl-top">
         <AirlineLogo code={airline} size={30} />
         <span className="fl-no">{s.flight}{AIRLINE_NAMES[airline] ? <small> {airlineName(airline)}</small> : null}</span>
@@ -2627,6 +2627,7 @@ function PlanFlightCard({ s, st, mark, onOpen }) {
         <RatingTag mark={mark} />
         {live && (live.gate || live.terminal) ? (
           <span className="plan-gates">
+            <span className="lbl">Departs {s.dep}</span>
             {live.terminal && <>Terminal {gate(live.terminal)}</>}
             Gate {gate(live.gate, true)}
           </span>
@@ -2654,10 +2655,41 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
     [o[oi], o[j]] = [o[j], o[oi]];
     return { ...p, options: o };
   }));
-  const removeOption = (pi, oi) => setPlans(ps => ps
-    .map((p, i) => (i === pi ? { ...p, options: p.options.filter((_, k) => k !== oi) } : p))
-    .filter(p => p.options.length));
-  const removePlan = pi => setPlans(ps => ps.filter((_, i) => i !== pi));
+  const optId = (p, o) => `${p.key}|${o.segments.map(segKey).join('>')}`;
+  const flightsIn = o => o.segments.map(x => x.flight).join(' + ');
+  const removeOption = (pi, oi) => {
+    const o = plans[pi].options[oi];
+    if (!window.confirm(`Remove ${flightsIn(o)} from your trips?`)) return;
+    setPlans(ps => ps
+      .map((p, i) => (i === pi ? { ...p, options: p.options.filter((_, k) => k !== oi) } : p))
+      .filter(p => p.options.length));
+  };
+  const removePlan = pi => {
+    const n = plans[pi].options.length;
+    if (!window.confirm(`Delete the whole trip "${plans[pi].title}"${n > 1 ? ` and its ${n} flight options` : ''}?`)) return;
+    setPlans(ps => ps.filter((_, i) => i !== pi));
+  };
+
+  // Select several flights (or everything) and delete them at once.
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState(() => new Set());
+  const allIds = plans.flatMap(p => p.options.map(o => optId(p, o)));
+  const toggle = ids => setPicked(prev => {
+    const next = new Set(prev);
+    const on = ids.every(id => next.has(id));
+    ids.forEach(id => (on ? next.delete(id) : next.add(id)));
+    return next;
+  });
+  const stopSelecting = () => { setSelecting(false); setPicked(new Set()); };
+  const deletePicked = () => {
+    const n = allIds.filter(id => picked.has(id)).length;
+    if (!n) return;
+    const everything = n === allIds.length;
+    if (!window.confirm(everything ? `Delete all ${n} flight option${n === 1 ? '' : 's'} from your trips? This can't be undone.`
+      : `Delete ${n} selected flight option${n === 1 ? '' : 's'}? This can't be undone.`)) return;
+    setPlans(ps => ps.map(p => ({ ...p, options: p.options.filter(o => !picked.has(optId(p, o))) })).filter(p => p.options.length));
+    stopSelecting();
+  };
 
   // Live status for one flight, read the same way as the flight screen (actual, then expected time).
   async function liveFor(s, fresh) {
@@ -2717,6 +2749,49 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
     return () => clearInterval(id);
   }, [active, liveKey]);
 
+  // Flights leave Home by themselves 2 hours after they land (the last flight of an option,
+  // using the live landing time when there is one). A flight still in the air stays.
+  const landedAt = s => {
+    const v = status[segKey(s)];
+    const live = v && !v.error && !v.missing ? v : null;
+    if (live && ['active', 'en-route', 'started'].includes(String(live.status || '').toLowerCase())) return Infinity;
+    if (live && live.arrAbs) return Math.max(live.arrAbs, s.arrAbs || 0);
+    if (s.arrAbs) return s.arrAbs + ((live && live.arrDelay) || 0) * 60000;
+    // Older saved flights without times: the end of the day after the flight.
+    return Date.parse(`${s.arrDate || s.date}T00:00:00Z`) + 2 * 86400e3;
+  };
+  // Without a live report, wait for one check (it may have been delayed), or 8 hours.
+  const hasLive = s => { const v = status[segKey(s)]; return Boolean(v && !v.error); };
+  const isDone = o => {
+    const last = o.segments[o.segments.length - 1];
+    const t = landedAt(last);
+    if (Date.now() < t + 2 * 3600e3) return false;
+    return hasLive(last) || !last.arrAbs || Date.now() > t + 8 * 3600e3;
+  };
+  const checked = React.useRef(new Set());
+  const [, tickPrune] = useState(0);
+  useEffect(() => {
+    if (readOnly) return undefined;
+    const id = setInterval(() => tickPrune(n => n + 1), 5 * 60e3);
+    return () => clearInterval(id);
+  }, [readOnly]);
+  useEffect(() => {
+    if (readOnly) return;
+    // Landed more than 2 hours ago by the timetable but no live report yet: check once.
+    if (settings.hasAirLabs || settings.hasAdb) {
+      plans.forEach(p => p.options.forEach(o => {
+        const last = o.segments[o.segments.length - 1];
+        const k = segKey(last);
+        if (hasLive(last) || checked.current.has(k) || !last.arrAbs) return;
+        if (Date.now() < last.arrAbs + 2 * 3600e3 || Date.now() > last.arrAbs + 8 * 3600e3) return;
+        checked.current.add(k);
+        liveFor(last, false).then(v => setStatus(prev => ({ ...prev, [k]: v })));
+      }));
+    }
+    if (!plans.some(p => p.options.some(isDone))) return;
+    setPlans(ps => ps.map(p => ({ ...p, options: p.options.filter(o => !isDone(o)) })).filter(p => p.options.length));
+  });
+
   const check = !readOnly && <EstimateCheck marks={marks} />;
   if (!plans.length) {
     return (
@@ -2740,17 +2815,47 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
   }
   return (
     <>
-      <p className="meta-line">Your trips. Flights around today update by themselves every few minutes. Tap a flight for full details.</p>
+      <p className="meta-line">
+        Your trips. Flights around today update by themselves every few minutes. Tap a flight for full details.
+        {!readOnly && ' Flights leave this list by themselves 2 hours after they land.'}
+      </p>
+      {!readOnly && (
+        <div className={`select-bar${selecting ? ' on' : ''}`}>
+          {!selecting ? (
+            <button type="button" className="link" onClick={() => setSelecting(true)}>Select flights to delete</button>
+          ) : (
+            <>
+              <button type="button" className="link" onClick={() => setPicked(picked.size === allIds.length ? new Set() : new Set(allIds))}>
+                {picked.size === allIds.length ? 'Clear all' : 'Select all'}
+              </button>
+              <button type="button" className="danger-btn" disabled={!picked.size} onClick={deletePicked}>
+                {picked.size === allIds.length ? 'Delete all' : `Delete${picked.size ? ` (${picked.size})` : ''}`}
+              </button>
+              <button type="button" className="link" onClick={stopSelecting}>Done</button>
+            </>
+          )}
+        </div>
+      )}
       {plans.map((p, pi) => (
         <section className="plan-trip" key={p.key}>
           <div className="sheet-head">
-            <h2>{p.title}</h2>
-            {!readOnly && <button type="button" className="link" onClick={() => removePlan(pi)}>Delete</button>}
+            {selecting ? (
+              <label className="pick-row">
+                <input type="checkbox" checked={p.options.every(o => picked.has(optId(p, o)))}
+                  onChange={() => toggle(p.options.map(o => optId(p, o)))} />
+                <h2>{p.title}</h2>
+              </label>
+            ) : <h2>{p.title}</h2>}
+            {!readOnly && !selecting && <button type="button" className="link" onClick={() => removePlan(pi)}>Delete trip</button>}
           </div>
           <ol className="plan-opts">
             {p.options.map((o, oi) => (
               <li key={o.segments.map(segKey).join('>')}>
                 <div className="plan-opt-head">
+                  {selecting && (
+                    <input type="checkbox" className="pick-box" aria-label={`Select ${flightsIn(o)}`}
+                      checked={picked.has(optId(p, o))} onChange={() => toggle([optId(p, o)])} />
+                  )}
                   <span className="plan-letter">{String.fromCharCode(65 + oi)}</span>
                   <b>{oi === 0 ? 'First choice' : `Backup ${oi}`}</b>
                   {o.segments.length > 1 && <span className="meta-line">{o.segments.length - 1} stop{o.segments.length > 2 ? 's' : ''}</span>}
@@ -2760,7 +2865,8 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                     const st = status[segKey(s)];
                     return (
                       <div key={segKey(s)} className="plan-seg">
-                        <PlanFlightCard s={s} st={st} mark={marks[segKey(s)]} onOpen={onOpenFlight ? () => onOpenFlight(s) : null} />
+                        <PlanFlightCard s={s} st={st} mark={marks[segKey(s)]} picked={selecting && picked.has(optId(p, o))}
+                          onOpen={selecting ? () => toggle([optId(p, o)]) : onOpenFlight ? () => onOpenFlight(s) : null} />
                         {(() => {
                           // Delay rescue: does a late flight break the next connection?
                           const k = o.segments.indexOf(s);
@@ -2786,7 +2892,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                       </div>
                     );
                   })}
-                  {!readOnly && <div className="plan-actions">
+                  {!readOnly && !selecting && <div className="plan-actions">
                     <button type="button" className="loads-btn compact" onClick={() => onLoads({ segments: o.segments })}>Loads</button>
                     <button type="button" className="link" onClick={() => move(pi, oi, -1)} disabled={oi === 0}>Move up</button>
                     <button type="button" className="link" onClick={() => move(pi, oi, 1)} disabled={oi === p.options.length - 1}>Move down</button>
@@ -2796,7 +2902,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
               </li>
             ))}
           </ol>
-          <div className="actions">
+          {!selecting && <div className="actions">
             <button type="button" className="secondary" disabled={busy === p.key} onClick={() => refresh(p)}>
               {busy === p.key ? 'Updating…' : 'Refresh live status'}
             </button>
@@ -2810,14 +2916,14 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                 {p.watch ? 'Stop phone alerts' : 'Phone alerts'}
               </button>
             )}
-          </div>
-          <p className="hint">
+          </div>}
+          {!selecting && <p className="hint">
             {readOnly ? 'Shared from Waypoint. Refresh shows live times and gates.'
               : 'Refresh checks every flight in this trip now; it uses about one AirLabs and one AeroDataBox request per flight.'}
             {p.share && !readOnly ? ' The family link updates when you change this plan.' : ''}
             {p.watch && !readOnly ? ' Phone alerts are on for delays, gate changes and cancellations.' : ''}
             {!readOnly && pushInfo && !pushInfo.ready ? ' Phone alerts need a one-time server setup (see the README).' : ''}
-          </p>
+          </p>}
         </section>
       ))}
       {check}

@@ -955,3 +955,16 @@ summary { cursor: pointer; color: var(--water); }
 .plan-trip > .actions .secondary { min-height: 44px; padding: 6px 8px; font-size: 14px; line-height: 1.2; }
 /* Flight lookup: scrolled into view after a search, leaving a little space at the top. */
 .flight-results { scroll-margin-top: calc(12px + env(safe-area-inset-top, 0px)); }
+
+/* Home: select several flights to delete */
+.select-bar { display: flex; align-items: center; gap: 14px; margin: 4px 0 6px; font-size: 15px; }
+.select-bar.on { position: sticky; top: calc(8px + env(safe-area-inset-top, 0px)); z-index: 5; padding: 10px 14px;
+  background: var(--sheet); border: 1px solid var(--rule); border-radius: 14px; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); }
+.select-bar.on .link:last-child { margin-left: auto; }
+.danger-btn { min-height: 38px; padding: 0 16px; border-radius: 999px; border: 0; cursor: pointer;
+  background: var(--bad); color: #fff; font: 700 15px var(--text); }
+.danger-btn:disabled { opacity: .4; cursor: default; }
+.pick-row { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.pick-row input, .pick-box { width: 24px; height: 24px; min-height: 0; padding: 0; border-radius: 6px; accent-color: var(--airway); -webkit-appearance: auto; appearance: auto; flex: none; margin: 0; }
+.plan-card.picked { border-color: var(--airway); box-shadow: 0 0 0 2px var(--airway); }
+.plan-gates .lbl { margin-right: 8px; font-weight: 600; color: var(--ink); }
