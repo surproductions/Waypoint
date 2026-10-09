@@ -31,7 +31,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.27';
+const VERSION = '2026-10-03.28';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -421,7 +421,7 @@ app.get('/api/nearby', (req, res) => {
   res.json({ airport: places.info(code), nearby: places.nearby(code, radius, 4) });
 });
 
-// Airline logos (Travelpayouts' free logo CDN), cached here so phones load them fast.
+// Airline logos (free logo sources), cached here so phones load them fast.
 const logos = new Map();
 app.get('/api/logo/:code', wrap(async (req, res) => {
   const code = String(req.params.code || '').toUpperCase();
@@ -429,11 +429,18 @@ app.get('/api/logo/:code', wrap(async (req, res) => {
   let hit = logos.get(code);
   if (!hit || (!hit.body && Date.now() - hit.t > 6 * 3600e3)) {
     hit = { t: Date.now(), body: null };
-    try {
-      const r = await fetch(`https://pics.avs.io/120/120/${code}@2x.png`, { signal: AbortSignal.timeout(6000) });
-      const type = r.headers.get('content-type') || '';
-      if (r.ok && type.startsWith('image/')) hit = { t: Date.now(), body: Buffer.from(await r.arrayBuffer()), type };
-    } catch {}
+    // Square tail-style marks (e.g. Delta's widget) first, then other free logo sources.
+    for (const url of [
+      `https://www.gstatic.com/flights/airline_logos/70px/${code}.png`,
+      `https://images.kiwi.com/airlines/64/${code}.png`,
+      `https://pics.avs.io/120/120/${code}@2x.png`,
+    ]) {
+      try {
+        const r = await fetch(url, { signal: AbortSignal.timeout(6000) });
+        const type = r.headers.get('content-type') || '';
+        if (r.ok && type.startsWith('image/')) { hit = { t: Date.now(), body: Buffer.from(await r.arrayBuffer()), type }; break; }
+      } catch {}
+    }
     if (logos.size > 400) logos.clear();
     logos.set(code, hit);
   }
@@ -646,27 +653,38 @@ app.get('/api/requests/flights', wrap(async (req, res) => {
 app.get('/api/requests', wrap(async (req, res) => {
   res.json({ ...await requests.list(await member(req)), persistent: requests.persistent() });
 }));
-app.post('/api/requests', wrap(async (req, res) => {
-  const me = await member(req);
-  const b = req.body || {};
+// A flight someone wants to ask or share loads about, checked against the schedule.
+async function verifiedFlight(req, b) {
   const claimed = {
     flight: requestFlightNo(b.flight), date: isoDate(b.date),
     dep: String(b.dep || '').toUpperCase(), arr: String(b.arr || '').toUpperCase(), time: String(b.time || ''),
   };
-  let f = null;
-  if (b.sig && sigMatches(b.sig, await flightSig(claimed))) f = claimed;
-  else {
-    // Not from the flight finder (e.g. a saved plan): check the schedule.
-    searchLimit(req);
-    const found = await scheduledFlights(claimed.flight, claimed.date, apiKeyFrom(req), { calls: 0, cached: 0, truncated: false });
-    f = found.find(x => (!claimed.dep || x.dep === claimed.dep) && (!claimed.arr || x.arr === claimed.arr));
-    if (!f) {
-      throw new HttpError(`${claimed.flight}${claimed.dep ? ` from ${claimed.dep}` : ''} isn't on the schedule that day. Find it with Search flights on the Requests tab.`);
-    }
+  if (b.sig && sigMatches(b.sig, await flightSig(claimed))) return claimed;
+  // Not from the flight finder (e.g. a saved plan): check the schedule.
+  searchLimit(req);
+  const found = await scheduledFlights(claimed.flight, claimed.date, apiKeyFrom(req), { calls: 0, cached: 0, truncated: false });
+  const f = found.find(x => (!claimed.dep || x.dep === claimed.dep) && (!claimed.arr || x.arr === claimed.arr));
+  if (!f) {
+    throw new HttpError(`${claimed.flight}${claimed.dep ? ` from ${claimed.dep}` : ''} isn't on the schedule that day. Find it with Search flights on the Requests tab.`);
   }
+  return f;
+}
+
+app.post('/api/requests', wrap(async (req, res) => {
+  const me = await member(req);
+  const b = req.body || {};
+  const f = await verifiedFlight(req, b);
   const out = await requests.ask(me, { ...f, airline: b.airline || f.airline || f.flight.slice(0, 2) }, b.note);
   await pushAll(out.notify);
   res.json({ request: out.request, existed: Boolean(out.existed) });
+}));
+app.post('/api/requests/loads', wrap(async (req, res) => {
+  const me = await member(req);
+  const b = req.body || {};
+  const f = await verifiedFlight(req, b);
+  const out = await requests.shareLoads(me, { ...f, airline: b.airline || f.airline || f.flight.slice(0, 2) }, b);
+  await pushAll(out.notify);
+  res.json({ request: out.request });
 }));
 app.post('/api/requests/:id/answers', wrap(async (req, res) => {
   const out = await requests.answer(await member(req), String(req.params.id), req.body || {});

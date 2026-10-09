@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.27';
+const APP_VERSION = '2026-10-03.28';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -244,7 +244,7 @@ const STOP_OPTIONS = [
 ];
 const PAGE = 40;
 
-function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDest }) {
+function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDest, onAddPlan, added, feed }) {
   const marks = React.useContext(MarksContext);
   const first = it.legs[0];
   const last = it.legs[it.legs.length - 1];
@@ -252,7 +252,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
   const legMeta = (l, i) => (
     <div className="leg-meta">
       <AirlineLogo code={l.airline} size={18} />
-      <button type="button" className="flight-link" onClick={() => onOpenFlight(l.flight, l.depDate)}>
+      <button type="button" className="flight-link" onClick={() => onOpenFlight(l.flight, l.depDate, toSeg(l))}>
         {AIRLINE_NAMES[l.airline] ? `${airlineName(l.airline)} ` : ''}{l.flight}
       </button>
       <LoadsButton flight={l.flight} date={l.depDate} compact
@@ -268,6 +268,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
       {l.codeshareOf && <span>Operated as {l.codeshareOf}</span>}
       {l.alsoSoldAs?.length > 0 && <span>Also sold as {l.alsoSoldAs.slice(0, 3).join(', ')}</span>}
       {odds && it.legs.length > 1 && <OddsTag odds={odds.legs[i]} compact />}
+      {(() => { const a = latestAnswer(loadsFor(feed, toSeg(l))); return a ? <ChanceBadge a={a} compact /> : null; })()}
       {l.verified === 'corrected' && (
         <span className="warn-text">Time corrected from airline schedule (AirLabs had {l.airlabsDep})</span>
       )}
@@ -292,10 +293,20 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
             </span>
           )}
           {showDest && <span className="tag">to {showDest}</span>}
+          {onAddPlan && (
+            <button type="button" className={added ? 'plus-btn added' : 'plus-btn'} disabled={added}
+              aria-label={added ? 'In your plan' : 'Add to plan'} title={added ? 'In your plan' : 'Add to plan'}
+              onClick={() => onAddPlan({ segments: it.legs.map((x, k) => ({ ...toSeg(x), est: odds?.legs[k].level })) })}>
+              {added ? '✓' : '+'}
+            </button>
+          )}
         </div>
       </div>
+      <button type="button" className="tl-btn" onClick={() => onOpenFlight(first.flight, first.depDate, toSeg(first))}
+        aria-label={`Details for ${first.flight}`}>
       <TimeLine depTime={first.depTime} dep={first.dep} arrTime={`${last.arrTime}${last.arrUtc ? ' UTC' : ''}`} arr={last.arr}
         plus={totalDays} mid={<>{fmtDur(it.totalMin)}<small>{it.stops ? `${stopsLabel(it.stops)} · ${it.airports.slice(1, -1).join(', ')}` : 'Nonstop'}</small></>} />
+      </button>
       <div className="itin-span">{fmtDay(first.depDate)}</div>
       {odds && (
         <div className="odds-row">
@@ -350,7 +361,8 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
   );
 }
 
-function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilter, fares }) {
+function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilter, fares, onAddPlan, inPlan }) {
+  const feed = useLoadsFeed();
   const [shown, setShown] = useState(PAGE);
   const list = useMemo(() => {
     const filtered = data.itineraries.filter(it =>
@@ -427,7 +439,8 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
       ) : (
         <>
           {list.slice(0, shown).map(it => (
-            <ItinCard key={it.id} it={it} onOpenFlight={onOpenFlight} onLoads={onLoads}
+            <ItinCard key={it.id} it={it} onOpenFlight={onOpenFlight} onLoads={onLoads} feed={feed}
+              onAddPlan={onAddPlan} added={inPlan ? inPlan(it.legs.map(toSeg)) : false}
               later={laterCount(it)} price={priceFor(it)} risk={risk} odds={oddsFor(it)}
               showDest={query.to !== it.dest ? it.dest : null} />
           ))}
@@ -442,7 +455,8 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
   );
 }
 
-function RoutesTab({ settings, onOpenFlight, onLoads, request }) {
+function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan, onPrefillRequest }) {
+  const [mode, setMode] = usePersisted('r.mode', 'routes');
   const [from, setFrom] = usePersisted('r.from', settings.homeAirport || '');
   const [to, setTo] = usePersisted('r.to', '');
   const [depart, setDepart] = usePersisted('r.depart', todayISO());
@@ -551,6 +565,11 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request }) {
 
   return (
     <>
+      <div className="segmented mode-switch" role="tablist">
+        <button type="button" role="tab" aria-selected={mode === 'routes'} onClick={() => setMode('routes')}>Routes</button>
+        <button type="button" role="tab" aria-selected={mode === 'loads'} onClick={() => setMode('loads')}>Shared loads</button>
+      </div>
+      {mode === 'loads' ? <LoadsBoard settings={settings} onPrefillRequest={onPrefillRequest} /> : <>
       <form className="panel" onSubmit={search}>
         <div className="pair">
           <label className="field">
@@ -680,9 +699,11 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request }) {
             </div>
           )}
           <ResultList key={direction + current.stats?.ms} data={current} stops={stops} sort={sort} query={currentQuery} onOpenFlight={onOpenFlight} onLoads={onLoads}
-            destFilter={direction === 'out' ? destFilter : ''} fares={direction === 'out' ? state.fares : null} />
+            destFilter={direction === 'out' ? destFilter : ''} fares={direction === 'out' ? state.fares : null}
+            onAddPlan={onAddPlan} inPlan={inPlan} />
         </section>
       )}
+      </>}
     </>
   );
 }
@@ -890,7 +911,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore }) {
                 return (
                   <div className="dep-item" key={f.flight + f.depTime} id={legKey(f.flight, q.date)}>
                   <button type="button" className="dep-row"
-                    onClick={() => onOpenFlight(f.flight, q.date)}>
+                    onClick={() => onOpenFlight(f.flight, q.date, { dep: q.airport, arr: f.arr, airline: f.airline, time: f.depTime, depAbs: f.depAbs, aircraft: f.aircraft })}>
                     <div className="dep-time">{f.depTime}</div>
                     <div>
                       <div className="dep-dest"><AirlineLogo code={f.airline} size={22} /> {f.arr}</div>
@@ -1046,7 +1067,7 @@ function AirlineLogo({ code, size = 28 }) {
     );
   }
   return (
-    <img className="al-logo" src={`/api/logo/${c}`} width={size} height={size} alt="" loading="lazy"
+    <img className="al-logo" src={`/api/logo/${c}?v=2`} width={size} height={size} alt="" loading="lazy"
       onError={() => { logoFailed.add(c); setBad(true); }} />
   );
 }
@@ -1223,8 +1244,9 @@ function FlightMap({ e }) {
     loadLeaflet().then(L => {
       if (!alive || !ref.current) return;
       map = L.map(ref.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: true });
-      L.tileLayer(`https://{s}.basemaps.cartocdn.com/${isDarkTheme() ? 'dark_all' : 'light_all'}/{z}/{x}/{y}{r}.png`, {
-        subdomains: 'abcd', maxZoom: 12, attribution: '© OpenStreetMap contributors © CARTO',
+      ref.current.classList.toggle('map-dark', isDarkTheme());
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 12, attribution: '© OpenStreetMap contributors',
       }).addTo(map);
       const color = getComputedStyle(document.documentElement).getPropertyValue('--airway').trim() || '#4DA3FF';
       const pts = greatCircle([A.lat, A.lon], [B.lat, B.lon]);
@@ -1265,6 +1287,14 @@ function LegDetail({ e, checked, flight, actions }) {
   return (
     <>
     <FlightHero e={e} flight={flight || ''}>{actions}</FlightHero>
+    {flight && (
+      <section className="panel">
+        <FlightLoads seg={{
+          flight, date: e.times.schedDep?.date, dep: e.dep, arr: e.arr, airline: e.airline,
+          time: e.airlineSchedule?.schedDep || e.times.schedDep?.time, depAbs: e.depAbs,
+        }} />
+      </section>
+    )}
     <FlightProgress e={e} />
     <FlightMap e={e} />
     <article className="panel detail">
@@ -1943,11 +1973,7 @@ function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet
         Copy {seg.flight} and open TravelNet
       </button>
       <p className="hint">In TravelNet's results, use Safari's Find on Page and paste to jump to {seg.flight}.</p>
-      {onAskLoads && (!seg.depAbs || seg.depAbs > Date.now()) && (
-        <button type="button" className="secondary seg-st" onClick={() => onAskLoads(seg)}>
-          Ask others for loads
-        </button>
-      )}
+      <FlightLoads seg={seg} />
       {seg.airline && homeAirline && seg.airline !== homeAirline && (
         <button type="button" className="secondary seg-st" onClick={() => onStaffTraveler(seg)}>
           Other airline: request loads in StaffTraveler
@@ -2103,15 +2129,15 @@ function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTra
 }
 
 /* ---------- one flight, full screen (opened from Plan) ---------- */
-function FlightSheet({ seg, settings, onClose, onOpenTravelNet, onAskLoads }) {
+function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoads, onAddPlan }) {
   const [state, setState] = useState({ status: 'loading' });
   useEffect(() => {
     let alive = true;
-    apiCached('/api/flight', { flight: seg.flight, date: seg.date }, settings, 5 * 60e3)
+    apiCached('/api/flight', { flight: given.flight, date: given.date }, settings, 5 * 60e3)
       .then(d => alive && setState({ status: 'done', d }))
       .catch(err => alive && setState({ status: 'error', error: err.message }));
     return () => { alive = false; };
-  }, [seg.flight, seg.date]);
+  }, [given.flight, given.date]);
   useEffect(() => {
     const esc = ev => ev.key === 'Escape' && onClose();
     document.addEventListener('keydown', esc);
@@ -2119,7 +2145,15 @@ function FlightSheet({ seg, settings, onClose, onOpenTravelNet, onAskLoads }) {
     return () => { document.removeEventListener('keydown', esc); document.body.style.overflow = ''; };
   }, []);
   const d = state.d;
-  const e = d && (d.legs.find(x => x.dep === seg.dep) || d.legs[0]);
+  const e = d && (d.legs.find(x => x.dep === given.dep) || d.legs[0]);
+  // Fill in what the screen was opened with from the flight data.
+  const seg = e ? {
+    ...given, dep: e.dep, arr: e.arr, airline: given.airline || e.airline,
+    time: given.time || e.airlineSchedule?.schedDep || e.times.schedDep?.time,
+    arrTime: given.arrTime || e.airlineSchedule?.schedArr || e.times.schedArr?.time,
+    depAbs: given.depAbs || e.depAbs, arrAbs: given.arrAbs || e.arrAbs,
+    arrDate: given.arrDate || e.times.schedArr?.date, aircraft: given.aircraft || e.aircraft?.type,
+  } : given;
   const share = async () => {
     const text = `${seg.flight} ${seg.dep} to ${seg.arr}, ${fmtDay(seg.date)}${seg.time ? ` at ${seg.time}` : ''}`;
     try {
@@ -2132,6 +2166,7 @@ function FlightSheet({ seg, settings, onClose, onOpenTravelNet, onAskLoads }) {
     <div className="fl-actions">
       <button type="button" onClick={() => onOpenTravelNet(seg)}><span aria-hidden="true">↗</span> Check loads in TravelNet</button>
       {future && <button type="button" onClick={() => onAskLoads(seg)}><span aria-hidden="true">✦</span> Ask others for loads</button>}
+      {onAddPlan && <button type="button" onClick={() => onAddPlan({ segments: [seg] })}><span aria-hidden="true">＋</span> Add to plan</button>}
       {seg.depAbs && seg.depAbs - Date.now() > 3600e3 && (
         <a href={reminderUrl(seg, 3, 'Check loads')}><span aria-hidden="true">⏰</span> Remind me 3 hours before</a>
       )}
@@ -2431,9 +2466,16 @@ function RequestCard({ r, settings, onOpenTravelNet, onChanged, onToast }) {
   );
 }
 
-function AskForm({ settings, onAsk }) {
+function AskForm({ settings, onAsk, prefill }) {
   const [mode, setMode] = useState('route');
   const [q, setQ] = useState({ from: settings.homeAirport || '', to: '', flight: '', date: todayISO() });
+  const formRef = React.useRef(null);
+  useEffect(() => {
+    if (!prefill) return;
+    setMode('route');
+    setQ(v => ({ ...v, from: prefill.from || v.from, to: prefill.to || '', date: prefill.date || v.date }));
+    setTimeout(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 200);
+  }, [prefill]);
   const [found, setFound] = useState({ status: 'idle' });
   const [pick, setPick] = useState(null);
   const [note, setNote] = useState('');
@@ -2460,7 +2502,7 @@ function AskForm({ settings, onAsk }) {
     }
   };
   return (
-    <section className="panel">
+    <section className="panel" ref={formRef}>
       <h2>Ask for loads</h2>
       <p>Find the flight, pick it, then ask. Only flights on the airline schedule can be requested.</p>
       <div className="segmented" role="tablist">
@@ -2539,12 +2581,12 @@ function NameForm({ initial, onSave, button }) {
 
 const NOTIFY_LABEL = { off: 'Off', answers: 'Answers to my requests', all: 'Answers and every new request' };
 
-function RequestsTab({ settings, account, onRenamed, active, onOpenTravelNet, onAsk, onToast, onPush, refreshKey }) {
+function RequestsTab({ settings, account, onRenamed, active, onOpenTravelNet, onAsk, onToast, onPush, refreshKey, prefill }) {
   const [state, setState] = useState({ status: 'idle' });
   const [renaming, setRenaming] = useState(false);
   const load = () => {
     reqApi(settings, 'GET', '')
-      .then(d => setState({ status: 'done', data: d }))
+      .then(d => { setState({ status: 'done', data: d }); loadsFeed.data = d.requests; loadsFeed.t = Date.now(); loadsFeed.subs.forEach(f => f(n => n + 1)); })
       .catch(e => setState(s => ({ ...s, status: s.data ? 'done' : 'error', error: e.message })));
   };
   useEffect(() => {
@@ -2592,8 +2634,224 @@ function RequestsTab({ settings, account, onRenamed, active, onOpenTravelNet, on
       {d.requests.map(r => (
         <RequestCard key={r.id} r={r} settings={settings} onOpenTravelNet={onOpenTravelNet} onChanged={load} onToast={onToast} />
       ))}
-      <AskForm settings={settings} onAsk={ask} />
+      <AskForm settings={settings} onAsk={ask} prefill={prefill} />
       <p className="hint">Everyone signed in to Waypoint can see requests and answers. They're deleted the day after the flight.</p>
+    </>
+  );
+}
+
+/* ---------- shared loads (from the Requests feed) ----------
+ * Everyone signed in sees the same feed; it's fetched once a minute at most and
+ * shared by every screen. Loads are what people typed from TravelNet.
+ */
+const LoadsCtx = React.createContext({ ask: () => {}, toast: () => {}, openRequests: () => {}, openFlight: () => {}, addToPlan: () => {} });
+const loadsFeed = { t: 0, data: null, p: null, subs: new Set() };
+function refreshLoads(force) {
+  if (!force && loadsFeed.p) return loadsFeed.p;
+  if (!force && loadsFeed.data && Date.now() - loadsFeed.t < 60e3) return Promise.resolve(loadsFeed.data);
+  loadsFeed.p = fetch('/api/requests').then(r => (r.ok ? r.json() : null)).then(d => {
+    if (d) { loadsFeed.data = d.requests; loadsFeed.t = Date.now(); loadsFeed.subs.forEach(f => f(n => n + 1)); }
+    return loadsFeed.data;
+  }).catch(() => loadsFeed.data).finally(() => { loadsFeed.p = null; });
+  return loadsFeed.p;
+}
+function useLoadsFeed() {
+  const [, force] = useState(0);
+  useEffect(() => {
+    loadsFeed.subs.add(force);
+    refreshLoads();
+    return () => loadsFeed.subs.delete(force);
+  }, []);
+  return loadsFeed.data;
+}
+const loadsFor = (feed, seg) => (feed || []).find(r => r.flight === seg.flight && r.date === seg.date && (!seg.dep || r.dep === seg.dep)) || null;
+
+// Green / yellow / red from open seats against the standby list.
+function loadChance(a) {
+  const cab = [a.first, a.comfort, a.main].filter(v => v != null);
+  if (!cab.length) return null;
+  const seats = cab.reduce((x, y) => x + y, 0);
+  const spare = seats - (a.standby || 0);
+  const level = seats === 0 || spare < 0 ? 'bad' : spare >= 5 ? 'good' : 'tight';
+  const label = { good: 'Good chance', tight: 'Tight', bad: 'Unlikely' }[level];
+  const detail = a.standby != null
+    ? (spare >= 0 ? `${spare} more open seat${spare === 1 ? '' : 's'} than people on standby` : `${-spare} more on standby than open seats`)
+    : `${seats} open seat${seats === 1 ? '' : 's'}, standby list not given`;
+  return { seats, spare, level, label, detail, rank: { good: 0, tight: 1, bad: 2 }[level] };
+}
+function ChanceBadge({ a, compact }) {
+  const c = a && loadChance(a);
+  if (!c) return null;
+  return <span className={`chance c-${c.level}`} title={c.detail}><i aria-hidden="true" />{c.label}</span>;
+}
+function SeatChips({ a }) {
+  const cells = [['First', a.first], ['Comfort+', a.comfort], ['Main', a.main], ['Standby', a.standby]].filter(([, v]) => v != null);
+  if (!cells.length) return null;
+  return (
+    <div className="seat-chips">
+      {cells.map(([k, v]) => <span key={k} className={k === 'Standby' ? 'seat sb' : 'seat'}><b>{v}</b>{k}</span>)}
+    </div>
+  );
+}
+const latestAnswer = r => (r && r.answers.length ? r.answers[r.answers.length - 1] : null);
+
+function ShareLoadsForm({ seg, onDone }) {
+  const { toast } = React.useContext(LoadsCtx);
+  const send = async v => {
+    try {
+      await postJSON('/api/requests/loads', {
+        flight: seg.flight, date: seg.date, dep: seg.dep, arr: seg.arr, time: seg.time, airline: seg.airline, sig: seg.sig, ...v,
+      });
+      await refreshLoads(true);
+      toast(`Thanks! Your loads for ${seg.flight} are shared.`);
+      onDone && onDone();
+      return true;
+    } catch (e) {
+      toast(`Couldn't share: ${e.message}`);
+      return false;
+    }
+  };
+  return <AnswerForm onSend={send} />;
+}
+
+// "Shared loads" for one flight: the latest numbers, or a quick way to ask.
+function FlightLoads({ seg, compact }) {
+  const feed = useLoadsFeed();
+  const { ask, openRequests } = React.useContext(LoadsCtx);
+  const [sharing, setSharing] = useState(false);
+  const r = loadsFor(feed, seg);
+  const a = latestAnswer(r);
+  const future = !seg.depAbs || seg.depAbs > Date.now() - 3600e3;
+  return (
+    <div className={compact ? 'fl-loads compact' : 'fl-loads'}>
+      <div className="fl-loads-head">
+        <span className="lbl">Shared loads</span>
+        {a && <ChanceBadge a={a} />}
+      </div>
+      {feed == null && <p className="meta-line">Loading…</p>}
+      {feed != null && a && (
+        <>
+          <SeatChips a={a} />
+          {a.note && <p className="request-note">{a.note}</p>}
+          <p className="meta-line">
+            From {a.mine ? 'you' : a.byName}, {ago(a.at)}{r.answers.length > 1 ? ` · ${r.answers.length - 1} earlier` : ''}
+            {loadChance(a) ? `. ${loadChance(a).detail}.` : ''}
+          </p>
+        </>
+      )}
+      {feed != null && !a && (
+        <p className="meta-line">
+          {r ? `${r.mine ? 'You' : r.byName} asked for loads ${ago(r.created)}; no answers yet.` : `Nobody has shared loads for ${seg.flight} yet.`}
+        </p>
+      )}
+      <div className="actions">
+        {feed != null && !r && future && (
+          <button type="button" className="secondary" onClick={() => ask(seg)}>Ask others for loads</button>
+        )}
+        {r && !a && <button type="button" className="secondary" onClick={() => openRequests()}>See the request</button>}
+        {future && (
+          <button type="button" className={sharing ? 'secondary' : 'link'} onClick={() => setSharing(!sharing)}>
+            {sharing ? 'Cancel' : a ? 'Update with what you see' : 'Share loads you saw'}
+          </button>
+        )}
+      </div>
+      {sharing && <ShareLoadsForm seg={seg} onDone={() => setSharing(false)} />}
+    </div>
+  );
+}
+
+// Routes → Shared loads: every flight with loads, best chances first.
+function LoadsBoard({ settings, onPrefillRequest }) {
+  const feed = useLoadsFeed();
+  const { openFlight, addToPlan } = React.useContext(LoadsCtx);
+  const [f, setF] = usePersisted('lb.filter', { from: '', to: '', day: 'all', sort: 'best', waiting: false });
+  const [sharing, setSharing] = useState('');
+  useEffect(() => { refreshLoads(true); }, []);
+  const up = patch => setF({ ...f, ...patch });
+  const today = todayISO();
+  const tomorrow = todayISO(1);
+  const rows = (feed || [])
+    .filter(r => (!f.from || r.dep === f.from) && (!f.to || r.arr === f.to))
+    .filter(r => f.day === 'all' || (f.day === 'today' ? r.date === today : r.date === tomorrow))
+    .filter(r => f.waiting || r.answers.length)
+    .map(r => ({ r, a: latestAnswer(r), c: latestAnswer(r) && loadChance(latestAnswer(r)) }));
+  const when = r => r.date + (r.time || '99:99');
+  rows.sort((x, y) => {
+    if (f.sort === 'soon') return when(x.r).localeCompare(when(y.r));
+    if (f.sort === 'recent') return (y.a?.at || y.r.created) - (x.a?.at || x.r.created);
+    const rx = x.c ? x.c.rank : 3, ry = y.c ? y.c.rank : 3;
+    return rx - ry || (y.c?.spare ?? -99) - (x.c?.spare ?? -99) || when(x.r).localeCompare(when(y.r));
+  });
+  const upper = v => v.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+  return (
+    <>
+      <section className="panel">
+        <h2>Shared loads</h2>
+        <p>Loads people posted from TravelNet. Best chances first.</p>
+        <div className="row">
+          <label className="field"><span>From</span>
+            <input className="code-input" value={f.from} maxLength={3} placeholder="Any" autoCapitalize="characters" autoCorrect="off"
+              onChange={e => up({ from: upper(e.target.value) })} /></label>
+          <label className="field"><span>To</span>
+            <input className="code-input" value={f.to} maxLength={3} placeholder="Any" autoCapitalize="characters" autoCorrect="off"
+              onChange={e => up({ to: upper(e.target.value) })} /></label>
+        </div>
+        <div className="chips" role="group" aria-label="Day">
+          {[['all', 'Any day'], ['today', 'Today'], ['tomorrow', 'Tomorrow']].map(([v, l]) => (
+            <button type="button" key={v} className="chip" aria-pressed={f.day === v} onClick={() => up({ day: v })}>{l}</button>
+          ))}
+        </div>
+        <div className="row">
+          <label className="field"><span>Sort by</span>
+            <select value={f.sort} onChange={e => up({ sort: e.target.value })}>
+              <option value="best">Best chance</option>
+              <option value="soon">Leaving soonest</option>
+              <option value="recent">Newest loads</option>
+            </select></label>
+          <label className="check"><input type="checkbox" checked={f.waiting} onChange={e => up({ waiting: e.target.checked })} />
+            Include flights waiting for loads</label>
+        </div>
+      </section>
+      {feed == null && <Loading text="Loading shared loads…" />}
+      {feed != null && rows.length === 0 && (
+        <div className="empty">
+          No shared loads{f.from || f.to ? ` for ${f.from || 'any airport'} to ${f.to || 'anywhere'}` : ''}{f.day !== 'all' ? ` ${f.day}` : ''}.
+          <div className="actions center">
+            <button type="button" className="primary" onClick={() => onPrefillRequest({ from: f.from, to: f.to, date: f.day === 'tomorrow' ? tomorrow : today })}>
+              Ask for loads{f.from && f.to ? ` ${f.from} to ${f.to}` : ''}
+            </button>
+          </div>
+        </div>
+      )}
+      {rows.map(({ r, a, c }) => {
+        const seg = { flight: r.flight, airline: r.airline, dep: r.dep, arr: r.arr, date: r.date, time: r.time };
+        const stale = a && Date.now() - a.at > 6 * 3600e3;
+        return (
+          <article key={r.id} className={`panel load-card${c ? ` lc-${c.level}` : ''}`}>
+            <div className="itin-top">
+              <div className="itin-airlines"><AirlineLogo code={r.airline || r.flight.slice(0, 2)} size={28} /><b>{r.flight}</b></div>
+              {a ? <ChanceBadge a={a} /> : <span className="tag">Waiting for loads</span>}
+            </div>
+            <div className="load-route"><b>{r.time || '—'}</b> {r.dep} <span aria-hidden="true">→</span> {r.arr}<span className="meta-line"> {fmtDay(r.date)}</span></div>
+            {a ? (
+              <>
+                <SeatChips a={a} />
+                <p className={stale ? 'meta-line warn-text' : 'meta-line'}>
+                  {a.mine ? 'You' : a.byName}, {ago(a.at)}{stale ? ' (may be out of date)' : ''}{c ? `. ${c.detail}.` : ''}
+                </p>
+              </>
+            ) : <p className="meta-line">Asked by {r.mine ? 'you' : r.byName}, {ago(r.created)}.</p>}
+            <div className="actions">
+              <button type="button" className="secondary" onClick={() => openFlight(r.flight, r.date, seg)}>Flight details</button>
+              <button type="button" className="secondary" onClick={() => addToPlan({ segments: [seg] })}>+ Plan</button>
+              <button type="button" className="link" onClick={() => setSharing(sharing === r.id ? '' : r.id)}>
+                {sharing === r.id ? 'Cancel' : a ? 'Update' : 'Answer'}
+              </button>
+            </div>
+            {sharing === r.id && <ShareLoadsForm seg={seg} onDone={() => setSharing('')} />}
+          </article>
+        );
+      })}
     </>
   );
 }
@@ -3416,10 +3674,20 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   });
   const active = TABS.find(t => t.id === tab);
   const [flightRequest, setFlightRequest] = useState(null);
-  const openFlight = (flight, date) => {
-    setFlightRequest({ flight, date, n: Date.now() });
-    setTab('flight');
-    window.scrollTo(0, 0);
+  // Flights open in the full-screen flight view; the Flight tab stays for typed lookups.
+  const openFlight = (flight, date, seg = {}) => setFlightSheet({ ...seg, flight, date });
+  const [requestPrefill, setRequestPrefill] = useState(null);
+  const prefillRequest = p => { setRequestPrefill({ ...p, n: Date.now() }); setTab('requests'); window.scrollTo(0, 0); };
+  const inPlan = segs => {
+    const id = segs.map(s => s.flight).join('>');
+    return plans.some(p => p.key.endsWith(segs[0].date) && p.options.some(o => o.segments.map(s => s.flight).join('>') === id));
+  };
+  const loadsActions = {
+    ask: seg => askLoads(seg).then(() => refreshLoads(true)),
+    toast: setToast,
+    openRequests: () => { setTab('requests'); setRequestsKey(Date.now()); window.scrollTo(0, 0); },
+    openFlight,
+    addToPlan: trip => addToPlan(trip),
   };
 
   return (
@@ -3428,6 +3696,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         <h1>Waypoint</h1>
         <p>{active.title}</p>
       </header>
+      <LoadsCtx.Provider value={loadsActions}>
       <MarksContext.Provider value={marks}>
       <main>
         {!settings.hasAirLabs && !settings.hasAdb && tab !== 'settings' && tab !== 'requests' && (
@@ -3436,7 +3705,8 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
               : "Flight searches aren't set up yet. The admin needs to add the flight data key."}
           </div>
         )}
-        <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} request={routesRequest} /></div>
+        <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} request={routesRequest}
+          onAddPlan={addToPlan} inPlan={inPlan} onPrefillRequest={prefillRequest} /></div>
         <div hidden={tab !== 'departures'}><DeparturesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
         <div hidden={tab !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} /></div>
         <div hidden={tab !== 'plan'}>
@@ -3446,7 +3716,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         </div>
         <div hidden={tab !== 'requests'}>
           <RequestsTab settings={settings} account={account} onRenamed={onRenamed} active={tab === 'requests'} onOpenTravelNet={openTravelNet} onAsk={askLoads}
-            onToast={setToast} onPush={requestPush} refreshKey={requestsKey} />
+            onToast={setToast} onPush={requestPush} refreshKey={requestsKey} prefill={requestPrefill} />
         </div>
         <div hidden={tab !== 'settings'}><SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts}
           account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} onKeysChanged={onKeysChanged} /></div>
@@ -3459,9 +3729,10 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       )}
       {flightSheet && (
         <FlightSheet seg={flightSheet} settings={settings} onClose={() => setFlightSheet(null)}
-          onOpenTravelNet={openTravelNet} onAskLoads={askLoads} />
+          onOpenTravelNet={openTravelNet} onAskLoads={askLoads} onAddPlan={addToPlan} />
       )}
       {toast && <div className="toast" role="status">{toast}</div>}
+      </LoadsCtx.Provider>
       <nav className="tabbar" aria-label="Sections">
         {TABS.map(t => (
           <button key={t.id} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>

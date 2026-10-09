@@ -239,7 +239,7 @@ select {
   min-height: 40px; border: 0; border-radius: 9px;
   background: transparent; color: var(--ink-2); cursor: pointer;
 }
-.segmented button[aria-selected="true"] { background: var(--ink); color: var(--paper); }
+.segmented button[aria-selected="true"] { background: var(--airway); color: var(--on-airway); }
 
 .itin {
   background: var(--sheet);
@@ -752,3 +752,46 @@ summary { cursor: pointer; color: var(--water); }
 .itin-single .leg-meta { margin: 0; }
 .seg-card .tl-end b { font-size: 19px; }
 .seg-card .tl { gap: 6px; }
+
+/* ---------- shared loads ---------- */
+.chance {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+  font-size: 13px; font-weight: 700; white-space: nowrap;
+}
+.chance i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.c-good { color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.c-tight { color: #C48A00; background: color-mix(in srgb, #F5B800 18%, transparent); }
+:root[data-theme="dark"] .c-tight { color: #F5C542; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .c-tight { color: #F5C542; } }
+.c-bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 16%, transparent); }
+.seat-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.seat {
+  display: flex; flex-direction: column; align-items: center; min-width: 64px; padding: 6px 10px; border-radius: 12px;
+  background: var(--paper); border: 1px solid var(--rule); font-size: 12px; color: var(--ink-2);
+}
+.seat b { font-size: 20px; color: var(--ink); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.seat.sb b { color: var(--ink-2); }
+.fl-loads-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.fl-loads .actions { margin-top: 8px; }
+.seg .fl-loads { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.load-card { border-left: 4px solid var(--rule); }
+.load-card.lc-good { border-left-color: var(--ok); }
+.load-card.lc-tight { border-left-color: #F5B800; }
+.load-card.lc-bad { border-left-color: var(--bad); }
+.load-route { margin-top: 8px; font-size: 16px; }
+.load-route b { font-size: 20px; font-variant-numeric: tabular-nums; margin-right: 4px; }
+.actions.center { justify-content: center; }
+.mode-switch { margin: 4px 0 12px; }
+
+/* result card extras */
+.plus-btn {
+  width: 34px; height: 34px; border-radius: 50%; border: 0; cursor: pointer; flex: none;
+  background: var(--airway); color: var(--on-airway); font-size: 22px; font-weight: 600; line-height: 1;
+  display: grid; place-items: center;
+}
+.plus-btn.added { background: var(--airway-soft); color: var(--airway); font-size: 17px; cursor: default; }
+.tl-btn { display: block; width: 100%; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.leg-meta .chance { padding: 1px 8px; font-size: 12px; }
+
+/* map: free OpenStreetMap tiles, darkened for dark mode */
+.map-dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.85) saturate(.5); }
