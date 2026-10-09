@@ -826,3 +826,6 @@ summary { cursor: pointer; color: var(--water); }
 .sg-text { display: flex; flex-direction: column; min-width: 0; }
 .sg-main { font-weight: 600; font-size: 15px; }
 .sg-sub { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The name line under each code box is a fixed 22px, so the swap button sits centred on the boxes. */
+.code-name { line-height: 18px; height: 18px; }
+.pair .swap { margin-bottom: 31px; }

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.37';
+const APP_VERSION = '2026-10-03.38';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -318,9 +318,10 @@ function CodeField({ kind, label, value, onChange, placeholder, allowEmpty, big 
           }}
           onBlur={() => setTimeout(finish, 120)} />
       </label>
-      {name && <span className="code-name">{name}</span>}
-      {!name && !editing && !value && emptyLabel && <span className="code-name">{emptyLabel}</span>}
-      {error && <span className="code-error" role="alert">{error}</span>}
+      {/* Always keep this line so boxes side by side stay the same height. */}
+      {error
+        ? <span className="code-error" role="alert">{error}</span>
+        : <span className="code-name">{name || (!editing && !value && emptyLabel) || '\u00a0'}</span>}
       {editing && suggestions.length > 0 && box && (
         <ul className="suggest" role="listbox" style={{ top: box.top, left: box.left, right: box.right, maxHeight: box.maxHeight }}>
           {suggestions.map((row, i) => (
