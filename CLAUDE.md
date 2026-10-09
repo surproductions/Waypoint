@@ -49,6 +49,9 @@ iPhone (often saved to the Home Screen).
   blue (--airway) for anything highlighted; colors are CSS variables in styles.css.
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
   via window.applyTheme in index.html, applied before first paint.
+- Routes starts clean on every app open and on sign-in/out (resetRouteSearch clears the
+  r.* screen keys): home airport, today, nonstop only, no results. Exception: a reload
+  within 20 minutes of opening the employee travel site (lastLoads.at) keeps the search.
 - Flight UI: AirlineLogo (from /api/logo/:code?v=2, a server cache of gstatic/kiwi/avs logos,
   square marks first; falls back to a code badge), TimeLine rows, FlightHero/FlightProgress/FlightMap at the top of
   LegDetail (Flight tab, and FlightSheet opened by tapping a flight in Plan, Routes results,

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.33';
+const APP_VERSION = '2026-10-03.34';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -45,6 +45,18 @@ function saveSettings(s) {
  * Delta's tool and back (even if iOS reloads the page) lands you where you were.
  */
 const STATE_KEY = 'waypoint.screen.';
+// Routes starts clean (home airport, today, nonstop, no results) each time the app
+// opens and on sign-in or sign-out, except when the phone reloads it just after you
+// opened your employee travel site to check loads.
+const ROUTE_KEYS = ['r.mode', 'r.from', 'r.to', 'r.depart', 'r.round', 'r.ret', 'r.stops', 'r.airline',
+  'r.state', 'r.dir', 'r.nearby', 'r.destFilter'];
+function resetRouteSearch() {
+  try { ROUTE_KEYS.forEach(k => localStorage.removeItem(STATE_KEY + k)); } catch {}
+}
+try {
+  const last = JSON.parse(localStorage.getItem(STATE_KEY + 'lastLoads') || 'null');
+  if (!last || !last.at || Date.now() - last.at > 20 * 60e3) resetRouteSearch();
+} catch { resetRouteSearch(); }
 function usePersisted(key, initial) {
   const [value, setValue] = useState(() => {
     try {
@@ -462,7 +474,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
   const [depart, setDepart] = usePersisted('r.depart', todayISO());
   const [roundTrip, setRoundTrip] = usePersisted('r.round', false);
   const [ret, setRet] = usePersisted('r.ret', todayISO(7));
-  const [stops, setStops] = usePersisted('r.stops', [0, 1]);
+  const [stops, setStops] = usePersisted('r.stops', [0]);
   const [airline, setAirline] = usePersisted('r.airline', settings.homeAirline || '');
   const [sort, setSort] = usePersisted('r.sort', 'depart');
   // Follow the defaults when they change in Settings.
@@ -3806,6 +3818,7 @@ function Root() {
   }, []);
   const signOut = async () => {
     await fetch('/api/auth/signout', { method: 'POST' }).catch(() => {});
+    resetRouteSearch();
     setMe(m => ({ ...m, user: null, admin: false }));
   };
   useEffect(() => { if (me.status !== 'loading') window.hideSplash?.(); }, [me.status]);
@@ -3813,7 +3826,7 @@ function Root() {
   if (me.status === 'offline') {
     return <div className="app"><main><div className="empty">Can't reach Waypoint. Check your connection. <button className="link" onClick={check}>Try again</button></div></main></div>;
   }
-  if (!me.user) return <SignIn setup={me.setup} onSignedIn={() => check()} />;
+  if (!me.user) return <SignIn setup={me.setup} onSignedIn={() => { resetRouteSearch(); check(); }} />;
   return <App key={me.user.id} account={me.user} admin={me.admin} keys={me.keys} onSignOut={signOut} />;
 }
 
