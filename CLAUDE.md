@@ -49,6 +49,13 @@ iPhone (often saved to the Home Screen).
   blue (--airway) for anything highlighted; colors are CSS variables in styles.css.
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
   via window.applyTheme in index.html, applied before first paint.
+- Icons: one solid, rounded style (ICON map + <Icon name>, even-odd cut-outs) for the tab bar
+  (home, routes, flights, map, requests) and header (info, ask, bell, plus).
+- Phone alerts are per flight and only ever switched on by hand (flightAlerts screen key: option
+  key → {watch id, until}): "Alerts" under each Home option and "🔔 Alert me about this flight" on a
+  Flights lookup (works for flights not on Home). Each is its own /api/watch with a one-option plan,
+  so adding flights to a trip never adds alerts. Old trip-wide watches (plan.watch) only show
+  "Stop trip alerts".
 - Tab bar: a floating frosted pill (inset 12px, rounded, blurred), the active tab on its own rounded
   blue-tinted highlight; .app bottom padding and the toast sit above it.
 - Header: no page title at all (the tab bar names the page). Profile icon top left (ProfileMenu opens

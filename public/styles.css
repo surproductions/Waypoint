@@ -1292,3 +1292,12 @@ summary { cursor: pointer; color: var(--water); }
 .notes-empty p { margin: 0; font-size: 15px; }
 /* Menus that open from header buttons: the profile menu from the left, others from the right. */
 .profile-menu.pm-left { right: auto; left: 12px; transform-origin: top left; }
+.alerts-on { color: var(--ok) !important; font-weight: 600; }
+
+/* Solid icons: a little bigger, bolder labels. */
+.tabbar svg { width: 27px; height: 27px; }
+.tabbar button { color: color-mix(in srgb, var(--ink-2) 92%, transparent); }
+.tabbar button[aria-current="page"] svg { filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--airway) 45%, transparent)); }
+.icon-btn svg { width: 21px; height: 21px; }
+.icon-btn { color: var(--ink); }
+.icon-btn-primary svg { width: 20px; height: 20px; }

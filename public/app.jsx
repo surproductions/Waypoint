@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.64';
+const APP_VERSION = '2026-10-03.65';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2523,7 +2523,7 @@ function QuickAdd({ settings, onAdd, inPlan, onClose, onRoutes }) {
   );
 }
 
-function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFlown }) {
+function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFlown, hasAlerts, onFlightAlerts }) {
   const [airline, setAirline] = usePersisted('f.airline', settings.homeAirline || 'DL');
   const [number, setNumber] = usePersisted('f.number', '');
   const [date, setDate] = usePersisted('f.date', todayISO());
@@ -2620,6 +2620,17 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
                     {added ? '✓ In your plan' : '+ Add to plan'}
                   </button>
                 )}
+                {onFlightAlerts && (() => {
+                  const on = hasAlerts(segs);
+                  const ended = segs[segs.length - 1].arrAbs && segs[segs.length - 1].arrAbs < Date.now();
+                  if (ended && !on) return null;
+                  return (
+                    <button type="button" className={on ? 'secondary add-plan added' : 'secondary add-plan'}
+                      onClick={() => onFlightAlerts(segs, !on)}>
+                      {on ? '🔔 Alerts on (tap to stop)' : '🔔 Alert me about this flight'}
+                    </button>
+                  );
+                })()}
                 {onFlew && (() => {
                   const done = isFlown(segs);
                   return (
@@ -3435,7 +3446,7 @@ function PlanFlightCard({ s, st, mark, onOpen, picked }) {
   );
 }
 
-function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown }) {
+function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, hasAlerts, onFlightAlerts }) {
   const [status, setStatus] = useState({});
   const [busy, setBusy] = useState('');
 
@@ -3683,6 +3694,12 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                   })}
                   {!readOnly && !selecting && <div className="plan-actions">
                     <button type="button" className="loads-btn compact" onClick={() => onLoads({ segments: o.segments })}>Loads</button>
+                    {hasAlerts && (
+                      <button type="button" className={hasAlerts(o.segments) ? 'link alerts-on' : 'link'}
+                        onClick={() => onFlightAlerts(o.segments, !hasAlerts(o.segments))}>
+                        {hasAlerts(o.segments) ? '🔔 Alerts on' : 'Alerts'}
+                      </button>
+                    )}
                     {onFlew && (isFlown(o.segments)
                       ? <span className="ok-text flew-tag">✓ Flown</span>
                       : <button type="button" className="link" onClick={() => onFlew(o.segments)}>I flew this</button>)}
@@ -3703,17 +3720,15 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                 {p.share ? 'Copy family link' : 'Share with family'}
               </button>
             )}
-            {!readOnly && (
-              <button type="button" className="secondary" onClick={() => onAlerts(p, !p.watch)}>
-                {p.watch ? 'Stop phone alerts' : 'Phone alerts'}
-              </button>
+            {!readOnly && p.watch && (
+              <button type="button" className="secondary" onClick={() => onAlerts(p, false)}>Stop trip alerts</button>
             )}
           </div>}
           {!selecting && <p className="hint">
             {readOnly ? 'Shared from Waypoint. Refresh shows live times and gates.'
               : 'Refresh checks every flight in this trip now; it uses about one AirLabs and one AeroDataBox request per flight.'}
             {p.share && !readOnly ? ' The family link updates when you change this plan.' : ''}
-            {p.watch && !readOnly ? ' Phone alerts are on for delays, gate changes and cancellations.' : ''}
+            {!readOnly ? ' Tap Alerts under a flight to get phone alerts for it.' : ''}
             {!readOnly && pushInfo && !pushInfo.ready ? ' Phone alerts need a one-time server setup (see the README).' : ''}
           </p>}
         </section>
@@ -5281,15 +5296,47 @@ function NotificationPanel({ inbox, onClose, onGo }) {
   );
 }
 
+// Solid, rounded icons (one style everywhere: tab bar and header). Cut-outs use even-odd fills,
+// so they read on any background.
+const ICON = {
+  home: <path d="M10.9 3.6a1.8 1.8 0 0 1 2.2 0l7.2 5.7c.45.36.7.9.7 1.47V19a2.2 2.2 0 0 1-2.2 2.2h-3.3V16a2.5 2.5 0 0 0-5 0v5.2H5.2A2.2 2.2 0 0 1 3 19v-8.23c0-.57.26-1.11.7-1.47l7.2-5.7Z" />,
+  routes: (
+    <>
+      <path d="M6.6 16.6c2.6-6.4 8.2-3.6 10.8-9.2" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" />
+      <path fillRule="evenodd" d="M5.5 14.9a3.4 3.4 0 1 1 0 6.8 3.4 3.4 0 0 1 0-6.8Zm0 2a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8ZM18.5 2.3a3.4 3.4 0 1 1 0 6.8 3.4 3.4 0 0 1 0-6.8Zm0 2a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8Z" />
+    </>
+  ),
+  flights: <path d="M12 2.3c.9 0 1.6.75 1.6 1.65v5.1l6.9 4.05c.3.18.5.5.5.85v1.05c0 .5-.48.85-.96.71L13.6 13.9v4.3l1.95 1.4c.2.15.3.37.3.6v.75c0 .4-.38.68-.76.58L12 20.7l-3.1.83a.6.6 0 0 1-.75-.58v-.75c0-.23.1-.45.3-.6l1.95-1.4v-4.3l-6.44 1.81A.75.75 0 0 1 3 15V13.95c0-.35.2-.67.5-.85l6.9-4.05v-5.1c0-.9.7-1.65 1.6-1.65Z" />,
+  map: (
+    <>
+      <path d="M3 6.4c0-.42.26-.8.66-.95L8 3.8v15.7l-3.64 1.42A1 1 0 0 1 3 19.98Z" />
+      <path d="M9.6 3.85 14.4 5.8v15.35l-4.8-1.9Z" />
+      <path d="M16 5.85l3.64-1.42A1 1 0 0 1 21 5.37v12.25c0 .42-.26.8-.66.95L16 20.2Z" />
+    </>
+  ),
+  requests: <path fillRule="evenodd" d="M5.2 3.8h13.6A2.2 2.2 0 0 1 21 6v8.9a2.2 2.2 0 0 1-2.2 2.2h-7.6l-4.6 3.6a.9.9 0 0 1-1.45-.71V17.1h-.03A2.2 2.2 0 0 1 3 14.9V6a2.2 2.2 0 0 1 2.2-2.2ZM8 9.2a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Zm4 0a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Zm4 0a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Z" />,
+  settings: <path fillRule="evenodd" d="M10.6 2.5h2.8l.5 2.6a7.4 7.4 0 0 1 1.9 1.1l2.5-.9 1.4 2.4-2 1.7a7.6 7.6 0 0 1 0 2.2l2 1.7-1.4 2.4-2.5-.9a7.4 7.4 0 0 1-1.9 1.1l-.5 2.6h-2.8l-.5-2.6a7.4 7.4 0 0 1-1.9-1.1l-2.5.9-1.4-2.4 2-1.7a7.6 7.6 0 0 1 0-2.2l-2-1.7 1.4-2.4 2.5.9a7.4 7.4 0 0 1 1.9-1.1Zm1.4 6.6a2.9 2.9 0 1 0 0 5.8 2.9 2.9 0 0 0 0-5.8Z" transform="translate(0 1)" />,
+  info: <path fillRule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19Zm-1.1 8.3v6.4h2.2v-6.4Zm1.1-4.3a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Z" />,
+  ask: <path fillRule="evenodd" d="M12 3c5 0 9 3.4 9 7.6s-4 7.6-9 7.6c-.9 0-1.8-.1-2.6-.33L5.3 20.2a.8.8 0 0 1-1.2-.82l.62-3.2C3.64 14.9 3 13.3 3 10.6 3 6.4 7 3 12 3Zm-3.6 6.4a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Zm3.6 0a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Zm3.6 0a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Z" />,
+  bell: (
+    <>
+      <path d="M12 2.6c.66 0 1.2.54 1.2 1.2v.63a6.3 6.3 0 0 1 5.1 6.2v4.2l1.65 2.3c.45.63 0 1.5-.77 1.5H4.82c-.77 0-1.22-.87-.77-1.5L5.7 14.8v-4.2a6.3 6.3 0 0 1 5.1-6.2v-.62c0-.66.54-1.2 1.2-1.2Z" />
+      <path d="M9.5 19.7h5a2.5 2.5 0 0 1-5 0Z" />
+    </>
+  ),
+  plus: <path d="M12 4.5v15M4.5 12h15" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />,
+};
+const Icon = ({ name }) => <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{ICON[name]}</svg>;
+
 /* ---------- shell ---------- */
 const TABS = [
   {
     id: 'plan', label: 'Home', title: 'Your trips',
-    icon: <path d="M3.5 11 12 4l8.5 7M6 9.5V20h4.5v-5.5h3V20H18V9.5" />,
+    icon: ICON.home,
   },
   {
     id: 'routes', label: 'Routes', title: 'Find routes and connections',
-    icon: <path d="M5 19c3-9 11-5 14-14M5 19a2 2 0 1 0 0-.01M19 5a2 2 0 1 0 0-.01" />,
+    icon: ICON.routes,
   },
   {
     id: 'departures', hidden: true, label: 'Departures', title: 'Airline departures by airport',
@@ -5297,19 +5344,19 @@ const TABS = [
   },
   {
     id: 'flight', label: 'Flights', title: 'Flights, departures and arrivals',
-    icon: <path d="M12 2.5c.8 0 1.4.7 1.4 1.5v5.2l7.1 4.1v2l-7.1-2.1v4.6l2.1 1.5v1.7L12 20.2 8.5 21v-1.7l2.1-1.5v-4.6l-7.1 2.1v-2l7.1-4.1V4c0-.8.6-1.5 1.4-1.5Z" />,
+    icon: ICON.flights,
   },
   {
     id: 'map', label: 'Map', title: "Places you've been",
-    icon: <path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4Zm0 0v14m6-12v14" />,
+    icon: ICON.map,
   },
   {
     id: 'requests', label: 'Requests', title: 'Ask for and share loads',
-    icon: <path d="M4 5h16v10H9l-5 4V5Zm4 4h8M8 12h5" />,
+    icon: ICON.requests,
   },
   {
     id: 'settings', hidden: true, label: 'Settings', title: 'Account and preferences',
-    icon: <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4" />,
+    icon: ICON.settings,
   },
 ];
 
@@ -5478,6 +5525,11 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: p.watch.id, subscription: sub.toJSON(), plan: p }),
       }).catch(() => {}));
+      Object.entries(flightAlerts).forEach(([k, w]) => {
+        const segs = plans.flatMap(p => p.options).find(o => alertKey(o.segments) === k)?.segments;
+        if (segs) fetch('/api/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: w.id, subscription: sub.toJSON(), plan: { title: segs.map(x => x.flight).join(' + '), options: [{ segments: segs }] } }) }).catch(() => {});
+      });
       const t = await sendTest(sub);
       return t.ok ? 'Test sent. It should appear within a few seconds. If not, check Focus or Do Not Disturb.'
         : `Test failed: ${t.message}`;
@@ -5518,6 +5570,52 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       setToast(`Couldn't turn on alerts: ${e.message}`);
     }
   };
+  // Per-flight phone alerts: switched on by hand for one flight (or one connecting option), on Home
+  // or on any looked-up flight. Adding flights to a trip never turns alerts on by itself.
+  const [flightAlerts, setFlightAlerts] = usePersisted('flightAlerts', {});
+  const alertKey = segs => segs.map(segKey).join('>');
+  const hasAlerts = segs => Boolean(flightAlerts[alertKey(segs)]);
+  useEffect(() => {
+    // Forget alerts for flights that landed long ago (the server drops them by itself).
+    const now = Date.now();
+    const keep = Object.fromEntries(Object.entries(flightAlerts).filter(([, w]) => !w.until || w.until > now));
+    if (Object.keys(keep).length !== Object.keys(flightAlerts).length) setFlightAlerts(keep);
+  }, []);
+  const toggleFlightAlerts = async (segs, on) => {
+    const k = alertKey(segs);
+    const name = segs.map(x => x.flight).join(' + ');
+    try {
+      if (!on) {
+        const w = flightAlerts[k];
+        if (w) await fetch(`/api/watch/${w.id}`, { method: 'DELETE' }).catch(() => {});
+        setFlightAlerts(m => { const n = { ...m }; delete n[k]; return n; });
+        setToast(`Alerts off for ${name}.`);
+        return;
+      }
+      if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+        setToast('To get alerts on iPhone, add Waypoint to your Home Screen (Share → Add to Home Screen) and open it from there.');
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') { setToast('Notifications are off. Turn them on in iPhone Settings → Notifications → Waypoint.'); return; }
+      const { info, sub } = await ensureSubscription();
+      const last = segs[segs.length - 1];
+      const plan = { title: `${name} ${segs[0].dep}→${last.arr}`, options: [{ segments: segs }] };
+      const res = await fetch('/api/watch', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: flightAlerts[k]?.id, subscription: sub.toJSON(), plan }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'Could not turn on alerts');
+      const until = (last.arrAbs || (segs[0].depAbs ? segs[0].depAbs + 12 * 3600e3 : Date.parse(`${segs[0].date}T23:59:00Z`) + 86400e3)) + 3 * 3600e3;
+      setFlightAlerts(m => ({ ...m, [k]: { id: d.id, until } }));
+      setToast(!info.ready ? 'Alerts are saved, but the server still needs its one-time alert setup.'
+        : `Alerts on for ${name}: delays, gate changes and cancellations.`);
+    } catch (e) {
+      setToast(`Couldn't turn on alerts: ${e.message}`);
+    }
+  };
+
   // Keep watched plans in step when you reorder or change options.
   const watchSig = JSON.stringify(plans.filter(p => p.watch).map(p => [p.key, p.options]));
   useOnChange(() => {
@@ -5667,26 +5765,20 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         {tab === 'plan' && (
           <button type="button" className="icon-btn" aria-label="About Home" aria-expanded={homeInfo}
             onClick={() => setHomeInfo(v => !v)}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.5v.01" />
-            </svg>
+            <Icon name="info" />
           </button>
         )}
         <button type="button" className="icon-btn" aria-label="Ask Waypoint" onClick={() => setAssistOpen(true)}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M4 5h16v11H9l-5 4V5Z" /><path d="M9 10h.01M12 10h.01M15 10h.01" />
-          </svg>
+          <Icon name="ask" />
         </button>
         <button type="button" className="icon-btn bell-btn" aria-label={`Notifications${notes.unread ? `, ${notes.unread} unread` : ''}`}
           onClick={() => { setNotesOpen(true); notes.reload(); }}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Z" /><path d="M10 20a2 2 0 0 0 4 0" />
-          </svg>
+          <Icon name="bell" />
           {notes.unread > 0 && <span className="badge">{notes.unread > 99 ? '99+' : notes.unread}</span>}
         </button>
         {tab === 'plan' && (
           <button type="button" className="icon-btn icon-btn-primary" aria-label="Add a flight" onClick={() => setQuickAdd(true)}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            <Icon name="plus" />
           </button>
         )}
       </header>
@@ -5737,14 +5829,14 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
             ))}
           </div>
           <div hidden={flightMode !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} onAddPlan={addToPlan} inPlan={inPlan}
-            onFlew={logFlights} isFlown={isFlown} /></div>
+            onFlew={logFlights} isFlown={isFlown} hasAlerts={hasAlerts} onFlightAlerts={toggleFlightAlerts} /></div>
           <div hidden={flightMode !== 'log'}><FlightLog settings={settings} flown={flown} setFlown={setFlown} onToast={setToast} /></div>
           <div hidden={flightMode !== 'dep'}><DeparturesTab dir="dep" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
           <div hidden={flightMode !== 'arr'}><DeparturesTab dir="arr" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
         </div>
         <div hidden={tab !== 'plan'}>
           <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow}
-            active={tab === 'plan'} onFlew={logFlights} isFlown={isFlown}
+            active={tab === 'plan'} onFlew={logFlights} isFlown={isFlown} hasAlerts={hasAlerts} onFlightAlerts={toggleFlightAlerts}
             onOpenFlight={seg => { setFlightRequest({ flight: seg.flight, date: seg.date, n: Date.now() }); setFlightMode('flight'); setTab('flight'); window.scrollTo(0, 0); }}
             onGo={t => { setTab(t); if (t === 'flight') setFlightMode('flight'); window.scrollTo(0, 0); }}
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
@@ -5777,9 +5869,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       <nav className="tabbar" aria-label="Sections">
         {TABS.filter(t => !t.hidden).map(t => (
           <button key={t.id} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              {t.icon}
-            </svg>
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{t.icon}</svg>
             {t.label}
           </button>
         ))}
