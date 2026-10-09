@@ -40,7 +40,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.72';
+const VERSION = '2026-10-03.73';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -141,6 +141,31 @@ app.post('/api/auth/work/verify', wrap(async (req, res) => {
   setSession(req, res, out.token, false);
   res.json({ user: out.user, admin: false });
 }));
+// Face ID / Touch ID sign-in (passkeys). The site's address is the passkey's home (rpID); set
+// PASSKEY_ORIGIN (e.g. https://waypoint.example.com) to pin it instead of using the request's host.
+const rpOf = req => {
+  const origin = (process.env.PASSKEY_ORIGIN || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+  return { origin, id: new URL(origin).hostname };
+};
+const signedInUser = req => {
+  if (!req.auth || req.auth.admin) throw new HttpError('Please sign in.', 401);
+  return req.auth.user.id;
+};
+app.post('/api/auth/passkey/register/options', wrap(async (req, res) => res.json(await accounts.passkeyOptions(signedInUser(req), rpOf(req)))));
+app.post('/api/auth/passkey/register', wrap(async (req, res) => {
+  res.json({ passkeys: await accounts.passkeyRegister(signedInUser(req), req.body?.response, rpOf(req), req.body?.name) });
+}));
+app.get('/api/auth/passkeys', wrap(async (req, res) => res.json({ passkeys: await accounts.passkeyList(signedInUser(req)) })));
+app.delete('/api/auth/passkeys/:id', wrap(async (req, res) => {
+  res.json({ passkeys: await accounts.passkeyRemove(signedInUser(req), String(req.params.id).slice(0, 400)) });
+}));
+app.post('/api/auth/passkey/login/options', wrap(async (req, res) => res.json(await accounts.passkeyLoginOptions(rpOf(req), ipOf(req)))));
+app.post('/api/auth/passkey/login', wrap(async (req, res) => {
+  const out = await accounts.passkeyLogin(req.body?.cid, req.body?.response, rpOf(req), req.get('user-agent'));
+  setSession(req, res, out.token, false);
+  res.json({ user: out.user, admin: false });
+}));
+
 // Change your sign-in email (signed in; e.g. from a work address to a personal one).
 app.post('/api/auth/email/start', wrap(async (req, res) => {
   if (!req.auth || req.auth.admin) throw new HttpError('Please sign in.', 401);

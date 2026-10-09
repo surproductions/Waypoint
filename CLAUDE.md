@@ -16,6 +16,12 @@ iPhone (often saved to the Home Screen).
   Addresses the admin approved skip the work step. Older accounts made with a work email still sign in
   and see "Switch to a personal email" (Settings → Your account, ChangeEmail; /api/auth/email/start
   and /verify), which turns the old address into their confirmed work email;
+  Face ID / Touch ID sign-in = passkeys (@simplewebauthn/server; browser side by hand in app.jsx:
+  createPasskey, signInWithPasskey). Only the public key, id, counter and device name are stored on
+  the account (user.passkeys, max 10); challenges live 5 min (au:ch:r:<id>, au:ch:a:<cid>). rpID/origin
+  come from the request host (or PASSKEY_ORIGIN), so a new domain means adding passkeys again. Offered
+  once after an email sign-in (localStorage wp.pkOffer), "Sign in with Face ID" on the sign-in screen,
+  Settings → Your account → PasskeyPanel. Email codes always still work; the admin uses the password;
   the admin signs in with ADMIN_PASSWORD and can revoke, restore and delete accounts.
   Public without sign-in: /api/version, /api/auth/*, /api/push/key, /api/alerts/run,
   /api/ics, /api/logo/:code, family links (/api/share/:id, plus /api/flight for flights in
@@ -246,7 +252,7 @@ iPhone (often saved to the Home Screen).
 ## Render environment variables
 AIRLABS_API_KEY, AERODATABOX_KEY, TRAVELPAYOUTS_TOKEN, UPSTASH_REDIS_REST_URL,
 UPSTASH_REDIS_REST_TOKEN, ALERT_SECRET, MCP_SECRET, ADMIN_PASSWORD, MAIL_FROM and
-RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ANTHROPIC_API_KEY (trip planner), CLAUDE_MONTHLY_CREDITS, MAX_ACCOUNTS, MAX_SESSIONS, ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
+RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ANTHROPIC_API_KEY (trip planner), CLAUDE_MONTHLY_CREDITS, MAX_ACCOUNTS, MAX_SESSIONS, PASSKEY_ORIGIN, ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
 VAPID_PRIVATE_KEY, VAPID_SUBJECT, MAX_PAGES, ROUTES_PAGE_LIMIT, ALERT_CACHE_MS.
 The admin can also save AirLabs/AeroDataBox/Travelpayouts/Claude keys in Settings (server-wide).
 

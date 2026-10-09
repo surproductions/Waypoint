@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.72';
+const APP_VERSION = '2026-10-03.73';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4346,6 +4346,44 @@ function RouteArt() {
   );
 }
 
+/* ---------- Face ID / Touch ID sign-in (passkeys) ---------- */
+const pkSupported = () => typeof window.PublicKeyCredential === 'function' && Boolean(navigator.credentials?.create);
+const bioName = () => (/iPhone|iPod/.test(navigator.userAgent) ? 'Face ID'
+  : /iPad|Macintosh/.test(navigator.userAgent) ? 'Touch ID or Face ID' : 'a passkey');
+const fromB64u = s => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(s).length + 3) % 4)), c => c.charCodeAt(0)).buffer;
+const toB64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const deviceLabel = () => {
+  const u = navigator.userAgent;
+  return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Macintosh/.test(u) ? 'Mac' : /Android/.test(u) ? 'Android phone' : /Windows/.test(u) ? 'Windows PC' : 'This device';
+};
+const pkCancelled = e => e?.name === 'NotAllowedError' || e?.name === 'AbortError';
+async function createPasskey() {
+  const o = await postJSON('/api/auth/passkey/register/options', {});
+  const cred = await navigator.credentials.create({ publicKey: {
+    ...o, challenge: fromB64u(o.challenge), user: { ...o.user, id: fromB64u(o.user.id) },
+    excludeCredentials: (o.excludeCredentials || []).map(c => ({ ...c, id: fromB64u(c.id) })),
+  } });
+  const r = cred.response;
+  return postJSON('/api/auth/passkey/register', { name: deviceLabel(), response: {
+    id: cred.id, rawId: toB64u(cred.rawId), type: cred.type, authenticatorAttachment: cred.authenticatorAttachment || undefined,
+    clientExtensionResults: cred.getClientExtensionResults?.() || {},
+    response: { clientDataJSON: toB64u(r.clientDataJSON), attestationObject: toB64u(r.attestationObject), transports: r.getTransports?.() || [] },
+  } });
+}
+async function signInWithPasskey() {
+  const o = await postJSON('/api/auth/passkey/login/options', {});
+  const cred = await navigator.credentials.get({ publicKey: {
+    ...o, challenge: fromB64u(o.challenge), allowCredentials: (o.allowCredentials || []).map(c => ({ ...c, id: fromB64u(c.id) })),
+  } });
+  const r = cred.response;
+  return postJSON('/api/auth/passkey/login', { cid: o.cid, response: {
+    id: cred.id, rawId: toB64u(cred.rawId), type: cred.type, authenticatorAttachment: cred.authenticatorAttachment || undefined,
+    clientExtensionResults: cred.getClientExtensionResults?.() || {},
+    response: { clientDataJSON: toB64u(r.clientDataJSON), authenticatorData: toB64u(r.authenticatorData),
+      signature: toB64u(r.signature), userHandle: r.userHandle ? toB64u(r.userHandle) : undefined },
+  } });
+}
+
 function SignIn({ setup, onSignedIn }) {
   const [step, setStep] = useState('email');
   const [email, setEmail] = useState(() => { try { return localStorage.getItem('waypoint.email') || ''; } catch { return ''; } });
@@ -4355,6 +4393,22 @@ function SignIn({ setup, onSignedIn }) {
   const [password, setPassword] = useState('');
   const [ticket, setTicket] = useState('');
   const [work, setWork] = useState('');
+  const [signedIn, setSignedIn] = useState(null); // after an email sign-in: offer Face ID before going in
+  const finish = d => {
+    let skip = false;
+    try { skip = Boolean(localStorage.getItem('wp.pkOffer')); } catch {}
+    if (pkSupported() && !skip) { setSignedIn(d); setStep('offer'); } else onSignedIn(d);
+  };
+  const faceIn = async () => {
+    setBusy(true); setMsg('');
+    try { onSignedIn(await signInWithPasskey()); } catch (e) { if (!pkCancelled(e)) setMsg(e.message); }
+    setBusy(false);
+  };
+  const turnOn = async () => {
+    setBusy(true); setMsg('');
+    try { await createPasskey(); onSignedIn(signedIn); } catch (e) { setMsg(pkCancelled(e) ? '' : e.message); setBusy(false); }
+  };
+  const notNow = () => { try { localStorage.setItem('wp.pkOffer', String(Date.now())); } catch {} onSignedIn(signedIn); };
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   // Admin sign-in has no visible link: tap the logo 7 times within 4 seconds.
@@ -4380,16 +4434,17 @@ function SignIn({ setup, onSignedIn }) {
   const checkCode = run(async () => {
     const d = await postJSON('/api/auth/verify', { email, code, name });
     if (d.needsWork) { setTicket(d.ticket); setCode(''); setStep('work'); return; }
-    onSignedIn(d);
+    finish(d);
   });
   const sendWork = run(async () => { await postJSON('/api/auth/work/start', { ticket, email: work }); setCode(''); setStep('workcode'); });
-  const checkWork = run(async () => onSignedIn(await postJSON('/api/auth/work/verify', { ticket, code })));
+  const checkWork = run(async () => finish(await postJSON('/api/auth/work/verify', { ticket, code })));
   const adminIn = run(async () => onSignedIn(await postJSON('/api/auth/admin', { password })));
   const titles = {
     email: ['Welcome', 'Sign in or join with your personal email (like Gmail or iCloud). We’ll send you a 6-digit code.'],
     code: ['Check your email', null],
     work: ['Confirm you work for an airline', 'One last step, only this once: enter your airline work email and we’ll send it a code. Waypoint keeps your account on your personal email, so you keep it if you change jobs.'],
     workcode: ['Check your work email', null],
+    offer: [`Sign in with ${bioName()} next time?`, `Skip the email code: Waypoint can use ${bioName()} on this ${deviceLabel()} instead. Your face or fingerprint never leaves your phone, and email codes still work.`],
     admin: ['Admin', 'Enter the admin password.'],
   };
   const [title, sub] = titles[step];
@@ -4412,6 +4467,15 @@ function SignIn({ setup, onSignedIn }) {
             <input className="auth-input" type="email" required autoComplete="email" autoCapitalize="off" autoCorrect="off"
               spellCheck="false" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@gmail.com" aria-label="Personal email" />
             <button type="submit" className="auth-btn" disabled={busy || !email.trim()}>{busy ? 'Sending…' : 'Continue'}</button>
+            {pkSupported() && (
+              <button type="button" className="auth-btn auth-btn-alt" disabled={busy} onClick={faceIn}>Sign in with {bioName()}</button>
+            )}
+          </form>
+        )}
+        {step === 'offer' && (
+          <form onSubmit={e => { e.preventDefault(); turnOn(); }}>
+            <button type="submit" className="auth-btn" disabled={busy}>{busy ? 'Setting up…' : `Turn on ${bioName()}`}</button>
+            <button type="button" className="auth-link" disabled={busy} onClick={notNow}>Not now</button>
           </form>
         )}
         {step === 'code' && (
@@ -4555,6 +4619,49 @@ function ProfileMenu({ account, admin, settings, update, onSettings, onSignOut, 
   );
 }
 
+// Settings → Face ID sign-in: the passkeys on this account (one per phone/computer, or synced by iCloud).
+function PasskeyPanel() {
+  const [list, setList] = useState(null);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { fetch('/api/auth/passkeys').then(r => r.json()).then(d => setList(d.passkeys || [])).catch(() => setList([])); }, []);
+  const add = async () => {
+    setBusy(true); setMsg('');
+    try { const d = await createPasskey(); setList(d.passkeys); setMsg(`${bioName()} sign-in is on for this ${deviceLabel()}.`); }
+    catch (e) { if (!pkCancelled(e)) setMsg(/excluded|already/i.test(e.message || e.name) || e.name === 'InvalidStateError' ? 'This device is already set up.' : e.message); }
+    setBusy(false);
+  };
+  const remove = async k => {
+    if (!confirm(`Remove ${bioName()} sign-in for ${k.name}? You can still sign in with an email code.`)) return;
+    try { const d = await postJSON(`/api/auth/passkeys/${encodeURIComponent(k.id)}`, null, 'DELETE'); setList(d.passkeys); } catch (e) { setMsg(e.message); }
+  };
+  if (!list) return null;
+  const fmt = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  return (
+    <div className="devices">
+      <span className="lbl">{bioName() === 'a passkey' ? 'Passkey sign-in' : `${bioName()} sign-in`}</span>
+      {list.length > 0 && (
+        <ul className="device-list">
+          {list.map(k => (
+            <li key={k.id}>
+              <div>
+                <b>{k.name}</b>{k.synced && <span className="tag">Synced</span>}
+                <div className="meta-line">Added {fmt(k.at)}{k.used ? ` · last used ${fmt(k.used)}` : ''}</div>
+              </div>
+              <button type="button" className="link" onClick={() => remove(k)}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {pkSupported()
+        ? <button type="button" className="secondary" disabled={busy} onClick={add}>{busy ? 'Setting up…' : `Turn on ${bioName()} for this ${deviceLabel()}`}</button>
+        : <p className="hint">This browser can't use Face ID or Touch ID sign-in.</p>}
+      <p className="hint">Sign in with a glance instead of an email code. Your face or fingerprint never leaves your device; Waypoint only keeps a public key that's useless to anyone else. "Synced" ones also work on your other Apple devices through iCloud Keychain.</p>
+      {msg && <p className="meta-line">{msg}</p>}
+    </div>
+  );
+}
+
 // Change the sign-in email (verified by a code). Older accounts made with a work email are nudged
 // to switch to a personal one; their work address then counts as their confirmed work email.
 function ChangeEmail({ account, onChanged }) {
@@ -4659,6 +4766,7 @@ function AccountPanel({ account, admin, onRenamed, onSignOut, settings, update }
       </div>
       {msg && <p className="warn-text">{msg}</p>}
       {!admin && <ChangeEmail account={account} onChanged={onRenamed} />}
+      {!admin && <PasskeyPanel />}
       <DeviceList />
     </section>
   );
@@ -4817,7 +4925,7 @@ function AdminPanel({ active }) {
           {users.map(u => (
             <li key={u.id} className={u.status === 'revoked' ? 'revoked' : ''}>
               <div><b>{u.name}</b> {u.status === 'revoked' && <span className="tag warn">Revoked</span>}</div>
-              <div className="meta-line">{u.email}{u.workDomain ? ` · work email confirmed (${u.workDomain})` : ''}</div>
+              <div className="meta-line">{u.email}{u.workDomain ? ` · work email confirmed (${u.workDomain})` : ''}{u.passkeys ? ` · Face ID on (${u.passkeys})` : ''}</div>
               <div className="meta-line">Joined {when(u.created)}, last used {when(u.lastSeen)}{u.status !== 'revoked' ? ` · ${u.devices || 0} device${u.devices === 1 ? '' : 's'} signed in` : ''}</div>
               <div className="actions">
                 {u.status === 'revoked'
@@ -5328,6 +5436,7 @@ const HELP = [
   { k: ['home', 'airport', 'default', 'airline', 'usual'], a: 'Set your home airport and usual airline from your profile icon (top right) → Your defaults. Routes and Flights start from them.' },
   { k: ['screen', 'install', 'homescreen', 'icon', 'add'], a: 'To use Waypoint like an app on iPhone: in Safari tap Share (the square with an up arrow), then Add to Home Screen, then Add. Open it from the new icon. Settings → Add to Home Screen shows the steps with pictures.' },
   { k: ['lookups', 'limit', 'paused', 'quota', 'lookup'], a: 'Flight data is shared by everyone and has a monthly allowance. Each person gets a number of live lookups a day (searches, status, boards that need fresh data); results someone looked up recently are free. If the month\u2019s data runs out, live lookups pause until the 1st, but saved results and Home keep working. Settings shows your lookups left today.' },
+  { k: ['face', 'faceid', 'touch', 'passkey', 'biometric'], a: 'Sign in with Face ID: open your profile icon → All settings → Your account → Turn on Face ID. After that, tap "Sign in with Face ID" on the sign-in screen instead of waiting for an email code. Your face never leaves your phone; email codes still work.' },
   { k: ['credits', 'claude', 'credit'], a: 'When the admin has turned on Claude, trip plans from Ask Waypoint use a few Claude credits each (1 credit is about 1 cent). Everyone (the admin too, if they set a limit) gets a monthly allowance; each plan tells you how many it used and how many are left, and Settings → Claude credits shows the total. When they run out, trip ideas come from the free built-in guide until the 1st of next month.' },
   { k: ['alerts', 'notifications', 'notify', 'push'], a: 'Phone alerts are on automatically for every flight on Home (delays, gate changes, cancellations). Far from departure they’re checked every 30 minutes, then every 10 in the last 3 hours. For another flight, look it up in Flights and tap "Alert me about this flight". For requests, choose Notify me in the Requests tab. On iPhone, add Waypoint to your Home Screen first.' },
   { k: ['family', 'share', 'link'], a: 'On Home, tap "Share with family" under a trip to copy a link that shows your flights and live times without signing in.' },
