@@ -1339,3 +1339,5 @@ summary { cursor: pointer; color: var(--water); }
 .a2hs-n { flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--airway); color: var(--on-airway); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
 .a2hs-ico { display: inline-grid; place-items: center; vertical-align: -4px; color: var(--airway); }
 .banner-links { display: inline-flex; gap: 14px; }
+.change-email { margin: 12px 0 4px; display: grid; gap: 8px; justify-items: start; }
+.change-email .notice, .change-email form { justify-self: stretch; }

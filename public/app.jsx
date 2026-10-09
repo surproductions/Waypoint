@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.71';
+const APP_VERSION = '2026-10-03.72';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4353,6 +4353,8 @@ function SignIn({ setup, onSignedIn }) {
   const [name, setName] = useState('');
   const [needsName, setNeedsName] = useState(false);
   const [password, setPassword] = useState('');
+  const [ticket, setTicket] = useState('');
+  const [work, setWork] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   // Admin sign-in has no visible link: tap the logo 7 times within 4 seconds.
@@ -4375,11 +4377,19 @@ function SignIn({ setup, onSignedIn }) {
     setCode('');
     setStep('code');
   });
-  const checkCode = run(async () => onSignedIn(await postJSON('/api/auth/verify', { email, code, name })));
+  const checkCode = run(async () => {
+    const d = await postJSON('/api/auth/verify', { email, code, name });
+    if (d.needsWork) { setTicket(d.ticket); setCode(''); setStep('work'); return; }
+    onSignedIn(d);
+  });
+  const sendWork = run(async () => { await postJSON('/api/auth/work/start', { ticket, email: work }); setCode(''); setStep('workcode'); });
+  const checkWork = run(async () => onSignedIn(await postJSON('/api/auth/work/verify', { ticket, code })));
   const adminIn = run(async () => onSignedIn(await postJSON('/api/auth/admin', { password })));
   const titles = {
-    email: ['Welcome', 'Sign in with your airline work email. We’ll send you a 6-digit code.'],
+    email: ['Welcome', 'Sign in or join with your personal email (like Gmail or iCloud). We’ll send you a 6-digit code.'],
     code: ['Check your email', null],
+    work: ['Confirm you work for an airline', 'One last step, only this once: enter your airline work email and we’ll send it a code. Waypoint keeps your account on your personal email, so you keep it if you change jobs.'],
+    workcode: ['Check your work email', null],
     admin: ['Admin', 'Enter the admin password.'],
   };
   const [title, sub] = titles[step];
@@ -4400,7 +4410,7 @@ function SignIn({ setup, onSignedIn }) {
           <form onSubmit={sendCode}>
             {!setup?.mail && <div className="notice">Email sign-in isn't set up on the server yet.</div>}
             <input className="auth-input" type="email" required autoComplete="email" autoCapitalize="off" autoCorrect="off"
-              spellCheck="false" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@delta.com" aria-label="Work email" />
+              spellCheck="false" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@gmail.com" aria-label="Personal email" />
             <button type="submit" className="auth-btn" disabled={busy || !email.trim()}>{busy ? 'Sending…' : 'Continue'}</button>
           </form>
         )}
@@ -4419,6 +4429,23 @@ function SignIn({ setup, onSignedIn }) {
             <button type="button" className="auth-link" onClick={() => { setStep('email'); setMsg(''); }}>Use a different email</button>
           </form>
         )}
+        {step === 'work' && (
+          <form onSubmit={sendWork}>
+            <input className="auth-input" type="email" required autoComplete="off" autoCapitalize="off" autoCorrect="off"
+              spellCheck="false" value={work} onChange={e => setWork(e.target.value)} placeholder="you@delta.com" aria-label="Work email" autoFocus />
+            <button type="submit" className="auth-btn" disabled={busy || !work.trim()}>{busy ? 'Sending…' : 'Send code'}</button>
+            <p className="auth-foot">Waypoint only uses it to check you work for an airline. It isn't shown to anyone and we won't email it again.</p>
+          </form>
+        )}
+        {step === 'workcode' && (
+          <form onSubmit={checkWork}>
+            <p className="auth-sub">We sent a code to <b>{work}</b>. It works for 15 minutes. Check junk if you don't see it.</p>
+            <input className="auth-input auth-code" type="text" inputMode="numeric" autoComplete="one-time-code" required maxLength={6}
+              value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="••••••" aria-label="6-digit code" autoFocus />
+            <button type="submit" className="auth-btn" disabled={busy || code.length !== 6}>{busy ? 'Checking…' : 'Finish'}</button>
+            <button type="button" className="auth-link" onClick={() => { setStep('work'); setMsg(''); }}>Use a different work email</button>
+          </form>
+        )}
         {step === 'admin' && (
           <form onSubmit={adminIn}>
             <input className="auth-input" type="password" required autoComplete="current-password" value={password}
@@ -4428,7 +4455,7 @@ function SignIn({ setup, onSignedIn }) {
           </form>
         )}
         {msg && <p className="auth-error" role="alert">{msg}</p>}
-        {step === 'email' && <p className="auth-foot">For airline employees. Family member or retiree? Ask the person who invited you to approve your email.</p>}
+        {step === 'email' && <p className="auth-foot">For airline employees. New here? After this you'll confirm your work email once. Family member or retiree? Ask the admin to approve your personal email instead.</p>}
       </div>
     </div>
   );
@@ -4528,6 +4555,50 @@ function ProfileMenu({ account, admin, settings, update, onSettings, onSignOut, 
   );
 }
 
+// Change the sign-in email (verified by a code). Older accounts made with a work email are nudged
+// to switch to a personal one; their work address then counts as their confirmed work email.
+function ChangeEmail({ account, onChanged }) {
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [sent, setSent] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const go = fn => async e => { e.preventDefault(); setBusy(true); setMsg(''); try { await fn(); } catch (err) { setMsg(err.message); } setBusy(false); };
+  const send = go(async () => { await postJSON('/api/auth/email/start', { email }); setSent(true); setCode(''); });
+  const check = go(async () => {
+    const d = await postJSON('/api/auth/email/verify', { code });
+    try { localStorage.setItem('waypoint.email', d.user.email); } catch {}
+    onChanged && onChanged(null, d.user);
+    setOpen(false); setSent(false); setEmail(''); setMsg(`Done. Sign in with ${d.user.email} from now on.`);
+  });
+  return (
+    <div className="change-email">
+      {account.usesWorkEmail && !open && (
+        <div className="notice">Your account uses your work email. Switch to a personal email so you keep Waypoint if you change jobs. Your work email stays confirmed.</div>
+      )}
+      {account.workDomain && <p className="meta-line">Work email confirmed ({account.workDomain}).</p>}
+      {!open ? (
+        <button type="button" className="secondary" onClick={() => setOpen(true)}>{account.usesWorkEmail ? 'Switch to a personal email' : 'Change sign-in email'}</button>
+      ) : !sent ? (
+        <form className="row" onSubmit={send}>
+          <input type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@gmail.com" autoCapitalize="off" autoCorrect="off" spellCheck="false" aria-label="New personal email" />
+          <button type="submit" className="secondary" disabled={busy || !email.trim()}>{busy ? 'Sending…' : 'Send code'}</button>
+        </form>
+      ) : (
+        <form className="row" onSubmit={check}>
+          <input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={code}
+            onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="6-digit code" aria-label="Code from the email" />
+          <button type="submit" className="secondary" disabled={busy || code.length !== 6}>{busy ? 'Checking…' : 'Confirm'}</button>
+        </form>
+      )}
+      {open && <button type="button" className="link" onClick={() => { setOpen(false); setSent(false); setMsg(''); }}>Cancel</button>}
+      {sent && <p className="hint">We sent a code to {email}.</p>}
+      {msg && <p className="meta-line">{msg}</p>}
+    </div>
+  );
+}
+
 // Your devices: every phone or browser signed in to this account; sign any other one out.
 function DeviceList() {
   const [list, setList] = useState(null);
@@ -4587,6 +4658,7 @@ function AccountPanel({ account, admin, onRenamed, onSignOut, settings, update }
         <button type="button" className="secondary" onClick={onSignOut}>Sign out</button>
       </div>
       {msg && <p className="warn-text">{msg}</p>}
+      {!admin && <ChangeEmail account={account} onChanged={onRenamed} />}
       <DeviceList />
     </section>
   );
@@ -4745,7 +4817,7 @@ function AdminPanel({ active }) {
           {users.map(u => (
             <li key={u.id} className={u.status === 'revoked' ? 'revoked' : ''}>
               <div><b>{u.name}</b> {u.status === 'revoked' && <span className="tag warn">Revoked</span>}</div>
-              <div className="meta-line">{u.email}</div>
+              <div className="meta-line">{u.email}{u.workDomain ? ` · work email confirmed (${u.workDomain})` : ''}</div>
               <div className="meta-line">Joined {when(u.created)}, last used {when(u.lastSeen)}{u.status !== 'revoked' ? ` · ${u.devices || 0} device${u.devices === 1 ? '' : 's'} signed in` : ''}</div>
               <div className="actions">
                 {u.status === 'revoked'
@@ -4768,7 +4840,7 @@ function AdminPanel({ active }) {
       {state.limits && <AdminLimits limits={state.limits} onSaved={load} />}
       <section className="panel">
         <h2>Who can join</h2>
-        <p>Anyone with an email at these airline domains can sign up. Approved emails let in family members or retirees with other addresses.</p>
+        <p>New people join with a personal email and confirm a work email at one of these airline domains, once. Approved emails let in family members or retirees without a work email.</p>
         <ListEditor label="Airline email domains" items={state.rules.domains} placeholder="e.g. delta.com"
           onSave={domains => saveRules({ ...state.rules, domains })} />
         <ListEditor label="Approved emails" items={state.rules.emails} placeholder="name@gmail.com"
@@ -5790,7 +5862,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const [account, setAccount] = useState(initialAccount);
   const [serverKeys, setServerKeys] = useState(initialKeys || {});
   const onKeysChanged = k => setServerKeys({ airlabs: k.airlabs.set, adb: k.adb.set, tp: k.tp.set, claude: k.claude?.set });
-  const onRenamed = name => setAccount(a => ({ ...a, name }));
+  const onRenamed = (name, user) => setAccount(a => (user ? { ...a, ...user } : { ...a, name }));
   const [stored, setSettings] = useState(loadSettings);
   // Keys live on the server (the admin manages them); the app only needs to know which exist.
   const settings = useMemo(() => ({

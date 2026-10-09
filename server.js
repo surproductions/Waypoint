@@ -40,7 +40,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.71';
+const VERSION = '2026-10-03.72';
 
 // Always revalidate app files so phones pick up new versions right away.
 app.use(express.json({ limit: '200kb' }));
@@ -128,8 +128,27 @@ app.post('/api/auth/start', wrap(async (req, res) => {
 }));
 app.post('/api/auth/verify', wrap(async (req, res) => {
   const out = await accounts.verify(req.body?.email, req.body?.code, req.body?.name, req.get('user-agent'));
+  if (out.needsWork) return res.json({ needsWork: true, ticket: out.ticket });
   setSession(req, res, out.token, false);
   res.json({ user: out.user, admin: false });
+}));
+// New accounts: confirm an airline work email once (after the personal email).
+app.post('/api/auth/work/start', wrap(async (req, res) => {
+  res.json(await accounts.workStart(req.body?.ticket, req.body?.email, ipOf(req)));
+}));
+app.post('/api/auth/work/verify', wrap(async (req, res) => {
+  const out = await accounts.workVerify(req.body?.ticket, req.body?.code, req.get('user-agent'));
+  setSession(req, res, out.token, false);
+  res.json({ user: out.user, admin: false });
+}));
+// Change your sign-in email (signed in; e.g. from a work address to a personal one).
+app.post('/api/auth/email/start', wrap(async (req, res) => {
+  if (!req.auth || req.auth.admin) throw new HttpError('Please sign in.', 401);
+  res.json(await accounts.emailStart(req.auth.user.id, req.body?.email, ipOf(req)));
+}));
+app.post('/api/auth/email/verify', wrap(async (req, res) => {
+  if (!req.auth || req.auth.admin) throw new HttpError('Please sign in.', 401);
+  res.json(await accounts.emailVerify(req.auth.user.id, req.body?.code));
 }));
 app.post('/api/auth/admin', wrap(async (req, res) => {
   const out = await accounts.adminLogin(req.body?.password, ipOf(req), req.get('user-agent'));

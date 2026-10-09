@@ -8,8 +8,14 @@ iPhone (often saved to the Home Screen).
 ## Rules
 - Never scrape, automate or log in to Delta TravelNet/DeltaNet. Waypoint only links
   to TravelNet and copies flight details.
-- Sign-in is required (lib/accounts.js): people join only by verifying an email code
-  at an allowed airline domain (default delta.com) or an address the admin approved;
+- Sign-in is required (lib/accounts.js), email codes only (no passwords): accounts belong to a
+  personal email; new people verify it, then confirm a work email at an allowed airline domain
+  (default delta.com) once (POST /api/auth/verify → { needsWork, ticket } → /api/auth/work/start and
+  /work/verify). Only a hash of the work email (user.work { hash, domain }) is kept: one work email,
+  one account; revoked accounts keep theirs blocked. Work-domain addresses can't start new accounts.
+  Addresses the admin approved skip the work step. Older accounts made with a work email still sign in
+  and see "Switch to a personal email" (Settings → Your account, ChangeEmail; /api/auth/email/start
+  and /verify), which turns the old address into their confirmed work email;
   the admin signs in with ADMIN_PASSWORD and can revoke, restore and delete accounts.
   Public without sign-in: /api/version, /api/auth/*, /api/push/key, /api/alerts/run,
   /api/ics, /api/logo/:code, family links (/api/share/:id, plus /api/flight for flights in
