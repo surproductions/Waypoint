@@ -60,12 +60,10 @@ iPhone (often saved to the Home Screen).
   Babel compiles); the app calls window.hideSplash() when ready. Sign-in (SignIn in
   app.jsx) has no visible admin link: tapping the logo 7 times within 4 seconds opens
   admin sign-in. App icons: public/icon.svg, icon-512.png, apple-touch-icon.png.
-  The sign-in hero is GlobeHero: a turning dotted Earth on a starry sky (plain canvas, no libraries;
-  public/globe.json = land dots from Natural Earth via world-atlas land-50m + airport "city lights" from
-  lib/airports.json, ~17 KB gzipped; regenerate with topojson-client + d3-geo geoContains). Flight
-  paths from GLOBE_ROUTES draw in one after another with a glowing head, the globe eases to face each,
-  and city names (GLOBE_CITIES, spaced capitals, no overlaps) fade in and out. Pauses when the page is
-  hidden; a still picture with prefers-reduced-motion. Headline "Fly standby, smarter".
+  The sign-in hero is DepartureBoard: a split-flap departures board (Flap/FlapText tiles riffle
+  through letters into BOARD_CITIES; rows go STANDBY amber → BOARDING blue → CLEARED + seat green, one
+  step every 1.6 s; live clock). Plain DOM/CSS, pauses when hidden, still with reduced motion.
+  Headline "Your seat is out there." (Replaced an earlier globe that looked too much like Soar.)
 - Look: deep navy dark mode (#070C1A background, #111A2E cards) and clean light mode,
   blue (--airway) for anything highlighted; colors are CSS variables in styles.css.
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>

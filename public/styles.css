@@ -1361,11 +1361,52 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.auth-i
 /* Buttons that sit next to a box match its height. */
 .place-add > .primary { height: 50px; min-height: 50px; }
 
-/* Sign-in: deep space with the turning globe (GlobeHero). */
-.auth { background: radial-gradient(130% 60% at 50% 30%, #0C1834 0%, #050A18 45%, #01030A 100%); }
-.auth-hero { justify-content: flex-start; padding-top: calc(22px + env(safe-area-inset-top, 0px)); padding-bottom: 14px; }
+/* Sign-in: night-sky navy with the split-flap departures board (DepartureBoard). */
+.auth { background: radial-gradient(120% 70% at 50% 0%, #10204A 0%, #070D1F 55%, #03060F 100%); }
+.auth-hero { justify-content: flex-start; padding-top: calc(26px + env(safe-area-inset-top, 0px)); padding-bottom: 20px; }
 .auth-brand { display: flex; align-items: center; gap: 4px; }
 .auth-brand .auth-word { margin: 0; font-size: 22px; }
-.auth-globe { display: block; width: min(100%, 420px); aspect-ratio: 1; height: auto; margin: 4px auto -6px; }
-.auth-headline { margin: 0; font: 700 26px/1.15 var(--display); letter-spacing: -0.01em; color: #fff; }
+.auth-headline { margin: 22px 0 0; font: 700 26px/1.15 var(--display); letter-spacing: -0.01em; color: #fff; }
 .auth-hero .auth-tag { margin-top: 6px; }
+
+.board {
+  --tile: min(17px, 4.1vw);
+  width: min(100%, 400px); margin-top: 22px; padding: 14px 12px 8px; text-align: left;
+  border-radius: 22px; background: linear-gradient(180deg, #0D1631, #090F22);
+  border: 1px solid rgba(120, 160, 230, .16);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .05);
+  animation: wp-board-in .6s .1s ease-out both;
+}
+@keyframes wp-board-in { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
+.board-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 10px; }
+.board-title { font: 600 12px var(--text); letter-spacing: .18em; text-transform: uppercase; color: #FFC94D; }
+.board-title .inline-icon { color: #FFC94D; }
+.board-clock { font: 600 15px var(--text); font-variant-numeric: tabular-nums; color: #E8EEF9; letter-spacing: .04em; }
+.board-clock i { font-style: normal; transition: opacity .2s; }
+.board-clock i.off { opacity: .25; }
+.board-cols { display: grid; grid-template-columns: calc(var(--tile) * 4 + 18px) 1fr auto; gap: 10px; padding: 0 4px 6px;
+  font: 600 10px var(--text); letter-spacing: .14em; text-transform: uppercase; color: #6F7FA0; }
+.board-row { display: grid; grid-template-columns: calc(var(--tile) * 4 + 18px) 1fr auto; gap: 10px; align-items: center;
+  padding: 8px 4px; border-top: 1px solid rgba(120, 160, 230, .09); }
+.flap-word { display: inline-flex; gap: 2px; }
+.flap {
+  position: relative; width: var(--tile); height: calc(var(--tile) * 1.45); border-radius: 3px; overflow: hidden;
+  display: inline-grid; place-items: center; perspective: 120px;
+  background: linear-gradient(180deg, #1A2342 0 49%, #141C36 51% 100%);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .35);
+  font: 700 calc(var(--tile) * 0.92)/1 ui-monospace, 'SF Mono', Menlo, monospace; color: #F4F7FD;
+}
+.flap::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: rgba(0, 0, 0, .55); }
+.flap-ch { display: block; animation: wp-flap .14s ease-out; transform-origin: 50% 50%; }
+@keyframes wp-flap { from { transform: rotateX(80deg); opacity: .4; } to { transform: none; opacity: 1; } }
+.board-dest { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.board-dest small { font: 500 10px var(--text); letter-spacing: .08em; color: #7D8BAA; }
+.board-status { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 74px; }
+.board-status b { font: 700 11px var(--text); letter-spacing: .1em; text-transform: uppercase; padding: 4px 8px; border-radius: 999px; transition: background .35s, color .35s; }
+.board-status small { font: 600 10px var(--text); color: #6FD39A; letter-spacing: .06em; }
+.s-standby b { color: #FFC94D; background: rgba(255, 201, 77, .12); }
+.s-boarding b { color: #6FB4FF; background: rgba(77, 163, 255, .14); }
+.s-cleared b { color: #6FD39A; background: rgba(111, 211, 154, .14); }
+@media (prefers-reduced-motion: reduce) { .flap-ch, .board { animation: none; } }
+.board-time { display: inline-flex; align-items: center; }
+.board-time i { font: 700 calc(var(--tile) * .9) var(--text); font-style: normal; color: #8E9AB3; padding: 0 2px; }
