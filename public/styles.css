@@ -905,7 +905,6 @@ summary { cursor: pointer; color: var(--water); }
 .add-plan.added { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
 
 /* Selects next to a type-ahead box match its height (e.g. Routes: Airline | Sort by). */
-.row:has(.code-field) select { min-height: 55px; }
 
 /* ---------- plane details card ---------- */
 .plane-head { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 15px; font-weight: 500; }
@@ -1349,3 +1348,15 @@ summary { cursor: pointer; color: var(--water); }
 
 /* Icons inside buttons and text: the same solid style as the tab bar, in the text's color. */
 .inline-icon { width: 1.05em; height: 1.05em; vertical-align: -0.16em; margin-right: 0.4em; flex: none; }
+
+/* Every box the same height, so boxes side by side line up (typed boxes, airport/airline
+   boxes, drop-downs and dates). Sign-in boxes keep their own bigger size. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.auth-input), select {
+  height: 50px; min-height: 50px; line-height: normal;
+}
+.code-input { padding-top: 0; padding-bottom: 0; }
+.row > *, .pair > * { min-width: 0; }
+/* Labels stay on one line so a long label can't push its box lower than its neighbour's. */
+.row label.field > span, .pair label.field > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Buttons that sit next to a box match its height. */
+.place-add > .primary { height: 50px; min-height: 50px; }

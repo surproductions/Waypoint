@@ -67,10 +67,14 @@ iPhone (often saved to the Home Screen).
 - Icons: one solid, rounded style (ICON map + <Icon name>, even-odd cut-outs) for the tab bar
   (home, routes, flights, map, requests) and header (info, ask, bell, plus). Inside buttons and text use
   <InlineIcon name> (same icons, currentColor, .inline-icon), never colored emoji (no 🔔 ✈ ⏰ 👍).
+- Boxes: every input/select is 50px tall (styles.css end) so side-by-side boxes line up; labels in
+  .row/.pair stay on one line; buttons beside a box match it. CodeField keeps the last good code when
+  a typo isn't found and says so ("X" not found, so LHR is still picked).
 - Type: the phone's system font (San Francisco on iPhone) for both --text and --display; no web
   fonts. Sizes are calm, Soar-like: primary buttons 17px, secondary 16px, panel titles ~18px.
-- Haptic taps (haptic() in app.jsx): Android navigator.vibrate; iPhone (iOS 18+) toggles a hidden
-  <input type="checkbox" switch> inside the tap (unofficial; harmless if Apple changes it). One
+- Haptic taps (haptic() in app.jsx): Android navigator.vibrate; iPhone (iOS 18+) clicks a fresh hidden
+  <label><input type="checkbox" switch></label> in <head> inside the tap, like the ios-haptics package
+  (unofficial; reportedly blocked from iOS 26.5; harmless if so). Settings has "Test haptic tap". One
   capture-phase click listener ticks for HAPTIC_TARGETS (tab bar, segmented switches, chips, header
   icon buttons, add-plan buttons, checkboxes, [data-haptic]). Settings → Appearance → Haptic taps
   (settings.haptics, default on → window.__wpHaptics).

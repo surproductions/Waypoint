@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.77';
+const APP_VERSION = '2026-10-03.78';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -326,9 +326,13 @@ function CodeField({ kind, label, value, onChange, placeholder, allowEmpty, big 
     if (top.length && raw.length >= 3 && (top.length === 1 || norm(kind === 'airport' ? top[0][1] : top[0][1]).startsWith(norm(raw)))) {
       return choose(top[0][0]);
     }
-    setError(`"${raw.slice(0, 8)}" not found. Pick from the list.`);
+    // Say what's still selected, so "LHR" with a "not found" note isn't confusing.
+    setError(value ? `"${raw.slice(0, 8)}" not found, so ${value} is still picked.`
+      : `"${raw.slice(0, 8)}" not found. Pick from the list.`);
     setText(null);
   };
+  // A new value (picked, swapped, reset) clears an old note.
+  useEffect(() => { setError(''); }, [value]);
   const shown = editing ? text : value;
   const name = !editing && value ? placeLabel(kind, value) : '';
   return (
@@ -4353,28 +4357,26 @@ function RouteArt() {
  * Appearance → Haptic taps turns it off (window.__wpHaptics).
  */
 function haptic() {
-  if (window.__wpHaptics === false) return;
-  try { if (typeof navigator.vibrate === 'function') { navigator.vibrate(8); return; } } catch {}
+  if (window.__wpHaptics === false) return false;
+  try { if (typeof navigator.vibrate === 'function') return navigator.vibrate(10); } catch {}
   try {
-    let label = document.getElementById('wp-haptic');
-    if (!label) {
-      label = document.createElement('label');
-      label.id = 'wp-haptic';
-      label.setAttribute('aria-hidden', 'true');
-      label.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none';
-      const input = document.createElement('input');
-      input.type = 'checkbox'; input.setAttribute('switch', ''); input.tabIndex = -1;
-      label.appendChild(input);
-      document.body.appendChild(label);
-    }
+    const label = document.createElement('label');
+    label.setAttribute('aria-hidden', 'true');
+    label.style.display = 'none';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.setAttribute('switch', '');
+    label.appendChild(input);
+    document.head.appendChild(label);
     label.click();
-  } catch {}
+    document.head.removeChild(label);
+    return true;
+  } catch { return false; }
 }
 // One light tick for the taps that matter: tabs, switches, chips, header buttons, add/delete and
 // anything marked data-haptic. Listens once for the whole app.
 const HAPTIC_TARGETS = '.tabbar button, .segmented button, .chip, .icon-btn, .plus-btn, .add-plan, .theme-pick button, .check input, [data-haptic]';
 document.addEventListener('click', e => {
-  if (e.target.closest?.('#wp-haptic')) return;
   if (e.target.closest?.(HAPTIC_TARGETS)) haptic();
 }, true);
 
@@ -5320,6 +5322,10 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
           <input type="checkbox" checked={settings.haptics !== false} onChange={e => update({ haptics: e.target.checked })} />
           <span>Haptic taps (a light tick when you tap tabs, switches and buttons)</span>
         </label>
+        {settings.haptics !== false && (
+          <div className="actions"><button type="button" className="secondary" onClick={() => haptic()}>Test haptic tap</button></div>
+        )}
+        <p className="hint">On iPhone this needs iOS 18 or later and System Haptics turned on (iPhone Settings → Sounds &amp; Haptics). Newer iOS versions may block it for websites; nothing else is affected.</p>
       </section>
       <section className="panel">
         <h2>Add to Home Screen</h2>
