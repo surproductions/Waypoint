@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.78';
+const APP_VERSION = '2026-10-03.79';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4350,28 +4350,17 @@ function RouteArt() {
   );
 }
 
-/* ---------- haptic taps ----------
- * Android: the web vibration API. iPhone (iOS 18+): Safari has no vibration API, but tapping a
- * native switch (<input type="checkbox" switch>) gives the system haptic tick, so a hidden switch is
- * toggled from inside the tap. Unofficial: if Apple changes it, the taps just stop. Settings →
- * Appearance → Haptic taps turns it off (window.__wpHaptics).
+/* ---------- haptic taps (Android only) ----------
+ * The web vibration API. iPhone Safari has none, and the old hidden-switch trick was blocked in
+ * iOS 26.5, so iPhones get no haptics and don't see the setting. Settings → Appearance → Haptic
+ * taps turns it off (window.__wpHaptics).
  */
+// Only where the browser can vibrate (Android). iPhones block haptics for websites (iOS 26.5+),
+// so the Settings switch is hidden there too.
+const canVibrate = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
 function haptic() {
-  if (window.__wpHaptics === false) return false;
-  try { if (typeof navigator.vibrate === 'function') return navigator.vibrate(10); } catch {}
-  try {
-    const label = document.createElement('label');
-    label.setAttribute('aria-hidden', 'true');
-    label.style.display = 'none';
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.setAttribute('switch', '');
-    label.appendChild(input);
-    document.head.appendChild(label);
-    label.click();
-    document.head.removeChild(label);
-    return true;
-  } catch { return false; }
+  if (window.__wpHaptics === false || !canVibrate) return false;
+  try { return navigator.vibrate(10); } catch { return false; }
 }
 // One light tick for the taps that matter: tabs, switches, chips, header buttons, add/delete and
 // anything marked data-haptic. Listens once for the whole app.
@@ -5318,14 +5307,17 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
               onClick={() => update({ theme: v })}>{label}</button>
           ))}
         </div>
-        <label className="check">
-          <input type="checkbox" checked={settings.haptics !== false} onChange={e => update({ haptics: e.target.checked })} />
-          <span>Haptic taps (a light tick when you tap tabs, switches and buttons)</span>
-        </label>
-        {settings.haptics !== false && (
-          <div className="actions"><button type="button" className="secondary" onClick={() => haptic()}>Test haptic tap</button></div>
+        {canVibrate && (
+          <>
+            <label className="check">
+              <input type="checkbox" checked={settings.haptics !== false} onChange={e => update({ haptics: e.target.checked })} />
+              <span>Haptic taps (a light tick when you tap tabs, switches and buttons)</span>
+            </label>
+            {settings.haptics !== false && (
+              <div className="actions"><button type="button" className="secondary" onClick={() => haptic()}>Test haptic tap</button></div>
+            )}
+          </>
         )}
-        <p className="hint">On iPhone this needs iOS 18 or later and System Haptics turned on (iPhone Settings → Sounds &amp; Haptics). Newer iOS versions may block it for websites; nothing else is affected.</p>
       </section>
       <section className="panel">
         <h2>Add to Home Screen</h2>
