@@ -1440,3 +1440,11 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.auth-i
 .plan-b b { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--warn); }
 .plan-b.soft b { color: var(--airway); }
 .plan-b .loads-btn { justify-self: start; }
+.checklist { margin: 10px 0 2px; }
+.checklist ul { list-style: none; margin: 6px 0; padding: 0; }
+.checklist li { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--rule); }
+.checklist li .check { margin-top: 0; padding: 8px 0; }
+.checklist li.done span { color: var(--ink-2); text-decoration: line-through; }
+.checklist li small { color: var(--ink-2); }
+.cl-actions { display: flex; gap: 12px; flex: none; font-size: 13px; }
+.cl-add { grid-template-columns: 1fr auto; margin-top: 6px; }

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.85';
+const APP_VERSION = '2026-10-03.86';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -3673,6 +3673,71 @@ function useTripWeather(plans, status, settings) {
   };
 }
 
+// Day-of checklist on each trip: tick things off (saved with the trip, so it syncs), add any item
+// to the calendar at its time, add your own. Passport only shows for trips abroad.
+const CHECK_DEFAULTS = [
+  { id: 'list', text: 'List for the flight on your employee travel site', hours: 24 },
+  { id: 'checkin', text: 'Check in', hours: 24 },
+  { id: 'dress', text: 'Check the dress code and pack light (carry-on only is easier on standby)', hours: 18 },
+  { id: 'docs', text: 'Passport and any visa or entry forms', hours: 48, abroad: true },
+  { id: 'loads', text: 'Check loads again and pick your backups', hours: 4 },
+  { id: 'leave', text: 'Leave for the airport', hours: 2.5 },
+];
+function TripChecklist({ plan, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const first = plan.options[0]?.segments[0];
+  const last = plan.options[0]?.segments.slice(-1)[0];
+  const ap = useAirports([first?.dep, last?.arr]);
+  if (!first) return null;
+  const abroad = ap[first.dep]?.country && ap[last.arr]?.country && ap[first.dep].country !== ap[last.arr].country;
+  const items = [...CHECK_DEFAULTS.filter(i => !i.abroad || abroad), ...(plan.checklist?.custom || [])];
+  const done = plan.checklist?.done || {};
+  const count = items.filter(i => done[i.id]).length;
+  const set = patch => onChange({ ...plan, checklist: { done, custom: plan.checklist?.custom || [], ...patch } });
+  const when = h => (first.depAbs ? new Date(first.depAbs - h * 3600e3) : null);
+  const fmtWhen = d => d && d.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  return (
+    <div className="checklist">
+      <button type="button" className="link" onClick={() => setOpen(o => !o)}>
+        Checklist ({count} of {items.length} done) {open ? '⌃' : '⌄'}
+      </button>
+      {open && (
+        <>
+          <ul>
+            {items.map(i => {
+              const at = i.hours != null ? when(i.hours) : null;
+              return (
+                <li key={i.id} className={done[i.id] ? 'done' : ''}>
+                  <label className="check">
+                    <input type="checkbox" checked={Boolean(done[i.id])} onChange={e => set({ done: { ...done, [i.id]: e.target.checked } })} />
+                    <span>{i.text}{at ? <small> · {fmtWhen(at)}</small> : null}</span>
+                  </label>
+                  <span className="cl-actions">
+                    {at && at > Date.now() && first.depAbs && (
+                      <a className="link" href={reminderUrl(first, i.hours, i.text)}><InlineIcon name="clock" />Calendar</a>
+                    )}
+                    {i.custom && <button type="button" className="link" onClick={() => set({ custom: plan.checklist.custom.filter(x => x.id !== i.id) })}>Remove</button>}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <form className="row cl-add" onSubmit={e => {
+            e.preventDefault();
+            if (!text.trim()) return;
+            set({ custom: [...(plan.checklist?.custom || []), { id: 'c' + Date.now().toString(36), text: text.trim().slice(0, 80), custom: true }] });
+            setText('');
+          }}>
+            <input type="text" value={text} onChange={e => setText(e.target.value)} placeholder="Add your own (e.g. book the hotel)" aria-label="New checklist item" />
+            <button type="submit" className="secondary" disabled={!text.trim()}>Add</button>
+          </form>
+        </>
+      )}
+    </div>
+  );
+}
+
 // Plan B: is this option in trouble? Cancelled, 30+ min late, a missed/tight connection, or a Heavy estimate.
 function optionTrouble(o, status, settings) {
   for (let k = 0; k < o.segments.length; k++) {
@@ -3968,6 +4033,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
               </li>
             ))}
           </ol>
+          {!readOnly && !selecting && <TripChecklist plan={p} onChange={np => setPlans(ps => ps.map(x => (x.key === p.key ? np : x)))} />}
           {!selecting && <div className="actions">
             <button type="button" className="secondary" disabled={busy === p.key} onClick={() => refresh(p)}>
               {busy === p.key ? 'Updating…' : 'Refresh live status'}
