@@ -42,7 +42,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.86';
+const VERSION = '2026-10-03.87';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -841,6 +841,51 @@ app.get('/api/live-price', wrap(async (req, res) => {
   if (days > 330) throw new HttpError('Prices are only available up to about 11 months ahead.');
   try { res.json(await livePrice.price({ dep, arr, date, flights }, key, cached)); }
   catch (e) { throw e instanceof HttpError || e.quota ? e : new HttpError(e.message, e.status || 502); }
+}));
+
+// Travel companions: send a trip to another member (it lands in their bell; one tap adds it to
+// their Home), and tell everyone on a trip "got on" / "didn't get on". Shared trips are kept 60 days.
+const companionHits = new Map();
+const sharedTrips = new Map(); // memory copy (Upstash is the lasting one)
+const companionLimit = id => {
+  const now = Date.now();
+  const recent = (companionHits.get(id) || []).filter(t => now - t < 3600e3);
+  if (recent.length >= 30) throw new HttpError('That\'s a lot of messages for one hour. Try again later.', 429);
+  companionHits.set(id, [...recent, now]);
+};
+app.post('/api/companions/send', wrap(async (req, res) => {
+  const me = req.auth.user;
+  companionLimit(me.id);
+  const plan = req.body?.plan;
+  if (!plan || !Array.isArray(plan.options) || !plan.options.length) throw new HttpError('Nothing to send.');
+  const to = await accounts.findByEmail(req.body?.email);
+  if (!to) throw new HttpError("No Waypoint account uses that email. Ask them for the personal email they sign in with.", 404);
+  if (to.id === me.id) throw new HttpError("That's you.");
+  const clean = { key: String(plan.key || '').slice(0, 60), title: String(plan.title || 'A trip').slice(0, 80),
+    options: plan.options.slice(0, 6).map(o => ({ segments: (o.segments || []).slice(0, 4).map(({ watch, ...s }) => s) })) };
+  const id = crypto.randomBytes(9).toString('base64url');
+  const rec = { from: { id: me.id, name: me.name }, to: to.id, plan: clean, at: Date.now() };
+  sharedTrips.set(id, rec);
+  await store.set('tr:' + id, rec, 60 * 86400).catch(() => {});
+  await inbox.add(to.id, { title: `${me.name} shared a trip with you`, body: `${clean.title}. Tap to add it to your Home.`, url: `/?trip=${id}` }, 'trip');
+  res.json({ ok: true, to });
+}));
+app.get('/api/companions/trip/:id', wrap(async (req, res) => {
+  const tid = String(req.params.id).slice(0, 20);
+  const t = sharedTrips.get(tid) || await store.get('tr:' + tid).catch(() => null);
+  if (!t || (t.to !== req.auth.user.id && t.from.id !== req.auth.user.id)) throw new HttpError('This shared trip has expired.', 404);
+  res.json({ from: t.from, plan: t.plan });
+}));
+app.post('/api/companions/notify', wrap(async (req, res) => {
+  const me = req.auth.user;
+  companionLimit(me.id);
+  const what = req.body?.what === 'missed' ? 'missed' : 'on';
+  const flight = String(req.body?.flight || '').slice(0, 8);
+  const ids = await accounts.activeIds([...new Set((req.body?.to || []).map(String))].filter(id => id !== me.id).slice(0, 10));
+  const title = what === 'on' ? `${me.name} got on ${flight}` : `${me.name} didn't get on ${flight}`;
+  const body = what === 'on' ? 'They cleared the standby list.' : 'They are looking at the next options.';
+  await Promise.all(ids.map(id => inbox.add(id, { title, body, url: '/?tab=plan' }, 'trip')));
+  res.json({ sent: ids.length });
 }));
 
 // Sync: trips, My flights, My map and saved itineraries follow the account to every device.

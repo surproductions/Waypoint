@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.86';
+const APP_VERSION = '2026-10-03.87';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -3738,6 +3738,51 @@ function TripChecklist({ plan, onChange }) {
   );
 }
 
+// Travel companions on a trip: send it to another member, see who's on it, and tell them how it went.
+function Companions({ plan, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const list = plan.companions || [];
+  const send = async e => {
+    e.preventDefault(); setBusy(true); setMsg('');
+    try {
+      const d = await postJSON('/api/companions/send', { email, plan });
+      onChange({ ...plan, companions: [...list.filter(c => c.id !== d.to.id), d.to] });
+      setMsg(`Sent to ${d.to.name}. It's in their notifications.`); setEmail(''); setOpen(false);
+    } catch (err) { setMsg(err.message); }
+    setBusy(false);
+  };
+  const tell = async what => {
+    const flight = plan.options[0]?.segments[0]?.flight || '';
+    const pick = window.prompt(what === 'on' ? 'Which flight did you get on?' : "Which flight didn't you get on?", flight);
+    if (pick == null) return;
+    try { const d = await postJSON('/api/companions/notify', { to: list.map(c => c.id), what, flight: pick.trim().toUpperCase() }); setMsg(`Told ${d.sent} companion${d.sent === 1 ? '' : 's'}.`); }
+    catch (err) { setMsg(err.message); }
+  };
+  return (
+    <div className="companions">
+      {list.length > 0 && (
+        <div className="comp-row">
+          <span className="meta-line">Traveling with {list.map(c => c.name).join(', ')}</span>
+          <span className="comp-tell">
+            <button type="button" className="loads-btn compact" data-haptic onClick={() => tell('on')}>I got on</button>
+            <button type="button" className="link" onClick={() => tell('missed')}>Didn't get on</button>
+          </span>
+        </div>
+      )}
+      {!open ? <button type="button" className="link" onClick={() => setOpen(true)}>{list.length ? 'Add another companion' : 'Send to a travel companion'}</button> : (
+        <form className="row cl-add" onSubmit={send}>
+          <input type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="Their Waypoint email" autoCapitalize="off" autoCorrect="off" spellCheck="false" aria-label="Companion's email" />
+          <button type="submit" className="secondary" disabled={busy || !email.trim()}>{busy ? 'Sending…' : 'Send'}</button>
+        </form>
+      )}
+      {msg && <p className="meta-line">{msg}</p>}
+    </div>
+  );
+}
+
 // Plan B: is this option in trouble? Cancelled, 30+ min late, a missed/tight connection, or a Heavy estimate.
 function optionTrouble(o, status, settings) {
   for (let k = 0; k < o.segments.length; k++) {
@@ -4034,6 +4079,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
             ))}
           </ol>
           {!readOnly && !selecting && <TripChecklist plan={p} onChange={np => setPlans(ps => ps.map(x => (x.key === p.key ? np : x)))} />}
+          {!readOnly && !selecting && <Companions plan={p} onChange={np => setPlans(ps => ps.map(x => (x.key === p.key ? np : x)))} />}
           {!selecting && <div className="actions">
             <button type="button" className="secondary" disabled={busy === p.key} onClick={() => refresh(p)}>
               {busy === p.key ? 'Updating…' : 'Refresh live status'}
@@ -6494,6 +6540,8 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     try { qs = new URL(url || '/', location.origin).searchParams; } catch { return; }
     if (qs.get('tab') === 'requests') { setTab('requests'); setRequestsKey(Date.now()); }
     else if (qs.get('tab') === 'settings') openSettings();
+    else if (qs.get('trip')) openSharedTrip(qs.get('trip'));
+    else if (qs.get('tab') === 'plan') setTab('plan');
     else if (qs.get('flight') && qs.get('date')) {
       setFlightRequest({ flight: qs.get('flight'), date: qs.get('date'), n: Date.now() });
       setTab('flight'); setFlightMode('flight');
@@ -6581,7 +6629,24 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       setTab('flight'); setFlightMode('flight');
       history.replaceState(null, '', '/');
     }
+    if (qs.get('trip')) { openSharedTrip(qs.get('trip')); history.replaceState(null, '', '/'); }
   }, []);
+  // A trip a companion sent: show who and what, then add it to Home with them as a companion.
+  async function openSharedTrip(id) {
+    setTab('plan');
+    try {
+      const d = await api(`/api/companions/trip/${encodeURIComponent(id)}`);
+      if (d.from.id === account.id) return;
+      if (!window.confirm(`${d.from.name} shared "${d.plan.title}" with you. Add it to your Home? You'll be able to tell each other when you get on.`)) return;
+      const who = { id: d.from.id, name: d.from.name };
+      setPlans(ps => {
+        const have = ps.find(p => p.key === d.plan.key);
+        if (have) return ps.map(p => (p.key === d.plan.key ? { ...p, companions: [...(p.companions || []).filter(c => c.id !== who.id), who] } : p));
+        return [...ps, { ...d.plan, companions: [who] }].sort((a, b) => a.key.slice(-10).localeCompare(b.key.slice(-10)));
+      });
+      setToast(`Added "${d.plan.title}" to Home.`);
+    } catch (e) { setToast(e.message); }
+  }
 
   const b64ToBytes = b64 => {
     const pad = '='.repeat((4 - (b64.length % 4)) % 4);

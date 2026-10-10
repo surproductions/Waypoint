@@ -1448,3 +1448,8 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.auth-i
 .checklist li small { color: var(--ink-2); }
 .cl-actions { display: flex; gap: 12px; flex: none; font-size: 13px; }
 .cl-add { grid-template-columns: 1fr auto; margin-top: 6px; }
+.companions { margin: 4px 0 2px; display: grid; gap: 6px; justify-items: start; }
+.companions form { justify-self: stretch; }
+.comp-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.comp-row .meta-line { margin: 0; }
+.comp-tell { display: flex; gap: 12px; align-items: center; }
