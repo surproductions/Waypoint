@@ -1453,3 +1453,11 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.auth-i
 .comp-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
 .comp-row .meta-line { margin: 0; }
 .comp-tell { display: flex; gap: 12px; align-items: center; }
+.aw-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 8px; }
+.aw-row { width: 100%; display: grid; grid-template-columns: 54px 1fr auto; gap: 10px; align-items: center; text-align: left;
+  background: var(--sheet); border: 1px solid var(--rule); border-radius: 16px; padding: 12px; color: var(--ink); font: inherit; cursor: pointer; }
+.aw-code { font: 700 20px var(--display); color: var(--airway); }
+.aw-main { display: grid; min-width: 0; }
+.aw-main b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aw-main small { color: var(--ink-2); font-weight: 500; }
+.aw-main .meta-line { margin: 2px 0 0; }

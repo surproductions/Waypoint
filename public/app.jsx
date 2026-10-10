@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.88';
+const APP_VERSION = '2026-10-03.89';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -51,7 +51,7 @@ const STATE_KEY = 'waypoint.screen.';
 const ROUTE_KEYS = ['r.mode', 'r.from', 'r.to', 'r.depart', 'r.round', 'r.ret', 'r.stops', 'r.airline',
   // The app opens on Home.
   'tab',
-  'r.state', 'r.dir', 'r.nearby', 'r.destFilter', 'lb.filter',
+  'r.state', 'r.dir', 'r.nearby', 'r.destFilter', 'lb.filter', 'aw.from', 'aw.date', 'aw.airline',
   // Flights tab: flight lookup, departures and arrivals all start fresh on today.
   'f.airline', 'f.number', 'f.date', 'f.state',
   ...['d.', 'a.'].flatMap(p => ['airport', 'airline', 'date', 'filter', 'after', 'before', 'state'].map(k => p + k))];
@@ -773,6 +773,59 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
   );
 }
 
+// Where can I go today? Every nonstop from an airport on a day, best standby estimate first.
+function AnywhereView({ settings, onPick }) {
+  const [from, setFrom] = usePersisted('aw.from', settings.homeAirport || '');
+  const [date, setDate] = usePersisted('aw.date', todayISO());
+  const [airline, setAirline] = usePersisted('aw.airline', settings.homeAirline || '');
+  const [state, setState] = useState({ status: 'idle' });
+  const go = async e => {
+    e?.preventDefault();
+    if (from.length !== 3) { setState({ status: 'error', error: 'Pick the airport you leave from.' }); return; }
+    setState({ status: 'loading' });
+    try { setState({ status: 'done', d: await apiCached('/api/anywhere', { from, date, airline }, settings, 30 * 60e3) }); }
+    catch (err) { setState({ status: 'error', error: err.message }); }
+  };
+  const d = state.d;
+  return (
+    <>
+      <form className="panel" onSubmit={go}>
+        <h2>Where can I go?</h2>
+        <p className="meta-line">Every nonstop from your airport that day, the best standby chances first.</p>
+        <div className="row">
+          <CodeField kind="airport" label="From" value={from} onChange={setFrom} placeholder="ATL" />
+          <AirlinePicker label="Airline" value={airline} emptyLabel="Any" onChange={setAirline} />
+        </div>
+        <label className="field block"><span>Day</span>
+          <input type="date" value={date} min={todayISO()} onChange={e => setDate(e.target.value)} />
+        </label>
+        <button type="submit" className="primary" disabled={state.status === 'loading'}>{state.status === 'loading' ? 'Looking…' : 'Show destinations'}</button>
+      </form>
+      {state.status === 'error' && <div className="error">{state.error}</div>}
+      {d && (
+        <section className="anywhere">
+          <p className="meta-line">{d.total} nonstop destination{d.total === 1 ? '' : 's'} from {d.from} on {fmtDay(d.date)}{d.airline ? ` on ${airlineName(d.airline)}` : ''}{d.truncated ? ' (the free flight data shows only part of a big airport)' : ''}. Tap one to see its flights.</p>
+          <ul className="aw-list">
+            {d.destinations.map(x => (
+              <li key={x.code}>
+                <button type="button" className="aw-row" onClick={() => onPick({ from: d.from, to: x.code, date: d.date })}>
+                  <span className="aw-code">{x.code}</span>
+                  <span className="aw-main">
+                    <b>{x.city}{x.country && x.country !== 'US' ? <small> · {x.country}</small> : null}</b>
+                    <span className="meta-line">{x.count} flight{x.count === 1 ? '' : 's'} · {x.first}{x.count > 1 ? `–${x.last}` : ''} · best: {x.best.flight} at {x.best.depTime}</span>
+                  </span>
+                  <OddsTag odds={{ level: x.best.level, reasons: x.best.reasons }} compact />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="hint">Standby estimates are guesses from the day, time, plane size and number of flights, not real loads. Check your employee travel site before you go.</p>
+        </section>
+      )}
+    </>
+  );
+}
+
 function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan, onPrefillRequest }) {
   const [mode, setMode] = usePersisted('r.mode', 'routes');
   const [from, setFrom] = usePersisted('r.from', settings.homeAirport || '');
@@ -794,6 +847,9 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
     setFrom(request.from); setTo(request.to); setDepart(request.date); setRoundTrip(false);
   }, [request]);
   const [destFilter, setDestFilter] = usePersisted('r.destFilter', '');
+  // Picked a destination in Anywhere: run the search once the form has the new values.
+  const [autoSearch, setAutoSearch] = useState(0);
+  useEffect(() => { if (autoSearch) { search({ preventDefault() {} }); window.scrollTo(0, 0); } }, [autoSearch]);
 
   const toggleStop = v =>
     setStops(s => (s.includes(v) ? (s.length > 1 ? s.filter(x => x !== v) : s) : [...s, v].sort()));
@@ -885,9 +941,11 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
     <>
       <div className="segmented mode-switch" role="tablist">
         <button type="button" role="tab" aria-selected={mode === 'routes'} onClick={() => setMode('routes')}>Routes</button>
+        <button type="button" role="tab" aria-selected={mode === 'anywhere'} onClick={() => setMode('anywhere')}>Anywhere</button>
         <button type="button" role="tab" aria-selected={mode === 'loads'} onClick={() => setMode('loads')}>Shared loads</button>
       </div>
-      {mode === 'loads' ? <LoadsBoard settings={settings} onPrefillRequest={onPrefillRequest} /> : <>
+      {mode === 'anywhere' ? <AnywhereView settings={settings} onPick={p => { setFrom(p.from); setTo(p.to); setDepart(p.date); setRoundTrip(false); setStops([0]); setMode('routes'); setAutoSearch(Date.now()); }} />
+      : mode === 'loads' ? <LoadsBoard settings={settings} onPrefillRequest={onPrefillRequest} /> : <>
       <form className="panel" onSubmit={search}>
         <div className="pair">
           <CodeField kind="airport" label="From" value={from} onChange={setFrom} placeholder="ATL" />

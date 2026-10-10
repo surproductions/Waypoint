@@ -13,6 +13,7 @@ const explore = require('./lib/explore');
 const inbox = require('./lib/inbox');
 const credits = require('./lib/credits');
 const livePrice = require('./lib/liveprice');
+const odds = require('./lib/odds');
 const fareWatch = require('./lib/farewatch');
 const sync = require('./lib/sync');
 const tripPlanner = require('./lib/tripplanner');
@@ -43,7 +44,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.88';
+const VERSION = '2026-10-03.89';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -94,7 +95,7 @@ app.use('/api', async (req, res, next) => {
 // Flight-data quotas (lib/quota.js): each API request runs in a context that knows who asked.
 // Lookups by people (not the admin) count toward the daily limit; when a limit stops a live
 // lookup, the answer carries quotaNotice so the app can say why results are only saved ones.
-const LOOKUPS = /^\/(search|flight|departures|arrivals|requests\/flights|live-price)$/;
+const LOOKUPS = /^\/(search|flight|departures|arrivals|requests\/flights|live-price|anywhere)$/;
 app.use('/api', async (req, res, next) => {
   let ctx;
   try {
@@ -720,6 +721,40 @@ app.get('/api/wxrisk', wrap(async (req, res) => {
     out[`${icao}@${ms}`] = { ...riskFrom(Number.isFinite(t) && t - Date.now() > 6 * 3600e3 ? null : now, fc), category: now?.category || null };
   }));
   res.json(out);
+}));
+
+// Where can I go today? Every nonstop destination from an airport on a day, ranked by the best
+// standby estimate among its flights (then more flights). Uses the weekly route list (cached).
+app.get('/api/anywhere', wrap(async (req, res) => {
+  const from = String(req.query.from || '').toUpperCase();
+  const date = String(req.query.date || '');
+  const airline = /^[A-Z0-9]{2}$/.test(String(req.query.airline || '').toUpperCase()) ? String(req.query.airline).toUpperCase() : '';
+  if (!/^[A-Z]{3}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError('Pick an airport and a date.');
+  const apiKey = apiKeyFrom(req);
+  const stats = { calls: 0, cached: 0, truncated: false };
+  const { rows, complete } = await getRoutes({ dep_iata: from, airline_iata: airline }, apiKey, stats);
+  const { flights } = departuresForDay(rows, from, date, airline, 60);
+  const now = Date.now();
+  const byDest = new Map();
+  for (const f of flights) {
+    if (f.depAbs && f.depAbs < now + 45 * 60e3) continue; // gone, or too soon to make
+    if (!byDest.has(f.arr)) byDest.set(f.arr, []);
+    byDest.get(f.arr).push(f);
+  }
+  const out = [];
+  for (const [arr, list] of byDest) {
+    const ranked = list.map(f => ({ f, o: odds.legOdds({ depDate: date, depTime: f.depTime, aircraft: f.aircraft }, { freq: list.length }) }))
+      .sort((a, b) => a.o.score - b.o.score);
+    const best = ranked[0];
+    const ap = places.info(arr) || {};
+    out.push({
+      code: arr, city: ap.city || arr, country: ap.country || '', count: list.length,
+      first: list[0].depTime, last: list[list.length - 1].depTime,
+      best: { flight: best.f.flight, depTime: best.f.depTime, arrTime: best.f.arrTime, duration: best.f.duration, aircraft: best.f.aircraft, level: best.o.level, score: best.o.score, reasons: best.o.reasons.slice(0, 3) },
+    });
+  }
+  out.sort((a, b) => a.best.score - b.best.score || b.count - a.count);
+  res.json({ from, date, airline, destinations: out.slice(0, 60), total: out.length, truncated: !complete, stats });
 }));
 
 // Weather where each flight on Home lands, at its arrival time (Open-Meteo, free, no key).
