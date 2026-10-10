@@ -65,7 +65,15 @@ iPhone (often saved to the Home Screen).
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
   via window.applyTheme in index.html, applied before first paint.
 - Icons: one solid, rounded style (ICON map + <Icon name>, even-odd cut-outs) for the tab bar
-  (home, routes, flights, map, requests) and header (info, ask, bell, plus).
+  (home, routes, flights, map, requests) and header (info, ask, bell, plus). Inside buttons and text use
+  <InlineIcon name> (same icons, currentColor, .inline-icon), never colored emoji (no 🔔 ✈ ⏰ 👍).
+- Type: the phone's system font (San Francisco on iPhone) for both --text and --display; no web
+  fonts. Sizes are calm, Soar-like: primary buttons 17px, secondary 16px, panel titles ~18px.
+- Haptic taps (haptic() in app.jsx): Android navigator.vibrate; iPhone (iOS 18+) toggles a hidden
+  <input type="checkbox" switch> inside the tap (unofficial; harmless if Apple changes it). One
+  capture-phase click listener ticks for HAPTIC_TARGETS (tab bar, segmented switches, chips, header
+  icon buttons, add-plan buttons, checkboxes, [data-haptic]). Settings → Appearance → Haptic taps
+  (settings.haptics, default on → window.__wpHaptics).
 - Phone alerts: every flight on Home gets them automatically (settings.autoAlerts, default on; Settings →
   Phone alerts switch). Once notifications are allowed, an App effect keeps one /api/watch per trip in
   step with Home (watchSig: trips and their flights), saves plan.watch, and deletes watches for trips

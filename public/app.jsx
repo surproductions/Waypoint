@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.76';
+const APP_VERSION = '2026-10-03.77';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2664,7 +2664,7 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
                   return (
                     <button type="button" className={on ? 'secondary add-plan added' : 'secondary add-plan'}
                       onClick={() => onFlightAlerts(segs, !on)}>
-                      {on ? '🔔 Alerts on (tap to stop)' : '🔔 Alert me about this flight'}
+                      <InlineIcon name="bell" />{on ? 'Alerts on (tap to stop)' : 'Alert me about this flight'}
                     </button>
                   );
                 })()}
@@ -2673,7 +2673,7 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
                   return (
                     <button type="button" className={done ? 'secondary add-plan added' : 'secondary add-plan'} disabled={done}
                       onClick={() => onFlew(segs, d.legs)}>
-                      {done ? '✓ In My flights' : '✈ I flew this'}
+                      <InlineIcon name={done ? 'check' : 'flights'} />{done ? 'In My flights' : 'I flew this'}
                     </button>
                   );
                 })()}
@@ -3383,7 +3383,7 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
       {future && <button type="button" onClick={() => onAskLoads(seg)}><span aria-hidden="true">✦</span> Ask others for loads</button>}
       {onAddPlan && <button type="button" onClick={() => onAddPlan({ segments: [seg] })}><span aria-hidden="true">＋</span> Add to plan</button>}
       {seg.depAbs && seg.depAbs - Date.now() > 3600e3 && (
-        <a href={reminderUrl(seg, 3, 'Check loads')}><span aria-hidden="true">⏰</span> Remind me 3 hours before</a>
+        <a href={reminderUrl(seg, 3, 'Check loads')}><InlineIcon name="clock" /> Remind me 3 hours before</a>
       )}
     </div>
   );
@@ -3759,7 +3759,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
             {readOnly ? 'Shared from Waypoint. Refresh shows live times and gates.'
               : 'Refresh checks every flight in this trip now; it uses about one AirLabs and one AeroDataBox request per flight.'}
             {p.share && !readOnly ? ' The family link updates when you change this plan.' : ''}
-            {!readOnly && p.watch ? ' 🔔 Phone alerts are on for every flight in this trip: delays, gate changes and cancellations.' : ''}
+            {!readOnly && p.watch ? ' Phone alerts are on for every flight in this trip: delays, gate changes and cancellations.' : ''}
             {!readOnly && pushInfo && !pushInfo.ready ? ' Phone alerts need a one-time server setup (see the README).' : ''}
           </p>}
         </section>
@@ -4345,6 +4345,38 @@ function RouteArt() {
     </svg>
   );
 }
+
+/* ---------- haptic taps ----------
+ * Android: the web vibration API. iPhone (iOS 18+): Safari has no vibration API, but tapping a
+ * native switch (<input type="checkbox" switch>) gives the system haptic tick, so a hidden switch is
+ * toggled from inside the tap. Unofficial: if Apple changes it, the taps just stop. Settings →
+ * Appearance → Haptic taps turns it off (window.__wpHaptics).
+ */
+function haptic() {
+  if (window.__wpHaptics === false) return;
+  try { if (typeof navigator.vibrate === 'function') { navigator.vibrate(8); return; } } catch {}
+  try {
+    let label = document.getElementById('wp-haptic');
+    if (!label) {
+      label = document.createElement('label');
+      label.id = 'wp-haptic';
+      label.setAttribute('aria-hidden', 'true');
+      label.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none';
+      const input = document.createElement('input');
+      input.type = 'checkbox'; input.setAttribute('switch', ''); input.tabIndex = -1;
+      label.appendChild(input);
+      document.body.appendChild(label);
+    }
+    label.click();
+  } catch {}
+}
+// One light tick for the taps that matter: tabs, switches, chips, header buttons, add/delete and
+// anything marked data-haptic. Listens once for the whole app.
+const HAPTIC_TARGETS = '.tabbar button, .segmented button, .chip, .icon-btn, .plus-btn, .add-plan, .theme-pick button, .check input, [data-haptic]';
+document.addEventListener('click', e => {
+  if (e.target.closest?.('#wp-haptic')) return;
+  if (e.target.closest?.(HAPTIC_TARGETS)) haptic();
+}, true);
 
 /* ---------- Face ID / Touch ID sign-in (passkeys) ---------- */
 const pkSupported = () => typeof window.PublicKeyCredential === 'function' && Boolean(navigator.credentials?.create);
@@ -5226,7 +5258,7 @@ function HomeScreenGuide({ open, onClose }) {
           <button type="button" className="link" onClick={onClose}>Close</button>
         </div>
         <p>It opens full screen like an app, with its own icon, and it's needed for phone alerts on iPhone.</p>
-        {isStandalone() ? <p className="meta-line">You're already using Waypoint from your Home Screen. 👍</p> : ios ? (
+        {isStandalone() ? <p className="meta-line">You're already using Waypoint from your Home Screen.</p> : ios ? (
           <ol className="a2hs-steps">
             <li><span className="a2hs-n">1</span><span>Tap the <b>Share</b> button {chrome ? 'at the top right, next to the address' : 'at the bottom of Safari'} <span className="a2hs-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 2.5l4.2 4.2-1.4 1.4L13 6.3V15h-2V6.3L9.2 8.1 7.8 6.7 12 2.5zM5 10h3v2H6v8h12v-8h-2v-2h3a1 1 0 011 1v10a1 1 0 01-1 1H5a1 1 0 01-1-1V11a1 1 0 011-1z"/></svg></span> (a square with an arrow pointing up). {chrome ? '' : 'If you don’t see the bar, scroll up a little or tap the bottom of the screen.'}</span></li>
             <li><span className="a2hs-n">2</span><span>Scroll down the list and tap <b>Add to Home Screen</b> <span className="a2hs-ico" aria-hidden="true">⊞</span>. If it's not there, tap <b>Edit Actions</b> at the bottom to add it.</span></li>
@@ -5284,6 +5316,10 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
               onClick={() => update({ theme: v })}>{label}</button>
           ))}
         </div>
+        <label className="check">
+          <input type="checkbox" checked={settings.haptics !== false} onChange={e => update({ haptics: e.target.checked })} />
+          <span>Haptic taps (a light tick when you tap tabs, switches and buttons)</span>
+        </label>
       </section>
       <section className="panel">
         <h2>Add to Home Screen</h2>
@@ -5432,7 +5468,7 @@ function TripIdea({ pick, home, saved, onSave, onFlights, onRemove, open: startO
               <li key={d.day}><b>Day {d.day}: {d.title}</b><span>{d.plan}</span></li>
             ))}
           </ol>
-          {pick.standbyTip && <p className="ti-tip">✈︎ {pick.standbyTip}</p>}
+          {pick.standbyTip && <p className="ti-tip"><InlineIcon name="flights" /> {pick.standbyTip}</p>}
         </>
       )}
       <div className="ti-actions">
@@ -5965,8 +6001,12 @@ const ICON = {
     </>
   ),
   plus: <path d="M12 4.5v15M4.5 12h15" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />,
+  clock: <path fillRule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19Zm-1.1 4.6v5.6l4.3 2.6 1.1-1.85-3.2-1.9V7.1Z" />,
+  check: <path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />,
 };
 const Icon = ({ name }) => <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{ICON[name]}</svg>;
+// The same solid icons inside buttons and text, in the text's own color (instead of colored emoji).
+const InlineIcon = ({ name }) => <svg className="inline-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{ICON[name]}</svg>;
 
 /* ---------- shell ---------- */
 const TABS = [
@@ -6016,6 +6056,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   // Departures moved inside the Flight tab.
   useEffect(() => { if (tab === 'departures') { setTab('flight'); setFlightMode('dep'); } }, [tab]);
   const [toast, setToast] = useState('');
+  useEffect(() => { window.__wpHaptics = settings.haptics !== false; }, [settings.haptics]);
   // Flight-data limit notices: say why results are only saved ones (at most once a minute per message).
   const lastQuota = React.useRef({ msg: '', t: 0 });
   useEffect(() => {
