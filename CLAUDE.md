@@ -11,7 +11,8 @@ iPhone (often saved to the Home Screen).
 - Sign-in is required (lib/accounts.js), email codes only (no passwords): accounts belong to a
   personal email. New accounts need a one-time invite code only the admin makes (Settings → Invite
   codes, AdminInvites; GET/POST /api/admin/invites, DELETE /api/admin/invites/:code; Upstash au:inv,
-  8 letters shown ABCD-EFGH, 30 days, max 50 unused; Share sends a link /?invite=CODE that fills it in).
+  8 letters shown ABCD-EFGH, 30 days, max 50 unused; Copy code copies just the code; Share sends a link /?invite=CODE
+  that fills it in).
   POST /api/auth/start {email, invite} → { needsInvite } for a new address without one (no email sent);
   the code is checked at start and used up at verify (released if the account can't be made).
   Addresses the admin approved need no code. The work-email confirmation step was dropped (Oct 2026:

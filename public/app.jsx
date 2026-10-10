@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.99';
+const APP_VERSION = '2026-10-03.100';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -5901,6 +5901,10 @@ function AdminInvites({ active, onChanged }) {
       else { await navigator.clipboard.writeText(text); setMsg('Invite copied. Paste it in a text or email.'); }
     } catch {}
   };
+  const copy = async i => {
+    try { await navigator.clipboard.writeText(i.code); setMsg(`Copied ${i.code}.`); }
+    catch { window.prompt('Copy this invite code:', i.code); }
+  };
   const remove = async i => {
     if (!confirm(`Delete invite ${i.code}? Nobody will be able to use it.`)) return;
     try { const d = await postJSON(`/api/admin/invites/${i.code}`, null, 'DELETE'); setList(d.invites); } catch (err) { setMsg(err.message); }
@@ -5924,6 +5928,7 @@ function AdminInvites({ active, onChanged }) {
               <div><b className="invite-code">{i.code}</b>{i.note ? ` · ${i.note}` : ''}</div>
               <div className="meta-line">Made {ago(i.created)} · works until {new Date(i.expires).toLocaleDateString()}</div>
               <div className="actions">
+                <button type="button" className="secondary" onClick={() => copy(i)}>Copy code</button>
                 <button type="button" className="secondary" onClick={() => share(i)}>Share</button>
                 <button type="button" className="link" onClick={() => remove(i)}>Delete</button>
               </div>
