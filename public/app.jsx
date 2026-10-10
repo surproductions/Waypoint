@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.91';
+const APP_VERSION = '2026-10-03.92';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -773,6 +773,202 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
   );
 }
 
+/* ---------- cost estimate: Delta non-rev taxes, ZED fares + taxes ----------
+ * Delta non-rev: only the flights that come back INTO the US are charged (US arrival taxes and
+ * fees, plus the leaving country's taxes, plus the Sept 11 fee if you connect on inside the US).
+ * ZED: every flight has a ZED fare (mileage zone 1-9 × the airline's Low/Medium/High level) plus
+ * that flight's taxes. Tables come from /api/cost-tables (admin-editable); all estimates.
+ */
+const US_LIKE = new Set(['US', 'PR', 'VI', 'GU', 'AS', 'MP']);
+const ZONE_TOP = [450, 750, 1600, 3200, 4080, 5000, 6100, 7100, Infinity];
+const zoneOf = mi => ZONE_TOP.findIndex(t => mi <= t) + 1;
+const money = n => `$${(Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, '')}`;
+const LEVEL_NAME = { L: 'Low', M: 'Medium', H: 'High' };
+function estimateCost(legs, mode, cabin, t) {
+  const prem = cabin === 'business' ? 1 : 0;
+  const cc = code => places.airportBy.get(code)?.[3] || '';
+  const leaveFees = (from, mi) => {
+    const c = cc(from), items = [];
+    const row = t.countries[c] || t.other;
+    if (row[prem]) items.push([`Taxes and fees for leaving ${countryName(c) || from}`, row[prem]]);
+    if (c === 'GB') items.push(['UK Air Passenger Duty', t.apd[prem ? 'prem' : 'econ'][mi <= 2000 ? 0 : mi <= 5500 ? 1 : 2]]);
+    return items;
+  };
+  const arrivalUS = () => [['US arrival tax', t.us.arrival], ['US customs fee', t.us.customs], ['US immigration fee', t.us.immigration], ['US agriculture (APHIS) fee', t.us.aphis]];
+  let sept11Used = 0;
+  const out = legs.map((leg, i) => {
+    const fromUS = US_LIKE.has(cc(leg.from)), toUS = US_LIKE.has(cc(leg.to));
+    const mi = codeMiles(leg.from, leg.to);
+    const zone = mi ? zoneOf(mi) : null;
+    const items = [];
+    let fare = 0, level = null;
+    const sept11 = () => { if (sept11Used < 2) { items.push(['September 11 security fee', t.us.sept11]); sept11Used++; } };
+    if (mode === 'delta') {
+      if (!fromUS && toUS) {
+        items.push(...leaveFees(leg.from, mi), ...arrivalUS());
+        const next = legs[i + 1];
+        if (next && US_LIKE.has(cc(next.from)) && US_LIKE.has(cc(next.to))) sept11();
+      }
+    } else {
+      level = leg.level || t.levels[leg.airline] || 'M';
+      if (zone) fare = t.zed.zones[zone - 1][{ L: 0, M: 1, H: 2 }[level]] * (prem ? t.zed.businessFactor : 1);
+      if (fromUS && toUS) { items.push([`US ticket tax (${t.us.excisePct}%)`, fare * t.us.excisePct / 100], ['US flight segment fee', t.us.segment]); sept11(); }
+      else if (fromUS) { items.push(['US departure tax', t.us.departure]); sept11(); }
+      else if (toUS) items.push(...leaveFees(leg.from, mi), ...arrivalUS());
+      else items.push(...leaveFees(leg.from, mi));
+    }
+    const taxes = items.reduce((a, [, v]) => a + v, 0);
+    return { ...leg, mi, zone, level, fare, items, taxes, total: fare + taxes, free: mode === 'delta' && !items.length };
+  });
+  return { legs: out, fares: out.reduce((a, l) => a + l.fare, 0), taxes: out.reduce((a, l) => a + l.taxes, 0), total: out.reduce((a, l) => a + l.total, 0) };
+}
+
+function CostView({ settings, request }) {
+  usePlaces();
+  const [t, setT] = useState(null);
+  const [mode, setMode] = useState('delta');
+  const [trip, setTrip] = useState('round');
+  const [cabin, setCabin] = useState('economy');
+  const blank = () => ({ from: settings.homeAirport || '', to: '', airline: '', level: '' });
+  const [legs, setLegs] = useState([blank()]);
+  useEffect(() => { fetch('/api/cost-tables').then(r => r.json()).then(setT).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!request) return;
+    setLegs(request.legs.map(l => ({ ...blank(), ...l })));
+    setTrip(request.legs.length > 1 ? 'multi' : 'oneway');
+    setMode(request.legs.every(l => !l.airline || l.airline === 'DL') ? 'delta' : 'zed');
+  }, [request]);
+  const setLeg = (i, patch) => setLegs(ls => ls.map((l, k) => (k === i ? { ...l, ...patch } : l)));
+  const all = trip === 'round' ? [...legs, ...legs.slice().reverse().map(l => ({ ...l, from: l.to, to: l.from }))] : legs;
+  const ready = all.length && all.every(l => l.from.length === 3 && l.to.length === 3 && l.from !== l.to);
+  const est = t && ready && places.airports ? estimateCost(all, mode, cabin, t) : null;
+  return (
+    <>
+      <section className="panel">
+        <h2>Cost estimate</h2>
+        <p className="meta-line">{mode === 'delta' ? 'Delta non-rev: you pay taxes only on the flights coming back into the US.' : 'ZED on another airline: a fare for each flight plus its taxes.'}</p>
+        <div className="chips">
+          {[['delta', 'Delta non-rev'], ['zed', 'ZED (other airline)']].map(([v, l]) => <button key={v} type="button" className="chip" aria-pressed={mode === v} onClick={() => setMode(v)}>{l}</button>)}
+        </div>
+        <div className="chips">
+          {[['oneway', 'One way'], ['round', 'Round trip'], ['multi', 'Multi-city']].map(([v, l]) => <button key={v} type="button" className="chip" aria-pressed={trip === v} onClick={() => setTrip(v)}>{l}</button>)}
+          {[['economy', 'Economy'], ['business', 'Business']].map(([v, l]) => <button key={v} type="button" className="chip" aria-pressed={cabin === v} onClick={() => setCabin(v)}>{l}</button>)}
+        </div>
+        {legs.map((l, i) => (
+          <div key={i} className="cost-leg">
+            <div className="cost-leg-head">
+              <span className="lbl">{trip === 'multi' ? `Flight ${i + 1}` : i === 0 ? (trip === 'round' ? 'Going' : 'Flight') : `Connection ${i}`}</span>
+              {legs.length > 1 && <button type="button" className="link" onClick={() => setLegs(ls => ls.filter((_, k) => k !== i))}>Remove</button>}
+            </div>
+            <div className="pair cost-pair">
+              <CodeField kind="airport" label="From" value={l.from} onChange={v => setLeg(i, { from: v })} placeholder="ATL" />
+              <span className="cost-arrow" aria-hidden="true">→</span>
+              <CodeField kind="airport" label="To" value={l.to} onChange={v => { setLeg(i, { to: v }); if (legs[i + 1] && !legs[i + 1].from) setLeg(i + 1, { from: v }); }} placeholder="LHR" />
+            </div>
+            {mode === 'zed' && (
+              <div className="row">
+                <AirlinePicker label="Airline" value={l.airline} emptyLabel="Choose" onChange={v => setLeg(i, { airline: v, level: '' })} />
+                <div className="field"><span>ZED level</span>
+                  <div className="chips tight">
+                    {['L', 'M', 'H'].map(v => {
+                      const cur = l.level || (t?.levels[l.airline]) || 'M';
+                      return <button key={v} type="button" className="chip" aria-pressed={cur === v} onClick={() => setLeg(i, { level: v })}>{LEVEL_NAME[v]}</button>;
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+        <button type="button" className="link" onClick={() => setLegs(ls => [...ls, { ...blank(), from: ls[ls.length - 1]?.to || '' }])}>
+          + {trip === 'multi' ? 'Add a flight' : 'Add a connection'}
+        </button>
+        {trip === 'round' && <p className="hint">The return is the same flights in reverse.</p>}
+      </section>
+      {est && (
+        <section className="panel cost-result">
+          <div className="cost-total"><span>Estimated total</span><b>{money(est.total)}</b></div>
+          {mode === 'zed' && <p className="meta-line">ZED fares {money(est.fares)} + taxes and fees {money(est.taxes)}</p>}
+          {est.legs.map((l, i) => (
+            <details key={i} className="cost-line" open={est.legs.length <= 2}>
+              <summary>
+                <span><b>{l.from} → {l.to}</b> <small>{l.mi ? `${l.mi.toLocaleString()} mi` : ''}{mode === 'zed' && l.zone ? ` · Zone ${l.zone} · ZED ${LEVEL_NAME[l.level]}` : ''}</small></span>
+                <b>{l.free ? 'No charge' : money(l.total)}</b>
+              </summary>
+              <ul>
+                {mode === 'zed' && <li><span>ZED fare{cabin === 'business' ? ' (business)' : ''}</span><span>{money(l.fare)}</span></li>}
+                {l.items.map(([k, v], j) => <li key={j}><span>{k}</span><span>{money(v)}</span></li>)}
+                {l.free && <li className="meta-line">Delta non-rev: no taxes on this flight.</li>}
+              </ul>
+            </details>
+          ))}
+          {mode === 'zed' && t.zed.sample && <div className="notice">These ZED prices are a sample. The admin can enter your real ZED chart in Settings → Cost tables.</div>}
+          <p className="hint">An estimate in US dollars from Waypoint's cost tables (updated {t.updated}). The real amount is on your employee travel site when you list or pay. Airlines can add their own service charges.</p>
+        </section>
+      )}
+      {!t && <Loading text="Loading cost tables…" />}
+    </>
+  );
+}
+
+// Admin: edit the cost tables (US fees, leaving-country fees, UK APD, the ZED chart, airline levels).
+function AdminCostTables() {
+  const [t, setT] = useState(null);
+  const [msg, setMsg] = useState('');
+  const [txt, setTxt] = useState({});
+  useEffect(() => { fetch('/api/cost-tables').then(r => r.json()).then(d => { setT(d); fill(d); }).catch(() => {}); }, []);
+  const fill = d => setTxt({
+    countries: Object.entries(d.countries).map(([c, [e, p]]) => `${c} ${e} ${p}`).join('\n'),
+    levels: Object.entries(d.levels).map(([a, l]) => `${a} ${l}`).join('\n'),
+    zones: d.zed.zones.map(z => z.join(' ')).join('\n'),
+  });
+  if (!t) return null;
+  const save = async patch => {
+    setMsg('');
+    try { const d = await postJSON('/api/admin/cost-tables', patch, 'PUT'); setT(d); fill(d); setMsg('Saved.'); } catch (e) { setMsg(e.message); }
+  };
+  const lines = s => String(s || '').split('\n').map(x => x.trim().split(/[\s,]+/)).filter(x => x[0]);
+  const US_LABELS = { arrival: 'US arrival tax', departure: 'US departure tax', customs: 'Customs fee', immigration: 'Immigration fee', aphis: 'APHIS fee', sept11: 'Sept 11 fee', segment: 'Segment fee (domestic)', excisePct: 'Ticket tax % (domestic)' };
+  return (
+    <section className="panel">
+      <h2>Cost tables</h2>
+      <p>Numbers behind Routes → Cost. All in US dollars and only estimates; check them against what you actually pay, about once a year. Last changed {t.updated}.</p>
+      <span className="lbl">US taxes and fees</span>
+      <div className="cost-grid">
+        {Object.keys(US_LABELS).map(k => (
+          <label key={k} className="field"><span>{US_LABELS[k]}</span>
+            <input type="number" inputMode="decimal" step="0.01" defaultValue={t.us[k]} onBlur={e => e.target.value !== String(t.us[k]) && save({ us: { [k]: e.target.value } })} />
+          </label>
+        ))}
+      </div>
+      <label className="field block"><span>Taxes and fees for leaving a country: code, economy, business (one per line, e.g. "FR 55 150")</span>
+        <textarea rows={6} value={txt.countries} onChange={e => setTxt({ ...txt, countries: e.target.value })} />
+      </label>
+      <label className="field block"><span>Any other country (economy, business)</span>
+        <input type="text" defaultValue={t.other.join(' ')} onBlur={e => save({ other: e.target.value.split(/[\s,]+/) })} />
+      </label>
+      <label className="field block"><span>ZED chart, economy: one line per zone 1–9, "Low Medium High"{t.zed.sample ? ' (sample, replace with yours)' : ''}</span>
+        <textarea rows={9} value={txt.zones} onChange={e => setTxt({ ...txt, zones: e.target.value })} />
+      </label>
+      <label className="field block"><span>Business costs this many times economy</span>
+        <input type="number" inputMode="decimal" step="0.1" defaultValue={t.zed.businessFactor} onBlur={e => save({ zed: { businessFactor: e.target.value } })} />
+      </label>
+      <label className="field block"><span>ZED level by airline: code and L, M or H (one per line, e.g. "AF H")</span>
+        <textarea rows={5} value={txt.levels} onChange={e => setTxt({ ...txt, levels: e.target.value })} placeholder={'AF H\nKL M\nVS M'} />
+      </label>
+      <div className="actions">
+        <button type="button" className="secondary" onClick={() => save({
+          countries: Object.fromEntries(lines(txt.countries).map(([c, e, p]) => [c.toUpperCase(), [e, p ?? e]])),
+          levels: Object.fromEntries(lines(txt.levels).map(([a, l]) => [a.toUpperCase(), String(l || '').toUpperCase()[0]])),
+          zed: { zones: lines(txt.zones).slice(0, 9) },
+        })}>Save tables</button>
+        <button type="button" className="link" onClick={() => confirm('Put every cost table back to Waypoint’s starting figures?') && save({ reset: true })}>Reset to defaults</button>
+      </div>
+      {msg && <p className="meta-line">{msg}</p>}
+    </section>
+  );
+}
+
 // Where can I go today? Every nonstop from an airport on a day, best standby estimate first.
 function AnywhereView({ settings, onPick }) {
   const [from, setFrom] = usePersisted('aw.from', settings.homeAirport || '');
@@ -826,7 +1022,7 @@ function AnywhereView({ settings, onPick }) {
   );
 }
 
-function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan, onPrefillRequest }) {
+function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan, onPrefillRequest, costRequest }) {
   const [mode, setMode] = usePersisted('r.mode', 'routes');
   const [from, setFrom] = usePersisted('r.from', settings.homeAirport || '');
   const [to, setTo] = usePersisted('r.to', '');
@@ -847,6 +1043,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
     setFrom(request.from); setTo(request.to); setDepart(request.date); setRoundTrip(false);
   }, [request]);
   const [destFilter, setDestFilter] = usePersisted('r.destFilter', '');
+  useOnChange(() => { if (costRequest) setMode('cost'); }, [costRequest]);
   // Picked a destination in Anywhere: run the search once the form has the new values.
   const [autoSearch, setAutoSearch] = useState(0);
   useEffect(() => { if (autoSearch) { search({ preventDefault() {} }); window.scrollTo(0, 0); } }, [autoSearch]);
@@ -942,9 +1139,11 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
       <div className="segmented mode-switch" role="tablist">
         <button type="button" role="tab" aria-selected={mode === 'routes'} onClick={() => setMode('routes')}>Routes</button>
         <button type="button" role="tab" aria-selected={mode === 'anywhere'} onClick={() => setMode('anywhere')}>Anywhere</button>
+        <button type="button" role="tab" aria-selected={mode === 'cost'} onClick={() => setMode('cost')}>Cost</button>
         <button type="button" role="tab" aria-selected={mode === 'loads'} onClick={() => setMode('loads')}>Shared loads</button>
       </div>
-      {mode === 'anywhere' ? <AnywhereView settings={settings} onPick={p => { setFrom(p.from); setTo(p.to); setDepart(p.date); setRoundTrip(false); setStops([0]); setMode('routes'); setAutoSearch(Date.now()); }} />
+      {mode === 'cost' ? <CostView settings={settings} request={costRequest} />
+      : mode === 'anywhere' ? <AnywhereView settings={settings} onPick={p => { setFrom(p.from); setTo(p.to); setDepart(p.date); setRoundTrip(false); setStops([0]); setMode('routes'); setAutoSearch(Date.now()); }} />
       : mode === 'loads' ? <LoadsBoard settings={settings} onPrefillRequest={onPrefillRequest} /> : <>
       <form className="panel" onSubmit={search}>
         <div className="pair">
@@ -4006,7 +4205,7 @@ function optionTrouble(o, status, settings) {
   return null;
 }
 
-function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, onEnableAlerts }) {
+function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, onEnableAlerts, onCost }) {
   const [status, setStatus] = useState({});
   const wxFor = useTripWeather(plans, status, settings);
   const [busy, setBusy] = useState('');
@@ -4294,6 +4493,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                 {p.share ? 'Copy family link' : 'Share with family'}
               </button>
             )}
+            {!readOnly && onCost && <button type="button" className="secondary" onClick={() => onCost(p)}>Estimate cost</button>}
             {!readOnly && !p.watch && onEnableAlerts && (
               <button type="button" className="secondary" onClick={onEnableAlerts}>Turn on phone alerts</button>
             )}
@@ -6013,6 +6213,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
       </section>
 
       {admin && <AdminDashboard active={active} />}
+      {admin && <AdminCostTables />}
       {admin && <AdminPanel active={active} />}
 
       {admin && <AdminKeys onSaved={onKeysChanged} />}
@@ -6196,6 +6397,7 @@ const HELP = [
   { k: ['companion', 'companions', 'together', 'friend', 'family'], a: 'On a trip, tap "Send to a travel companion" and enter their Waypoint email. It lands in their bell and one tap adds it to their Home. Then "I got on" or "Didn\u2019t get on" tells everyone on the trip.' },
   { k: ['price', 'fare', 'watch', 'drop', 'cheap'], a: 'Tap "Check live price" on a flight for today\u2019s Google Flights price, then "Alert me if it drops" to watch it. Waypoint checks about once a day. Manage watches in Settings → Price watches.' },
   { k: ['anywhere', 'where', 'go', 'destinations', 'spontaneous'], a: 'Routes → Anywhere shows every nonstop from your airport on a day, the best standby chances first. Tap a city to see its flights.' },
+  { k: ['tax', 'taxes', 'zed', 'cost', 'fees'], a: 'Routes → Cost estimates what you pay: Delta non-rev (taxes only on flights coming back into the US) or ZED on another airline (a fare per flight by distance zone and the airline\u2019s Low/Medium/High level, plus taxes). One way, round trip or multi-city. On Home, "Estimate cost" fills it in from a trip.' },
   { k: ['year', 'review', 'stats', 'miles'], a: 'Flights → My flights → Year shows your year in flights: miles, hours, airports, countries, your longest flight and favorite plane. Share it as a picture.' },
   { k: ['screen', 'install', 'homescreen', 'icon', 'add'], a: 'To use Waypoint like an app on iPhone: in Safari tap Share (the square with an up arrow), then Add to Home Screen, then Add. Open it from the new icon. Settings → Add to Home Screen shows the steps with pictures.' },
   { k: ['lookups', 'limit', 'paused', 'quota', 'lookup'], a: 'Flight data is shared by everyone and has a monthly allowance. Each person gets a number of live lookups a day (searches, status, boards that need fresh data); results someone looked up recently are free. If the month\u2019s data runs out, live lookups pause until the 1st, but saved results and Home keep working. Settings shows your lookups left today.' },
@@ -7205,6 +7407,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   // Flights open in the full-screen flight view; the Flight tab stays for typed lookups.
   const openFlight = (flight, date, seg = {}) => setFlightSheet({ ...seg, flight, date });
   const [requestPrefill, setRequestPrefill] = useState(null);
+  const [costRequest, setCostRequest] = useState(null);
   const prefillRequest = p => { setRequestPrefill({ ...p, n: Date.now() }); setTab('requests'); window.scrollTo(0, 0); };
   const inPlan = segs => {
     const id = segs.map(s => s.flight).join('>');
@@ -7288,7 +7491,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
               : "Flight searches aren't set up yet. The admin needs to add the flight data key."}
           </div>
         )}
-        <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} request={routesRequest}
+        <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} request={routesRequest} costRequest={costRequest}
           onAddPlan={addToPlan} inPlan={inPlan} onPrefillRequest={prefillRequest} /></div>
 
         <div hidden={tab !== 'flight'}>
@@ -7305,6 +7508,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         </div>
         <div hidden={tab !== 'plan'}>
           <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow}
+            onCost={p => { setCostRequest({ legs: p.options[0].segments.map(x => ({ from: x.dep, to: x.arr, airline: x.airline || x.flight.slice(0, 2) })), n: Date.now() }); setTab('routes'); window.scrollTo(0, 0); }}
             active={tab === 'plan'} onFlew={logFlights} isFlown={isFlown}
             onEnableAlerts={settings.autoAlerts === false ? null : async () => {
               if (!pushOk) { setToast('To get alerts on iPhone, add Waypoint to your Home Screen (Share → Add to Home Screen) and open it from there.'); return; }

@@ -1470,3 +1470,19 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.auth-i
 .yir-facts { margin: 6px 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; }
 .dash-list { margin: 6px 0 12px; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; }
 .yir-grid b small { font-size: 14px; color: var(--ink-2); }
+.cost-leg { border-top: 1px solid var(--rule); margin-top: 12px; padding-top: 10px; }
+.cost-leg-head { display: flex; justify-content: space-between; align-items: center; }
+.cost-pair { grid-template-columns: 1fr auto 1fr; }
+.cost-arrow { align-self: center; margin-top: 4px; color: var(--ink-2); font-size: 18px; }
+.chips.tight { margin-top: 0; gap: 6px; }
+.chips.tight .chip { min-height: 50px; padding: 0 10px; font-size: 14px; }
+.cost-total { display: flex; justify-content: space-between; align-items: baseline; }
+.cost-total span { font-weight: 600; }
+.cost-total b { font: 800 30px var(--display); color: var(--airway); }
+.cost-line { border-top: 1px solid var(--rule); padding: 8px 0; margin: 0; }
+.cost-line summary { display: flex; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; }
+.cost-line summary small { color: var(--ink-2); }
+.cost-line ul { list-style: none; margin: 6px 0 0; padding: 0; font-size: 14px; color: var(--ink-2); }
+.cost-line li { display: flex; justify-content: space-between; padding: 2px 0; }
+.cost-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 12px; }
+textarea { width: 100%; font: inherit; font-size: 15px; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 10px; padding: 10px 12px; }

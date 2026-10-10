@@ -236,6 +236,14 @@ iPhone (often saved to the Home Screen).
 - Routes → Anywhere (AnywhereView; GET /api/anywhere?from&date&airline): nonstop destinations from the
   weekly route list, ranked by the best lib/odds estimate (freq-aware), flights within 45 min skipped;
   tapping one fills Routes and searches (autoSearch). Counts as a lookup.
+- Routes → Cost (CostView, estimateCost; lib/costs.js tables via GET /api/cost-tables, admin PUT
+  /api/admin/cost-tables {…|reset}, Upstash cfg:costs; Settings → Cost tables): Delta non-rev = taxes only
+  on flights coming back INTO the US (leaving-country fees + UK APD by band, US arrival/customs/immigration/
+  APHIS, Sept 11 fee if connecting on domestically); ZED = per flight a fare from the zone (miles via
+  codeMiles: 450/750/1600/3200/4080/5000/6100/7100/∞) × Low/Medium/High level (levels table by airline,
+  default Medium, changeable per flight) × businessFactor, plus that flight's taxes. One way, round trip
+  (outbound legs reversed) or multi-city. Home trips' "Estimate cost" prefills it (costRequest). All USD
+  estimates; the default ZED chart is a sample (zed.sample) until the admin saves all 9 zones.
 - My flights → Year (YearInReview): miles (codeMiles from the airport list), hours, airports, countries,
   longest, busiest month, favorite plane; "Share as a picture" draws a 1080×1350 canvas → navigator.share.
 - Admin Settings → Usage (AdminDashboard; GET /api/admin/dashboard): people today/week/month, devices,

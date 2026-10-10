@@ -15,6 +15,7 @@ const credits = require('./lib/credits');
 const livePrice = require('./lib/liveprice');
 const odds = require('./lib/odds');
 const fareWatch = require('./lib/farewatch');
+const costs = require('./lib/costs');
 const sync = require('./lib/sync');
 const tripPlanner = require('./lib/tripplanner');
 const places = require('./lib/places');
@@ -44,7 +45,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.91';
+const VERSION = '2026-10-03.92';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -801,6 +802,13 @@ app.get('/api/anywhere', wrap(async (req, res) => {
   }
   out.sort((a, b) => a.best.score - b.best.score || b.count - a.count);
   res.json({ from, date, airline, destinations: out.slice(0, 60), total: out.length, truncated: !complete, stats });
+}));
+
+// Cost estimate tables (Delta non-rev taxes, ZED fares + taxes): everyone reads, the admin edits.
+app.get('/api/cost-tables', wrap(async (req, res) => res.json(await costs.get())));
+app.put('/api/admin/cost-tables', wrap(async (req, res) => {
+  try { res.json(req.body?.reset ? await costs.reset() : await costs.set(req.body || {})); }
+  catch (e) { throw new HttpError(e.message, e.status || 400); }
 }));
 
 // Weather where each flight on Home lands, at its arrival time (Open-Meteo, free, no key).
