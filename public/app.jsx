@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.79';
+const APP_VERSION = '2026-10-03.80';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4335,19 +4335,199 @@ function WaypointMark({ size = 56 }) {
 }
 
 // A route drawn like a chart airway: two fixes, a dashed great-circle arc, a plane on it.
-function RouteArt() {
-  return (
-    <svg className="auth-art" viewBox="0 0 320 120" aria-hidden="true">
-      <path className="arc" d="M24 96 Q160 -8 296 70" fill="none" stroke="#4DA3FF" strokeWidth="2.5" strokeDasharray="6 7" strokeLinecap="round" />
-      <circle cx="24" cy="96" r="6" fill="#F7F9F5" /><circle cx="24" cy="96" r="12" fill="none" stroke="#F7F9F5" strokeOpacity=".3" />
-      <circle cx="296" cy="70" r="6" fill="#F7F9F5" /><circle cx="296" cy="70" r="12" fill="none" stroke="#F7F9F5" strokeOpacity=".3" />
-      <g transform="translate(176 32) rotate(12)">
-        <path d="M0-9c1.2 0 2 1 2 2.2v5l9 5.2v2.6L2 3.4v5.2l3 2.1v2.1L0 11.6l-5 1.2v-2.1l3-2.1V3.4L-11 6v-2.6l9-5.2v-5C-2-8-1.2-9 0-9Z" fill="#F7F9F5" />
-      </g>
-      <text x="24" y="118" fill="#93A3C2" fontSize="11" textAnchor="middle" fontFamily="inherit">ATL</text>
-      <text x="296" y="92" fill="#93A3C2" fontSize="11" textAnchor="middle" fontFamily="inherit">SEA</text>
-    </svg>
-  );
+/* ---------- sign-in globe ----------
+ * A slowly turning dotted Earth (land dots and airport "city lights" from /globe.json, built
+ * once from Natural Earth + lib/airports.json) on a starry sky. Flight paths are drawn one after
+ * another with a plane at the front, the globe turns to face each one, and the cities' names
+ * fade in and out. Plain canvas, no libraries; pauses when the page is hidden; a still picture
+ * when the phone asks for reduced motion.
+ */
+const GLOBE_CITIES = {
+  ATL: [-84.43, 33.64, 'Atlanta'], JFK: [-73.78, 40.64, 'New York'], LAX: [-118.41, 33.94, 'Los Angeles'],
+  SEA: [-122.31, 47.45, 'Seattle'], MSP: [-93.22, 44.88, 'Minneapolis'], DTW: [-83.35, 42.21, 'Detroit'],
+  SLC: [-111.98, 40.79, 'Salt Lake City'], BOS: [-71.01, 42.37, 'Boston'], LHR: [-0.45, 51.47, 'London'],
+  CDG: [2.55, 49.01, 'Paris'], AMS: [4.76, 52.31, 'Amsterdam'], FCO: [12.25, 41.8, 'Rome'], ATH: [23.94, 37.94, 'Athens'],
+  LIS: [-9.13, 38.77, 'Lisbon'], HND: [139.78, 35.55, 'Tokyo'], ICN: [126.45, 37.46, 'Seoul'], SYD: [151.18, -33.94, 'Sydney'],
+  JNB: [28.24, -26.14, 'Johannesburg'], GRU: [-46.47, -23.43, 'São Paulo'], CUN: [-86.88, 21.04, 'Cancún'],
+  HNL: [-157.92, 21.32, 'Honolulu'], CPT: [18.6, -33.97, 'Cape Town'], BCN: [2.08, 41.3, 'Barcelona'], LIM: [-77.11, -12.02, 'Lima'],
+};
+const GLOBE_ROUTES = [['ATL', 'LHR'], ['LAX', 'HND'], ['JFK', 'ATH'], ['ATL', 'JNB'], ['SEA', 'ICN'], ['MSP', 'AMS'],
+  ['ATL', 'GRU'], ['SLC', 'HNL'], ['DTW', 'FCO'], ['LAX', 'SYD'], ['BOS', 'LIS'], ['JFK', 'CPT'], ['ATL', 'CUN'], ['JFK', 'BCN'], ['ATL', 'LIM'], ['JFK', 'CDG']];
+
+function GlobeHero() {
+  const ref = React.useRef(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return undefined;
+    const ctx = canvas.getContext('2d');
+    const RAD = Math.PI / 180;
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    let land = null, lights = null, raf = 0, alive = true, W = 0, H = 0, dpr = 1;
+    const unit = (lon, lat) => [Math.cos(lat * RAD) * Math.sin(lon * RAD), Math.sin(lat * RAD), Math.cos(lat * RAD) * Math.cos(lon * RAD)];
+    fetch('/globe.json?v=1').then(r => r.json()).then(d => {
+      const pack = (arr, k) => { const n = arr.length / k, out = new Float32Array(n * 4); for (let i = 0; i < n; i++) { const v = unit(arr[i * k] / 10, arr[i * k + 1] / 10); out.set([v[0], v[1], v[2], k === 3 ? arr[i * k + 2] : 0], i * 4); } return out; };
+      land = pack(d.land, 2); lights = pack(d.lights, 3);
+    }).catch(() => {});
+    // Stars: fixed spots that twinkle.
+    const stars = Array.from({ length: 90 }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.1 + 0.3, p: Math.random() * 6.3 }));
+    const size = () => {
+      const r = canvas.getBoundingClientRect();
+      dpr = Math.min(2.5, window.devicePixelRatio || 1);
+      W = r.width; H = r.height;
+      canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    };
+    size();
+    window.addEventListener('resize', size);
+    // View: centre longitude/latitude eased toward the newest route.
+    let lon0 = -40, lat0 = 22, tLon = -40, tLat = 22;
+    const ROUTE_MS = 4200, GAP_MS = 2100;
+    const start = performance.now() - (still ? ROUTE_MS * 0.7 : 0);
+    const routeAt = i => {
+      const [a, b] = GLOBE_ROUTES[((i % GLOBE_ROUTES.length) + GLOBE_ROUTES.length) % GLOBE_ROUTES.length];
+      return { a: GLOBE_CITIES[a], b: GLOBE_CITIES[b], va: unit(GLOBE_CITIES[a][0], GLOBE_CITIES[a][1]), vb: unit(GLOBE_CITIES[b][0], GLOBE_CITIES[b][1]) };
+    };
+    const slerp = (a, b, t) => {
+      const d = Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])));
+      if (d < 1e-6) return a;
+      const s = Math.sin(d), wa = Math.sin((1 - t) * d) / s, wb = Math.sin(t * d) / s;
+      return [a[0] * wa + b[0] * wb, a[1] * wa + b[1] * wb, a[2] * wa + b[2] * wb];
+    };
+    const frame = now => {
+      if (!alive) return;
+      const t = now - start;
+      // Which routes are showing: a new one every GAP_MS, each lasting ROUTE_MS.
+      const newest = Math.floor(t / GAP_MS);
+      const nr = routeAt(newest);
+      const mid = slerp(nr.va, nr.vb, 0.5);
+      tLon = Math.atan2(mid[0], mid[2]) / RAD; tLat = Math.max(-15, Math.min(38, Math.asin(mid[1]) / RAD));
+      let dl = ((tLon - lon0 + 540) % 360) - 180;
+      const k = still ? 1 : 0.012;
+      lon0 += dl * k + (still ? 0 : 0.02); lat0 += (tLat - lat0) * k;
+      const sl = Math.sin(lon0 * RAD), cl = Math.cos(lon0 * RAD), sp = Math.sin(lat0 * RAD), cp = Math.cos(lat0 * RAD);
+      // Rotate a unit vector into view space: x right, y up, z toward the viewer.
+      const view = v => {
+        const x1 = v[0] * cl - v[2] * sl, z1 = v[0] * sl + v[2] * cl;
+        return [x1, v[1] * cp - z1 * sp, v[1] * sp + z1 * cp];
+      };
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      const R = Math.min(W, H) * 0.42, cx = W / 2, cy = H / 2;
+      // Stars
+      for (const st of stars) {
+        const a = 0.35 + 0.35 * Math.sin(st.p + t / 900);
+        ctx.fillStyle = `rgba(220,232,255,${a.toFixed(2)})`;
+        ctx.fillRect(st.x * W, st.y * H, st.r, st.r);
+      }
+      // Atmosphere glow and ocean
+      let g = ctx.createRadialGradient(cx, cy, R * 0.92, cx, cy, R * 1.28);
+      g.addColorStop(0, 'rgba(77,163,255,0.42)'); g.addColorStop(0.35, 'rgba(77,163,255,0.14)'); g.addColorStop(1, 'rgba(77,163,255,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * 1.3, 0, 7); ctx.fill();
+      g = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.45, R * 0.1, cx, cy, R);
+      g.addColorStop(0, '#1F4A92'); g.addColorStop(0.55, '#0E2556'); g.addColorStop(1, '#060E27');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
+      // Land dots (fainter toward the edge), then airport lights.
+      const dot = Math.max(1.1, R / 120);
+      if (land) {
+        const buckets = [[], [], [], []];
+        for (let i = 0; i < land.length; i += 4) {
+          const v = view([land[i], land[i + 1], land[i + 2]]);
+          if (v[2] <= 0.02) continue;
+          buckets[Math.min(3, Math.floor(v[2] * 4))].push(cx + v[0] * R, cy - v[1] * R);
+        }
+        buckets.forEach((b, j) => {
+          ctx.fillStyle = `rgba(150,175,215,${(0.16 + j * 0.13).toFixed(2)})`;
+          for (let i = 0; i < b.length; i += 2) ctx.fillRect(b[i] - dot / 2, b[i + 1] - dot / 2, dot, dot);
+        });
+        for (let i = 0; i < lights.length; i += 4) {
+          const v = view([lights[i], lights[i + 1], lights[i + 2]]);
+          if (v[2] <= 0.05) continue;
+          const s = lights[i + 3], x = cx + v[0] * R, y = cy - v[1] * R, a = Math.min(1, v[2] * 1.4);
+          if (s >= 8) { ctx.fillStyle = `rgba(255,196,92,${(0.07 * a).toFixed(3)})`; ctx.beginPath(); ctx.arc(x, y, dot * (s - 5.5), 0, 7); ctx.fill(); }
+          ctx.fillStyle = `rgba(255,214,130,${(0.35 + 0.08 * s) * a})`;
+          const q = dot * (0.5 + s / 9);
+          ctx.fillRect(x - q / 2, y - q / 2, q, q);
+        }
+      }
+      // Soft shading: lit from the top left, darker to the right.
+      g = ctx.createRadialGradient(cx - R * 0.5, cy - R * 0.5, R * 0.2, cx, cy, R * 1.05);
+      g.addColorStop(0, 'rgba(255,255,255,0.06)'); g.addColorStop(0.6, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,4,16,0.55)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
+      ctx.strokeStyle = 'rgba(140,190,255,0.35)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.stroke();
+      // Flight paths: raised great-circle arcs, drawn in, held, then faded.
+      const proj = (v, h) => { const p = view(v); const vis = p[2] > -0.02 && (p[2] > 0 || (p[0] * p[0] + p[1] * p[1]) * h * h > 1); return [cx + p[0] * R * h, cy - p[1] * R * h, vis, p[2]]; };
+      const labels = [];
+      for (let i = Math.max(0, newest - 2); i <= newest; i++) {
+        const age = still ? ROUTE_MS * 0.7 : t - i * GAP_MS;
+        if (age < 0 || age > ROUTE_MS) continue;
+        const r = routeAt(i);
+        const grow = Math.min(1, age / (ROUTE_MS * 0.5));
+        const ease = 1 - Math.pow(1 - grow, 3);
+        const fade = age > ROUTE_MS * 0.78 ? 1 - (age - ROUTE_MS * 0.78) / (ROUTE_MS * 0.22) : 1;
+        const d = Math.acos(Math.max(-1, Math.min(1, r.va[0] * r.vb[0] + r.va[1] * r.vb[1] + r.va[2] * r.vb[2])));
+        const lift = 0.04 + d * 0.05;
+        const N = 48, pts = [];
+        for (let j = 0; j <= N * ease; j++) {
+          const f = j / N, v = slerp(r.va, r.vb, f);
+          pts.push(proj(v, 1 + lift * Math.sin(Math.PI * f)));
+        }
+        ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+        ctx.strokeStyle = `rgba(240,246,255,${(0.85 * fade).toFixed(2)})`;
+        ctx.beginPath();
+        let pen = false;
+        for (const p of pts) { if (!p[2]) { pen = false; continue; } if (pen) ctx.lineTo(p[0], p[1]); else { ctx.moveTo(p[0], p[1]); pen = true; } }
+        ctx.stroke();
+        for (const [v, c, show] of [[r.va, r.a, true], [r.vb, r.b, grow >= 1]]) {
+          const p = proj(v, 1);
+          if (!p[2] || !show) continue;
+          ctx.fillStyle = `rgba(255,255,255,${fade})`; ctx.beginPath(); ctx.arc(p[0], p[1], 2.6, 0, 7); ctx.fill();
+          labels.push([p[0], p[1], c[2].toUpperCase(), fade * Math.min(1, p[3] * 3)]);
+        }
+        const head = pts[pts.length - 1];
+        if (grow < 1 && head && head[2]) {
+          g = ctx.createRadialGradient(head[0], head[1], 0, head[0], head[1], 9);
+          g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(1, 'rgba(120,180,255,0)');
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(head[0], head[1], 9, 0, 7); ctx.fill();
+        }
+      }
+      // City names, spaced capitals, kept inside the picture.
+      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+      if ('letterSpacing' in ctx) ctx.letterSpacing = '2px';
+      ctx.textBaseline = 'middle';
+      // Place each name beside its dot where it doesn't overlap one already placed.
+      const placed = [];
+      const hits = (b) => placed.some(q => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
+      for (const [x, y, text, a] of labels) {
+        const w = ctx.measureText(text).width;
+        let spot = null;
+        for (const dy of [0, -15, 15, -30, 30]) {
+          for (const side of [1, -1]) {
+            const x0 = side > 0 ? x + 9 : x - 9 - w;
+            const b = [x0 - 3, y + dy - 8, x0 + w + 3, y + dy + 8];
+            if (b[0] < 4 || b[2] > W - 4 || hits(b)) continue;
+            spot = { x0, y: y + dy, b }; break;
+          }
+          if (spot) break;
+        }
+        if (!spot) continue;
+        placed.push(spot.b);
+        ctx.fillStyle = `rgba(236,242,252,${(0.9 * a).toFixed(2)})`;
+        ctx.textAlign = 'left';
+        ctx.fillText(text, spot.x0, spot.y - 1);
+      }
+      if (!still) raf = requestAnimationFrame(frame);
+    };
+    const go = () => { cancelAnimationFrame(raf); if (!document.hidden) raf = requestAnimationFrame(frame); };
+    const onVis = () => go();
+    document.addEventListener('visibilitychange', onVis);
+    // A still picture still waits for the map dots to arrive.
+    const kick = still ? setInterval(() => { if (land) { clearInterval(kick); raf = requestAnimationFrame(frame); } }, 100) : null;
+    go();
+    return () => {
+      alive = false; cancelAnimationFrame(raf); if (kick) clearInterval(kick);
+      window.removeEventListener('resize', size); document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
+  return <canvas ref={ref} className="auth-globe" aria-hidden="true" />;
 }
 
 /* ---------- haptic taps (Android only) ----------
@@ -4483,12 +4663,15 @@ function SignIn({ setup, onSignedIn }) {
   return (
     <div className="auth">
       <div className="auth-hero">
-        <button type="button" className="auth-mark" onClick={secretTap} aria-label="Waypoint">
-          <WaypointMark size={52} />
-        </button>
-        <h1 className="auth-word">WAYPOINT</h1>
-        <p className="auth-tag">Plan standby trips. Share loads with crew.</p>
-        <RouteArt />
+        <div className="auth-brand">
+          <button type="button" className="auth-mark" onClick={secretTap} aria-label="Waypoint">
+            <WaypointMark size={34} />
+          </button>
+          <h1 className="auth-word">WAYPOINT</h1>
+        </div>
+        <GlobeHero />
+        <p className="auth-headline">Fly standby, smarter</p>
+        <p className="auth-tag">Plan trips, track flights and share loads with crew.</p>
       </div>
       <div className="auth-sheet">
         <h2>{title}</h2>

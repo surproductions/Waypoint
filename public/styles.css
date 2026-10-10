@@ -1360,3 +1360,12 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.auth-i
 .row label.field > span, .pair label.field > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Buttons that sit next to a box match its height. */
 .place-add > .primary { height: 50px; min-height: 50px; }
+
+/* Sign-in: deep space with the turning globe (GlobeHero). */
+.auth { background: radial-gradient(130% 60% at 50% 30%, #0C1834 0%, #050A18 45%, #01030A 100%); }
+.auth-hero { justify-content: flex-start; padding-top: calc(22px + env(safe-area-inset-top, 0px)); padding-bottom: 14px; }
+.auth-brand { display: flex; align-items: center; gap: 4px; }
+.auth-brand .auth-word { margin: 0; font-size: 22px; }
+.auth-globe { display: block; width: min(100%, 420px); aspect-ratio: 1; height: auto; margin: 4px auto -6px; }
+.auth-headline { margin: 0; font: 700 26px/1.15 var(--display); letter-spacing: -0.01em; color: #fff; }
+.auth-hero .auth-tag { margin-top: 6px; }
