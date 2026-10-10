@@ -220,6 +220,15 @@ iPhone (often saved to the Home Screen).
 - lib/aerodatabox.js: RapidAPI, 1 req/sec queue; departures and arrivals boards by 12h windows,
   flight by number/date, flights by tail number (where's my plane).
 - lib/store.js: optional Upstash Redis shared cache (gzip), usage counters.
+- Sync (lib/sync.js; GET /api/sync?have=list:at,..., PUT /api/sync/:list {v}, 400 KB per list, own
+  600 KB body limit): trips on Home ('plans'), My flights ('flown'), My map ('visited') and saved
+  itineraries ('itineraries') are kept per account in Upstash sy:<accountId>:<list> = { v, at } as
+  well as on the phone. Client engine above usePersisted (syncStart/syncPull/syncDirty/syncPush,
+  localStorage wp.sync { owner, ver, sent, seen }): a changed list is sent ~1.5 s later; others
+  are pulled on app open, return to the front, 'online' and every 3 min. Both sides changed → merge
+  by id (plans key, flown flight|date|dep, visited code, itineraries id; this device wins). plans[].watch
+  (phone alerts) is per device: never sent, kept locally. A different account signing in on the phone
+  clears the previous owner's lists first. Deleting an account purges its lists.
 - lib/quota.js: flight-data limits. Every /api request runs in an AsyncLocalStorage context
   (middleware after sign-in); airlabsData and the AeroDataBox request hook call quota.gate() before
   each upstream call (it counts the request, replacing store.countRequest there). Monthly limit per

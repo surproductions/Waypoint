@@ -12,6 +12,7 @@ const store = require('./lib/store');
 const explore = require('./lib/explore');
 const inbox = require('./lib/inbox');
 const credits = require('./lib/credits');
+const sync = require('./lib/sync');
 const tripPlanner = require('./lib/tripplanner');
 const places = require('./lib/places');
 const fares = require('./lib/fares');
@@ -40,10 +41,12 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.80';
+const VERSION = '2026-10-03.81';
 
 // Always revalidate app files so phones pick up new versions right away.
-app.use(express.json({ limit: '200kb' }));
+const jsonBody = express.json({ limit: '200kb' });
+// Synced lists (a long logbook) get a bigger allowance on their own route.
+app.use((req, res, next) => (req.path.startsWith('/api/sync/') ? next() : jsonBody(req, res, next)));
 app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders: res => res.setHeader('Cache-Control', 'no-cache'),
 }));
@@ -231,6 +234,7 @@ app.post('/api/admin/users/:id/signout', wrap(async (req, res) => {
 app.delete('/api/admin/users/:id', wrap(async (req, res) => {
   await accounts.removeUser(String(req.params.id));
   await requests.purgeUser(String(req.params.id));
+  await sync.purge(String(req.params.id));
   res.json({ ok: true });
 }));
 app.get('/api/admin/keys', (req, res) => res.json({ keys: keys.summary(), persistent: keys.persistent(), credits: credits.settings() }));
@@ -803,6 +807,20 @@ app.post('/api/trip-plan', wrap(async (req, res) => {
 const fmtResets = d => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }) : 'the 1st');
 app.get('/api/credits', wrap(async (req, res) => {
   res.json({ claude: Boolean(keys.get('claude')), ...await credits.status(req.auth.user.id, Boolean(req.auth.admin)) });
+}));
+
+// Sync: trips, My flights, My map and saved itineraries follow the account to every device.
+app.get('/api/sync', wrap(async (req, res) => {
+  const have = {};
+  for (const part of String(req.query.have || '').split(',')) {
+    const [k, v] = part.split(':');
+    if (sync.LISTS.includes(k)) have[k] = Number(v) || 0;
+  }
+  res.json({ lists: await sync.get(req.auth.user.id, have), now: Date.now() });
+}));
+app.put('/api/sync/:list', express.json({ limit: '600kb' }), wrap(async (req, res) => {
+  try { res.json(await sync.put(req.auth.user.id, String(req.params.list), req.body?.v)); }
+  catch (e) { throw new HttpError(e.message, e.status || 400); }
 }));
 
 // The notification bell: list, mark read (one or 'all'), delete (one or 'all').

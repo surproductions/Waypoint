@@ -62,6 +62,101 @@ try {
   const last = JSON.parse(localStorage.getItem(STATE_KEY + 'lastLoads') || 'null');
   if (!last || !last.at || Date.now() - last.at > 20 * 60e3) resetRouteSearch();
 } catch { resetRouteSearch(); }
+/* ---------- sync: the lists people keep follow their account ----------
+ * Trips on Home, My flights, My map and saved itineraries are saved on the phone (as before) and
+ * to the account (server lib/sync.js, one entry per list), so another phone or a computer gets
+ * them after signing in. A list changed here is sent ~1.5 s later; other devices pick up changes
+ * when the app opens, comes back to the front, or every 3 minutes. If both sides changed, the
+ * lists are merged (same item: this device wins). Phone alerts stay per device (plans[].watch is
+ * never sent). If a different account signs in on this phone, the previous person's lists are
+ * cleared here first. wp.sync = { owner, ver, sent, seen }.
+ */
+const SYNC_LISTS = ['plans', 'flown', 'visited', 'itineraries'];
+const SYNC_META = 'wp.sync';
+const syncIdOf = {
+  plans: p => p.key, flown: f => `${f.flight}|${f.date}|${f.dep}`, visited: v => v.code, itineraries: t => t.id,
+};
+const syncState = { user: null, applying: new Set(), mounted: {}, timers: {}, busy: false };
+const syncMeta = () => { try { return JSON.parse(localStorage.getItem(SYNC_META)) || {}; } catch { return {}; } };
+const syncSave = m => { try { localStorage.setItem(SYNC_META, JSON.stringify(m)); } catch {} };
+const syncRead = k => { try { const v = JSON.parse(localStorage.getItem(STATE_KEY + k)); return Array.isArray(v) ? v : []; } catch { return []; } };
+function syncApply(k, v) {
+  try { localStorage.setItem(STATE_KEY + k, JSON.stringify(v)); } catch {}
+  if (syncState.mounted[k]) syncState.applying.add(k);
+  window.dispatchEvent(new CustomEvent('wp-sync-apply', { detail: { key: k, v } }));
+}
+// Phone alerts belong to this device: keep ours, never take another device's.
+const keepWatch = (incoming, local) => incoming.map(p => ({ ...p, watch: local.find(l => l.key === p.key)?.watch || null }));
+const syncOut = (k, v) => (k === 'plans' ? v.map(({ watch, ...p }) => p) : v);
+function syncMerge(k, server, local) {
+  const id = syncIdOf[k];
+  const mine = new Map(local.map(x => [id(x), x]));
+  const out = server.map(x => mine.get(id(x)) || x);
+  for (const x of local) if (!server.some(y => id(y) === id(x))) out.push(x);
+  return k === 'plans' ? keepWatch(out, local) : out;
+}
+async function syncPush(k) {
+  if (!syncState.user) return;
+  const m = syncMeta();
+  const ver = (m.ver || {})[k] || 0;
+  try {
+    const r = await fetch(`/api/sync/${k}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ v: syncOut(k, syncRead(k)) }) });
+    if (!r.ok) return;
+    const { at } = await r.json();
+    const n = syncMeta();
+    n.sent = { ...(n.sent || {}), [k]: Math.max(ver, (n.sent || {})[k] || 0) };
+    n.seen = { ...(n.seen || {}), [k]: at };
+    syncSave(n);
+  } catch {}
+}
+function syncDirty(k) {
+  if (syncState.applying.has(k)) { syncState.applying.delete(k); return; }
+  const m = syncMeta();
+  m.ver = { ...(m.ver || {}), [k]: ((m.ver || {})[k] || 0) + 1 };
+  syncSave(m);
+  clearTimeout(syncState.timers[k]);
+  syncState.timers[k] = setTimeout(() => syncPush(k), 1500);
+}
+async function syncPull(first = false) {
+  if (!syncState.user || syncState.busy || document.hidden) return;
+  syncState.busy = true;
+  try {
+    const m = syncMeta();
+    const have = SYNC_LISTS.map(k => `${k}:${(m.seen || {})[k] || 0}`).join(',');
+    const r = await fetch(`/api/sync?have=${encodeURIComponent(have)}`);
+    if (!r.ok) return;
+    const { lists } = await r.json();
+    for (const k of SYNC_LISTS) {
+      const n = syncMeta();
+      const local = syncRead(k);
+      const changed = ((n.ver || {})[k] || 0) > ((n.sent || {})[k] || 0);
+      const neverSynced = !(n.seen || {})[k];
+      const srv = lists[k];
+      if (srv) {
+        if (changed || (neverSynced && local.length)) {
+          syncApply(k, syncMerge(k, srv.v, local));
+          n.seen = { ...(n.seen || {}), [k]: srv.at }; syncSave(n);
+          syncPush(k);
+        } else {
+          syncApply(k, k === 'plans' ? keepWatch(srv.v, local) : srv.v);
+          n.seen = { ...(n.seen || {}), [k]: srv.at }; syncSave(n);
+        }
+      } else if (changed || (first && neverSynced && local.length)) {
+        syncPush(k);
+      }
+    }
+  } catch {} finally { syncState.busy = false; }
+}
+function syncStart(accountId) {
+  const m = syncMeta();
+  if (m.owner && m.owner !== accountId) {
+    for (const k of SYNC_LISTS) syncApply(k, []);
+    syncSave({ owner: accountId });
+  } else if (!m.owner) syncSave({ ...m, owner: accountId });
+  syncState.user = accountId;
+  syncPull(true);
+}
+
 function usePersisted(key, initial) {
   const [value, setValue] = useState(() => {
     try {
@@ -74,9 +169,20 @@ function usePersisted(key, initial) {
       return typeof initial === 'function' ? initial() : initial;
     }
   });
+  const firstSave = React.useRef(true);
   useEffect(() => {
     try { localStorage.setItem(STATE_KEY + key, JSON.stringify(value)); } catch {}
+    if (firstSave.current) { firstSave.current = false; return; }
+    if (SYNC_LISTS.includes(key)) syncDirty(key);
   }, [key, value]);
+  // Synced lists: take updates that arrive from other devices.
+  useEffect(() => {
+    if (!SYNC_LISTS.includes(key)) return undefined;
+    syncState.mounted[key] = (syncState.mounted[key] || 0) + 1;
+    const on = e => { if (e.detail.key === key) setValue(e.detail.v); };
+    window.addEventListener('wp-sync-apply', on);
+    return () => { syncState.mounted[key]--; window.removeEventListener('wp-sync-apply', on); };
+  }, [key]);
   return [value, setValue];
 }
 
@@ -6238,6 +6344,15 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   useEffect(() => { if (tab === 'departures') { setTab('flight'); setFlightMode('dep'); } }, [tab]);
   const [toast, setToast] = useState('');
   useEffect(() => { window.__wpHaptics = settings.haptics !== false; }, [settings.haptics]);
+  // Sync trips, My flights, My map and itineraries with the account (see syncStart).
+  useEffect(() => {
+    syncStart(account.id);
+    const again = () => { if (!document.hidden) syncPull(); };
+    document.addEventListener('visibilitychange', again);
+    window.addEventListener('online', again);
+    const t = setInterval(again, 3 * 60e3);
+    return () => { syncState.user = null; document.removeEventListener('visibilitychange', again); window.removeEventListener('online', again); clearInterval(t); };
+  }, [account.id]);
   // Flight-data limit notices: say why results are only saved ones (at most once a minute per message).
   const lastQuota = React.useRef({ msg: '', t: 0 });
   useEffect(() => {
