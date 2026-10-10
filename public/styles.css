@@ -1410,3 +1410,20 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.auth-i
 @media (prefers-reduced-motion: reduce) { .flap-ch, .board { animation: none; } }
 .board-time { display: inline-flex; align-items: center; }
 .board-time i { font: 700 calc(var(--tile) * .9) var(--text); font-style: normal; color: #8E9AB3; padding: 0 2px; }
+
+/* Welcome fits one screen so the buttons are never cut off: tighter spacing, and fewer board rows
+   on shorter phones. Face ID first when this phone already has it set up. */
+.auth-hero { padding-top: calc(12px + env(safe-area-inset-top, 0px)); padding-bottom: 14px; }
+.board { margin-top: 14px; padding: 12px 10px 6px; }
+.board-row { padding: 6px 4px; }
+.auth-headline { margin-top: 14px; font-size: 24px; }
+.auth-sheet { padding-top: 22px; }
+.auth-sheet form { margin-top: 14px; gap: 10px; }
+.auth-btn.auth-btn-alt { margin-top: 0; }
+.auth-face { width: 100%; margin-top: 16px; display: flex; align-items: center; justify-content: center; gap: 2px; }
+.auth-face .inline-icon, .auth-btn-alt .inline-icon { width: 1.25em; height: 1.25em; }
+.auth-or { display: flex; align-items: center; gap: 10px; margin: 14px 0 0; color: var(--ink-2); font-size: 13px; }
+.auth-or::before, .auth-or::after { content: ''; flex: 1; height: 1px; background: var(--rule); }
+@media (max-height: 900px) { .board-row.r4 { display: none; } }
+@media (max-height: 780px) { .board-row.r3 { display: none; } .auth-hero .auth-tag { display: none; } }
+@media (max-height: 680px) { .board-row.r2 { display: none; } }

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.81';
+const APP_VERSION = '2026-10-03.82';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4513,8 +4513,8 @@ function DepartureBoard() {
         <span className="board-clock">{hh}<i className={now.getSeconds() % 2 ? 'off' : ''}>:</i>{mm}</span>
       </div>
       <div className="board-cols"><span>Time</span><span>Destination</span><span>Status</span></div>
-      {rows.map(r => (
-        <div className="board-row" key={r.time}>
+      {rows.map((r, i) => (
+        <div className={`board-row r${i}`} key={r.time}>
           <span className="board-time"><FlapText text={r.time.slice(0, 2)} len={2} stagger={20} /><i>:</i><FlapText text={r.time.slice(3)} len={2} stagger={20} /></span>
           <span className="board-dest">
             <FlapText text={r.city} len={9} />
@@ -4560,6 +4560,10 @@ const deviceLabel = () => {
   return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Macintosh/.test(u) ? 'Mac' : /Android/.test(u) ? 'Android phone' : /Windows/.test(u) ? 'Windows PC' : 'This device';
 };
 const pkCancelled = e => e?.name === 'NotAllowedError' || e?.name === 'AbortError';
+// This device has a Face ID sign-in for Waypoint: show that button first on the sign-in screen.
+const PK_HAS = 'wp.hasPasskey';
+const markPasskey = () => { try { localStorage.setItem(PK_HAS, '1'); } catch {} };
+const hasPasskeyHere = () => { try { return Boolean(localStorage.getItem(PK_HAS)); } catch { return false; } };
 async function createPasskey() {
   const o = await postJSON('/api/auth/passkey/register/options', {});
   const cred = await navigator.credentials.create({ publicKey: {
@@ -4567,6 +4571,7 @@ async function createPasskey() {
     excludeCredentials: (o.excludeCredentials || []).map(c => ({ ...c, id: fromB64u(c.id) })),
   } });
   const r = cred.response;
+  markPasskey();
   return postJSON('/api/auth/passkey/register', { name: deviceLabel(), response: {
     id: cred.id, rawId: toB64u(cred.rawId), type: cred.type, authenticatorAttachment: cred.authenticatorAttachment || undefined,
     clientExtensionResults: cred.getClientExtensionResults?.() || {},
@@ -4587,6 +4592,13 @@ async function signInWithPasskey() {
   } });
 }
 
+// A simple Face ID-style mark (corners and a smile) in the button's color.
+const FaceIdGlyph = () => (
+  <svg className="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <path d="M3 8V5.5A2.5 2.5 0 0 1 5.5 3H8M16 3h2.5A2.5 2.5 0 0 1 21 5.5V8M21 16v2.5a2.5 2.5 0 0 1-2.5 2.5H16M8 21H5.5A2.5 2.5 0 0 1 3 18.5V16M9 9v1.5M15 9v1.5M12 9v4h-1M9 16c1.7 1.4 4.3 1.4 6 0" />
+  </svg>
+);
+
 function SignIn({ setup, onSignedIn }) {
   const [step, setStep] = useState('email');
   const [email, setEmail] = useState(() => { try { return localStorage.getItem('waypoint.email') || ''; } catch { return ''; } });
@@ -4604,7 +4616,7 @@ function SignIn({ setup, onSignedIn }) {
   };
   const faceIn = async () => {
     setBusy(true); setMsg('');
-    try { onSignedIn(await signInWithPasskey()); } catch (e) { if (!pkCancelled(e)) setMsg(e.message); }
+    try { const d = await signInWithPasskey(); markPasskey(); onSignedIn(d); } catch (e) { if (!pkCancelled(e)) setMsg(e.message); }
     setBusy(false);
   };
   const turnOn = async () => {
@@ -4650,7 +4662,7 @@ function SignIn({ setup, onSignedIn }) {
   const checkWork = run(async () => finish(await postJSON('/api/auth/work/verify', { ticket, code })));
   const adminIn = run(async () => onSignedIn(await postJSON('/api/auth/admin', { password })));
   const titles = {
-    email: ['Welcome', 'Sign in or join with your personal email (like Gmail or iCloud). We’ll send you a 6-digit code.'],
+    email: ['Welcome', 'Use your personal email (like Gmail or iCloud). We’ll send a 6-digit code.'],
     code: ['Check your email', null],
     work: ['Confirm you work for an airline', 'One last step, only this once: enter your airline work email and we’ll send it a code. Waypoint keeps your account on your personal email, so you keep it if you change jobs.'],
     workcode: ['Check your work email', null],
@@ -4671,19 +4683,25 @@ function SignIn({ setup, onSignedIn }) {
         </div>
         <DepartureBoard />
         <p className="auth-headline">Your seat is out there.</p>
-        <p className="auth-tag">Plan standby trips, track flights and share loads with crew.</p>
+        <p className="auth-tag">Plan trips, track flights, share loads with crew.</p>
       </div>
       <div className="auth-sheet">
         <h2>{title}</h2>
         {sub && <p className="auth-sub">{sub}</p>}
+        {step === 'email' && pkSupported() && hasPasskeyHere() && (
+          <button type="button" className="auth-btn auth-face" disabled={busy} onClick={faceIn}>
+            <FaceIdGlyph /> Sign in with {bioName()}
+          </button>
+        )}
+        {step === 'email' && pkSupported() && hasPasskeyHere() && <p className="auth-or"><span>or use email</span></p>}
         {step === 'email' && (
           <form onSubmit={sendCode}>
             {!setup?.mail && <div className="notice">Email sign-in isn't set up on the server yet.</div>}
             <input className="auth-input" type="email" required autoComplete="email" autoCapitalize="off" autoCorrect="off"
               spellCheck="false" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@gmail.com" aria-label="Personal email" />
             <button type="submit" className="auth-btn" disabled={busy || !email.trim()}>{busy ? 'Sending…' : 'Continue'}</button>
-            {pkSupported() && (
-              <button type="button" className="auth-btn auth-btn-alt" disabled={busy} onClick={faceIn}>Sign in with {bioName()}</button>
+            {pkSupported() && !hasPasskeyHere() && (
+              <button type="button" className="auth-btn auth-btn-alt" disabled={busy} onClick={faceIn}><FaceIdGlyph /> Sign in with {bioName()}</button>
             )}
           </form>
         )}
