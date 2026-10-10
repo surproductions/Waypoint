@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.83';
+const APP_VERSION = '2026-10-03.84';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -508,11 +508,17 @@ function pruneHttpCache(keep = 25) {
 async function apiCached(path, params, settings, ttlMs) {
   const clean = Object.entries(params || {}).filter(([, v]) => v !== '' && v != null);
   const id = `${HTTP_CACHE}${path}?${new URLSearchParams(clean)}${settings.hasAdb ? '&adb' : ''}`;
+  let hit = null;
   try {
-    const hit = JSON.parse(localStorage.getItem(id) || 'null');
+    hit = JSON.parse(localStorage.getItem(id) || 'null');
     if (hit && Date.now() - hit.t < ttlMs) return { ...hit.v, fromPhone: true };
   } catch {}
-  const v = await api(path, params);
+  let v;
+  try { v = await api(path, params); } catch (e) {
+    // No signal: show the last copy this phone saw, however old, marked as saved.
+    if (hit && (!navigator.onLine || /fetch|network|load failed/i.test(e.message))) return { ...hit.v, fromPhone: true, stale: hit.t };
+    throw e;
+  }
   if (v && v.quotaNotice) return v; // partial (limit reached): don't keep it
   try {
     localStorage.setItem(id, JSON.stringify({ t: Date.now(), v }));
@@ -5441,6 +5447,18 @@ function FlightDataLimits({ admin, active, usage }) {
   );
 }
 
+// No signal: say so once at the top; saved trips, My flights and the map still work.
+function OfflineBanner() {
+  const [off, setOff] = useState(!navigator.onLine);
+  useEffect(() => {
+    const on = () => setOff(false), offf = () => setOff(true);
+    window.addEventListener('online', on); window.addEventListener('offline', offf);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', offf); };
+  }, []);
+  if (!off) return null;
+  return <div className="notice offline-note" role="status">You're offline. Your trips, gates and My flights are saved on this phone; live times update when you're back online.</div>;
+}
+
 // Shown at the top of every tab: paused flight data (everyone), or the admin's 70%+ warning.
 function QuotaBanner({ admin, onSettings }) {
   const [q, setQ] = useState(null);
@@ -6812,6 +6830,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       <LoadsCtx.Provider value={loadsActions}>
       <MarksContext.Provider value={marks}>
       <main>
+        <OfflineBanner />
         <QuotaBanner admin={admin} onSettings={openSettings} />
         {!settings.hasAirLabs && !settings.hasAdb && tab !== 'settings' && tab !== 'requests' && tab !== 'map' && (
           <div className="notice">
@@ -6944,8 +6963,16 @@ function Root() {
   const [me, setMe] = useState({ status: 'loading' });
   const screen = me.user ? (me.user.usesWorkEmail && !me.admin ? 'gate' : 'app') : 'signin';
   useEffect(() => { if (me.status === 'done') scrollTopNow(); }, [screen, me.status]);
+  // Offline: open with the last signed-in account this phone saw (saved trips are on the phone).
   const check = () => fetch('/api/auth/me').then(r => r.json())
-    .then(d => setMe({ status: 'done', ...d })).catch(() => setMe({ status: 'offline' }));
+    .then(d => {
+      try { if (d.user) localStorage.setItem('wp.me', JSON.stringify(d)); else localStorage.removeItem('wp.me'); } catch {}
+      setMe({ status: 'done', ...d });
+    }).catch(() => {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem('wp.me') || 'null'); } catch {}
+      setMe(saved?.user ? { status: 'done', ...saved, offline: true } : { status: 'offline' });
+    });
   useEffect(() => {
     check();
     const out = () => setMe(m => (m.user ? { ...m, user: null, admin: false } : m));
@@ -6954,6 +6981,7 @@ function Root() {
   }, []);
   const signOut = async () => {
     await fetch('/api/auth/signout', { method: 'POST' }).catch(() => {});
+    try { localStorage.removeItem('wp.me'); } catch {}
     resetRouteSearch();
     setMe(m => ({ ...m, user: null, admin: false }));
   };

@@ -1,6 +1,56 @@
-// Waypoint service worker: shows flight alerts and opens the flight on tap.
-self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+// Waypoint service worker: shows flight alerts and opens the flight on tap, and keeps the app's
+// own files on the phone so Waypoint opens with no signal (gates, jet bridges). Waypoint's files
+// are network-first (a new deploy shows up at once) with the saved copy as the fallback; the
+// React/Babel scripts from cdnjs and airline logos are cache-first. Other /api calls are never
+// cached here (the app keeps its own copies of what it needs).
+const SHELL_CACHE = 'wp-shell-v1';
+const CDN = [
+  'https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js',
+];
+const SHELL = ['/', '/app.jsx', '/styles.css', '/manifest.json', '/icon.svg', '/apple-touch-icon.png'];
+const NETWORK_FIRST = /^\/(app\.jsx|styles\.css|manifest\.json|icon\.svg|apple-touch-icon\.png|lounges\.json|index\.html)?$|^\/api\/(airports|airlines)\/list/;
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(SHELL_CACHE).then(c => Promise.all([
+    ...SHELL.map(u => c.add(u).catch(() => {})),
+    ...CDN.map(u => fetch(u, { mode: 'no-cors' }).then(r => c.put(u, r)).catch(() => {})),
+  ])).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  for (const k of await caches.keys()) if (k.startsWith('wp-shell-') && k !== SHELL_CACHE) await caches.delete(k);
+  await self.clients.claim();
+})()));
+
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  const same = url.origin === self.location.origin;
+  if (!same && CDN.includes(url.href)) {
+    event.respondWith(caches.match(url.href).then(hit => hit || fetch(req).then(r => {
+      const copy = r.clone(); caches.open(SHELL_CACHE).then(c => c.put(url.href, copy)); return r;
+    })));
+    return;
+  }
+  if (!same) return;
+  if (url.pathname.startsWith('/api/logo/')) {
+    event.respondWith(caches.match(req).then(hit => hit || fetch(req).then(r => {
+      if (r.ok) { const copy = r.clone(); caches.open(SHELL_CACHE).then(c => c.put(req, copy)); }
+      return r;
+    })));
+    return;
+  }
+  const page = req.mode === 'navigate';
+  if (page || NETWORK_FIRST.test(url.pathname)) {
+    const key = page ? '/' : req;
+    event.respondWith(fetch(req).then(r => {
+      if (r.ok) { const copy = r.clone(); caches.open(SHELL_CACHE).then(c => c.put(key, copy)); }
+      return r;
+    }).catch(() => caches.match(key, { ignoreSearch: true }).then(hit => hit || Response.error())));
+  }
+});
 
 self.addEventListener('push', event => {
   let data = {};
