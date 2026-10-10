@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.87';
+const APP_VERSION = '2026-10-03.88';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -3153,7 +3153,56 @@ function LivePrice({ dep, arr, date, flights, settings, compact }) {
       {d.insights?.level && <p className="meta-line">{PRICE_LEVEL[d.insights.level] || ''}{d.insights.typical ? ` (usually $${d.insights.typical[0]}–${d.insights.typical[1]})` : ''}.</p>}
       <p className="hint">Live from Google Flights{mins ? `, ${mins} min ago` : ''}. Economy, one adult; the price at booking can differ.
         {d.link && <> <a href={d.link} target="_blank" rel="noopener">Open in Google Flights</a></>}</p>
+      <FareWatchButton dep={dep} arr={arr} date={date} flights={flights} price={d.price ?? d.cheapest} />
     </div>
+  );
+}
+
+// "Alert me if it drops": a fare watch checked about once a day (bell + this phone's notifications).
+function FareWatchButton({ dep, arr, date, flights, price }) {
+  const [st, setSt] = useState('');
+  if (price == null) return null;
+  const go = async () => {
+    setSt('saving');
+    let subscription = null;
+    try { const reg = await navigator.serviceWorker?.ready; subscription = await reg?.pushManager?.getSubscription(); } catch {}
+    try {
+      await postJSON('/api/farewatch', { dep, arr, date, flights: flights.join(','), last: price, subscription: subscription ? subscription.toJSON() : null });
+      setSt('done');
+    } catch (e) { setSt(e.message); }
+  };
+  if (st === 'done') return <p className="meta-line ok-text">Watching this price. Waypoint checks about once a day and tells you if it drops. Manage in Settings → Price watches.</p>;
+  return (
+    <>
+      <button type="button" className="link" disabled={st === 'saving'} onClick={go} data-haptic><InlineIcon name="bell" />Alert me if it drops</button>
+      {st && st !== 'saving' && <p className="meta-line warn-text">{st}</p>}
+    </>
+  );
+}
+
+// Settings → Price watches: what you're watching, the last price seen, and remove.
+function PriceWatches({ settings }) {
+  const [list, setList] = useState(null);
+  useEffect(() => { if (settings.hasLive) fetch('/api/farewatch').then(r => r.json()).then(d => setList(d.watches || [])).catch(() => {}); }, []);
+  if (!settings.hasLive || !list) return null;
+  return (
+    <section className="panel">
+      <h2>Price watches</h2>
+      {list.length === 0 ? <p className="meta-line">None yet. After "Check live price" on a flight, tap "Alert me if it drops".</p> : (
+        <ul className="device-list">
+          {list.map(w => (
+            <li key={w.id}>
+              <div>
+                <b>{w.flights.join(' + ') || 'Any flight'} · {w.dep} → {w.arr}</b>
+                <div className="meta-line">{fmtDay(w.date)}{w.last != null ? ` · last $${w.last}` : ''}{w.low != null && w.low !== w.last ? ` · lowest $${w.low}` : ''}</div>
+              </div>
+              <button type="button" className="link" onClick={async () => setList((await postJSON(`/api/farewatch/${w.id}`, null, 'DELETE')).watches)}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="hint">Checked about once a day; you hear about drops of $10 or more. Up to 5 at a time; each ends after its flight.</p>
+    </section>
   );
 }
 
@@ -5772,6 +5821,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
       {admin && <AdminKeys onSaved={onKeysChanged} />}
 
       <ClaudeCredits active={active} />
+      <PriceWatches settings={settings} />
 
       <section className="panel">
         <h2>Hotels</h2>

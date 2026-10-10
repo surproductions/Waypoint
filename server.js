@@ -13,6 +13,7 @@ const explore = require('./lib/explore');
 const inbox = require('./lib/inbox');
 const credits = require('./lib/credits');
 const livePrice = require('./lib/liveprice');
+const fareWatch = require('./lib/farewatch');
 const sync = require('./lib/sync');
 const tripPlanner = require('./lib/tripplanner');
 const places = require('./lib/places');
@@ -42,7 +43,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.87';
+const VERSION = '2026-10-03.88';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -236,6 +237,7 @@ app.delete('/api/admin/users/:id', wrap(async (req, res) => {
   await accounts.removeUser(String(req.params.id));
   await requests.purgeUser(String(req.params.id));
   await sync.purge(String(req.params.id));
+  await fareWatch.purge(String(req.params.id));
   res.json({ ok: true });
 }));
 app.get('/api/admin/keys', (req, res) => res.json({ keys: keys.summary(), persistent: keys.persistent(), credits: credits.settings() }));
@@ -1155,8 +1157,35 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
     }
     return st;
   }, (userId, payload, f) => inbox.add(userId, payload, 'alert', flightEndsAt(f)));
+  // Fare watches: about once a day each, a few per run (live prices, shared cache, serpapi limit).
+  const serp = keys.get('serpapi');
+  if (serp) {
+    result.fares = await fareWatch.run(
+      w => livePrice.price(w, serp, cached).then(r => r.price ?? (w.flights.length ? null : r.cheapest)),
+      async (uid, w, price, before) => {
+        const payload = {
+          title: `Price drop: ${w.flights.join(' + ') || `${w.dep}-${w.arr}`} now $${price}`,
+          body: `${w.dep} to ${w.arr} on ${w.date}${before != null ? `, down from $${before}` : ''}${w.target && price <= w.target ? ' (at or under your target)' : ''}.`,
+          url: '/?tab=plan', tag: `fare-${w.id}`,
+        };
+        await inbox.add(uid, payload, 'fare');
+        if (w.sub) await alerts.send(w.sub, payload).catch(() => {});
+      },
+    ).catch(e => ({ error: e.message }));
+  }
   res.json(result);
 }));
+
+// Fare watch (Settings → Price watches; "Alert me if it drops" after Check live price).
+app.get('/api/farewatch', wrap(async (req, res) => res.json({ watches: await fareWatch.list(req.auth.user.id), max: fareWatch.MAX })));
+app.post('/api/farewatch', wrap(async (req, res) => {
+  const b = req.body || {};
+  const flights = String(b.flights || '').split(',').map(f => f.trim().toUpperCase()).filter(f => /^[A-Z0-9]{2}\d{1,4}[A-Z]?$/.test(f));
+  try {
+    res.json({ watches: await fareWatch.add(req.auth.user.id, { dep: String(b.dep || '').toUpperCase(), arr: String(b.arr || '').toUpperCase(), date: String(b.date || ''), flights, last: b.last, target: b.target, subscription: b.subscription }) });
+  } catch (e) { throw new HttpError(e.message, e.status || 400); }
+}));
+app.delete('/api/farewatch/:id', wrap(async (req, res) => res.json({ watches: await fareWatch.remove(req.auth.user.id, String(req.params.id)) })));
 
 /* ---------- flight details ---------- */
 
