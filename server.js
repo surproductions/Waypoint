@@ -45,7 +45,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.95';
+const VERSION = '2026-10-03.96';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -823,7 +823,7 @@ app.post('/api/cost-quote', wrap(async (req, res) => {
   const recent = (quoteTimes.get(id) || []).filter(x => Date.now() - x < 86400e3);
   if (recent.length >= 20) throw new HttpError("You've saved a lot of prices today. Try again tomorrow.", 429);
   quoteTimes.set(id, [...recent, Date.now()]);
-  try { res.json(await costs.quote(from, req.body?.total)); }
+  try { res.json(await costs.quote(from, req.body?.total, a.country)); }
   catch (e) { throw new HttpError(e.message, e.status || 400); }
 }));
 

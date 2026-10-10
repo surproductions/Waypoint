@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.95';
+const APP_VERSION = '2026-10-03.96';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -795,7 +795,10 @@ function estimateCost(legs, mode, cabin, t) {
     if (c === 'GB') items.push(['UK Air Passenger Duty', t.apd[prem ? 'prem' : 'econ'][mi <= 2000 ? 0 : mi <= 5500 ? 1 : 2]]);
     return items;
   };
-  const arrivalUS = () => [['US arrival tax', t.us.arrival], ['US customs fee', t.us.customs], ['US immigration fee', t.us.immigration], ['US agriculture (APHIS) fee', t.us.aphis]];
+  // Near-border Canada/Mexico airports (t.zone) don't pay the US arrival tax; they pay the domestic ticket
+  // tax instead (nothing on a free non-rev ticket).
+  const nearBorder = from => !!t.zone && !t.zone.except.includes(from) && (t.zone.countries.includes(cc(from)) || t.zone.airports.includes(from));
+  const arrivalUS = from => [...(nearBorder(from) ? [] : [['US arrival tax', t.us.arrival]]), ['US customs fee', t.us.customs], ['US immigration fee', t.us.immigration], ['US agriculture (APHIS) fee', t.us.aphis]];
   let sept11Used = 0;
   const out = legs.map((leg, i) => {
     const fromUS = US_LIKE.has(cc(leg.from)), toUS = US_LIKE.has(cc(leg.to));
@@ -809,7 +812,7 @@ function estimateCost(legs, mode, cabin, t) {
         const known = t.deltaAirports?.[leg.from];
         if (known != null && !prem) { if (known) items.push([`Taxes and fees for leaving ${leg.from} (from a real quote)`, known]); }
         else if (t.delta?.leaveFees) items.push(...leaveFees(leg.from, mi).map(([k, v]) => [`${k} (rough guess)`, v]));
-        items.push(...arrivalUS());
+        items.push(...arrivalUS(leg.from));
         const next = legs[i + 1];
         if (next && US_LIKE.has(cc(next.from)) && US_LIKE.has(cc(next.to))) sept11();
       }
@@ -819,7 +822,10 @@ function estimateCost(legs, mode, cabin, t) {
       if (t.zed.fee) items.push(['myIDTravel booking fee', t.zed.fee]);
       if (fromUS && toUS) { items.push([`US ticket tax (${t.us.excisePct}%)`, fare * t.us.excisePct / 100], ['US flight segment fee', t.us.segment]); sept11(); }
       else if (fromUS) { items.push(['US departure tax', t.us.departure]); sept11(); }
-      else if (toUS) items.push(...leaveFees(leg.from, mi), ...arrivalUS());
+      else if (toUS) {
+        items.push(...leaveFees(leg.from, mi), ...arrivalUS(leg.from));
+        if (nearBorder(leg.from) && fare) items.push([`US ticket tax (${t.us.excisePct}%)`, fare * t.us.excisePct / 100], ['US flight segment fee', t.us.segment]);
+      }
       else items.push(...leaveFees(leg.from, mi));
     }
     const taxes = items.reduce((a, [, v]) => a + v, 0);
