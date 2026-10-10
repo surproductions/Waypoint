@@ -1461,3 +1461,10 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.auth-i
 .aw-main b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .aw-main small { color: var(--ink-2); font-weight: 500; }
 .aw-main .meta-line { margin: 2px 0 0; }
+.yir-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.yir-head select { width: auto; height: 40px; min-height: 40px; }
+.yir-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
+.yir-grid div { background: var(--paper); border: 1px solid var(--rule); border-radius: 14px; padding: 10px; display: grid; gap: 2px; }
+.yir-grid b { font: 800 22px var(--display); color: var(--airway); }
+.yir-grid span { font-size: 12px; color: var(--ink-2); }
+.yir-facts { margin: 6px 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; }

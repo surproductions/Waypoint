@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.89';
+const APP_VERSION = '2026-10-03.90';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2003,6 +2003,103 @@ function AircraftSheet({ group, onClose }) {
   );
 }
 
+// Year in review (My flights → Year): worked out on the phone from the logbook, no requests.
+const MI = 3958.8;
+function codeMiles(a, b) {
+  const A = places.airportBy.get(a), B = places.airportBy.get(b);
+  if (!A || !B || A[5] == null || B[5] == null) return 0;
+  const r = d => d * Math.PI / 180;
+  const h = Math.sin(r(B[5] - A[5]) / 2) ** 2 + Math.cos(r(A[5])) * Math.cos(r(B[5])) * Math.sin(r(B[6] - A[6]) / 2) ** 2;
+  return Math.round(2 * MI * Math.asin(Math.sqrt(h)));
+}
+function yearStats(flown, year) {
+  const list = flown.filter(f => String(f.date).startsWith(String(year)));
+  if (!list.length) return null;
+  const miles = list.map(f => codeMiles(f.dep, f.arr));
+  const total = miles.reduce((a, b) => a + b, 0);
+  const minutes = list.reduce((a, f, i) => a + (f.duration || Math.round(miles[i] / 480 * 60 + 30)), 0);
+  const airports = new Set(list.flatMap(f => [f.dep, f.arr]));
+  const countries = new Set([...airports].map(c => places.airportBy.get(c)?.[3]).filter(Boolean));
+  const count = arr => { const m = new Map(); arr.filter(Boolean).forEach(x => m.set(x, (m.get(x) || 0) + 1)); return [...m].sort((a, b) => b[1] - a[1]); };
+  const longest = list.map((f, i) => ({ f, mi: miles[i] })).sort((a, b) => b.mi - a.mi)[0];
+  const months = count(list.map(f => f.date.slice(5, 7)));
+  const planes = count(list.map(f => f.aircraft?.name || f.aircraft?.type));
+  const places2 = count(list.map(f => f.arr));
+  return {
+    year, flights: list.length, miles: total, hours: Math.round(minutes / 60), airports: airports.size, countries: [...countries],
+    longest, busiest: months[0], plane: planes[0], top: places2[0], aroundEarth: total / 24901,
+  };
+}
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function YearInReview({ flown, onToast }) {
+  const years = [...new Set(flown.map(f => String(f.date).slice(0, 4)))].sort().reverse();
+  const [year, setYear] = useState(years[0] || String(new Date().getFullYear()));
+  const st = yearStats(flown, year);
+  const city = c => places.airportBy.get(c)?.[1] || c;
+  const share = async () => {
+    if (!st) return;
+    const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
+    const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, 0, 1350); g.addColorStop(0, '#10204A'); g.addColorStop(1, '#03060F');
+    x.fillStyle = g; x.fillRect(0, 0, 1080, 1350);
+    const font = (w, px) => `${w} ${px}px -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
+    x.fillStyle = '#FFC94D'; x.font = font(700, 34); x.fillText('WAYPOINT · YEAR IN REVIEW', 80, 130);
+    x.fillStyle = '#fff'; x.font = font(800, 150); x.fillText(String(st.year), 80, 300);
+    const rows = [
+      [st.flights.toLocaleString(), `flight${st.flights === 1 ? '' : 's'}`],
+      [st.miles.toLocaleString(), 'miles flown'],
+      [`${st.hours}`, 'hours in the air'],
+      [`${st.airports}`, `airports · ${st.countries.length} countr${st.countries.length === 1 ? 'y' : 'ies'}`],
+    ];
+    rows.forEach(([big, small], i) => {
+      x.fillStyle = '#4DA3FF'; x.font = font(800, 96); x.fillText(big, 80, 460 + i * 170);
+      x.fillStyle = '#C9D4EA'; x.font = font(500, 40); x.fillText(small, 80, 515 + i * 170);
+    });
+    x.fillStyle = '#8E9AB3'; x.font = font(500, 36);
+    if (st.longest) x.fillText(`Longest: ${st.longest.f.dep} → ${st.longest.f.arr}, ${st.longest.mi.toLocaleString()} mi`, 80, 1200);
+    if (st.aroundEarth >= 0.1) x.fillText(`That's ${st.aroundEarth.toFixed(1)}× around the Earth`, 80, 1260);
+    const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+    const file = new File([blob], `waypoint-${st.year}.png`, { type: 'image/png' });
+    try {
+      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: `My ${st.year} in flights` });
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); onToast('Saved the picture.'); }
+    } catch {}
+  };
+  return (
+    <section className="panel yir">
+      <div className="yir-head">
+        <h2>Year in review</h2>
+        {years.length > 1 && (
+          <select value={year} onChange={e => setYear(e.target.value)} aria-label="Year">
+            {years.map(y => <option key={y} value={y}>{y}</option>)}
+          </select>
+        )}
+      </div>
+      {!st ? <p className="meta-line">No flights logged in {year} yet.</p> : (
+        <>
+          <div className="yir-grid">
+            <div><b>{st.flights}</b><span>flight{st.flights === 1 ? '' : 's'}</span></div>
+            <div><b>{st.miles.toLocaleString()}</b><span>miles</span></div>
+            <div><b>{st.hours}</b><span>hours in the air</span></div>
+            <div><b>{st.airports}</b><span>airports</span></div>
+            <div><b>{st.countries.length}</b><span>countr{st.countries.length === 1 ? 'y' : 'ies'}</span></div>
+            <div><b>{st.aroundEarth.toFixed(1)}×</b><span>around the Earth</span></div>
+          </div>
+          <ul className="yir-facts">
+            {st.longest?.mi > 0 && <li>Longest flight: <b>{city(st.longest.f.dep)} → {city(st.longest.f.arr)}</b>, {st.longest.mi.toLocaleString()} miles ({st.longest.f.flight})</li>}
+            {st.busiest && <li>Busiest month: <b>{MONTH_NAMES[Number(st.busiest[0]) - 1]}</b> ({st.busiest[1]} flight{st.busiest[1] === 1 ? '' : 's'})</li>}
+            {st.top && st.top[1] > 1 && <li>Most visited: <b>{city(st.top[0])}</b> ({st.top[1]} times)</li>}
+            {st.plane && <li>Favorite plane: <b>{st.plane[0]}</b> ({st.plane[1]} flight{st.plane[1] === 1 ? '' : 's'})</li>}
+            {st.countries.length > 0 && <li>Countries: {st.countries.map(cc => `${flagOf(cc)} ${countryName(cc)}`).join(', ')}</li>}
+          </ul>
+          <div className="actions"><button type="button" className="secondary" onClick={share}>Share as a picture</button></div>
+        </>
+      )}
+    </section>
+  );
+}
+
 function FlightLog({ settings, flown, setFlown, onToast }) {
   usePlaces();
   const [view, setView] = usePersisted('log.view', 'places');
@@ -2157,7 +2254,7 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
       ) : (
         <>
           <div className="segmented mode-switch" role="tablist">
-            {[['places', 'Places'], ['flights', 'Flights'], ['aircraft', 'Aircraft']].map(([v, l]) => (
+            {[['places', 'Places'], ['flights', 'Flights'], ['aircraft', 'Aircraft'], ['year', 'Year']].map(([v, l]) => (
               <button type="button" key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>{l}</button>
             ))}
           </div>
@@ -2174,6 +2271,7 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
             </section>
           ))}
           {view === 'flights' && <section className="panel">{sorted.map(flightRow)}</section>}
+          {view === 'year' && <YearInReview flown={flown} onToast={onToast} />}
           {view === 'aircraft' && (
             <div className="ac-grid">
               {acGroups.map(g => {
