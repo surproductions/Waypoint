@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.98';
+const APP_VERSION = '2026-10-03.99';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -6243,6 +6243,12 @@ function HomeScreenGuide({ open, onClose }) {
   if (!open) return null;
   const ios = isIOS();
   const chrome = /CriOS/.test(navigator.userAgent);
+  // Safari 26 and later (iOS 26/27) hide Share behind the menu button in the address bar. The UA's iOS
+  // number is frozen, so go by Safari's own version; unknown counts as new.
+  const safariVer = Number((/Version\/(\d+)/.exec(navigator.userAgent) || [])[1]) || 99;
+  const newSafari = !chrome && safariVer >= 26;
+  const shareIco = <span className="a2hs-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 2.5l4.2 4.2-1.4 1.4L13 6.3V15h-2V6.3L9.2 8.1 7.8 6.7 12 2.5zM5 10h3v2H6v8h12v-8h-2v-2h3a1 1 0 011 1v10a1 1 0 01-1 1H5a1 1 0 01-1-1V11a1 1 0 011-1z"/></svg></span>;
+  const menuIco = <span className="a2hs-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M4 6h16v2H4zM4 11h16v2H4zM4 16h16v2H4z"/></svg></span>;
   return (
     <div className="sheet-wrap" role="dialog" aria-modal="true" aria-label="Add Waypoint to your Home Screen" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="sheet a2hs">
@@ -6251,9 +6257,17 @@ function HomeScreenGuide({ open, onClose }) {
           <button type="button" className="link" onClick={onClose}>Close</button>
         </div>
         <p>It opens full screen like an app, with its own icon, and it's needed for phone alerts on iPhone.</p>
-        {isStandalone() ? <p className="meta-line">You're already using Waypoint from your Home Screen.</p> : ios ? (
+        {isStandalone() ? <p className="meta-line">You're already using Waypoint from your Home Screen.</p> : ios && newSafari ? (
           <ol className="a2hs-steps">
-            <li><span className="a2hs-n">1</span><span>Tap the <b>Share</b> button {chrome ? 'at the top right, next to the address' : 'at the bottom of Safari'} <span className="a2hs-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 2.5l4.2 4.2-1.4 1.4L13 6.3V15h-2V6.3L9.2 8.1 7.8 6.7 12 2.5zM5 10h3v2H6v8h12v-8h-2v-2h3a1 1 0 011 1v10a1 1 0 01-1 1H5a1 1 0 01-1-1V11a1 1 0 011-1z"/></svg></span> (a square with an arrow pointing up). {chrome ? '' : 'If you don’t see the bar, scroll up a little or tap the bottom of the screen.'}</span></li>
+            <li><span className="a2hs-n">1</span><span>Tap the <b>menu button</b> {menuIco} at the left of the address bar at the bottom of Safari (on some layouts it's <b>•••</b> at the right). If you don't see the bar, scroll up a little.</span></li>
+            <li><span className="a2hs-n">2</span><span>Tap <b>Share</b> {shareIco}.</span></li>
+            <li><span className="a2hs-n">3</span><span>Tap <b>Add to Home Screen</b> <span className="a2hs-ico" aria-hidden="true">⊞</span>. If you don't see it, tap <b>View More</b> or scroll down the list.</span></li>
+            <li><span className="a2hs-n">4</span><span>Leave <b>Open as Web App</b> turned on, then tap <b>Add</b>.</span></li>
+            <li><span className="a2hs-n">5</span><span>Open Waypoint from the new icon on your Home Screen. You'll stay signed in.</span></li>
+          </ol>
+        ) : ios ? (
+          <ol className="a2hs-steps">
+            <li><span className="a2hs-n">1</span><span>Tap the <b>Share</b> button {chrome ? 'at the top right, next to the address' : 'at the bottom of Safari'} {shareIco} (a square with an arrow pointing up). {chrome ? '' : 'If you don’t see the bar, scroll up a little or tap the bottom of the screen.'}</span></li>
             <li><span className="a2hs-n">2</span><span>Scroll down the list and tap <b>Add to Home Screen</b> <span className="a2hs-ico" aria-hidden="true">⊞</span>. If it's not there, tap <b>Edit Actions</b> at the bottom to add it.</span></li>
             <li><span className="a2hs-n">3</span><span>Turn on <b>Open as Web App</b> if you see it, then tap <b>Add</b> at the top right.</span></li>
             <li><span className="a2hs-n">4</span><span>Open Waypoint from the new icon on your Home Screen. You'll stay signed in.</span></li>

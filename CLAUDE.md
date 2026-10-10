@@ -284,8 +284,9 @@ iPhone (often saved to the Home Screen).
   admin's 70%+ warning; GET /api/quota, PUT /api/admin/quota; Settings → Flight data limits (admin;
   replaces "Requests this month") or "Flight lookups today" (everyone else).
 - Home Screen guide (HomeScreenGuide): opens once (localStorage wp.a2hs) on a phone browser that isn't
-  running from the Home Screen; iPhone steps (Share → Add to Home Screen → Add; Chrome on iPhone:
-  Share at the top), Android uses beforeinstallprompt. Settings → Add to Home Screen ("Show me how",
+  running from the Home Screen; iPhone steps: Safari 26+ (iOS 26/27, by the UA's Version/NN since the iOS
+  number is frozen) menu button ≡ in the address bar → Share → Add to Home Screen (View More) → Open as Web App
+  → Add; older Safari Share → Add to Home Screen → Add; Chrome on iPhone: Share at the top), Android uses beforeinstallprompt. Settings → Add to Home Screen ("Show me how",
   'wp-a2hs' event) reopens it.
 - lib/alerts.js + public/sw.js: Web Push alerts. cron-job.org calls
   /api/alerts/run?secret=ALERT_SECRET every 10 min. VAPID keys live in Upstash;
