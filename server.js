@@ -45,7 +45,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.97';
+const VERSION = '2026-10-03.98';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -131,10 +131,10 @@ app.get('/api/auth/me', (req, res) => res.json({
   keys: req.auth ? keys.available() : null,
 }));
 app.post('/api/auth/start', wrap(async (req, res) => {
-  res.json(await accounts.start(req.body?.email, ipOf(req)));
+  res.json(await accounts.start(req.body?.email, ipOf(req), req.body?.invite));
 }));
 app.post('/api/auth/verify', wrap(async (req, res) => {
-  const out = await accounts.verify(req.body?.email, req.body?.code, req.body?.name, req.get('user-agent'));
+  const out = await accounts.verify(req.body?.email, req.body?.code, req.body?.name, req.get('user-agent'), req.body?.invite);
   if (out.needsWork) return res.json({ needsWork: true, ticket: out.ticket });
   if (out.needsPersonal) return res.json({ needsPersonal: true, ticket: out.ticket });
   setSession(req, res, out.token, false);
@@ -229,6 +229,10 @@ app.post('/api/admin/users/:id/revoke', wrap(async (req, res) => {
 app.post('/api/admin/users/:id/restore', wrap(async (req, res) => {
   res.json(await accounts.setStatus(String(req.params.id), 'active'));
 }));
+// One-time invite codes for new accounts (only the admin makes them).
+app.get('/api/admin/invites', wrap(async (req, res) => res.json({ invites: await accounts.listInvites() })));
+app.post('/api/admin/invites', wrap(async (req, res) => res.json({ invites: await accounts.createInvite(req.body?.note) })));
+app.delete('/api/admin/invites/:code', wrap(async (req, res) => res.json({ invites: await accounts.deleteInvite(String(req.params.code)) })));
 app.put('/api/admin/limits', wrap(async (req, res) => {
   res.json(await accounts.setLimits({ maxUsers: req.body?.maxUsers, maxSessions: req.body?.maxSessions }));
 }));

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.97';
+const APP_VERSION = '2026-10-03.98';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -5313,6 +5313,8 @@ function SignIn({ setup, onSignedIn }) {
   const [password, setPassword] = useState('');
   const [ticket, setTicket] = useState('');
   const [work, setWork] = useState('');
+  // Invite code for new accounts; an invite link (?invite=ABCD-EFGH) fills it in.
+  const [invite, setInvite] = useState(() => { try { return new URLSearchParams(location.search).get('invite') || ''; } catch { return ''; } });
   const [signedIn, setSignedIn] = useState(null); // after an email sign-in: offer Face ID before going in
   const finish = d => {
     let skip = false;
@@ -5345,15 +5347,15 @@ function SignIn({ setup, onSignedIn }) {
     setBusy(false);
   };
   const sendCode = run(async () => {
-    const d = await postJSON('/api/auth/start', { email });
+    const d = await postJSON('/api/auth/start', { email, invite: step === 'invite' || invite ? invite : undefined });
+    if (d.needsInvite) { setStep('invite'); return; }
     try { localStorage.setItem('waypoint.email', email.trim().toLowerCase()); } catch {}
     setNeedsName(d.needsName);
     setCode('');
     setStep('code');
   });
   const checkCode = run(async () => {
-    const d = await postJSON('/api/auth/verify', { email, code, name });
-    if (d.needsWork) { setTicket(d.ticket); setCode(''); setStep('work'); return; }
+    const d = await postJSON('/api/auth/verify', { email, code, name, invite });
     if (d.needsPersonal) { setTicket(d.ticket); setCode(''); setWork(email); setEmail(''); setStep('move'); return; }
     finish(d);
   });
@@ -5363,14 +5365,11 @@ function SignIn({ setup, onSignedIn }) {
     try { localStorage.setItem('waypoint.email', d.user.email); } catch {}
     finish(d);
   });
-  const sendWork = run(async () => { await postJSON('/api/auth/work/start', { ticket, email: work }); setCode(''); setStep('workcode'); });
-  const checkWork = run(async () => finish(await postJSON('/api/auth/work/verify', { ticket, code })));
   const adminIn = run(async () => onSignedIn(await postJSON('/api/auth/admin', { password })));
   const titles = {
     email: ['Welcome', 'Use your personal email (like Gmail or iCloud). We’ll send a 6-digit code.'],
     code: ['Check your email', null],
-    work: ['Confirm you work for an airline', 'One last step, only this once: enter your airline work email and we’ll send it a code. Waypoint keeps your account on your personal email, so you keep it if you change jobs.'],
-    workcode: ['Check your work email', null],
+    invite: ['Enter your invite code', 'Waypoint is invite-only. Enter the code the admin gave you (like ABCD-EFGH). You only need it once.'],
     move: ['Switch to your personal email', 'Work emails are only used to confirm you work for an airline, not to sign in. Enter your personal email (like Gmail or iCloud) and you’ll sign in with that from now on. Everything in your account stays the same.'],
     movecode: ['Check your personal email', null],
     offer: [`Sign in with ${bioName()} next time?`, `Skip the email code: Waypoint can use ${bioName()} on this ${deviceLabel()} instead. Your face or fingerprint never leaves your phone, and email codes still work.`],
@@ -5431,31 +5430,13 @@ function SignIn({ setup, onSignedIn }) {
             <button type="button" className="auth-link" onClick={() => { setStep('email'); setMsg(''); }}>Use a different email</button>
           </form>
         )}
-        {step === 'work' && (
-          <form onSubmit={sendWork}>
-            <input className="auth-input" type="email" required autoComplete="off" autoCapitalize="off" autoCorrect="off"
-              spellCheck="false" value={work} onChange={e => setWork(e.target.value)} placeholder="you@delta.com" aria-label="Work email" autoFocus />
-            <button type="submit" className="auth-btn" disabled={busy || !work.trim()}>{busy ? 'Sending…' : 'Send code'}</button>
-            <p className="auth-foot">Waypoint only uses it to check you work for an airline. It isn't shown to anyone and we won't email it again.</p>
-          </form>
-        )}
-        {step === 'workcode' && (
-          <form onSubmit={checkWork}>
-            <p className="auth-sub">We sent a code to <b>{work}</b>. It works for 15 minutes. Check junk if you don't see it.</p>
-            <input className="auth-input auth-code" type="text" inputMode="numeric" autoComplete="one-time-code" required maxLength={6}
-              value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="••••••" aria-label="6-digit code" autoFocus />
-            <button type="submit" className="auth-btn" disabled={busy || code.length !== 6}>{busy ? 'Checking…' : 'Finish'}</button>
-            <button type="button" className="auth-link" onClick={() => { setStep('work'); setMsg(''); }}>Use a different work email</button>
-            <details className="auth-help">
-              <summary>Didn't get the code?</summary>
-              <p>Airline email systems often hold emails from new senders. Give it 2–3 minutes, then check <b>Junk</b> and any <b>Quarantine</b> or "held messages" email from your company's mail filter, and release it if you find it.</p>
-              <button type="button" className="auth-link" disabled={busy} onClick={async () => {
-                setBusy(true); setMsg('');
-                try { await postJSON('/api/auth/work/start', { ticket, email: work }); setMsg('Sent a new code. Use the newest one.'); } catch (e) { setMsg(e.message); }
-                setBusy(false);
-              }}>Send a new code</button>
-              <p>Still nothing? Ask the person who invited you to approve your personal email in Waypoint; then you can join without the work email.</p>
-            </details>
+        {step === 'invite' && (
+          <form onSubmit={sendCode}>
+            <input className="auth-input auth-invite" type="text" required autoComplete="off" autoCapitalize="characters" autoCorrect="off"
+              spellCheck="false" maxLength={12} value={invite} onChange={e => setInvite(e.target.value.toUpperCase())} placeholder="ABCD-EFGH" aria-label="Invite code" autoFocus />
+            <button type="submit" className="auth-btn" disabled={busy || invite.replace(/[^A-Z0-9]/gi, '').length < 8}>{busy ? 'Sending…' : 'Continue'}</button>
+            <button type="button" className="auth-link" onClick={() => { setStep('email'); setMsg(''); }}>Use a different email</button>
+            <p className="auth-foot">Already have an account? Use the email you signed up with and you won't need a code.</p>
           </form>
         )}
         {step === 'move' && (
@@ -5484,7 +5465,7 @@ function SignIn({ setup, onSignedIn }) {
           </form>
         )}
         {msg && <p className="auth-error" role="alert">{msg}</p>}
-        {step === 'email' && <p className="auth-foot">For airline employees. New here? After this you'll confirm your work email once. Family member or retiree? Ask the admin to approve your personal email instead.</p>}
+        {step === 'email' && <p className="auth-foot">For airline employees and their families. New here? You'll need an invite code from the admin.</p>}
       </div>
     </div>
   );
@@ -5901,6 +5882,67 @@ function AdminDashboard({ active }) {
   );
 }
 
+// Invite codes: each lets one new person make an account, once, within 30 days.
+function AdminInvites({ active, onChanged }) {
+  const [list, setList] = useState(null);
+  const [note, setNote] = useState('');
+  const [msg, setMsg] = useState('');
+  const [showUsed, setShowUsed] = useState(false);
+  useEffect(() => { if (active) fetch('/api/admin/invites').then(r => r.json()).then(d => setList(d.invites || [])).catch(() => setList([])); }, [active]);
+  const link = c => `${location.origin}/?invite=${c}`;
+  const make = async e => {
+    e.preventDefault(); setMsg('');
+    try { const d = await postJSON('/api/admin/invites', { note }); setList(d.invites); setNote(''); setMsg(`New code ${d.invites[0].code}. Share it below.`); } catch (err) { setMsg(err.message); }
+  };
+  const share = async i => {
+    const text = `You're invited to Waypoint. Open ${link(i.code)} and sign up with your personal email. Your invite code is ${i.code} (works once, for 30 days).`;
+    try {
+      if (navigator.share) await navigator.share({ title: 'Waypoint invite', text });
+      else { await navigator.clipboard.writeText(text); setMsg('Invite copied. Paste it in a text or email.'); }
+    } catch {}
+  };
+  const remove = async i => {
+    if (!confirm(`Delete invite ${i.code}? Nobody will be able to use it.`)) return;
+    try { const d = await postJSON(`/api/admin/invites/${i.code}`, null, 'DELETE'); setList(d.invites); } catch (err) { setMsg(err.message); }
+  };
+  if (!list) return null;
+  const open = list.filter(i => !i.usedAt && !i.expired), used = list.filter(i => i.usedAt);
+  return (
+    <section className="panel">
+      <h2>Invite codes</h2>
+      <p>Each code lets one new person make an account, once, within 30 days. Share it by text or email; people who already have an account don't need one.</p>
+      <form className="row" onSubmit={make}>
+        <label className="field"><span>Who it's for (optional)</span>
+          <input type="text" maxLength={40} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Sam" />
+        </label>
+        <button type="submit" className="secondary">New code</button>
+      </form>
+      {open.length > 0 && (
+        <ul className="accounts">
+          {open.map(i => (
+            <li key={i.code}>
+              <div><b className="invite-code">{i.code}</b>{i.note ? ` · ${i.note}` : ''}</div>
+              <div className="meta-line">Made {ago(i.created)} · works until {new Date(i.expires).toLocaleDateString()}</div>
+              <div className="actions">
+                <button type="button" className="secondary" onClick={() => share(i)}>Share</button>
+                <button type="button" className="link" onClick={() => remove(i)}>Delete</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!open.length && <p className="meta-line">No unused codes.</p>}
+      {used.length > 0 && <button type="button" className="link" onClick={() => setShowUsed(v => !v)}>{showUsed ? 'Hide' : 'Show'} used codes ({used.length})</button>}
+      {showUsed && (
+        <ul className="accounts">
+          {used.map(i => <li key={i.code} className="meta-line">{i.code}{i.note ? ` (${i.note})` : ''}: used by {i.usedName || 'someone'} {ago(i.usedAt)}</li>)}
+        </ul>
+      )}
+      {msg && <p className="meta-line">{msg}</p>}
+    </section>
+  );
+}
+
 function AdminPanel({ active }) {
   const [state, setState] = useState({ status: 'loading' });
   const [msg, setMsg] = useState('');
@@ -5948,14 +5990,15 @@ function AdminPanel({ active }) {
         </ul>
         {msg && <p className="meta-line">{msg}</p>}
       </section>
+      <AdminInvites active={active} onChanged={load} />
       {state.limits && <AdminLimits limits={state.limits} onSaved={load} />}
       <section className="panel">
         <h2>Who can join</h2>
-        <p>New people join with a personal email and confirm a work email at one of these airline domains, once. Approved emails let in family members or retirees without a work email.</p>
-        <ListEditor label="Airline email domains" items={state.rules.domains} placeholder="e.g. delta.com"
-          onSave={domains => saveRules({ ...state.rules, domains })} />
-        <ListEditor label="Approved emails" items={state.rules.emails} placeholder="name@gmail.com"
+        <p>New people join with a personal email and a one-time invite code (above). Approved emails can join without a code. Work emails at these domains can't be used to make an account.</p>
+        <ListEditor label="Approved emails (no invite needed)" items={state.rules.emails} placeholder="name@gmail.com"
           onSave={emails => saveRules({ ...state.rules, emails })} />
+        <ListEditor label="Work email domains (not allowed for sign-up)" items={state.rules.domains} placeholder="e.g. delta.com"
+          onSave={domains => saveRules({ ...state.rules, domains })} />
       </section>
     </>
   );

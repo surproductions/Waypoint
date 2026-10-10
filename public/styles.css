@@ -1490,3 +1490,5 @@ textarea { width: 100%; font: inherit; font-size: 15px; color: var(--ink); backg
 .real-quote { margin-top: 12px; }
 .real-quote .row { align-items: flex-end; }
 .cost-line .cost-note { display: block; color: var(--ink-2); font-size: 13px; margin-top: 2px; }
+.auth-invite { text-transform: uppercase; letter-spacing: .12em; text-align: center; font-size: 22px; }
+.invite-code { font-family: ui-monospace, Menlo, monospace; letter-spacing: .06em; }

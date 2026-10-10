@@ -9,12 +9,15 @@ iPhone (often saved to the Home Screen).
 - Never scrape, automate or log in to Delta TravelNet/DeltaNet. Waypoint only links
   to TravelNet and copies flight details.
 - Sign-in is required (lib/accounts.js), email codes only (no passwords): accounts belong to a
-  personal email; new people verify it, then confirm a work email at an allowed airline domain
-  (default delta.com) once (POST /api/auth/verify → { needsWork, ticket } → /api/auth/work/start and
-  /work/verify). Only a hash of the work email (user.work { hash, domain }) is kept: one work email,
-  one account; revoked accounts keep theirs blocked. Work-domain addresses can't start new accounts.
-  Addresses the admin approved skip the work step. Work emails never sign anyone in: checked only
-  against the allowed domains ("Who can join"). An older account still on a work email must move to a
+  personal email. New accounts need a one-time invite code only the admin makes (Settings → Invite
+  codes, AdminInvites; GET/POST /api/admin/invites, DELETE /api/admin/invites/:code; Upstash au:inv,
+  8 letters shown ABCD-EFGH, 30 days, max 50 unused; Share sends a link /?invite=CODE that fills it in).
+  POST /api/auth/start {email, invite} → { needsInvite } for a new address without one (no email sent);
+  the code is checked at start and used up at verify (released if the account can't be made).
+  Addresses the admin approved need no code. The work-email confirmation step was dropped (Oct 2026:
+  airline mail filters held the codes); /api/auth/work/* stay but the app no longer uses them, and
+  accounts that confirmed one keep user.work { hash, domain }. Work-domain addresses (the "Who can
+  join" domains) still can't start new accounts or sign anyone in. An older account still on a work email must move to a
   personal one: signing in with it gives { needsPersonal, ticket } (no session) → /api/auth/move/start
   and /move/verify; already signed-in ones get PersonalEmailGate (Root, user.usesWorkEmail) using
   /api/auth/email/start and /verify. The old address becomes their confirmed work email (hash only).
