@@ -243,7 +243,9 @@ iPhone (often saved to the Home Screen).
   codeMiles: 450/750/1600/3200/4080/5000/6100/7100/∞) × Low/Medium/High level (levels table by airline,
   default Medium, changeable per flight) × businessFactor, plus that flight's taxes. One way, round trip
   (outbound legs reversed) or multi-city. Home trips' "Estimate cost" prefills it (costRequest). All USD
-  estimates; the default ZED chart is a sample (zed.sample) until the admin saves all 9 zones.
+  estimates; the default ZED chart (zed.sample) is calibrated on real myIDTravel quotes (Etihad JFK-AUH zone 8
+  Low 410 AED ≈ $112, Saudia AUH-RUH zone 2 Low $29; Medium/High guessed) until the admin saves all 9 zones.
+  Unlisted airlines use zed.defaultLevel (L); every ZED flight adds zed.fee (myIDTravel fee, ~$2.50).
 - My flights → Year (YearInReview): miles (codeMiles from the airport list), hours, airports, countries,
   longest, busiest month, favorite plane; "Share as a picture" draws a 1080×1350 canvas → navigator.share.
 - Admin Settings → Usage (AdminDashboard; GET /api/admin/dashboard): people today/week/month, devices,

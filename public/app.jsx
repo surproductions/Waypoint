@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.92';
+const APP_VERSION = '2026-10-03.93';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -810,8 +810,9 @@ function estimateCost(legs, mode, cabin, t) {
         if (next && US_LIKE.has(cc(next.from)) && US_LIKE.has(cc(next.to))) sept11();
       }
     } else {
-      level = leg.level || t.levels[leg.airline] || 'M';
+      level = leg.level || t.levels[leg.airline] || t.zed.defaultLevel || 'L';
       if (zone) fare = t.zed.zones[zone - 1][{ L: 0, M: 1, H: 2 }[level]] * (prem ? t.zed.businessFactor : 1);
+      if (t.zed.fee) items.push(['myIDTravel booking fee', t.zed.fee]);
       if (fromUS && toUS) { items.push([`US ticket tax (${t.us.excisePct}%)`, fare * t.us.excisePct / 100], ['US flight segment fee', t.us.segment]); sept11(); }
       else if (fromUS) { items.push(['US departure tax', t.us.departure]); sept11(); }
       else if (toUS) items.push(...leaveFees(leg.from, mi), ...arrivalUS());
@@ -871,7 +872,7 @@ function CostView({ settings, request }) {
                 <div className="field"><span>ZED level</span>
                   <div className="chips tight">
                     {['L', 'M', 'H'].map(v => {
-                      const cur = l.level || (t?.levels[l.airline]) || 'M';
+                      const cur = l.level || (t?.levels[l.airline]) || t?.zed.defaultLevel || 'L';
                       return <button key={v} type="button" className="chip" aria-pressed={cur === v} onClick={() => setLeg(i, { level: v })}>{LEVEL_NAME[v]}</button>;
                     })}
                   </div>
@@ -902,7 +903,7 @@ function CostView({ settings, request }) {
               </ul>
             </details>
           ))}
-          {mode === 'zed' && t.zed.sample && <div className="notice">These ZED prices are a sample. The admin can enter your real ZED chart in Settings → Cost tables.</div>}
+          {mode === 'zed' && t.zed.sample && <div className="notice">ZED fares are estimated from real myIDTravel prices (Low fares match well; Medium and High are rougher). Each airline charges in its own currency, so the dollar amount can differ a little.</div>}
           <p className="hint">An estimate in US dollars from Waypoint's cost tables (updated {t.updated}). The real amount is on your employee travel site when you list or pay. Airlines can add their own service charges.</p>
         </section>
       )}
@@ -953,6 +954,16 @@ function AdminCostTables() {
       <label className="field block"><span>Business costs this many times economy</span>
         <input type="number" inputMode="decimal" step="0.1" defaultValue={t.zed.businessFactor} onBlur={e => save({ zed: { businessFactor: e.target.value } })} />
       </label>
+      <div className="cost-grid">
+        <label className="field"><span>myIDTravel fee per flight</span>
+          <input type="number" inputMode="decimal" step="0.01" defaultValue={t.zed.fee} onBlur={e => save({ zed: { fee: e.target.value } })} />
+        </label>
+        <label className="field"><span>Level for airlines not listed</span>
+          <select defaultValue={t.zed.defaultLevel || 'L'} onChange={e => save({ zed: { defaultLevel: e.target.value } })}>
+            <option value="L">Low</option><option value="M">Medium</option><option value="H">High</option>
+          </select>
+        </label>
+      </div>
       <label className="field block"><span>ZED level by airline: code and L, M or H (one per line, e.g. "AF H")</span>
         <textarea rows={5} value={txt.levels} onChange={e => setTxt({ ...txt, levels: e.target.value })} placeholder={'AF H\nKL M\nVS M'} />
       </label>
