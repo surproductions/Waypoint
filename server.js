@@ -42,7 +42,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.84';
+const VERSION = '2026-10-03.85';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -716,6 +716,23 @@ app.get('/api/wxrisk', wrap(async (req, res) => {
         () => weather.forecastAt(now.lat, now.lon, t)).catch(() => null);
     }
     out[`${icao}@${ms}`] = { ...riskFrom(Number.isFinite(t) && t - Date.now() > 6 * 3600e3 ? null : now, fc), category: now?.category || null };
+  }));
+  res.json(out);
+}));
+
+// Weather where each flight on Home lands, at its arrival time (Open-Meteo, free, no key).
+// at=MSP@1791600000000,ATL@...; up to 16; each airport-hour saved an hour for everyone.
+app.get('/api/trip-weather', wrap(async (req, res) => {
+  const items = String(req.query.at || '').split(',').map(x => x.split('@')).filter(x => /^[A-Z]{3}$/.test(x[0]) && Number(x[1])).slice(0, 16);
+  const out = {};
+  await Promise.all(items.map(async ([code, ms]) => {
+    const ap = places.info(code);
+    const t = Math.round(Number(ms) / 3600e3) * 3600e3;
+    if (!ap || ap.lat == null) return;
+    const fc = await cached(`fcap:${code}:${t}`, 60 * 60e3, noStats(), () => weather.forecastAt(ap.lat, ap.lon, t)).catch(() => null);
+    if (!fc) return;
+    const storm = /thunder/i.test(fc.condition || '') || (fc.precipChance >= 70 && (fc.gustKt || 0) >= 30) || /heavy snow|freezing/i.test(fc.condition || '');
+    out[`${code}@${ms}`] = { tempF: fc.tempF, condition: fc.condition, precipChance: fc.precipChance, gustKt: fc.gustKt, storm };
   }));
   res.json(out);
 }));

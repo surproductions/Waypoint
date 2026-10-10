@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.84';
+const APP_VERSION = '2026-10-03.85';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -3571,7 +3571,7 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
 /* ---------- standby plan ---------- */
 // A saved flight on Home, laid out like the flight screen's top card.
 // st is the live status from "Refresh live status" (or undefined before that).
-function PlanFlightCard({ s, st, mark, onOpen, picked }) {
+function PlanFlightCard({ s, st, mark, onOpen, picked, wx }) {
   const ap = useAirports([s.dep, s.arr]);
   const [, tick] = useState(0);
   useEffect(() => { const id = setInterval(() => tick(n => n + 1), 60000); return () => clearInterval(id); }, []);
@@ -3635,6 +3635,12 @@ function PlanFlightCard({ s, st, mark, onOpen, picked }) {
         ) : null}
         {onOpen && <span className="seg-chev" aria-hidden="true">›</span>}
       </span>
+      {wx && (
+        <span className={wx.storm ? 'plan-wx warn-text' : 'plan-wx'}>
+          {wx.storm ? 'Storms possible' : 'Landing to'} in {s.arr}: {wx.tempF != null ? `${wx.tempF}°F` : ''}{wx.condition ? `, ${wx.condition.toLowerCase()}` : ''}
+          {wx.precipChance >= 40 ? ` (${wx.precipChance}% chance of rain)` : ''}
+        </span>
+      )}
       {st && (st.error || st.missing) && (
         <span className="meta-line warn-text">
           {st.error ? `Couldn't update: ${st.error}` : 'Not on the airline schedule for this date'}
@@ -3644,8 +3650,50 @@ function PlanFlightCard({ s, st, mark, onOpen, picked }) {
   );
 }
 
+// Forecast where each flight on Home lands, at its landing time (free; saved an hour on the phone).
+function useTripWeather(plans, status, settings) {
+  const items = [];
+  for (const p of plans) for (const o of p.options) for (const s of o.segments) {
+    const live = status[segKey(s)];
+    const arrAbs = (live && !live.error && live.arrAbs) || s.arrAbs;
+    if (arrAbs && arrAbs > Date.now() - 3600e3 && arrAbs < Date.now() + 15 * 86400e3) items.push(`${s.arr}@${Math.round(arrAbs / 3600e3) * 3600e3}`);
+  }
+  const key = [...new Set(items)].sort().slice(0, 16).join(',');
+  const [wx, setWx] = useState({});
+  useEffect(() => {
+    if (!key || !navigator.onLine) return undefined;
+    let alive = true;
+    apiCached('/api/trip-weather', { at: key }, settings, 60 * 60e3).then(d => alive && setWx(d)).catch(() => {});
+    return () => { alive = false; };
+  }, [key]);
+  return s => {
+    const live = status[segKey(s)];
+    const arrAbs = (live && !live.error && live.arrAbs) || s.arrAbs;
+    return arrAbs ? wx[`${s.arr}@${Math.round(arrAbs / 3600e3) * 3600e3}`] || null : null;
+  };
+}
+
+// Plan B: is this option in trouble? Cancelled, 30+ min late, a missed/tight connection, or a Heavy estimate.
+function optionTrouble(o, status, settings) {
+  for (let k = 0; k < o.segments.length; k++) {
+    const s = o.segments[k], st = status[segKey(s)];
+    const live = st && !st.error && !st.missing ? st : null;
+    if (live && (live.status === 'cancelled' || live.cancelled)) return { why: `${s.flight} is cancelled`, from: k };
+    const next = o.segments[k + 1];
+    if (live && live.delay && next && s.arrAbs && next.depAbs) {
+      const spare = (next.depAbs - (s.arrAbs + live.delay * 60000)) / 60000;
+      if (spare < 0) return { why: `the connection in ${s.arr} will likely be missed`, from: k + 1, at: s.arr };
+    }
+    if (live && live.delay >= 30) return { why: `${s.flight} is ${live.delay} min late`, from: k };
+  }
+  const heavy = o.segments.find(s => (s.est || '').toLowerCase() === 'heavy');
+  if (heavy && heavy.depAbs && heavy.depAbs > Date.now()) return { why: `${heavy.flight} looks Heavy for standby`, from: o.segments.indexOf(heavy), soft: true };
+  return null;
+}
+
 function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, onEnableAlerts }) {
   const [status, setStatus] = useState({});
+  const wxFor = useTripWeather(plans, status, settings);
   const [busy, setBusy] = useState('');
 
   const move = (pi, oi, d) => setPlans(ps => ps.map((p, i) => {
@@ -3863,7 +3911,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                     const st = status[segKey(s)];
                     return (
                       <div key={segKey(s)} className="plan-seg">
-                        <PlanFlightCard s={s} st={st} mark={marks[segKey(s)]} picked={selecting && picked.has(optId(p, o))}
+                        <PlanFlightCard s={s} st={st} wx={wxFor(s)} mark={marks[segKey(s)]} picked={selecting && picked.has(optId(p, o))}
                           onOpen={selecting ? () => toggle([optId(p, o)]) : onOpenFlight ? () => onOpenFlight(s) : null} />
                         {(() => {
                           // Delay rescue: does a late flight break the next connection?
@@ -3890,6 +3938,23 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                       </div>
                     );
                   })}
+                  {!readOnly && !selecting && (() => {
+                    const t = optionTrouble(o, status, settings);
+                    if (!t) return null;
+                    const rest = o.segments.slice(t.from);
+                    const segs = t.at ? [{ ...rest[0], dep: t.at }, ...rest.slice(1)] : rest;
+                    const last = o.segments[o.segments.length - 1];
+                    const hasBackup = oi < p.options.length - 1;
+                    return (
+                      <div className={t.soft ? 'plan-b soft' : 'plan-b'}>
+                        <b>Plan B</b>
+                        <span>{t.why[0].toUpperCase() + t.why.slice(1)}.{hasBackup ? ` Your Backup ${oi + 1} is below, or` : ''} see the next ways to {last.arr}.</span>
+                        <button type="button" className="loads-btn compact" data-haptic onClick={() => onLoads({ segments: segs, view: 'backups' })}>
+                          Next flights to {last.arr}
+                        </button>
+                      </div>
+                    );
+                  })()}
                   {!readOnly && !selecting && <div className="plan-actions">
                     <button type="button" className="loads-btn compact" onClick={() => onLoads({ segments: o.segments })}>Loads</button>
                     {onFlew && (isFlown(o.segments)

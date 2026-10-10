@@ -1433,3 +1433,10 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.auth-i
 .live-price p { margin: 4px 0; }
 .live-big { font: 700 24px var(--display); color: var(--ok); margin-right: 4px; }
 .live-price.compact .live-big { font-size: 20px; }
+.plan-wx { display: block; margin-top: 6px; font-size: 13px; color: var(--ink-2); text-align: left; }
+.plan-b { display: grid; gap: 6px; margin: 8px 0 4px; padding: 10px 12px; border-radius: 12px;
+  background: color-mix(in srgb, var(--warn) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); font-size: 14px; }
+.plan-b.soft { background: color-mix(in srgb, var(--airway) 10%, transparent); border-color: color-mix(in srgb, var(--airway) 30%, transparent); }
+.plan-b b { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--warn); }
+.plan-b.soft b { color: var(--airway); }
+.plan-b .loads-btn { justify-self: start; }
