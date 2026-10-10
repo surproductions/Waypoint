@@ -238,10 +238,11 @@ iPhone (often saved to the Home Screen).
   tapping one fills Routes and searches (autoSearch). Counts as a lookup.
 - Routes → Cost (CostView, estimateCost; lib/costs.js tables via GET /api/cost-tables, admin PUT
   /api/admin/cost-tables {…|reset}, Upstash cfg:costs; Settings → Cost tables): Delta non-rev = taxes only
-  on flights coming back INTO the US (leaving-country fees + UK APD by band, US arrival/customs/immigration/
-  APHIS, Sept 11 fee if connecting on domestically); ZED = per flight a fare from the zone (miles via
+  on flights coming back INTO the US: US arrival/customs/immigration/APHIS (a real JNB-ATL quote was $41.72 =
+  just these), Sept 11 fee if connecting on domestically; leaving-country fees + UK APD only if the admin turns
+  on delta.leaveFees; ZED = per flight a fare from the zone (miles via
   codeMiles: 450/750/1600/3200/4080/5000/6100/7100/∞) × Low/Medium/High level (levels table by airline,
-  default Medium, changeable per flight) × businessFactor, plus that flight's taxes. One way, round trip
+  else zed.defaultLevel, changeable per flight) × businessFactor, plus that flight's taxes. One way, round trip
   (outbound legs reversed) or multi-city. Home trips' "Estimate cost" prefills it (costRequest). All USD
   estimates; the default ZED chart (zed.sample) is calibrated on real myIDTravel quotes (Etihad JFK-AUH zone 8
   Low 410 AED ≈ $112, Saudia AUH-RUH zone 2 Low $29; Medium/High guessed) until the admin saves all 9 zones.

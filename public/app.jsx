@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.93';
+const APP_VERSION = '2026-10-03.94';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -805,7 +805,7 @@ function estimateCost(legs, mode, cabin, t) {
     const sept11 = () => { if (sept11Used < 2) { items.push(['September 11 security fee', t.us.sept11]); sept11Used++; } };
     if (mode === 'delta') {
       if (!fromUS && toUS) {
-        items.push(...leaveFees(leg.from, mi), ...arrivalUS());
+        items.push(...(t.delta?.leaveFees ? leaveFees(leg.from, mi) : []), ...arrivalUS());
         const next = legs[i + 1];
         if (next && US_LIKE.has(cc(next.from)) && US_LIKE.has(cc(next.to))) sept11();
       }
@@ -942,6 +942,10 @@ function AdminCostTables() {
           </label>
         ))}
       </div>
+      <label className="check">
+        <input type="checkbox" defaultChecked={!!t.delta?.leaveFees} onChange={e => save({ delta: { leaveFees: e.target.checked } })} />
+        <span>Delta non-rev: also add the other country's leaving taxes (off: only the US arrival fees, which matched a real Johannesburg → Atlanta quote)</span>
+      </label>
       <label className="field block"><span>Taxes and fees for leaving a country: code, economy, business (one per line, e.g. "FR 55 150")</span>
         <textarea rows={6} value={txt.countries} onChange={e => setTxt({ ...txt, countries: e.target.value })} />
       </label>
