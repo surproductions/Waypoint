@@ -239,8 +239,10 @@ iPhone (often saved to the Home Screen).
 - Routes → Cost (CostView, estimateCost; lib/costs.js tables via GET /api/cost-tables, admin PUT
   /api/admin/cost-tables {…|reset}, Upstash cfg:costs; Settings → Cost tables): Delta non-rev = taxes only
   on flights coming back INTO the US: US arrival/customs/immigration/APHIS + what leaving that airport adds, which
-  differs by airport: deltaAirports (economy, from real quotes: JNB 0, CDG 75.59, YYC 41.87) else the country table + UK APD
-  as a rough guess (delta.leaveFees); Sept 11 fee if connecting on domestically. No $23.40
+  differs by airport: deltaAirports (economy, from real quotes: JNB 0, CDG 75.59, YYC 41.87), else airportFees (researched Oct
+  2026: [USD, how worked out] for ~20 airports: Canada AIF+tax+ATSC, UK APD Band B + charge, AMS/FRA/MUC, NRT/HND,
+  ICN, MEX, CUN; shown with a note), else the country table + UK APD (US always Band B) as a rough guess
+  (delta.leaveFees); Sept 11 fee if connecting on domestically. No $23.40
   arrival tax from t.zone (Canada except far-north/Edmonton/Newfoundland, plus Mexican border airports: the
   225-mile zone pays domestic ticket tax instead; seen on a real YYC-MSP breakdown). RealQuote ("Know the real
   price?", one Delta flight into the US) → POST /api/cost-quote {from,to,total} (signed in, 20/day each):

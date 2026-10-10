@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.96';
+const APP_VERSION = '2026-10-03.97';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -788,11 +788,12 @@ const LEVEL_NAME = { L: 'Low', M: 'Medium', H: 'High' };
 function estimateCost(legs, mode, cabin, t) {
   const prem = cabin === 'business' ? 1 : 0;
   const cc = code => places.airportBy.get(code)?.[3] || '';
-  const leaveFees = (from, mi) => {
+  const leaveFees = (from, mi, to) => {
     const c = cc(from), items = [];
     const row = t.countries[c] || t.other;
     if (row[prem]) items.push([`Taxes and fees for leaving ${countryName(c) || from}`, row[prem]]);
-    if (c === 'GB') items.push(['UK Air Passenger Duty', t.apd[prem ? 'prem' : 'econ'][mi <= 2000 ? 0 : mi <= 5500 ? 1 : 2]]);
+    // APD bands go by the destination country; the US is always Band B.
+    if (c === 'GB') items.push(['UK Air Passenger Duty', t.apd[prem ? 'prem' : 'econ'][US_LIKE.has(cc(to)) ? 1 : mi <= 2000 ? 0 : mi <= 5500 ? 1 : 2]]);
     return items;
   };
   // Near-border Canada/Mexico airports (t.zone) don't pay the US arrival tax; they pay the domestic ticket
@@ -809,9 +810,11 @@ function estimateCost(legs, mode, cabin, t) {
     const sept11 = () => { if (sept11Used < 2) { items.push(['September 11 security fee', t.us.sept11]); sept11Used++; } };
     if (mode === 'delta') {
       if (!fromUS && toUS) {
-        const known = t.deltaAirports?.[leg.from];
+        // Best first: a real quote someone saved, then researched figures, then the country as a rough guess.
+        const known = t.deltaAirports?.[leg.from], researched = t.airportFees?.[leg.from];
         if (known != null && !prem) { if (known) items.push([`Taxes and fees for leaving ${leg.from} (from a real quote)`, known]); }
-        else if (t.delta?.leaveFees) items.push(...leaveFees(leg.from, mi).map(([k, v]) => [`${k} (rough guess)`, v]));
+        else if (researched && !prem) items.push([`Taxes and fees for leaving ${leg.from} (researched estimate)`, researched[0], researched[1]]);
+        else if (t.delta?.leaveFees) items.push(...leaveFees(leg.from, mi, leg.to).map(([k, v]) => [`${k} (rough guess)`, v]));
         items.push(...arrivalUS(leg.from));
         const next = legs[i + 1];
         if (next && US_LIKE.has(cc(next.from)) && US_LIKE.has(cc(next.to))) sept11();
@@ -823,10 +826,10 @@ function estimateCost(legs, mode, cabin, t) {
       if (fromUS && toUS) { items.push([`US ticket tax (${t.us.excisePct}%)`, fare * t.us.excisePct / 100], ['US flight segment fee', t.us.segment]); sept11(); }
       else if (fromUS) { items.push(['US departure tax', t.us.departure]); sept11(); }
       else if (toUS) {
-        items.push(...leaveFees(leg.from, mi), ...arrivalUS(leg.from));
+        items.push(...leaveFees(leg.from, mi, leg.to), ...arrivalUS(leg.from));
         if (nearBorder(leg.from) && fare) items.push([`US ticket tax (${t.us.excisePct}%)`, fare * t.us.excisePct / 100], ['US flight segment fee', t.us.segment]);
       }
-      else items.push(...leaveFees(leg.from, mi));
+      else items.push(...leaveFees(leg.from, mi, leg.to));
     }
     const taxes = items.reduce((a, [, v]) => a + v, 0);
     return { ...leg, mi, zone, level, fare, items, taxes, total: fare + taxes, free: mode === 'delta' && !items.length };
@@ -908,7 +911,7 @@ function CostView({ settings, request }) {
               </summary>
               <ul>
                 {mode === 'zed' && <li><span>ZED fare{cabin === 'business' ? ' (business)' : ''}</span><span>{money(l.fare)}</span></li>}
-                {l.items.map(([k, v], j) => <li key={j}><span>{k}</span><span>{money(v)}</span></li>)}
+                {l.items.map(([k, v, note], j) => <li key={j}><span>{k}{note && <small className="cost-note">{note}</small>}</span><span>{money(v)}</span></li>)}
                 {l.free && <li className="meta-line">Delta non-rev: no taxes on this flight.</li>}
               </ul>
             </details>
@@ -967,6 +970,7 @@ function AdminCostTables() {
     levels: Object.entries(d.levels).map(([a, l]) => `${a} ${l}`).join('\n'),
     zones: d.zed.zones.map(z => z.join(' ')).join('\n'),
     deltaAirports: Object.entries(d.deltaAirports || {}).map(([c, v]) => `${c} ${v}`).join('\n'),
+    airportFees: Object.entries(d.airportFees || {}).map(([c, [v]]) => `${c} ${v}`).join('\n'),
   });
   if (!t) return null;
   const save = async patch => {
@@ -993,6 +997,9 @@ function AdminCostTables() {
       </label>
       <label className="field block"><span>Delta non-rev, leaving an airport (economy, from real quotes): code and amount, one per line, e.g. "CDG 75.59"</span>
         <textarea rows={4} value={txt.deltaAirports} onChange={e => setTxt({ ...txt, deltaAirports: e.target.value })} />
+      </label>
+      <label className="field block"><span>Researched amounts for leaving an airport (used until someone saves a real price): code and amount</span>
+        <textarea rows={6} value={txt.airportFees} onChange={e => setTxt({ ...txt, airportFees: e.target.value })} />
       </label>
       <label className="field block"><span>Taxes and fees for leaving a country: code, economy, business (one per line, e.g. "FR 55 150")</span>
         <textarea rows={6} value={txt.countries} onChange={e => setTxt({ ...txt, countries: e.target.value })} />
@@ -1025,6 +1032,7 @@ function AdminCostTables() {
           levels: Object.fromEntries(lines(txt.levels).map(([a, l]) => [a.toUpperCase(), String(l || '').toUpperCase()[0]])),
           zed: { zones: lines(txt.zones).slice(0, 9) },
           deltaAirports: Object.fromEntries(lines(txt.deltaAirports).map(([c, v]) => [c.toUpperCase(), v ?? 0])),
+          airportFees: Object.fromEntries(lines(txt.airportFees).map(([c, v]) => [c.toUpperCase(), v ?? 0])),
         })}>Save tables</button>
         <button type="button" className="link" onClick={() => confirm('Put every cost table back to Waypoint’s starting figures?') && save({ reset: true })}>Reset to defaults</button>
       </div>
