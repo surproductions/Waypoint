@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.90';
+const APP_VERSION = '2026-10-03.91';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -5589,6 +5589,46 @@ function AdminLimits({ limits, onSaved }) {
   );
 }
 
+// Admin: who's using Waypoint, how fast the flight data allowance is going, top routes, and who's
+// close to their limits.
+function AdminDashboard({ active }) {
+  const [d, setD] = useState(null);
+  useEffect(() => { if (active) fetch('/api/admin/dashboard').then(r => r.json()).then(setD).catch(() => {}); }, [active]);
+  if (!d || !d.people) return null;
+  const pace = s => {
+    if (!s.limit) return `${s.used.toLocaleString()} used (no limit set)`;
+    const projected = Math.round(s.used / Math.max(1, d.dayOfMonth) * d.daysInMonth);
+    return `${s.used.toLocaleString()} of ${s.limit.toLocaleString()} · on pace for ~${projected.toLocaleString()} this month${projected > s.limit ? ' (over the limit)' : ''}`;
+  };
+  return (
+    <section className="panel dash">
+      <h2>Usage</h2>
+      <div className="yir-grid">
+        <div><b>{d.people.today}</b><span>people today</span></div>
+        <div><b>{d.people.week}</b><span>this week</span></div>
+        <div><b>{d.people.total}<small>/{d.people.max}</small></b><span>accounts</span></div>
+      </div>
+      <span className="lbl">Flight data this month</span>
+      <ul className="dash-list">
+        {d.services.map(s => {
+          const projected = s.limit ? Math.round(s.used / Math.max(1, d.dayOfMonth) * d.daysInMonth) : 0;
+          return <li key={s.id} className={s.limit && projected > s.limit ? 'warn-text' : ''}><b>{s.name}</b> {pace(s)}</li>;
+        })}
+      </ul>
+      {d.topRoutes.length > 0 && (
+        <>
+          <span className="lbl">Most-searched routes this month</span>
+          <ol className="dash-list">{d.topRoutes.map(r => <li key={r.route}><b>{r.route.replace('-', ' → ')}</b> · {r.n} search{r.n === 1 ? '' : 'es'}</li>)}</ol>
+        </>
+      )}
+      <span className="lbl">Close to their limits</span>
+      {d.near.length ? <ul className="dash-list">{d.near.map(n => <li key={n.name}><b>{n.name}</b>: {n.flags.join(', ')}</li>)}</ul>
+        : <p className="meta-line">Nobody right now.</p>}
+      <p className="hint">{d.devices} devices signed in. "On pace" assumes the rest of the month goes like the days so far, which helps you decide when to upgrade a plan.</p>
+    </section>
+  );
+}
+
 function AdminPanel({ active }) {
   const [state, setState] = useState({ status: 'loading' });
   const [msg, setMsg] = useState('');
@@ -5972,6 +6012,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
         <div className="actions"><button type="button" className="secondary" onClick={() => window.dispatchEvent(new Event('wp-a2hs'))}>Show me how</button></div>
       </section>
 
+      {admin && <AdminDashboard active={active} />}
       {admin && <AdminPanel active={active} />}
 
       {admin && <AdminKeys onSaved={onKeysChanged} />}
@@ -6149,6 +6190,13 @@ const HELP = [
   { k: ['map', 'places', 'visited', 'been', 'countries'], a: 'The Map tab shows places you\'ve been. Type an airport or city, pick it, then tap "Add to map".', tab: 'map' },
   { k: ['appearance', 'settings', 'profile', 'dark', 'light', 'mode', 'theme', 'color', 'icon', 'sign', 'out'], a: 'Tap your profile icon at the top right for icon color, Appearance (System, Light, Dark), your home airport and airline, All settings, and Sign out.' },
   { k: ['home', 'airport', 'default', 'airline', 'usual'], a: 'Set your home airport and usual airline from your profile icon (top right) → Your defaults. Routes and Flights start from them.' },
+  { k: ['offline', 'signal', 'internet', 'wifi'], a: 'Waypoint works without signal: your trips, gates, My flights and the map are saved on the phone and open offline. Live times update when you are back online.' },
+  { k: ['plan', 'b', 'backup', 'cancelled', 'misconnect'], a: 'When a flight on Home is cancelled, 30+ minutes late, will miss its connection or looks Heavy, a Plan B box appears on the trip with the next flights to your destination. Phone alerts also warn you about tight connections.' },
+  { k: ['checklist', 'list', 'reminder', 'remind'], a: 'Each trip on Home has a Checklist: list for the flight, check in, dress code, passport for trips abroad, leave for the airport. Tick them off, add any to your calendar, or add your own.' },
+  { k: ['companion', 'companions', 'together', 'friend', 'family'], a: 'On a trip, tap "Send to a travel companion" and enter their Waypoint email. It lands in their bell and one tap adds it to their Home. Then "I got on" or "Didn\u2019t get on" tells everyone on the trip.' },
+  { k: ['price', 'fare', 'watch', 'drop', 'cheap'], a: 'Tap "Check live price" on a flight for today\u2019s Google Flights price, then "Alert me if it drops" to watch it. Waypoint checks about once a day. Manage watches in Settings → Price watches.' },
+  { k: ['anywhere', 'where', 'go', 'destinations', 'spontaneous'], a: 'Routes → Anywhere shows every nonstop from your airport on a day, the best standby chances first. Tap a city to see its flights.' },
+  { k: ['year', 'review', 'stats', 'miles'], a: 'Flights → My flights → Year shows your year in flights: miles, hours, airports, countries, your longest flight and favorite plane. Share it as a picture.' },
   { k: ['screen', 'install', 'homescreen', 'icon', 'add'], a: 'To use Waypoint like an app on iPhone: in Safari tap Share (the square with an up arrow), then Add to Home Screen, then Add. Open it from the new icon. Settings → Add to Home Screen shows the steps with pictures.' },
   { k: ['lookups', 'limit', 'paused', 'quota', 'lookup'], a: 'Flight data is shared by everyone and has a monthly allowance. Each person gets a number of live lookups a day (searches, status, boards that need fresh data); results someone looked up recently are free. If the month\u2019s data runs out, live lookups pause until the 1st, but saved results and Home keep working. Settings shows your lookups left today.' },
   { k: ['face', 'faceid', 'touch', 'passkey', 'biometric'], a: 'Sign in with Face ID: open your profile icon → All settings → Your account → Turn on Face ID. After that, tap "Sign in with Face ID" on the sign-in screen instead of waiting for an email code. Your face never leaves your phone; email codes still work.' },

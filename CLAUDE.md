@@ -218,6 +218,29 @@ iPhone (often saved to the Home Screen).
 - lib/aerodatabox.js: RapidAPI, 1 req/sec queue; departures and arrivals boards by 12h windows,
   flight by number/date, flights by tail number (where's my plane).
 - lib/store.js: optional Upstash Redis shared cache (gzip), usage counters.
+- Offline (public/sw.js): Waypoint's own files network-first with the saved copy as fallback, cdnjs
+  React/Babel and /api/logo cache-first (wp-shell-v1); other /api never cached by the worker. Root keeps
+  the last /api/auth/me in localStorage wp.me and opens the app from it with no signal; apiCached falls
+  back to any old copy when the network fails ({stale}); OfflineBanner says so.
+- Home extras: weather where each flight lands (useTripWeather → GET /api/trip-weather?at=IATA@ms,…,
+  Open-Meteo, cached an hour; storms flagged); Plan B box (optionTrouble: cancelled, 30+ late, missed
+  connection, or Heavy) → backups view to the final airport; TripChecklist (plan.checklist {done, custom},
+  synced with the trip; calendar via reminderUrl); Companions (POST /api/companions/send by member email →
+  their bell, tr:<id> 60 days, ?trip=<id> opens openSharedTrip; plan.companions [{id,name}];
+  /api/companions/notify "got on / didn't get on", 30 per hour). alerts.run also pushes tight/missed
+  connections (next flight in the same option; spare < 40 min; once per level).
+- Fare watch (lib/farewatch.js, fw:all; GET/POST/DELETE /api/farewatch): "Alert me if it drops" under a
+  live price; max 5 per person; alerts.run checks ~15 due watches per run, each about once a day, via
+  livePrice (serpapi limit applies); drop of $10+ or target reached → bell + that phone's push. Settings →
+  Price watches.
+- Routes → Anywhere (AnywhereView; GET /api/anywhere?from&date&airline): nonstop destinations from the
+  weekly route list, ranked by the best lib/odds estimate (freq-aware), flights within 45 min skipped;
+  tapping one fills Routes and searches (autoSearch). Counts as a lookup.
+- My flights → Year (YearInReview): miles (codeMiles from the airport list), hours, airports, countries,
+  longest, busiest month, favorite plane; "Share as a picture" draws a 1080×1350 canvas → navigator.share.
+- Admin Settings → Usage (AdminDashboard; GET /api/admin/dashboard): people today/week/month, devices,
+  each service's use with a month-end projection, top searched routes (st:routes:<YYYY-MM>, counts only),
+  and people at 80%+ of daily lookups or Claude credits.
 - Sync (lib/sync.js; GET /api/sync?have=list:at,..., PUT /api/sync/:list {v}, 400 KB per list, own
   600 KB body limit): trips on Home ('plans'), My flights ('flown'), My map ('visited') and saved
   itineraries ('itineraries') are kept per account in Upstash sy:<accountId>:<list> = { v, at } as

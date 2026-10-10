@@ -44,7 +44,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.90';
+const VERSION = '2026-10-03.91';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -391,12 +391,58 @@ function num(v, def, min, max) {
   return Number.isFinite(n) && v !== '' ? Math.min(max, Math.max(min, Math.round(n))) : def;
 }
 
+// Admin dashboard: most-searched routes this month (counts only, no one's name), kept in Upstash
+// st:routes:<YYYY-MM>, saved at most once a minute.
+const routeCounts = { month: '', counts: null, dirty: false };
+async function routeStats() {
+  const m = store.month();
+  if (routeCounts.month !== m) {
+    routeCounts.month = m;
+    routeCounts.counts = (await store.get('st:routes:' + m).catch(() => null)) || {};
+  }
+  return routeCounts.counts;
+}
+function countRoute(from, to) {
+  routeStats().then(c => { const k = `${from}-${to}`; c[k] = (c[k] || 0) + 1; routeCounts.dirty = true; }).catch(() => {});
+}
+setInterval(() => {
+  if (!routeCounts.dirty) return;
+  routeCounts.dirty = false;
+  store.set('st:routes:' + routeCounts.month, routeCounts.counts, 70 * 86400).catch(() => {});
+}, 60e3).unref?.();
+
+app.get('/api/admin/dashboard', wrap(async (req, res) => {
+  const users = (await accounts.listUsers()).filter(u => u.status === 'active');
+  const now = Date.now();
+  const seen = days => users.filter(u => u.lastSeen && now - u.lastSeen < days * 86400e3).length;
+  const q = quota.settings();
+  const near = [];
+  for (const u of users) {
+    const [looked, cr] = await Promise.all([quota.lookupsToday(u.id).catch(() => 0), credits.status(u.id).catch(() => null)]);
+    const flags = [];
+    if (q.daily && looked >= q.daily * 0.8) flags.push(`${looked} of ${q.daily} lookups today`);
+    if (cr && keys.get('claude') && cr.limit && cr.used >= cr.limit * 0.8) flags.push(`${cr.used} of ${cr.limit} Claude credits`);
+    if (flags.length) near.push({ name: u.name, flags });
+  }
+  const counts = await routeStats();
+  const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([route, n]) => ({ route, n }));
+  res.json({
+    people: { total: users.length, today: seen(1), week: seen(7), month: seen(30), max: (await accounts.usage()).maxUsers },
+    devices: (await accounts.usage()).sessions,
+    services: (await quota.status('admin', true)).services || [],
+    dayOfMonth: new Date().getUTCDate(),
+    daysInMonth: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 0)).getUTCDate(),
+    topRoutes: top, near,
+  });
+}));
+
 app.get('/api/search', wrap(async (req, res) => {
   const apiKey = apiKeyFrom(req);
   const stats = { calls: 0, cached: 0, truncated: false };
   const from = airportCode(req.query.from, 'From');
   const to = airportCode(req.query.to, 'To');
   if (from === to) throw new HttpError('From and To need to be different airports.');
+  countRoute(from, to);
   const opts = {
     from,
     to,
