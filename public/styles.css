@@ -1427,3 +1427,9 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.auth-i
 @media (max-height: 900px) { .board-row.r4 { display: none; } }
 @media (max-height: 780px) { .board-row.r3 { display: none; } .auth-hero .auth-tag { display: none; } }
 @media (max-height: 680px) { .board-row.r2 { display: none; } }
+.live-btn { margin-top: 8px; }
+.link.live-btn { display: inline-block; font-size: 14px; }
+.live-price { margin-top: 8px; }
+.live-price p { margin: 4px 0; }
+.live-big { font: 700 24px var(--display); color: var(--ok); margin-right: 4px; }
+.live-price.compact .live-big { font-size: 20px; }

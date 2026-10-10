@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.82';
+const APP_VERSION = '2026-10-03.83';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -553,7 +553,7 @@ const STOP_OPTIONS = [
 ];
 const PAGE = 40;
 
-function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDest, onAddPlan, added, feed }) {
+function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDest, onAddPlan, added, feed, settings }) {
   const marks = React.useContext(MarksContext);
   const first = it.legs[0];
   const last = it.legs[it.legs.length - 1];
@@ -617,6 +617,9 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
         plus={totalDays} mid={<>{fmtDur(it.totalMin)}<small>{it.stops ? `${stopsLabel(it.stops)} · ${it.airports.slice(1, -1).join(', ')}` : 'Nonstop'}</small></>} />
       </button>
       <div className="itin-span">{fmtDay(first.depDate)}</div>
+      {settings?.hasLive && (
+        <LivePrice compact dep={first.dep} arr={last.arr} date={first.depDate} flights={it.legs.map(l => l.flight)} settings={settings} />
+      )}
       {odds && (
         <div className="odds-row">
           <span className="lbl">Standby estimate</span> <OddsTag odds={odds.trip} />
@@ -670,7 +673,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
   );
 }
 
-function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilter, fares, onAddPlan, inPlan }) {
+function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilter, fares, onAddPlan, inPlan, settings }) {
   const feed = useLoadsFeed();
   const [shown, setShown] = useState(PAGE);
   const list = useMemo(() => {
@@ -751,7 +754,7 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
             <ItinCard key={it.id} it={it} onOpenFlight={onOpenFlight} onLoads={onLoads} feed={feed}
               onAddPlan={onAddPlan} added={inPlan ? inPlan(it.legs.map(toSeg)) : false}
               later={laterCount(it)} price={priceFor(it)} risk={risk} odds={oddsFor(it)}
-              showDest={query.to !== it.dest ? it.dest : null} />
+              showDest={query.to !== it.dest ? it.dest : null} settings={settings} />
           ))}
           {shown < list.length && (
             <button className="secondary more" onClick={() => setShown(s => s + PAGE)}>
@@ -997,7 +1000,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
               ))}
             </div>
           )}
-          <ResultList key={direction + current.stats?.ms} data={current} stops={stops} sort={sort} query={currentQuery} onOpenFlight={onOpenFlight} onLoads={onLoads}
+          <ResultList settings={settings} key={direction + current.stats?.ms} data={current} stops={stops} sort={sort} query={currentQuery} onOpenFlight={onOpenFlight} onLoads={onLoads}
             destFilter={direction === 'out' ? destFilter : ''} fares={direction === 'out' ? state.fares : null}
             onAddPlan={onAddPlan} inPlan={inPlan} />
         </section>
@@ -2512,7 +2515,7 @@ function PlaneCard({ e }) {
   );
 }
 
-function LegDetail({ e, checked, flight, actions }) {
+function LegDetail({ e, checked, flight, actions, settings }) {
   const t = e.times;
   const depBest = t.actDep || t.estDep;
   const arrBest = t.actArr || t.estArr;
@@ -2528,6 +2531,12 @@ function LegDetail({ e, checked, flight, actions }) {
           flight, date: e.times.schedDep?.date, dep: e.dep, arr: e.arr, airline: e.airline,
           time: e.airlineSchedule?.schedDep || e.times.schedDep?.time, depAbs: e.depAbs,
         }} />
+      </section>
+    )}
+    {flight && settings?.hasLive && (
+      <section className="panel">
+        <span className="lbl">Price</span>
+        <LivePrice dep={e.dep} arr={e.arr} date={e.times.schedDep?.date} flights={[flight]} settings={settings} />
       </section>
     )}
     <FlightProgress e={e} />
@@ -2799,7 +2808,7 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
             </div>
           )}
           {d.adbCheck?.error && <p className="meta-line">Couldn't check the airline's schedule: {d.adbCheck.error}</p>}
-          {d.legs.map((e, i) => <LegDetail key={i} e={e} flight={d.flight} checked={d.adbCheck?.found === true} />)}
+          {d.legs.map((e, i) => <LegDetail key={i} e={e} flight={d.flight} checked={d.adbCheck?.found === true} settings={settings} />)}
           {d.runDays?.length > 0 && d.legs.length > 0 && (
             <p className="meta-line">Scheduled on: {d.runDays.map(x => x[0].toUpperCase() + x.slice(1)).join(', ')}</p>
           )}
@@ -3102,6 +3111,42 @@ function HomeCheck({ trip, settings }) {
           {state.total > 0 && state.total < 3 && ' Few options; consider a backup day.'}
         </p>
       )}
+    </div>
+  );
+}
+
+/* ---------- live price (Google Flights via SerpApi), only on a tap ---------- */
+const PRICE_LEVEL = { low: 'Prices are low for this route right now', typical: 'Prices are typical for this route right now', high: 'Prices are high right now, so the flight may be busy' };
+function LivePrice({ dep, arr, date, flights, settings, compact }) {
+  const [st, setSt] = useState({ status: 'idle' });
+  if (!settings?.hasLive || !dep || !arr || !date) return null;
+  const check = async () => {
+    setSt({ status: 'loading' });
+    try { setSt({ status: 'done', d: await apiCached('/api/live-price', { dep, arr, date, flights: flights.join(',') }, settings, 15 * 60e3) }); }
+    catch (e) { setSt({ status: 'error', error: e.message }); }
+  };
+  if (st.status === 'idle' || st.status === 'loading') {
+    return (
+      <button type="button" className={compact ? 'link live-btn' : 'secondary live-btn'} disabled={st.status === 'loading'} onClick={check} data-haptic>
+        {st.status === 'loading' ? 'Checking Google Flights…' : 'Check live price'}
+      </button>
+    );
+  }
+  if (st.status === 'error') return <p className="meta-line warn-text">{st.error} <button type="button" className="link" onClick={check}>Try again</button></p>;
+  const d = st.d;
+  const mins = Math.max(0, Math.round((Date.now() - d.at) / 60000));
+  return (
+    <div className={compact ? 'live-price compact' : 'live-price'}>
+      {d.price != null
+        ? <p><span className="live-big">${d.price}</span> one way for {flights.length > 1 ? 'these flights' : flights[0]}, right now</p>
+        : <p>{d.count ? `${flights.join(' + ')} isn't listed on Google Flights for this day.` : 'Google Flights has no prices for this route and day.'}
+            {d.cheapest != null ? ` Cheapest on the route: $${d.cheapest}.` : ''}</p>}
+      {d.price != null && d.cheapest != null && d.cheapest < d.price && (
+        <p className="meta-line">Cheapest on this route: ${d.cheapest}{d.cheapestNonstop != null && d.cheapestNonstop !== d.cheapest ? ` · nonstop from $${d.cheapestNonstop}` : ''}</p>
+      )}
+      {d.insights?.level && <p className="meta-line">{PRICE_LEVEL[d.insights.level] || ''}{d.insights.typical ? ` (usually $${d.insights.typical[0]}–${d.insights.typical[1]})` : ''}.</p>}
+      <p className="hint">Live from Google Flights{mins ? `, ${mins} min ago` : ''}. Economy, one adult; the price at booking can differ.
+        {d.link && <> <a href={d.link} target="_blank" rel="noopener">Open in Google Flights</a></>}</p>
     </div>
   );
 }
@@ -3511,7 +3556,7 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
         {state.status === 'loading' && <Loading text={`Loading ${seg.flight}…`} />}
         {state.status === 'error' && <div className="error">{state.error}</div>}
         {d && !e && <div className="empty">{d.message || `${seg.flight} isn't on the schedule for that date.`}</div>}
-        {e && <LegDetail e={e} flight={d.flight} checked={d.adbCheck?.found === true} actions={actions} />}
+        {e && <LegDetail e={e} flight={d.flight} checked={d.adbCheck?.found === true} actions={actions} settings={settings} />}
       </div>
     </div>
   );
@@ -5052,6 +5097,7 @@ const KEY_INFO = [
   ['airlabs', 'AirLabs (routes and flight times)', 'Needed for searches. Get a key from your airlabs.co dashboard. Free plan: 1,000 requests a month.'],
   ['adb', 'AeroDataBox (departure boards, schedule checks)', 'Optional. rapidapi.com → AeroDataBox → free Basic plan → copy the X-RapidAPI-Key. 600 units a month.'],
   ['tp', 'Travelpayouts (prices)', 'Optional. travelpayouts.com → Aviasales program → Tools → API → copy the token.'],
+  ['serpapi', 'SerpApi (live prices)', 'Optional. serpapi.com → sign up (free plan: 250 searches a month) → Dashboard → copy your API key. Turns on "Check live price" (Google Flights prices). Each tap on a new route and day uses one search; repeats within 45 minutes are free. Set its monthly limit in Flight data limits.'],
   ['claude', 'Claude (trip planner)', 'Optional. console.anthropic.com → API keys → create a key. With it, Ask Waypoint plans trips with Claude; without it, it uses the built-in guide. Each plan costs a few cents.'],
 ];
 
@@ -6242,12 +6288,12 @@ const TABS = [
 function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const [account, setAccount] = useState(initialAccount);
   const [serverKeys, setServerKeys] = useState(initialKeys || {});
-  const onKeysChanged = k => setServerKeys({ airlabs: k.airlabs.set, adb: k.adb.set, tp: k.tp.set, claude: k.claude?.set });
+  const onKeysChanged = k => setServerKeys({ airlabs: k.airlabs.set, adb: k.adb.set, tp: k.tp.set, claude: k.claude?.set, serpapi: k.serpapi?.set });
   const onRenamed = (name, user) => setAccount(a => (user ? { ...a, ...user } : { ...a, name }));
   const [stored, setSettings] = useState(loadSettings);
   // Keys live on the server (the admin manages them); the app only needs to know which exist.
   const settings = useMemo(() => ({
-    ...stored, hasAirLabs: Boolean(serverKeys.airlabs), hasAdb: Boolean(serverKeys.adb), hasFares: Boolean(serverKeys.tp),
+    ...stored, hasAirLabs: Boolean(serverKeys.airlabs), hasAdb: Boolean(serverKeys.adb), hasFares: Boolean(serverKeys.tp), hasLive: Boolean(serverKeys.serpapi),
   }), [stored, serverKeys]);
   const [tab, setTab] = usePersisted('tab', 'plan');
   const [lastLoads, setLastLoads] = usePersisted('lastLoads', null);

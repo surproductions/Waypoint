@@ -270,6 +270,12 @@ iPhone (often saved to the Home Screen).
   saved plan) are checked against the schedule by flight number before saving.
 - lib/mcp.js: Claude connector at /mcp/MCP_SECRET (stateless Streamable HTTP).
 - lib/fares.js: Travelpayouts Aviasales Data API (cached prices, a guide only).
+- lib/liveprice.js: live prices = Google Flights via SerpApi (key 'serpapi' / SERPAPI_KEY; free plan 250
+  searches a month). GET /api/live-price?dep&arr&date&flights=DL1,DL2 → { price (this flight, exact or
+  codeshare match), cheapest, cheapestNonstop, insights {level, typical}, link, at }. Only on a tap
+  ("Check live price": LivePrice in ItinCard (compact) and LegDetail; hidden without a key). One
+  search per route + day, cached 45 min for everyone (cached(): memory + Upstash), 15 min on the
+  phone. Counts toward quota service 'serpapi' (default 250/month) and the daily lookups per person.
 - lib/places.js + lib/airports.json: served airports (built from Travelpayouts data)
   for nearby airports and city names. public/lounges.json: US Priority Pass list
   (Upgraded Points, Sep 25 2026); US Amex/Venture X PP excludes non-lounge "experiences".
@@ -279,9 +285,9 @@ iPhone (often saved to the Home Screen).
 ## Render environment variables
 AIRLABS_API_KEY, AERODATABOX_KEY, TRAVELPAYOUTS_TOKEN, UPSTASH_REDIS_REST_URL,
 UPSTASH_REDIS_REST_TOKEN, ALERT_SECRET, MCP_SECRET, ADMIN_PASSWORD, MAIL_FROM and
-RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ANTHROPIC_API_KEY (trip planner), CLAUDE_MONTHLY_CREDITS, MAX_ACCOUNTS, MAX_SESSIONS, PASSKEY_ORIGIN, ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
+RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ANTHROPIC_API_KEY (trip planner), SERPAPI_KEY (live prices), CLAUDE_MONTHLY_CREDITS, MAX_ACCOUNTS, MAX_SESSIONS, PASSKEY_ORIGIN, ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
 VAPID_PRIVATE_KEY, VAPID_SUBJECT, MAX_PAGES, ROUTES_PAGE_LIMIT, ALERT_CACHE_MS.
-The admin can also save AirLabs/AeroDataBox/Travelpayouts/Claude keys in Settings (server-wide).
+The admin can also save AirLabs/AeroDataBox/Travelpayouts/SerpApi/Claude keys in Settings (server-wide).
 
 ## Known limits
 - AirLabs free keys return at most 50 rows per request with no further pages, so

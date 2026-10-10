@@ -12,6 +12,7 @@ const store = require('./lib/store');
 const explore = require('./lib/explore');
 const inbox = require('./lib/inbox');
 const credits = require('./lib/credits');
+const livePrice = require('./lib/liveprice');
 const sync = require('./lib/sync');
 const tripPlanner = require('./lib/tripplanner');
 const places = require('./lib/places');
@@ -41,7 +42,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.82';
+const VERSION = '2026-10-03.83';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -92,7 +93,7 @@ app.use('/api', async (req, res, next) => {
 // Flight-data quotas (lib/quota.js): each API request runs in a context that knows who asked.
 // Lookups by people (not the admin) count toward the daily limit; when a limit stops a live
 // lookup, the answer carries quotaNotice so the app can say why results are only saved ones.
-const LOOKUPS = /^\/(search|flight|departures|arrivals|requests\/flights)$/;
+const LOOKUPS = /^\/(search|flight|departures|arrivals|requests\/flights|live-price)$/;
 app.use('/api', async (req, res, next) => {
   let ctx;
   try {
@@ -243,7 +244,7 @@ app.put('/api/admin/credits', wrap(async (req, res) => {
 }));
 app.put('/api/admin/keys', wrap(async (req, res) => {
   const b = req.body || {};
-  res.json({ keys: await keys.set({ airlabs: b.airlabs, adb: b.adb, tp: b.tp, claude: b.claude }) });
+  res.json({ keys: await keys.set({ airlabs: b.airlabs, adb: b.adb, tp: b.tp, claude: b.claude, serpapi: b.serpapi }) });
 }));
 app.put('/api/admin/rules', wrap(async (req, res) => {
   res.json(await accounts.setRules(req.body || {}));
@@ -807,6 +808,22 @@ app.post('/api/trip-plan', wrap(async (req, res) => {
 const fmtResets = d => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }) : 'the 1st');
 app.get('/api/credits', wrap(async (req, res) => {
   res.json({ claude: Boolean(keys.get('claude')), ...await credits.status(req.auth.user.id, Boolean(req.auth.admin)) });
+}));
+
+// Live price (Google Flights via SerpApi), only when someone taps "Check live price".
+// One search per route and day, shared for 45 minutes; counts toward the serpapi monthly limit.
+app.get('/api/live-price', wrap(async (req, res) => {
+  const key = keys.get('serpapi');
+  if (!key) throw new HttpError("Live prices aren't set up yet. The admin can add a SerpApi key in Settings.", 503);
+  const dep = String(req.query.dep || '').toUpperCase(), arr = String(req.query.arr || '').toUpperCase();
+  const date = String(req.query.date || '');
+  const flights = String(req.query.flights || '').split(',').map(f => f.trim().toUpperCase()).filter(f => /^[A-Z0-9]{2}\d{1,4}[A-Z]?$/.test(f)).slice(0, 4);
+  if (!/^[A-Z]{3}$/.test(dep) || !/^[A-Z]{3}$/.test(arr) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError('Missing route or date.');
+  const days = (Date.parse(date + 'T12:00:00Z') - Date.now()) / 86400e3;
+  if (days < -1) throw new HttpError("That flight has already gone, so there's no price to check.");
+  if (days > 330) throw new HttpError('Prices are only available up to about 11 months ahead.');
+  try { res.json(await livePrice.price({ dep, arr, date, flights }, key, cached)); }
+  catch (e) { throw e instanceof HttpError || e.quota ? e : new HttpError(e.message, e.status || 502); }
 }));
 
 // Sync: trips, My flights, My map and saved itineraries follow the account to every device.
