@@ -45,7 +45,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.94';
+const VERSION = '2026-10-03.95';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -808,6 +808,22 @@ app.get('/api/anywhere', wrap(async (req, res) => {
 app.get('/api/cost-tables', wrap(async (req, res) => res.json(await costs.get())));
 app.put('/api/admin/cost-tables', wrap(async (req, res) => {
   try { res.json(req.body?.reset ? await costs.reset() : await costs.set(req.body || {})); }
+  catch (e) { throw new HttpError(e.message, e.status || 400); }
+}));
+
+// A real Delta non-rev quote someone typed in (one flight from abroad into the US): improves the
+// estimate for that airport for everyone. Typed by hand; Waypoint never reads the employee travel site.
+const quoteTimes = new Map();
+app.post('/api/cost-quote', wrap(async (req, res) => {
+  const from = String(req.body?.from || '').toUpperCase(), to = String(req.body?.to || '').toUpperCase();
+  const US = new Set(['US', 'PR', 'VI', 'GU', 'AS', 'MP']);
+  const a = places.info(from), b = places.info(to);
+  if (!a || !b || US.has(a.country) || !US.has(b.country)) throw new HttpError('Real prices can be saved for one flight from outside the US into the US.', 400);
+  const id = req.auth.user.id;
+  const recent = (quoteTimes.get(id) || []).filter(x => Date.now() - x < 86400e3);
+  if (recent.length >= 20) throw new HttpError("You've saved a lot of prices today. Try again tomorrow.", 429);
+  quoteTimes.set(id, [...recent, Date.now()]);
+  try { res.json(await costs.quote(from, req.body?.total)); }
   catch (e) { throw new HttpError(e.message, e.status || 400); }
 }));
 

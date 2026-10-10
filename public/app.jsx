@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.94';
+const APP_VERSION = '2026-10-03.95';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -775,7 +775,8 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
 
 /* ---------- cost estimate: Delta non-rev taxes, ZED fares + taxes ----------
  * Delta non-rev: only the flights that come back INTO the US are charged (US arrival taxes and
- * fees, plus the leaving country's taxes, plus the Sept 11 fee if you connect on inside the US).
+ * fees, plus what leaving that airport adds: from a real quote (t.deltaAirports) when someone saved
+ * one, else the country table as a rough guess, plus the Sept 11 fee if you connect on inside the US).
  * ZED: every flight has a ZED fare (mileage zone 1-9 × the airline's Low/Medium/High level) plus
  * that flight's taxes. Tables come from /api/cost-tables (admin-editable); all estimates.
  */
@@ -805,7 +806,10 @@ function estimateCost(legs, mode, cabin, t) {
     const sept11 = () => { if (sept11Used < 2) { items.push(['September 11 security fee', t.us.sept11]); sept11Used++; } };
     if (mode === 'delta') {
       if (!fromUS && toUS) {
-        items.push(...(t.delta?.leaveFees ? leaveFees(leg.from, mi) : []), ...arrivalUS());
+        const known = t.deltaAirports?.[leg.from];
+        if (known != null && !prem) { if (known) items.push([`Taxes and fees for leaving ${leg.from} (from a real quote)`, known]); }
+        else if (t.delta?.leaveFees) items.push(...leaveFees(leg.from, mi).map(([k, v]) => [`${k} (rough guess)`, v]));
+        items.push(...arrivalUS());
         const next = legs[i + 1];
         if (next && US_LIKE.has(cc(next.from)) && US_LIKE.has(cc(next.to))) sept11();
       }
@@ -903,12 +907,46 @@ function CostView({ settings, request }) {
               </ul>
             </details>
           ))}
+          {mode === 'delta' && est.legs.length === 1 && est.legs[0].items.length > 0 && (
+            <RealQuote leg={est.legs[0]} known={t.deltaAirports?.[est.legs[0].from]} onSaved={setT} />
+          )}
           {mode === 'zed' && t.zed.sample && <div className="notice">ZED fares are estimated from real myIDTravel prices (Low fares match well; Medium and High are rougher). Each airline charges in its own currency, so the dollar amount can differ a little.</div>}
           <p className="hint">An estimate in US dollars from Waypoint's cost tables (updated {t.updated}). The real amount is on your employee travel site when you list or pay. Airlines can add their own service charges.</p>
         </section>
       )}
       {!t && <Loading text="Loading cost tables…" />}
     </>
+  );
+}
+
+// "Got the real price?": one Delta flight into the US, total typed from the employee travel site's fare
+// quote. Saves what leaving that airport costs, for everyone's estimates.
+function RealQuote({ leg, known, onSaved }) {
+  const [open, setOpen] = useState(false);
+  const [total, setTotal] = useState('');
+  const [msg, setMsg] = useState('');
+  const save = async () => {
+    setMsg('');
+    try {
+      const d = await postJSON('/api/cost-quote', { from: leg.from, to: leg.to, total });
+      onSaved(d.tables); setOpen(false); setTotal('');
+      setMsg(`Thanks. Leaving ${leg.from} now adds ${money(d.leave)} for everyone's estimates.`);
+    } catch (e) { setMsg(e.message); }
+  };
+  return (
+    <div className="real-quote">
+      {!open && <button type="button" className="link" onClick={() => setOpen(true)}>{known != null ? `Price changed? Enter the real total for ${leg.from} → ${leg.to}` : `Know the real price? Enter it to fix ${leg.from} for everyone`}</button>}
+      {open && (
+        <div className="row">
+          <label className="field"><span>Grand total on the employee travel site (USD)</span>
+            <input type="number" inputMode="decimal" step="0.01" placeholder="117.31" value={total} onChange={e => setTotal(e.target.value)} />
+          </label>
+          <button type="button" className="secondary" disabled={!total} onClick={save}>Save</button>
+        </div>
+      )}
+      {open && <p className="hint">One flight, economy, just you. Waypoint takes off the US fees and keeps the rest as what leaving {leg.from} costs.</p>}
+      {msg && <p className="meta-line">{msg}</p>}
+    </div>
   );
 }
 
@@ -922,6 +960,7 @@ function AdminCostTables() {
     countries: Object.entries(d.countries).map(([c, [e, p]]) => `${c} ${e} ${p}`).join('\n'),
     levels: Object.entries(d.levels).map(([a, l]) => `${a} ${l}`).join('\n'),
     zones: d.zed.zones.map(z => z.join(' ')).join('\n'),
+    deltaAirports: Object.entries(d.deltaAirports || {}).map(([c, v]) => `${c} ${v}`).join('\n'),
   });
   if (!t) return null;
   const save = async patch => {
@@ -944,7 +983,10 @@ function AdminCostTables() {
       </div>
       <label className="check">
         <input type="checkbox" defaultChecked={!!t.delta?.leaveFees} onChange={e => save({ delta: { leaveFees: e.target.checked } })} />
-        <span>Delta non-rev: also add the other country's leaving taxes (off: only the US arrival fees, which matched a real Johannesburg → Atlanta quote)</span>
+        <span>Delta non-rev: for airports with no real quote yet, guess from the country table below</span>
+      </label>
+      <label className="field block"><span>Delta non-rev, leaving an airport (economy, from real quotes): code and amount, one per line, e.g. "CDG 75.59"</span>
+        <textarea rows={4} value={txt.deltaAirports} onChange={e => setTxt({ ...txt, deltaAirports: e.target.value })} />
       </label>
       <label className="field block"><span>Taxes and fees for leaving a country: code, economy, business (one per line, e.g. "FR 55 150")</span>
         <textarea rows={6} value={txt.countries} onChange={e => setTxt({ ...txt, countries: e.target.value })} />
@@ -976,6 +1018,7 @@ function AdminCostTables() {
           countries: Object.fromEntries(lines(txt.countries).map(([c, e, p]) => [c.toUpperCase(), [e, p ?? e]])),
           levels: Object.fromEntries(lines(txt.levels).map(([a, l]) => [a.toUpperCase(), String(l || '').toUpperCase()[0]])),
           zed: { zones: lines(txt.zones).slice(0, 9) },
+          deltaAirports: Object.fromEntries(lines(txt.deltaAirports).map(([c, v]) => [c.toUpperCase(), v ?? 0])),
         })}>Save tables</button>
         <button type="button" className="link" onClick={() => confirm('Put every cost table back to Waypoint’s starting figures?') && save({ reset: true })}>Reset to defaults</button>
       </div>

@@ -1486,3 +1486,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.auth-i
 .cost-line li { display: flex; justify-content: space-between; padding: 2px 0; }
 .cost-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 12px; }
 textarea { width: 100%; font: inherit; font-size: 15px; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 10px; padding: 10px 12px; }
+
+.real-quote { margin-top: 12px; }
+.real-quote .row { align-items: flex-end; }
