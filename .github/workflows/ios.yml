@@ -34,8 +34,10 @@ jobs:
           set -o pipefail
           xcodebuild -project Waypoint.xcodeproj -scheme Waypoint -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error:|warning: .*deprecated|BUILD" || true
-          test -d build/Build/Products/Release-iphoneos/Waypoint.app
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1 || true
+          grep -E "error:|warning: .*deprecated|BUILD" build.log || true
+          # Only a real success counts (a failed build can leave a half-made app behind).
+          grep -q "BUILD SUCCEEDED" build.log
       - name: Show errors
         if: failure()
         working-directory: ios

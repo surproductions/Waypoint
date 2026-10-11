@@ -268,12 +268,7 @@ struct FlightDetailView: View {
             let ac = leg.aircraft
             if let name = ac?.name ?? ac?.type {
                 Text(name).font(.title3.weight(.bold))
-                let facts: [String?] = [
-                    ac?.name != nil ? ac?.type : nil,
-                    ac?.reg.map { "Tail \($0)" },
-                    ac?.age.map { "\(Int($0)) years old" } ?? ac?.built.map { "Built \($0)" },
-                    ac?.engine.map { e in ac?.engineCount.map { "\(Int($0)) × \(e)" } ?? e },
-                ].compactMap { $0 }
+                let facts = planeFacts(ac)
                 if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary) }
             } else {
                 Text("The aircraft type isn't listed for this flight yet.").font(.subheadline).foregroundStyle(.secondary)
@@ -289,6 +284,18 @@ struct FlightDetailView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func planeFacts(_ ac: Leg.Aircraft?) -> [String] {
+        guard let ac else { return [] }
+        var out: [String] = []
+        if ac.name != nil, let t = ac.type { out.append(t) }
+        if let r = ac.reg { out.append("Tail \(r)") }
+        if let a = ac.age { out.append("\(Int(a)) years old") } else if let b = ac.built { out.append("Built \(b)") }
+        if let e = ac.engine {
+            if let n = ac.engineCount { out.append("\(Int(n)) × \(e)") } else { out.append(e) }
+        }
+        return out
     }
 
     @ViewBuilder private func odds(_ leg: Leg) -> some View {
