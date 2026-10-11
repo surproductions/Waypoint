@@ -36,9 +36,16 @@ struct SignInView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .scrollBounceBehavior(.basedOnSize)
             }
-            .ignoresSafeArea(edges: .bottom)
+            .ignoresSafeArea(.container, edges: .bottom)
         }
         .preferredColorScheme(.dark)
+        .animation(.easeInOut(duration: 0.25), value: focused)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focused = false }
+            }
+        }
     }
 
     private var hero: some View {
@@ -50,7 +57,9 @@ struct SignInView: View {
                 }
             }
             .buttonStyle(.plain)
-            DepartureBoard().padding(.top, 16)
+            if !focused {
+                DepartureBoard().padding(.top, 16).transition(.opacity.combined(with: .move(edge: .top)))
+            }
             Text("Your seat is out there.")
                 .font(.system(size: 26, weight: .bold)).foregroundStyle(.white).padding(.top, 18)
             Text("Plan trips, track flights, share loads with crew.")
@@ -85,6 +94,7 @@ struct SignInView: View {
             case .admin:
                 header("Admin", "Enter the admin password.")
                 SecureField("Password", text: $password)
+                    .focused($focused)
                     .font(.system(size: 18)).padding(.horizontal, 16).frame(height: 56)
                     .background(Color.white.opacity(0.07), in: .rect(cornerRadius: 16))
                 primary(busy ? "Checking…" : "Sign in", disabled: password.isEmpty) { await adminIn() }
@@ -121,6 +131,7 @@ struct SignInView: View {
 
     private func input(_ placeholder: String, text: Binding<String>, keyboard: UIKeyboardType, caps: Bool = false) -> some View {
         TextField(placeholder, text: text)
+            .focused($focused)
             .keyboardType(keyboard)
             .textInputAutocapitalization(caps ? .characters : .never)
             .autocorrectionDisabled()
