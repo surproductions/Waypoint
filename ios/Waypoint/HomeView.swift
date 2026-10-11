@@ -51,7 +51,7 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
             }
-            .background(Theme.background)
+            .screen()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {

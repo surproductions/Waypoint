@@ -11,7 +11,8 @@ struct WebTab: View {
 
     var body: some View {
         WebPage(page: page, query: query, reload: app.webReload)
-            .background(Theme.background)
+            .background(Theme.background.ignoresSafeArea())
+            .containerBackground(Theme.background, for: .navigation)
             .ignoresSafeArea(edges: .bottom)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)

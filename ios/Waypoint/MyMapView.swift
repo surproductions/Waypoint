@@ -51,7 +51,8 @@ struct MyMapView: View {
                 }
                 .padding(16)
             }
-            .background(Theme.background)
+            .screen()
+            .keyboardDone()
             .navigationTitle("My map")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -135,6 +136,7 @@ struct MyMapView: View {
                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
                     .padding(.horizontal, 14).frame(height: 50)
                     .background(Theme.background, in: .rect(cornerRadius: 14))
+                    .submitLabel(.done)
                     .onSubmit { Task { await add() } }
                 Button { Task { await add() } } label: { Text("Add").frame(height: 30) }
                     .buttonStyle(.glassProminent)

@@ -23,6 +23,7 @@ struct FlightsView: View {
                                 Text("Airline").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                                 TextField("DL", text: $airline)
                                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                                    .submitLabel(.next)
                                     .font(.title3.weight(.semibold))
                                     .padding(.horizontal, 14).frame(height: 50)
                                     .background(Theme.background, in: .rect(cornerRadius: 14))
@@ -63,7 +64,8 @@ struct FlightsView: View {
                 }
                 .padding(16)
             }
-            .background(Theme.background)
+            .screen()
+            .keyboardDone("Find flight") { lookUp() }
             .navigationTitle("Flights")
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
             .onChange(of: app.openFlight) { _, ref in
@@ -104,8 +106,14 @@ struct FlightDetailView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                if let error { Text(error).foregroundStyle(Theme.bad).padding() }
-                if reply == nil && error == nil { ProgressView().padding(.top, 80) }
+                if let error { Panel { Text(error).foregroundStyle(Theme.bad) } }
+                if reply == nil && error == nil {
+                    VStack(spacing: 12) {
+                        ProgressView().controlSize(.large)
+                        Text("Looking up \(ref.flight)…").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity).padding(.top, 120)
+                }
                 if let msg = reply?.message, legs.isEmpty {
                     Panel { Text(msg).foregroundStyle(.secondary) }
                 }
@@ -134,8 +142,9 @@ struct FlightDetailView: View {
                 }
             }
             .padding(16)
+            .frame(maxWidth: .infinity)
         }
-        .background(Theme.background)
+        .screen()
         .navigationTitle(ref.flight)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load(fresh: true) }
@@ -516,12 +525,14 @@ private struct ShareLoadsSheet: View {
             Form {
                 Section {
                     field("First", $first); field("Comfort+", $comfort); field("Main", $main); field("Standby list", $standby)
-                    TextField("Note (optional)", text: $noteText)
+                    TextField("Note (optional)", text: $noteText).submitLabel(.done)
                 } footer: {
                     Text("Type what you see on your employee travel site for \(ref.flight), \(leg.dep) to \(leg.arr). Leave a box empty if it isn't shown.")
                 }
                 if let message { Text(message).foregroundStyle(Theme.bad) }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .keyboardDone()
             .navigationTitle("Share loads")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
