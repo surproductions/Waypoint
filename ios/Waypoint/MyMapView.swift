@@ -1,0 +1,272 @@
+import SwiftUI
+import MapKit
+
+/// Map tab, native with Apple Maps: places you've been (the synced 'visited' list, shared with the
+/// website), the home airport as a gold dot with thin lines to each place, tap a dot for its city,
+/// stats (places, countries, farthest from home), add by airport code. Explore and Saved trips are the
+/// website's pages (WebTab with mapview=explore|trips).
+struct MyMapView: View {
+    @AppStorage("wp.homeAirport") private var homeCode = ""
+    @State private var visited: [[String: Any]] = []
+    @State private var places: [Place] = []
+    @State private var home: Airport?
+    @State private var loaded = false
+    @State private var adding = ""
+    @State private var note: String?
+    @State private var selected: String?
+    @State private var editingHome = false
+    @State private var homeDraft = ""
+    @State private var camera: MapCameraPosition = .automatic
+
+    struct Place: Identifiable, Hashable {
+        let code, city, country: String
+        let coordinate: CLLocationCoordinate2D
+        var id: String { code }
+        static func == (a: Place, b: Place) -> Bool { a.code == b.code }
+        func hash(into h: inout Hasher) { h.combine(code) }
+    }
+
+    private let gold = Color(red: 1, green: 0.79, blue: 0.30)
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    map
+                    if let sel = selectedPlace {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(sel.city).font(.headline)
+                                Text("\(sel.code) · \(countryName(sel.country))\(milesText(sel))").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button { selected = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        }
+                        .padding(14).background(Theme.card, in: .rect(cornerRadius: 18))
+                    }
+                    stats
+                    addBox
+                    if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
+                    list
+                }
+                .padding(16)
+            }
+            .background(Theme.background)
+            .navigationTitle("My map")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        NavigationLink { WebTab(page: "map", title: "Explore", query: ["mapview": "explore"]) } label: {
+                            Label("Explore trending places", systemImage: "sparkles")
+                        }
+                        NavigationLink { WebTab(page: "map", title: "Saved trips", query: ["mapview": "trips"]) } label: {
+                            Label("Saved trips", systemImage: "bookmark")
+                        }
+                    } label: { Image(systemName: "ellipsis") }
+                }
+            }
+            .task { await load() }
+            .refreshable { await load() }
+            .onChange(of: homeCode) { _, _ in Task { await loadHome() } }
+            .alert("Home airport", isPresented: $editingHome) {
+                TextField("ATL", text: $homeDraft).textInputAutocapitalization(.characters)
+                Button("Save") { Task { await saveHome() } }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("The airport you usually fly from. Lines on the map start there.") }
+        }
+    }
+
+    // MARK: map
+
+    private var map: some View {
+        Map(position: $camera, selection: $selected) {
+            if let home {
+                ForEach(places) { p in
+                    MapPolyline(coordinates: [home.coordinate, p.coordinate], contourStyle: .geodesic)
+                        .stroke(gold.opacity(0.55), lineWidth: 1.2)
+                }
+                Annotation(home.code, coordinate: home.coordinate) {
+                    Circle().fill(gold).frame(width: 14, height: 14).overlay(Circle().stroke(.white, lineWidth: 2.5))
+                }
+                .tag(home.code)
+            }
+            ForEach(places) { p in
+                Annotation(p.code, coordinate: p.coordinate) {
+                    Circle().fill(Color.accentColor).frame(width: 11, height: 11).overlay(Circle().stroke(.white, lineWidth: 2))
+                }
+                .tag(p.code)
+            }
+        }
+        .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
+        .frame(height: 380)
+        .clipShape(.rect(cornerRadius: 24))
+    }
+
+    // MARK: stats, add, list
+
+    private var countries: [String] { Array(Set(places.map(\.country).filter { !$0.isEmpty })) }
+
+    private var stats: some View {
+        HStack(spacing: 10) {
+            stat("\(places.count)", "Places")
+            stat("\(countries.count)", "Countries")
+            if let home, let far = places.max(by: { miles(home.coordinate, $0.coordinate) < miles(home.coordinate, $1.coordinate) }) {
+                stat("\(Int(miles(home.coordinate, far.coordinate)).formatted()) mi", "Farthest: \(far.city)")
+            } else {
+                Button { homeDraft = homeCode; editingHome = true } label: { stat(homeCode.isEmpty ? "Set" : homeCode, "Home airport") }
+                    .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func stat(_ big: String, _ small: String) -> some View {
+        VStack(spacing: 2) {
+            Text(big).font(.title3.weight(.bold)).lineLimit(1).minimumScaleFactor(0.7)
+            Text(small).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 12)
+        .background(Theme.card, in: .rect(cornerRadius: 18))
+    }
+
+    private var addBox: some View {
+        Panel(title: "Add a place you've been") {
+            HStack(spacing: 10) {
+                TextField("Airport code, like LHR", text: $adding)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .padding(.horizontal, 14).frame(height: 50)
+                    .background(Theme.background, in: .rect(cornerRadius: 14))
+                    .onSubmit { Task { await add() } }
+                Button { Task { await add() } } label: { Text("Add").frame(height: 30) }
+                    .buttonStyle(.glassProminent)
+                    .disabled(adding.trimmingCharacters(in: .whitespaces).count != 3)
+            }
+            HStack {
+                Text("Home airport: \(homeCode.isEmpty ? "not set" : homeCode)").font(.footnote).foregroundStyle(.secondary)
+                Spacer()
+                Button("Change") { homeDraft = homeCode; editingHome = true }.font(.footnote)
+            }
+        }
+    }
+
+    @ViewBuilder private var list: some View {
+        if loaded && places.isEmpty {
+            Text("No places yet. Add airports you've flown to and they'll show on your map.")
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+        ForEach(sortedCountries, id: \.self) { cc in
+            Panel(title: "\(countryName(cc)) (\(places.filter { $0.country == cc }.count))") {
+                ForEach(places.filter { $0.country == cc }.sorted { $0.city < $1.city }) { p in
+                    HStack {
+                        Button { selected = p.code; camera = .region(MKCoordinateRegion(center: p.coordinate, latitudinalMeters: 900_000, longitudinalMeters: 900_000)) } label: {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(p.city).font(.subheadline.weight(.semibold))
+                                Text(p.code).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Button(role: .destructive) { Task { await remove(p.code) } } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: data (synced list 'visited': [{code, city, name, country, lat, lon, added}])
+
+    private func load() async {
+        if let raw = try? await API.shared.json("api/sync", ["have": ""]) as? [String: Any],
+           let lists = raw["lists"] as? [String: Any],
+           let v = (lists["visited"] as? [String: Any])?["v"] as? [[String: Any]] {
+            visited = v
+        }
+        if homeCode.isEmpty { await guessHome() }
+        await loadHome()
+        rebuild()
+        loaded = true
+    }
+
+    private func rebuild() {
+        places = visited.compactMap { d in
+            guard let code = d["code"] as? String, let lat = (d["lat"] as? NSNumber)?.doubleValue,
+                  let lon = (d["lon"] as? NSNumber)?.doubleValue else { return nil }
+            return Place(code: code, city: (d["city"] as? String) ?? code, country: (d["country"] as? String) ?? "",
+                         coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon))
+        }
+    }
+
+    private func loadHome() async {
+        home = homeCode.isEmpty ? nil : await Airports.shared.get(homeCode)
+    }
+
+    /// No home airport yet: use where most trips on Home start.
+    private func guessHome() async {
+        guard let r: SyncReply = try? await API.shared.get("api/sync", ["have": ""]) else { return }
+        let starts = r.plans.compactMap { $0.options.first?.segments.first?.dep }
+        if let top = Dictionary(grouping: starts, by: { $0 }).max(by: { $0.value.count < $1.value.count })?.key { homeCode = top }
+    }
+
+    private func saveHome() async {
+        let c = homeDraft.uppercased().filter(\.isLetter)
+        guard c.count == 3, await Airports.shared.get(c) != nil else { note = "Couldn't find that airport code."; return }
+        homeCode = c
+    }
+
+    private func add() async {
+        let c = adding.uppercased().filter(\.isLetter)
+        guard c.count == 3 else { return }
+        guard let a = await Airports.shared.get(c) else { note = "Couldn't find \(c). Check the code."; return }
+        if places.contains(where: { $0.code == c }) { note = "\(a.city) (\(c)) is already on your map."; adding = ""; return }
+        visited.append(["code": c, "city": a.city, "name": a.name, "country": a.country,
+                        "lat": a.coordinate.latitude, "lon": a.coordinate.longitude, "added": Date().timeIntervalSince1970 * 1000])
+        rebuild()
+        adding = ""
+        note = "Added \(a.city) (\(c))."
+        await save()
+    }
+
+    private func remove(_ code: String) async {
+        visited.removeAll { ($0["code"] as? String) == code }
+        rebuild()
+        if selected == code { selected = nil }
+        await save()
+    }
+
+    private func save() async {
+        do { let _: Empty = try await API.shared.send("api/sync/visited", method: "PUT", body: ["v": visited]) }
+        catch { note = error.localizedDescription }
+    }
+
+    // MARK: helpers
+
+    private var selectedPlace: Place? {
+        guard let selected else { return nil }
+        if let p = places.first(where: { $0.code == selected }) { return p }
+        if let h = home, h.code == selected { return Place(code: h.code, city: h.city, country: h.country, coordinate: h.coordinate) }
+        return nil
+    }
+
+    /// Countries with the most places first, then by name.
+    private var sortedCountries: [String] {
+        let counts = Dictionary(grouping: places, by: \.country).mapValues(\.count)
+        return countries.sorted { a, b in
+            let na = counts[a] ?? 0, nb = counts[b] ?? 0
+            if na != nb { return na > nb }
+            return countryName(a) < countryName(b)
+        }
+    }
+
+    private func miles(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+        CLLocation(latitude: a.latitude, longitude: a.longitude).distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude)) / 1609.344
+    }
+
+    private func milesText(_ p: Place) -> String {
+        guard let home, home.code != p.code else { return "" }
+        return " · \(Int(miles(home.coordinate, p.coordinate)).formatted()) mi from \(home.code)"
+    }
+
+    private func countryName(_ cc: String) -> String {
+        Locale.current.localizedString(forRegionCode: cc) ?? cc
+    }
+}

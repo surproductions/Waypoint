@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.102';
+const APP_VERSION = '2026-10-03.103';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2822,7 +2822,7 @@ function PlacesTab({ settings, active, onExplore, savedTrips = [], onRemoveTrip,
     .sort((a, b) => b.list.length - a.list.length || countryName(a.cc).localeCompare(countryName(b.cc)));
   const viewSwitch = (
     <div className="segmented mode-switch" role="tablist">
-      <button type="button" role="tab" aria-selected={view === 'mine'} onClick={() => setView('mine')}>My map</button>
+      {!IN_APP && <button type="button" role="tab" aria-selected={view === 'mine'} onClick={() => setView('mine')}>My map</button>}
       <button type="button" role="tab" aria-selected={view === 'explore'} onClick={() => setView('explore')}>Explore</button>
       <button type="button" role="tab" aria-selected={view === 'trips'} onClick={() => setView('trips')}>Saved trips</button>
     </div>
@@ -6239,7 +6239,15 @@ const A2HS_KEY = 'wp.a2hs';
 // Inside the iPhone app (ios/: a WKWebView that adds "WaypointApp/" to its user agent) the native app
 // has its own tab bar, maps, alerts and Live Activities, so the web tab bar and Home Screen guide hide.
 const IN_APP = typeof navigator !== 'undefined' && /WaypointApp\//.test(navigator.userAgent);
-if (IN_APP) document.documentElement.classList.add('in-app');
+if (IN_APP) {
+  document.documentElement.classList.add('in-app');
+  try {
+    const mv = new URLSearchParams(location.search).get('mapview');
+    const cur = JSON.parse(localStorage.getItem(STATE_KEY + 'map.view') || 'null');
+    if (mv === 'explore' || mv === 'trips') localStorage.setItem(STATE_KEY + 'map.view', JSON.stringify(mv));
+    else if (!cur || cur === 'mine') localStorage.setItem(STATE_KEY + 'map.view', JSON.stringify('explore'));
+  } catch {}
+}
 const isStandalone = () => IN_APP || window.navigator.standalone === true || Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function HomeScreenGuide({ open, onClose }) {
@@ -7545,6 +7553,12 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     saveSettings(next);
     return next;
   });
+  // iPhone app: tell it the Appearance and home airport (its own screens follow them), and let its
+  // Appearance menu change ours.
+  useEffect(() => {
+    try { window.webkit?.messageHandlers?.wp?.postMessage({ theme: stored.theme || 'system', homeAirport: stored.homeAirport || '' }); } catch {}
+  }, [stored.theme, stored.homeAirport]);
+  useEffect(() => { if (IN_APP) window.__wpSetTheme = t => update({ theme: t }); }, []);
   const active = TABS.find(t => t.id === tab);
   const [flightRequest, setFlightRequest] = useState(null);
   // Flights open in the full-screen flight view; the Flight tab stays for typed lookups.

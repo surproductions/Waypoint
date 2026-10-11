@@ -348,8 +348,16 @@ iPhone (often saved to the Home Screen).
   Screen + Dynamic Island; push token → POST /api/apns/activity), Notifications (categories WP_FLIGHT /
   WP_GENERAL, token → POST /api/apns/register, tap opens userInfo.url via AppState.open). Liquid Glass via
   the system TabView (tabBarMinimizeBehavior) and .glassEffect / .glass buttons.
-- Web inside the app: WebTab (WKWebView, cookies copied from the app, UA "WaypointApp/") for Routes, Map,
-  Requests, Settings; the site sets html.in-app (IN_APP in app.jsx): hides its tab bar, no Home Screen
+- Map tab is native: MyMapView (MapKit; synced 'visited' list read/written as raw JSON via /api/sync, home
+  airport gold dot + geodesic lines, tap a dot, stats, add by code; home airport from wp.homeAirport, else
+  the most common first departure on Home). Its ⋯ menu opens the website's Explore / Saved trips (WebTab
+  query mapview=explore|trips; in the app the site hides "My map" and opens on Explore).
+- Appearance: the site posts { theme, homeAirport } to window.webkit.messageHandlers.wp (App effect in
+  app.jsx) → UserDefaults wp.theme / wp.homeAirport; RootView applies wp.theme to the signed-in app
+  (preferredColorScheme). The profile menu's Appearance picker sets it and posts .wpTheme → each WebPage
+  runs window.__wpSetTheme(t) (set in app.jsx when IN_APP).
+- Web inside the app: WebTab (WKWebView, cookies copied from the app, UA "WaypointApp/") for Routes,
+  Requests, Settings, Explore; the site sets html.in-app (IN_APP in app.jsx): hides its tab bar, no Home Screen
   guide, opens ?tab=routes|map|settings|plan. Other sites open in Safari; alert/confirm/prompt are native.
 - Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
   inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or

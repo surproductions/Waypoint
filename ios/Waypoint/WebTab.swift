@@ -6,10 +6,11 @@ import WebKit
 struct WebTab: View {
     let page: String
     let title: String
+    var query: [String: String] = [:]
     @EnvironmentObject private var app: AppState
 
     var body: some View {
-        WebPage(page: page, reload: app.webReload)
+        WebPage(page: page, query: query, reload: app.webReload)
             .background(Theme.background)
             .ignoresSafeArea(edges: .bottom)
             .navigationTitle(title)
@@ -31,8 +32,21 @@ enum WebCookies {
     }
 }
 
+/// The app's Appearance menu tells every open web page (they also follow it on their next load).
+extension Notification.Name { static let wpTheme = Notification.Name("wpTheme") }
+
+/// The web page posts { theme, homeAirport } here (app.jsx); a weak hop avoids a retain cycle.
+private final class WeakHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ t: WKScriptMessageHandler) { target = t }
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        target?.userContentController(c, didReceive: m)
+    }
+}
+
 private struct WebPage: UIViewRepresentable {
     let page: String
+    let query: [String: String]
     let reload: Int
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -42,6 +56,7 @@ private struct WebPage: UIViewRepresentable {
         cfg.websiteDataStore = .default()
         cfg.applicationNameForUserAgent = "WaypointApp/1.0 Mobile/15E148 Safari/604.1"
         cfg.allowsInlineMediaPlayback = true
+        cfg.userContentController.add(WeakHandler(context.coordinator), name: "wp")
         let web = WKWebView(frame: .zero, configuration: cfg)
         web.isOpaque = false
         web.backgroundColor = UIColor(named: "LaunchBackground")
@@ -52,6 +67,7 @@ private struct WebPage: UIViewRepresentable {
         refresh.addTarget(context.coordinator, action: #selector(Coordinator.pulled(_:)), for: .valueChanged)
         web.scrollView.refreshControl = refresh
         context.coordinator.web = web
+        context.coordinator.query = query
         context.coordinator.load(page: page)
         context.coordinator.lastReload = reload
         return web
@@ -66,14 +82,37 @@ private struct WebPage: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         weak var web: WKWebView?
         var lastReload = 0
+        var query: [String: String] = [:]
+        private var themeObserver: NSObjectProtocol?
+
+        override init() {
+            super.init()
+            themeObserver = NotificationCenter.default.addObserver(forName: .wpTheme, object: nil, queue: .main) { [weak self] n in
+                guard let t = n.object as? String, ["system", "light", "dark"].contains(t) else { return }
+                MainActor.assumeIsolated {
+                    self?.web?.evaluateJavaScript("window.__wpSetTheme && window.__wpSetTheme('\(t)')")
+                }
+            }
+        }
 
         func load(page: String) {
             Task { @MainActor in
                 await WebCookies.copyToWeb()
-                web?.load(URLRequest(url: API.shared.url("", ["tab": page])))
+                web?.load(URLRequest(url: API.shared.url("", query.merging(["tab": page]) { $1 })))
+            }
+        }
+
+        // The site's Appearance and home airport, so the app's own screens match.
+        func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+            guard let body = m.body as? [String: Any] else { return }
+            if let t = body["theme"] as? String, ["system", "light", "dark"].contains(t) {
+                UserDefaults.standard.set(t, forKey: "wp.theme")
+            }
+            if let h = body["homeAirport"] as? String, h.count == 3 {
+                UserDefaults.standard.set(h, forKey: "wp.homeAirport")
             }
         }
 

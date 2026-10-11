@@ -90,6 +90,9 @@ final class AppState: ObservableObject {
 struct RootView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.scenePhase) private var scenePhase
+    // Settings → Appearance (website or the profile menu): system, light or dark for the whole app.
+    @AppStorage("wp.theme") private var theme = "system"
+    private var appearance: ColorScheme? { theme == "light" ? .light : theme == "dark" ? .dark : nil }
 
     var body: some View {
         Group {
@@ -99,7 +102,7 @@ struct RootView: View {
             case .signedOut:
                 SignInView()
             case .signedIn:
-                MainView()
+                MainView().preferredColorScheme(appearance)
             }
         }
         .task { await app.check() }

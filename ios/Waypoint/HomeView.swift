@@ -12,7 +12,7 @@ struct MainView: View {
             Tab("Routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill", value: AppTab.routes) {
                 WebTab(page: "routes", title: "Routes")
             }
-            Tab("Map", systemImage: "map.fill", value: AppTab.map) { WebTab(page: "map", title: "Map") }
+            Tab("Map", systemImage: "map.fill", value: AppTab.map) { MyMapView() }
             Tab("Requests", systemImage: "bubble.left.and.bubble.right.fill", value: AppTab.requests) {
                 WebTab(page: "requests", title: "Requests")
             }
@@ -30,6 +30,7 @@ struct HomeView: View {
     @State private var showBell = false
     @State private var unread = 0
     @State private var weather: [String: TripWx] = [:]
+    @AppStorage("wp.theme") private var theme = "system"
 
     private var upcoming: [Plan] {
         let cutoff = Day.iso.string(from: Date().addingTimeInterval(-86400))
@@ -55,6 +56,13 @@ struct HomeView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         if let u = app.user { Text(u.name ?? u.email ?? "Signed in") }
+                        Picker(selection: Binding(get: { theme }, set: { t in
+                            theme = t
+                            NotificationCenter.default.post(name: .wpTheme, object: t)
+                        })) {
+                            Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
+                        } label: { Label("Appearance", systemImage: "circle.lefthalf.filled") }
+                        .pickerStyle(.menu)
                         Button { showSettings = true } label: { Label("All settings", systemImage: "gearshape") }
                         Button(role: .destructive) { Task { await app.signOut() } } label: {
                             Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
