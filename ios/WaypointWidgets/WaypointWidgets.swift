@@ -112,7 +112,7 @@ private struct LockScreenView: View {
                 Spacer()
                 if let b = state.baggage { Text("Bags: belt \(b)") }
                 else if let d = state.depDate, !state.inAir, state.phase != "landed", d > Date() {
-                    Text("Leaves ") + Text(d, style: .relative)
+                    Text("Leaves \(d, style: .relative)")
                 }
             }
             .font(.caption.weight(.semibold))
