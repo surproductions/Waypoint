@@ -1,0 +1,244 @@
+import SwiftUI
+
+// Pieces that look like the website's: status pill with a dot, gate chips, the route arc with the
+// small plane, the big flight card (FlightHero / PlanFlightCard), the Waypoint mark.
+
+struct Pill: View {
+    let status: FlightStatus
+    var small = false
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(status.color).frame(width: small ? 7 : 8, height: small ? 7 : 8)
+            Text(status.label).font(small ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
+        }
+        .padding(.horizontal, small ? 10 : 12).padding(.vertical, small ? 4 : 6)
+        .foregroundStyle(status.color)
+        .background(status.color.opacity(0.16), in: .capsule)
+    }
+}
+
+struct GateChip: View {
+    let value: String?
+    var strong = false
+    var body: some View {
+        Text(value ?? "TBD")
+            .font(.subheadline.weight(.bold))
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .foregroundStyle(value == nil ? Color.secondary : strong ? Color.accentColor : Color.primary)
+            .background((strong ? Color.accentColor : Color.secondary).opacity(value == nil ? 0.08 : 0.15), in: .rect(cornerRadius: 7))
+    }
+}
+
+/// The curved route: solid behind the plane, dashed ahead of it, with the plane on the curve.
+struct RouteArc: View {
+    let progress: Double
+
+    var body: some View {
+        Canvas { ctx, size in
+            let sx = size.width / 160, sy = size.height / 54
+            func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x * sx, y: y * sy) }
+            let p0 = (8.0, 46.0), p1 = (80.0, -6.0), p2 = (152.0, 46.0)
+            let t = min(0.9, max(0.14, progress))
+            func lerp(_ a: (Double, Double), _ b: (Double, Double), _ k: Double) -> (Double, Double) {
+                (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k)
+            }
+            let a = lerp(p0, p1, t), b = lerp(p1, p2, t), m = lerp(a, b, t)
+            var done = Path(); done.move(to: pt(p0.0, p0.1)); done.addQuadCurve(to: pt(m.0, m.1), control: pt(a.0, a.1))
+            var ahead = Path(); ahead.move(to: pt(m.0, m.1)); ahead.addQuadCurve(to: pt(p2.0, p2.1), control: pt(b.0, b.1))
+            let tint = GraphicsContext.Shading.color(.accentColor)
+            ctx.stroke(done, with: tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            ctx.stroke(ahead, with: .color(.accentColor.opacity(0.7)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [5, 6]))
+            for p in [p0, p2] {
+                ctx.fill(Path(ellipseIn: CGRect(x: p.0 * sx - 5, y: p.1 * sy - 5, width: 10, height: 10)), with: tint)
+            }
+            // The plane, pointing along the curve.
+            let angle = atan2((b.1 - a.1) * sy, (b.0 - a.0) * sx)
+            var plane = ctx
+            plane.translateBy(x: m.0 * sx, y: m.1 * sy)
+            plane.rotate(by: .radians(angle + .pi / 2))
+            plane.fill(PlaneShape().path(in: CGRect(x: -11, y: -11, width: 22, height: 22)), with: .color(.primary))
+        }
+        .frame(height: 54)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The website's plane glyph (top view, nose up), scaled into any square.
+struct PlaneShape: Shape {
+    func path(in r: CGRect) -> Path {
+        // Original path in a -11...11 box (website PLANE_PATH).
+        let pts: [(Double, Double)] = [
+            (0, -9), (2, -6.8), (2, -1.8), (11, 3.4), (11, 6), (2, 3.4), (2, 8.6), (5, 10.7), (5, 12.8),
+            (0, 11.6), (-5, 12.8), (-5, 10.7), (-2, 8.6), (-2, 3.4), (-11, 6), (-11, 3.4), (-2, -1.8), (-2, -6.8),
+        ]
+        let s = min(r.width, r.height) / 24
+        var p = Path()
+        for (i, q) in pts.enumerated() {
+            let c = CGPoint(x: r.midX + q.0 * s, y: r.midY + q.1 * s)
+            if i == 0 { p.move(to: c) } else { p.addLine(to: c) }
+        }
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// One end of the route: big code, time (red/green with the scheduled one struck through), city.
+struct RouteEnd: View {
+    let code: String
+    let city: String?
+    let best: String?
+    let sched: String?
+    let delay: Double?
+    var plus = 0
+    var trailing = false
+
+    var body: some View {
+        VStack(alignment: trailing ? .trailing : .leading, spacing: 2) {
+            Text(code).font(.system(size: 34, weight: .bold, design: .rounded))
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(best ?? sched ?? "—")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(timeColor(best: best, sched: sched, delay: delay))
+                if plus > 0 { Text("+\(plus)").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
+            }
+            if let best, let sched, best != sched {
+                Text(sched).font(.caption).strikethrough().foregroundStyle(.secondary)
+            }
+            if let city, !city.isEmpty {
+                Text(city).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: trailing ? .trailing : .leading)
+    }
+}
+
+/// The flight card from the website (FlightHero / PlanFlightCard).
+struct FlightCard<Footer: View>: View {
+    let flight: String
+    let airline: String
+    let dep: String
+    let arr: String
+    let depCity: String?
+    let arrCity: String?
+    let depBest: String?
+    let depSched: String?
+    let depDelay: Double?
+    let arrBest: String?
+    let arrSched: String?
+    let arrDelay: Double?
+    let plus: Int
+    let minutes: Double?
+    let progress: Double
+    let status: FlightStatus
+    @ViewBuilder let footer: () -> Footer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                AirlineLogo(code: airline, size: 32)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(flight).font(.headline)
+                    if let name = AirlineNames.name(airline) {
+                        Text(name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 6)
+                Pill(status: status, small: true)
+            }
+            HStack(alignment: .top, spacing: 6) {
+                RouteEnd(code: dep, city: depCity, best: depBest, sched: depSched, delay: depDelay)
+                VStack(spacing: 2) {
+                    RouteArc(progress: progress).frame(width: 110)
+                    if let minutes, minutes > 0 {
+                        Text(fmtDuration(minutes)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.top, 2)
+                RouteEnd(code: arr, city: arrCity, best: arrBest, sched: arrSched, delay: arrDelay, plus: plus, trailing: true)
+            }
+            footer()
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: .rect(cornerRadius: 24))
+    }
+}
+
+enum AirlineNames {
+    private static let names = [
+        "DL": "Delta", "AA": "American", "UA": "United", "WN": "Southwest", "AS": "Alaska", "B6": "JetBlue",
+        "NK": "Spirit", "F9": "Frontier", "HA": "Hawaiian", "AF": "Air France", "KL": "KLM", "VS": "Virgin Atlantic",
+        "BA": "British Airways", "LH": "Lufthansa", "AM": "Aeromexico", "KE": "Korean Air", "WS": "WestJet",
+        "AC": "Air Canada", "EK": "Emirates", "QR": "Qatar", "EY": "Etihad", "SV": "Saudia", "LA": "LATAM",
+        "9E": "Endeavor", "OO": "SkyWest", "YX": "Republic", "MQ": "Envoy", "OH": "PSA",
+    ]
+    static func name(_ code: String) -> String? { names[code] }
+}
+
+/// The Waypoint compass-star mark.
+struct WaypointMark: View {
+    var size: CGFloat = 34
+    var body: some View {
+        Canvas { ctx, s in
+            let k = s.width / 64
+            func p(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x * k, y: y * k) }
+            ctx.stroke(Path(ellipseIn: CGRect(x: 4 * k, y: 4 * k, width: 56 * k, height: 56 * k)),
+                       with: .color(Color(red: 0.81, green: 0.89, blue: 1).opacity(0.28)), lineWidth: 2 * k)
+            var star = Path()
+            let pts = [(32.0, 5.0), (37.5, 26.5), (59, 32), (37.5, 37.5), (32, 59), (26.5, 37.5), (5, 32), (26.5, 26.5)]
+            for (i, q) in pts.enumerated() {
+                if i == 0 { star.move(to: p(q.0, q.1)) } else { star.addLine(to: p(q.0, q.1)) }
+            }
+            star.closeSubpath()
+            ctx.fill(star, with: .color(Color(red: 0.30, green: 0.64, blue: 1)))
+            ctx.fill(Path(ellipseIn: CGRect(x: 27.5 * k, y: 27.5 * k, width: 9 * k, height: 9 * k)),
+                     with: .color(Color(red: 0.04, green: 0.07, blue: 0.16)))
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// A section card with a small grey heading, like the website's panels.
+struct Panel<Content: View>: View {
+    var title: String?
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let title { Text(title.uppercased()).font(.caption.weight(.bold)).foregroundStyle(.secondary) }
+            content()
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: .rect(cornerRadius: 24))
+    }
+}
+
+/// "Label ........ value" rows.
+struct KVRow: View {
+    let label: String
+    let value: String?
+    var body: some View {
+        if let value, !value.isEmpty {
+            HStack(alignment: .firstTextBaseline) {
+                Text(label).foregroundStyle(.secondary)
+                Spacer(minLength: 12)
+                Text(value).fontWeight(.semibold).multilineTextAlignment(.trailing)
+            }
+            .font(.subheadline)
+        }
+    }
+}
+
+struct SeatChip: View {
+    let count: Int?
+    let label: String
+    var tint: Color = .primary
+    var body: some View {
+        VStack(spacing: 1) {
+            Text(count.map(String.init) ?? "?").font(.title3.weight(.bold)).foregroundStyle(tint)
+            Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+        }
+        .frame(minWidth: 64).padding(.vertical, 8).padding(.horizontal, 6)
+        .background(Color.secondary.opacity(0.12), in: .rect(cornerRadius: 12))
+    }
+}

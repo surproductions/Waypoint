@@ -184,12 +184,13 @@ struct Leg: Decodable, Hashable {
         }
     }
     struct Aircraft: Decodable, Hashable {
-        let type, name, reg: String?
-        let age: Double?
-        enum CodingKeys: String, CodingKey { case type, name, reg, age }
+        let type, name, reg, built, engine: String?
+        let age, engineCount: Double?
+        enum CodingKeys: String, CodingKey { case type, name, reg, age, built, engine, engineCount }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             type = c.str(.type); name = c.str(.name); reg = c.str(.reg); age = c.num(.age)
+            built = c.str(.built); engine = c.str(.engine); engineCount = c.num(.engineCount)
         }
     }
 
@@ -205,8 +206,17 @@ struct Leg: Decodable, Hashable {
     let gates: Gates?
     let position: Position?
     let aircraft: Aircraft?
+    let cabin: Cabin?
+    let weather: LegWeather?
+    let inbound: Inbound?
+    let airlineSchedule: AirlineSchedule?
+    let airportNames: AirportNames?
+    let codeshareOf: String?
 
-    enum CodingKeys: String, CodingKey { case airline, dep, arr, depAbs, arrAbs, duration, status, live, times, gates, position, aircraft }
+    enum CodingKeys: String, CodingKey {
+        case airline, dep, arr, depAbs, arrAbs, duration, status, live, times, gates, position, aircraft
+        case cabin, weather, inbound, airlineSchedule, airportNames, codeshareOf
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         airline = c.str(.airline) ?? ""
@@ -219,13 +229,31 @@ struct Leg: Decodable, Hashable {
         gates = try? c.decodeIfPresent(Gates.self, forKey: .gates)
         position = try? c.decodeIfPresent(Position.self, forKey: .position)
         aircraft = try? c.decodeIfPresent(Aircraft.self, forKey: .aircraft)
+        cabin = try? c.decodeIfPresent(Cabin.self, forKey: .cabin)
+        weather = try? c.decodeIfPresent(LegWeather.self, forKey: .weather)
+        inbound = try? c.decodeIfPresent(Inbound.self, forKey: .inbound)
+        airlineSchedule = try? c.decodeIfPresent(AirlineSchedule.self, forKey: .airlineSchedule)
+        airportNames = try? c.decodeIfPresent(AirportNames.self, forKey: .airportNames)
+        codeshareOf = c.str(.codeshareOf)
     }
 
     // Best known local times ("HH:mm"), and the scheduled ones to strike through when they differ.
     var depShown: String { times?.actDep?.time ?? times?.estDep?.time ?? times?.schedDep?.time ?? "--:--" }
     var arrShown: String { times?.actArr?.time ?? times?.estArr?.time ?? times?.schedArr?.time ?? "--:--" }
-    var depScheduled: String? { times?.schedDep?.time }
-    var arrScheduled: String? { times?.schedArr?.time }
+    var depScheduled: String? { airlineSchedule?.schedDep ?? times?.schedDep?.time }
+    var arrScheduled: String? { airlineSchedule?.schedArr ?? times?.schedArr?.time }
+    /// Live (actual or estimated) times only; nil when there's no live report.
+    var depBest: String? { times?.actDep?.time ?? times?.estDep?.time }
+    var arrBest: String? { times?.actArr?.time ?? times?.estArr?.time }
+    /// Days the arrival is after the departure (the "+1").
+    var plusDays: Int {
+        guard let a = times?.schedDep?.date, let b = times?.schedArr?.date,
+              let da = Day.iso.date(from: a), let db = Day.iso.date(from: b) else { return 0 }
+        return max(0, Int((db.timeIntervalSince(da) / 86400).rounded()))
+    }
+    var status2: FlightStatus {
+        FlightStatus.of(status: status, depAbs: depAbs, arrAbs: arrAbs, depDelay: times?.depDelay, arrDelay: times?.arrDelay, live: live)
+    }
     var delayMin: Int { Int(max(0, times?.depDelay ?? 0)) }
     var depDate: Date? { depAbs.map { Date(timeIntervalSince1970: $0 / 1000) } }
     var arrDate: Date? { arrAbs.map { Date(timeIntervalSince1970: $0 / 1000) } }

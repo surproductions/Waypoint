@@ -330,12 +330,21 @@ iPhone (often saved to the Home Screen).
 ## iPhone app (ios/)
 - Native SwiftUI app, iOS 26+, same server and accounts (README in ios/). XcodeGen project.yml (bundle id
   app.waypoint.standby + .widgets extension); GitHub Actions .github/workflows/ios.yml builds it on macos-26
-  and uploads Waypoint-unsigned.ipa (no signing until the Apple Developer account exists). Can't be built
+  and uploads Waypoint-unsigned.ipa, also published as a plain download: release ios-latest (main) or
+  ios-preview (other branches) .../releases/download/<tag>/Waypoint-unsigned.ipa (unsigned until the
+  Apple Developer account exists). Can't be built
   in this Linux container: push the branch and read the Actions run.
-- Native: SignInView (auth/start + verify, invite step, admin by 7 logo taps), HomeView (trips from GET
-  /api/sync, live status only in the live window via FlightCache 5 min), FlightsView/FlightDetailView
-  (/api/flight, MapKit FlightMap with geodesic line and the plane, "Add to Home" edits the synced plans
-  list as raw JSON so unknown fields survive), LiveActivities (ActivityKit; WaypointWidgets draws the Lock
+- Native screens mirror the website's look and data (Components.swift: Pill, GateChip, RouteArc with
+  PlaneShape, FlightCard = FlightHero/PlanFlightCard, WaypointMark, Panel; FlightKit.swift: FlightStatus =
+  flightStatus, timeColor = timeTone, Odds = legOdds incl. holidays, LoadsFeed, Lounges, TripWx, inbox).
+  SignInView (WaypointMark + split-flap DepartureBoard + sheet; auth/start + verify, invite step, admin by
+  7 mark taps), HomeView (trips from GET /api/sync as PlanFlightCards, live status only in the live window
+  via FlightCache 5 min, weather via /api/trip-weather, bell = InboxView on /api/inbox), FlightsView /
+  FlightDetailView (/api/flight: MapKit FlightMap with geodesic line and the plane always shown, card with
+  gates/bags, Lock Screen + Add to Home + employee travel site, shared loads + ShareLoadsSheet → POST
+  /api/requests/loads, flight info, plane + cabin seats, standby estimate, where's my plane, in flight,
+  weather, Priority Pass lounges from /lounges.json; "Add to Home" edits the synced plans list as raw JSON
+  so unknown fields survive), LiveActivities (ActivityKit; WaypointWidgets draws the Lock
   Screen + Dynamic Island; push token → POST /api/apns/activity), Notifications (categories WP_FLIGHT /
   WP_GENERAL, token → POST /api/apns/register, tap opens userInfo.url via AppState.open). Liquid Glass via
   the system TabView (tabBarMinimizeBehavior) and .glassEffect / .glass buttons.

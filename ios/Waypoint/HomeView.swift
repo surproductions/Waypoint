@@ -27,6 +27,9 @@ struct HomeView: View {
     @State private var loaded = false
     @State private var error: String?
     @State private var showSettings = false
+    @State private var showBell = false
+    @State private var unread = 0
+    @State private var weather: [String: TripWx] = [:]
 
     private var upcoming: [Plan] {
         let cutoff = Day.iso.string(from: Date().addingTimeInterval(-86400))
@@ -36,19 +39,18 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(spacing: 16) {
-                    if let error { Text(error).foregroundStyle(Theme.bad).frame(maxWidth: .infinity, alignment: .leading) }
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad) }
                     if !loaded {
-                        ProgressView().padding(.top, 80)
+                        ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
                     } else if upcoming.isEmpty {
                         EmptyHome()
                     }
-                    ForEach(upcoming) { TripCard(plan: $0) }
+                    ForEach(upcoming) { TripSection(plan: $0, weather: weather) }
                 }
-                .padding(16)
+                .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
             }
             .background(Theme.background)
-            .navigationTitle("Trips")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
@@ -58,21 +60,44 @@ struct HomeView: View {
                             Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
                         }
                     } label: {
-                        Image(systemName: "person.crop.circle.fill")
+                        Avatar(user: app.user)
                     }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showBell = true } label: {
+                        Image(systemName: "bell.fill")
+                            .overlay(alignment: .topTrailing) {
+                                if unread > 0 {
+                                    Text("\(min(unread, 99))").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                                        .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
+                                        .background(Theme.bad, in: .capsule).offset(x: 9, y: -8)
+                                }
+                            }
+                    }
+                }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { app.tab = .flights } label: { Image(systemName: "plus") }
                 }
             }
             .refreshable { await load() }
             .task { await load() }
+            .task {
+                // The bell, checked once a minute while Home is showing (like the website).
+                while !Task.isCancelled {
+                    if let r: InboxReply = try? await API.shared.get("api/inbox") { unread = r.unread ?? 0 }
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
             .sheet(isPresented: $showSettings) {
                 NavigationStack {
                     WebTab(page: "settings", title: "Settings")
                         .toolbar { Button("Done") { showSettings = false } }
                 }
+            }
+            .sheet(isPresented: $showBell, onDismiss: { Task { if let r: InboxReply = try? await API.shared.get("api/inbox") { unread = r.unread ?? 0 } } }) {
+                InboxView()
             }
         }
     }
@@ -82,10 +107,146 @@ struct HomeView: View {
             let r: SyncReply = try await API.shared.get("api/sync", ["have": ""])
             plans = r.plans
             error = nil
+            await loadWeather()
         } catch {
             self.error = error.localizedDescription
         }
         loaded = true
+    }
+
+    /// Forecast where each flight lands, at its landing time (one request, cached an hour by the server).
+    private func loadWeather() async {
+        let now = Date().timeIntervalSince1970 * 1000
+        let keys = Set(upcoming.flatMap(\.options).flatMap(\.segments).compactMap { s -> String? in
+            guard let a = s.arrAbs, a > now - 3600e3, a < now + 15 * 86400e3 else { return nil }
+            return "\(s.arr)@\(Int((a / 3600e3).rounded() * 3600e3))"
+        })
+        guard !keys.isEmpty else { return }
+        let at = keys.sorted().prefix(16).joined(separator: ",")
+        if let wx: [String: Lossy<TripWx>] = try? await API.shared.get("api/trip-weather", ["at": at]) {
+            weather = wx.compactMapValues(\.value)
+        }
+    }
+}
+
+struct Avatar: View {
+    let user: User?
+    var body: some View {
+        let letter = String((user?.name ?? user?.email ?? "?").prefix(1)).uppercased()
+        let hues: [Color] = [.orange, .pink, .purple, .teal, .indigo, .green, .blue]
+        let color = hues[(user?.id ?? "").unicodeScalars.reduce(0) { $0 + Int($1.value) } % hues.count]
+        Text(letter)
+            .font(.system(size: 15, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 30, height: 30)
+            .background(color.gradient, in: .circle)
+    }
+}
+
+/// One trip on Home: its options (Plan A, B, C), each flight as the website's flight card.
+private struct TripSection: View {
+    let plan: Plan
+    let weather: [String: TripWx]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(heading).font(.title2.weight(.bold))
+                Spacer()
+                Text(Day.pretty(plan.firstDate)).font(.subheadline).foregroundStyle(.secondary)
+            }
+            ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
+                if plan.options.count > 1 {
+                    Text("PLAN \(String(UnicodeScalar(UInt8(65 + min(i, 25)))))\(i == 0 ? " · FIRST CHOICE" : " · BACKUP")")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(i == 0 ? Color.accentColor : .secondary)
+                        .padding(.top, i == 0 ? 0 : 6)
+                }
+                ForEach(option.segments, id: \.self) { seg in
+                    NavigationLink(value: seg.ref) { PlanFlightCard(seg: seg, weather: weatherFor(seg)) }
+                        .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var heading: String {
+        guard let segs = plan.options.first?.segments, let a = segs.first, let b = segs.last else { return plan.title ?? "Trip" }
+        return "\(a.dep) to \(b.arr)"
+    }
+
+    private func weatherFor(_ s: Segment) -> TripWx? {
+        guard let a = s.arrAbs else { return nil }
+        return weather["\(s.arr)@\(Int((a / 3600e3).rounded() * 3600e3))"]
+    }
+}
+
+/// A flight on Home, laid out like the flight screen (the website's PlanFlightCard). Live status is
+/// fetched only from 6 hours before departure to 2 hours after landing (saves flight-data quota).
+struct PlanFlightCard: View {
+    let seg: Segment
+    var weather: TripWx?
+    @State private var leg: Leg?
+    @State private var depCity: String?
+    @State private var arrCity: String?
+
+    var body: some View {
+        let depAbs = leg?.depAbs ?? seg.depAbs
+        let arrAbs = leg?.arrAbs ?? seg.arrAbs
+        let status = leg?.status2 ?? FlightStatus.of(status: nil, depAbs: depAbs, arrAbs: arrAbs, depDelay: nil, arrDelay: nil, live: false)
+        TimelineView(.periodic(from: .now, by: 60)) { _ in
+            FlightCard(
+                flight: seg.flight, airline: seg.airlineCode, dep: seg.dep, arr: seg.arr,
+                depCity: depCity, arrCity: arrCity,
+                depBest: leg?.depBest, depSched: leg?.depScheduled ?? seg.time, depDelay: leg?.times?.depDelay,
+                arrBest: leg?.arrBest, arrSched: leg?.arrScheduled ?? seg.arrTime, arrDelay: leg?.times?.arrDelay,
+                plus: leg?.plusDays ?? 0,
+                minutes: leg?.duration ?? (depAbs != nil && arrAbs != nil ? (arrAbs! - depAbs!) / 60000 : nil),
+                progress: leg?.progress ?? clockProgress(depAbs, arrAbs),
+                status: status
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Text(Day.pretty(seg.date)).font(.subheadline).foregroundStyle(.secondary)
+                        Spacer()
+                        if let g = leg?.gates, g.depGate != nil || g.depTerminal != nil {
+                            Text("Departs \(seg.dep)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            if let t = g.depTerminal { GateChip(value: t) }
+                            GateChip(value: g.depGate, strong: true)
+                        }
+                        Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
+                    }
+                    if let w = weather {
+                        Text(weatherLine(w)).font(.footnote).foregroundStyle(w.storm ? Theme.warn : .secondary)
+                    }
+                }
+            }
+        }
+        .task(id: seg) {
+            depCity = await Airports.shared.get(seg.dep)?.city
+            arrCity = await Airports.shared.get(seg.arr)?.city
+            guard seg.inLiveWindow else { return }
+            leg = try? await FlightCache.shared.leg(seg.ref)
+            // While Home is open, live flights refresh every 5 minutes (the cache keeps it to one lookup).
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(300))
+                if let l = try? await FlightCache.shared.leg(seg.ref) { leg = l }
+            }
+        }
+    }
+
+    private func clockProgress(_ d: Double?, _ a: Double?) -> Double {
+        guard let d, let a, a > d else { return 0 }
+        let now = Date().timeIntervalSince1970 * 1000
+        return min(1, max(0, (now - d) / (a - d)))
+    }
+
+    private func weatherLine(_ w: TripWx) -> String {
+        var s = "\(w.storm ? "Storms possible" : "Landing to") in \(seg.arr): "
+        if let t = w.tempF { s += "\(Int(t))°F" }
+        if let c = w.condition { s += ", \(c.lowercased())" }
+        if let p = w.precipChance, p >= 40 { s += " (\(Int(p))% chance of rain)" }
+        return s
     }
 }
 
@@ -106,75 +267,70 @@ private struct EmptyHome: View {
     }
 }
 
-private struct TripCard: View {
-    let plan: Plan
+/// The notification bell: everything Waypoint sent you (answers to requests, flight alerts...).
+struct InboxView: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var items: [InboxItem] = []
+    @State private var loaded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(heading).font(.title3.weight(.bold))
-                Text(Day.pretty(plan.firstDate)).font(.subheadline).foregroundStyle(.secondary)
-            }
-            ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
-                VStack(alignment: .leading, spacing: 8) {
-                    if plan.options.count > 1 {
-                        Text("PLAN \(String(UnicodeScalar(UInt8(65 + min(i, 25)))))")
-                            .font(.caption.weight(.bold)).foregroundStyle(i == 0 ? Color.accentColor : .secondary)
+        NavigationStack {
+            List {
+                if loaded && items.isEmpty {
+                    Text("Nothing yet. Answers to your requests and alerts about your flights show up here.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(items) { n in
+                    Button {
+                        Task {
+                            let _: Empty? = try? await API.shared.send("api/inbox/read", body: ["id": n.id])
+                            dismiss()
+                            app.open(n.url)
+                        }
+                    } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            Circle().fill(n.read ? Color.clear : Color.accentColor).frame(width: 8, height: 8).padding(.top, 6)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(n.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                                if !n.body.isEmpty { Text(n.body).font(.subheadline).foregroundStyle(.secondary) }
+                                Text(Date(timeIntervalSince1970: n.at / 1000), style: .relative).font(.caption).foregroundStyle(.tertiary)
+                            }
+                        }
                     }
-                    ForEach(option.segments, id: \.self) { seg in
-                        NavigationLink(value: seg.ref) { SegmentRow(seg: seg) }.buttonStyle(.plain)
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            Task {
+                                let _: Empty? = try? await API.shared.send("api/inbox/\(n.id)", method: "DELETE")
+                                items.removeAll { $0.id == n.id }
+                            }
+                        } label: { Label("Delete", systemImage: "trash") }
                     }
                 }
             }
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: .rect(cornerRadius: 24))
-    }
-
-    private var heading: String {
-        guard let segs = plan.options.first?.segments, let a = segs.first, let b = segs.last else { return plan.title ?? "Trip" }
-        return "\(a.dep) → \(b.arr)"
-    }
-}
-
-/// One flight on a trip card; live status is fetched only near the flight (saves flight-data quota).
-struct SegmentRow: View {
-    let seg: Segment
-    @State private var leg: Leg?
-
-    var body: some View {
-        HStack(spacing: 12) {
-            AirlineLogo(code: seg.airlineCode)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(seg.flight).font(.headline)
-                Text("\(seg.dep) \(leg?.depShown ?? seg.time ?? "") → \(seg.arr) \(leg?.arrShown ?? seg.arrTime ?? "")")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                if let gate = leg?.gates?.depGate {
-                    Text("Departs \(seg.dep) · Gate \(gate)").font(.caption).foregroundStyle(.secondary)
+            .navigationTitle("Notifications")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Mark all as read") {
+                            Task { let _: Empty? = try? await API.shared.send("api/inbox/read", body: ["id": "all"]); await load() }
+                        }
+                        Button("Clear all", role: .destructive) {
+                            Task { let _: Empty? = try? await API.shared.send("api/inbox/all", method: "DELETE"); await load() }
+                        }
+                    } label: { Image(systemName: "ellipsis") }
                 }
             }
-            Spacer()
-            if let leg { StatusPill(phase: leg.phase, text: leg.statusText) }
-            Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
-        }
-        .contentShape(Rectangle())
-        .task(id: seg) {
-            guard seg.inLiveWindow else { return }
-            leg = try? await FlightCache.shared.leg(seg.ref)
+            .task { await load() }
+            .refreshable { await load() }
         }
     }
-}
 
-struct StatusPill: View {
-    let phase: String
-    let text: String
-    var body: some View {
-        Text(text)
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .foregroundStyle(Theme.color(for: phase))
-            .background(Theme.color(for: phase).opacity(0.15), in: .capsule)
+    private func load() async {
+        if let r: InboxReply = try? await API.shared.get("api/inbox") { items = r.list }
+        loaded = true
     }
 }
 

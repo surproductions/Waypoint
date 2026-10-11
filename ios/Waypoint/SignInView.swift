@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Same sign-in as the website: personal email → (invite code for new people) → 6-digit code.
-/// Tap the logo 7 times for the admin password.
+/// Same sign-in and look as the website: the Waypoint mark, a split-flap departures board where rows go
+/// STANDBY → BOARDING → CLEARED, "Your seat is out there.", then a sheet: personal email → (invite code
+/// for new people) → 6-digit code. Tap the mark 7 times for the admin password.
 struct SignInView: View {
     @EnvironmentObject private var app: AppState
 
@@ -16,110 +17,132 @@ struct SignInView: View {
     @State private var busy = false
     @State private var message: String?
     @State private var taps: [Date] = []
+    @FocusState private var focused: Bool
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(red: 0.03, green: 0.05, blue: 0.10), Color(red: 0.06, green: 0.12, blue: 0.26)],
-                           startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-            ScrollView {
-                VStack(spacing: 28) {
-                    hero
-                    form
-                        .padding(22)
-                        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+            RadialGradient(colors: [Color(red: 0.075, green: 0.145, blue: 0.29), Color(red: 0.04, green: 0.075, blue: 0.157),
+                                    Color(red: 0.024, green: 0.04, blue: 0.086)],
+                           center: UnitPoint(x: 0.5, y: 0.18), startRadius: 10, endRadius: 700)
+                .ignoresSafeArea()
+            GeometryReader { geo in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        hero.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 22)
+                        sheet
+                    }
+                    .frame(minHeight: geo.size.height, alignment: .bottom)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 60)
-                .padding(.bottom, 40)
+                .scrollDismissesKeyboard(.interactively)
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .ignoresSafeArea(edges: .bottom)
         }
         .preferredColorScheme(.dark)
     }
 
     private var hero: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 0) {
             Button { secretTap() } label: {
-                Image(systemName: "airplane.departure")
-                    .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 76, height: 76)
-                    .glassEffect(.regular.tint(.accentColor.opacity(0.5)), in: .circle)
+                HStack(spacing: 6) {
+                    WaypointMark(size: 34)
+                    Text("WAYPOINT").font(.system(size: 22, weight: .bold)).kerning(4.8).foregroundStyle(.white)
+                }
             }
             .buttonStyle(.plain)
-            Text("WAYPOINT").font(.system(size: 30, weight: .heavy)).kerning(6).foregroundStyle(.white)
-            Text("Your seat is out there.").font(.title3.weight(.semibold)).foregroundStyle(.white.opacity(0.9))
-            Text("Plan trips, track flights, share loads with crew.").font(.subheadline).foregroundStyle(.white.opacity(0.6))
+            DepartureBoard().padding(.top, 16)
+            Text("Your seat is out there.")
+                .font(.system(size: 26, weight: .bold)).foregroundStyle(.white).padding(.top, 18)
+            Text("Plan trips, track flights, share loads with crew.")
+                .font(.subheadline).foregroundStyle(Color(red: 0.58, green: 0.64, blue: 0.76)).padding(.top, 6)
         }
+        .multilineTextAlignment(.center)
     }
 
-    @ViewBuilder private var form: some View {
-        VStack(alignment: .leading, spacing: 14) {
+    private var sheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
             switch step {
             case .email:
-                title("Welcome", "Use your personal email (like Gmail or iCloud). We'll send a 6-digit code.")
-                field("you@gmail.com", text: $email, keyboard: .emailAddress)
-                    .textContentType(.emailAddress)
+                header("Welcome", "Use your personal email (like Gmail or iCloud). We'll send a 6-digit code.")
+                input("you@gmail.com", text: $email, keyboard: .emailAddress).textContentType(.emailAddress)
                 primary(busy ? "Sending…" : "Continue", disabled: email.trimmingCharacters(in: .whitespaces).isEmpty) { await start() }
-                Text("New here? You'll need an invite code from the admin.").font(.footnote).foregroundStyle(.secondary)
             case .invite:
-                title("Enter your invite code", "Waypoint is invite-only. Enter the code the admin gave you (like ABCD-EFGH). You only need it once.")
-                field("ABCD-EFGH", text: $invite, keyboard: .asciiCapable)
-                    .textInputAutocapitalization(.characters)
-                    .font(.title2.monospaced())
-                primary(busy ? "Sending…" : "Continue", disabled: invite.filter(\.isLetter).count + invite.filter(\.isNumber).count < 8) { await start() }
-                secondary("Use a different email") { step = .email }
+                header("Enter your invite code", "Waypoint is invite-only. Enter the code the admin gave you (like ABCD-EFGH). You only need it once.")
+                input("ABCD-EFGH", text: $invite, keyboard: .asciiCapable, caps: true)
+                    .font(.system(size: 24, weight: .semibold, design: .monospaced)).multilineTextAlignment(.center)
+                primary(busy ? "Sending…" : "Continue", disabled: invite.filter { $0.isLetter || $0.isNumber }.count < 8) { await start() }
+                link("Use a different email") { step = .email }
             case .code:
-                title("Check your email", "We sent a code to \(email). It works for 15 minutes. Check junk if you don't see it.")
-                field("••••••", text: $code, keyboard: .numberPad)
+                header("Check your email", nil)
+                Text("We sent a code to **\(email)**. It works for 15 minutes. Check junk if you don't see it.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                input("••••••", text: $code, keyboard: .numberPad)
                     .textContentType(.oneTimeCode)
-                    .font(.title.monospaced())
-                if needsName { field("Your name (shown on requests)", text: $name, keyboard: .default) }
+                    .font(.system(size: 28, weight: .semibold, design: .monospaced)).kerning(10).multilineTextAlignment(.center)
+                if needsName { input("Your name (shown on requests)", text: $name, keyboard: .default, caps: true) }
                 primary(busy ? "Checking…" : "Sign in", disabled: code.count != 6 || (needsName && name.trimmingCharacters(in: .whitespaces).isEmpty)) { await verify() }
-                secondary("Use a different email") { step = .email }
+                link("Use a different email") { step = .email }
             case .admin:
-                title("Admin", "Enter the admin password.")
+                header("Admin", "Enter the admin password.")
                 SecureField("Password", text: $password)
-                    .padding(.horizontal, 16).frame(height: 52)
-                    .background(.white.opacity(0.08), in: .rect(cornerRadius: 14))
+                    .font(.system(size: 18)).padding(.horizontal, 16).frame(height: 56)
+                    .background(Color.white.opacity(0.07), in: .rect(cornerRadius: 16))
                 primary(busy ? "Checking…" : "Sign in", disabled: password.isEmpty) { await adminIn() }
-                secondary("Back") { step = .email; password = "" }
+                link("Back") { step = .email; password = "" }
             }
             if let message {
-                Text(message).font(.callout).foregroundStyle(Theme.bad)
+                Text(message).font(.subheadline).foregroundStyle(Theme.warn)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.warn.opacity(0.14), in: .rect(cornerRadius: 12))
+            }
+            if step == .email {
+                Text("For airline employees and their families. New here? You'll need an invite code from the admin.")
+                    .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).multilineTextAlignment(.center)
+                    .padding(.top, 6)
             }
         }
-        .onChange(of: code) { _, v in code = String(v.filter(\.isNumber).prefix(6)) }
-    }
-
-    private func title(_ t: String, _ sub: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(t).font(.title2.weight(.bold))
-            Text(sub).font(.subheadline).foregroundStyle(.secondary)
+        .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 34)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
+        .onChange(of: code) { _, v in
+            let digits = String(v.filter(\.isNumber).prefix(6))
+            if digits != v { code = digits }
         }
     }
 
-    private func field(_ placeholder: String, text: Binding<String>, keyboard: UIKeyboardType) -> some View {
+    private func header(_ t: String, _ sub: String?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(t).font(.system(size: 28, weight: .bold))
+            if let sub { Text(sub).font(.subheadline).foregroundStyle(.secondary) }
+        }
+        .padding(.bottom, 6)
+    }
+
+    private func input(_ placeholder: String, text: Binding<String>, keyboard: UIKeyboardType, caps: Bool = false) -> some View {
         TextField(placeholder, text: text)
             .keyboardType(keyboard)
-            .textInputAutocapitalization(.never)
+            .textInputAutocapitalization(caps ? .characters : .never)
             .autocorrectionDisabled()
-            .padding(.horizontal, 16).frame(height: 52)
-            .background(.white.opacity(0.08), in: .rect(cornerRadius: 14))
+            .font(.system(size: 18))
+            .padding(.horizontal, 16).frame(height: 56)
+            .background(Color.white.opacity(0.07), in: .rect(cornerRadius: 16))
     }
 
     private func primary(_ label: String, disabled: Bool, action: @escaping () async -> Void) -> some View {
         Button {
             Task { busy = true; message = nil; await action(); busy = false }
         } label: {
-            Text(label).font(.headline).frame(maxWidth: .infinity).frame(height: 30)
+            Text(label).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 36)
         }
         .buttonStyle(.glassProminent)
         .disabled(disabled || busy)
+        .padding(.top, 4)
     }
 
-    private func secondary(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(label) { message = nil; action() }.frame(maxWidth: .infinity).font(.subheadline)
+    private func link(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(label) { message = nil; action() }
+            .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity)
     }
 
     private func secretTap() {
@@ -159,5 +182,191 @@ struct SignInView: View {
             password = ""
             await app.check()
         } catch { message = error.localizedDescription }
+    }
+}
+
+// MARK: - The split-flap departures board (a copy of the website's DepartureBoard)
+
+private let boardCities = ["LONDON", "PARIS", "TOKYO", "ROME", "ATHENS", "LISBON", "SEOUL", "HONOLULU", "CANCUN", "SYDNEY",
+                           "AMSTERDAM", "BARCELONA", "DUBLIN", "REYKJAVIK", "NAPLES", "NICE", "CAPE TOWN", "LIMA", "SAN JUAN", "MADRID",
+                           "MUNICH", "ZURICH", "OSLO", "SANTIAGO", "ARUBA", "NASSAU", "BOGOTA", "COPENHAGN", "ISTANBUL", "VENICE"]
+private let boardTimes = ["07:15", "09:40", "12:05", "15:30", "18:50"]
+private let flapChars = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+
+private struct BoardRow: Equatable {
+    var time: String
+    var city: String
+    var flight: String
+    var status: String // STANDBY, BOARDING, CLEARED
+    var seat: String
+}
+
+struct DepartureBoard: View {
+    @State private var rows: [BoardRow] = DepartureBoard.firstRows()
+    @State private var step = 0
+    @Environment(\.accessibilityReduceMotion) private var still
+    private let gold = Color(red: 1, green: 0.79, blue: 0.30)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Label("DEPARTURES", systemImage: "airplane.departure")
+                    .font(.system(size: 12, weight: .semibold)).kerning(2).foregroundStyle(gold)
+                Spacer()
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    let c = Calendar.current.dateComponents([.hour, .minute, .second], from: ctx.date)
+                    HStack(spacing: 0) {
+                        Text(String(format: "%02d", c.hour ?? 0))
+                        Text(":").opacity((c.second ?? 0) % 2 == 0 ? 1 : 0.25)
+                        Text(String(format: "%02d", c.minute ?? 0))
+                    }
+                    .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color(red: 0.91, green: 0.93, blue: 0.98))
+                }
+            }
+            .padding(.horizontal, 4).padding(.bottom, 10)
+            HStack {
+                Text("TIME").frame(width: 82, alignment: .leading)
+                Text("DESTINATION")
+                Spacer()
+                Text("STATUS")
+            }
+            .font(.system(size: 10, weight: .semibold)).kerning(1.4)
+            .foregroundStyle(Color(red: 0.44, green: 0.50, blue: 0.63))
+            .padding(.horizontal, 4).padding(.bottom, 6)
+            ForEach(rows.indices, id: \.self) { i in
+                let r = rows[i]
+                HStack(spacing: 10) {
+                    HStack(spacing: 2) {
+                        FlapWord(text: String(r.time.prefix(2)), length: 2)
+                        Text(":").font(.system(size: 15, weight: .bold)).foregroundStyle(Color(red: 0.56, green: 0.60, blue: 0.70))
+                        FlapWord(text: String(r.time.suffix(2)), length: 2)
+                    }
+                    .frame(width: 82, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 3) {
+                        FlapWord(text: r.city, length: 9)
+                        Text(r.flight).font(.system(size: 10, weight: .medium)).kerning(0.8)
+                            .foregroundStyle(Color(red: 0.49, green: 0.55, blue: 0.67))
+                    }
+                    Spacer(minLength: 0)
+                    statusBadge(r)
+                }
+                .padding(.vertical, 6).padding(.horizontal, 4)
+                .overlay(alignment: .top) { Rectangle().fill(Color(red: 0.47, green: 0.63, blue: 0.9).opacity(0.09)).frame(height: 1) }
+            }
+        }
+        .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 6)
+        .frame(maxWidth: 400)
+        .background(LinearGradient(colors: [Color(red: 0.05, green: 0.086, blue: 0.19), Color(red: 0.035, green: 0.06, blue: 0.13)],
+                                   startPoint: .top, endPoint: .bottom), in: .rect(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color(red: 0.47, green: 0.63, blue: 0.9).opacity(0.16), lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 30, y: 24)
+        .accessibilityHidden(true)
+        .task {
+            guard !still else { return }
+            // Every 1.6 s move one row along: STANDBY → BOARDING → CLEARED → a new flight.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(1600))
+                let i = step % rows.count
+                step += 1
+                var r = rows[i]
+                switch r.status {
+                case "STANDBY": r.status = "BOARDING"
+                case "BOARDING": r.status = "CLEARED"; r.seat = DepartureBoard.seat()
+                default:
+                    r.city = DepartureBoard.city(avoiding: rows.map(\.city))
+                    r.flight = DepartureBoard.flight()
+                    r.status = "STANDBY"
+                }
+                withAnimation(.easeInOut(duration: 0.35)) { rows[i] = r }
+            }
+        }
+    }
+
+    private func statusBadge(_ r: BoardRow) -> some View {
+        let color: Color = r.status == "CLEARED" ? Color(red: 0.44, green: 0.83, blue: 0.60)
+            : r.status == "BOARDING" ? Color(red: 0.44, green: 0.71, blue: 1) : gold
+        return VStack(alignment: .trailing, spacing: 2) {
+            Text(r.status == "CLEARED" ? "CLEARED" : r.status == "BOARDING" ? "BOARDING" : "STANDBY")
+                .font(.system(size: 11, weight: .bold)).kerning(1.1)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .foregroundStyle(color)
+                .background(color.opacity(0.13), in: .capsule)
+            if r.status == "CLEARED" {
+                Text("Seat \(r.seat)").font(.system(size: 10, weight: .semibold)).foregroundStyle(color)
+            }
+        }
+        .frame(minWidth: 82, alignment: .trailing)
+    }
+
+    fileprivate static func firstRows() -> [BoardRow] {
+        var used: [String] = []
+        return boardTimes.enumerated().map { i, t in
+            let c = city(avoiding: used); used.append(c)
+            return BoardRow(time: t, city: c, flight: flight(), status: ["CLEARED", "BOARDING", "STANDBY", "STANDBY", "STANDBY"][i], seat: seat())
+        }
+    }
+    static func city(avoiding used: [String]) -> String { boardCities.filter { !used.contains($0) }.randomElement() ?? "LONDON" }
+    static func flight() -> String { "DL\(Int.random(in: 100...2899))" }
+    static func seat() -> String { "\(Int.random(in: 8...37))\("ABCDEF".randomElement()!)" }
+}
+
+/// A word on the board: one tile per letter.
+private struct FlapWord: View {
+    let text: String
+    let length: Int
+    var body: some View {
+        let chars = Array(text.padding(toLength: length, withPad: " ", startingAt: 0).prefix(length))
+        HStack(spacing: 2) {
+            ForEach(0..<length, id: \.self) { i in FlapTile(ch: chars[i], delay: Double(i) * 0.035) }
+        }
+    }
+}
+
+/// One tile. When its letter changes it riffles through a few others first, like a real board.
+private struct FlapTile: View {
+    let ch: Character
+    let delay: Double
+    @State private var shown: Character = " "
+    @State private var flips = 0
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                Color(red: 0.10, green: 0.137, blue: 0.26)
+                Color(red: 0.078, green: 0.11, blue: 0.21)
+            }
+            Text(String(shown))
+                .font(.system(size: 15, weight: .bold, design: .monospaced))
+                .foregroundStyle(Color(red: 0.96, green: 0.97, blue: 0.99))
+                .id(flips)
+                .transition(.asymmetric(insertion: .modifier(active: FlipIn(angle: 80), identity: FlipIn(angle: 0)), removal: .identity))
+            Rectangle().fill(.black.opacity(0.55)).frame(height: 1)
+        }
+        .frame(width: 16, height: 23)
+        .clipShape(.rect(cornerRadius: 3))
+        .onAppear { shown = ch }
+        .onChange(of: ch) { _, new in
+            guard !still else { shown = new; return }
+            Task {
+                try? await Task.sleep(for: .seconds(delay))
+                let steps = Int.random(in: 3...6)
+                for k in 0..<steps {
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        shown = k == steps - 1 ? new : flapChars.randomElement()!
+                        flips += 1
+                    }
+                    try? await Task.sleep(for: .milliseconds(70))
+                }
+            }
+        }
+    }
+}
+
+private struct FlipIn: ViewModifier {
+    let angle: Double
+    func body(content: Content) -> some View {
+        content.rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0)).opacity(angle > 0 ? 0.4 : 1)
     }
 }

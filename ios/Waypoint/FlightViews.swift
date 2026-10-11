@@ -1,10 +1,12 @@
 import SwiftUI
 import MapKit
+import UIKit
 
 /// Flights tab: look up a flight by number and date (same /api/flight as the website).
 struct FlightsView: View {
     @EnvironmentObject private var app: AppState
     @State private var path: [FlightRef] = []
+    @State private var airline = "DL"
     @State private var number = ""
     @State private var date = Date()
     @AppStorage("wp.recentFlights") private var recentRaw = ""
@@ -15,30 +17,47 @@ struct FlightsView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Look up a flight").font(.title3.weight(.bold))
-                        TextField("Flight, like DL1234", text: $number)
-                            .textInputAutocapitalization(.characters)
-                            .autocorrectionDisabled()
-                            .font(.title3.weight(.semibold))
-                            .padding(.horizontal, 16).frame(height: 52)
-                            .background(Theme.background, in: .rect(cornerRadius: 14))
-                            .onSubmit(lookUp)
+                    Panel(title: "Look up a flight") {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Airline").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                TextField("DL", text: $airline)
+                                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                                    .font(.title3.weight(.semibold))
+                                    .padding(.horizontal, 14).frame(height: 50)
+                                    .background(Theme.background, in: .rect(cornerRadius: 14))
+                            }
+                            .frame(width: 92)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Flight number").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                TextField("1234", text: $number)
+                                    .keyboardType(.numberPad)
+                                    .font(.title3.weight(.semibold))
+                                    .padding(.horizontal, 14).frame(height: 50)
+                                    .background(Theme.background, in: .rect(cornerRadius: 14))
+                            }
+                        }
                         DatePicker("Date", selection: $date, displayedComponents: .date)
-                        Button(action: lookUp) { Text("Look up").font(.headline).frame(maxWidth: .infinity) }
-                            .buttonStyle(.glassProminent).controlSize(.large)
+                        Button(action: lookUp) { Text("Find flight").font(.headline).frame(maxWidth: .infinity).frame(height: 30) }
+                            .buttonStyle(.glassProminent)
                             .disabled(cleaned.count < 3)
                     }
-                    .padding(18)
-                    .background(Theme.card, in: .rect(cornerRadius: 24))
 
                     if !recent.isEmpty {
-                        Text("RECENT").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                        Text("RECENT").font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4)
                         ForEach(recent, id: \.self) { f in
-                            Button { number = f; lookUp() } label: {
-                                HStack { AirlineLogo(code: String(f.prefix(2)), size: 28); Text(f).font(.headline); Spacer(); Image(systemName: "chevron.right").foregroundStyle(.tertiary) }
-                                    .padding(14).background(Theme.card, in: .rect(cornerRadius: 16))
-                            }.buttonStyle(.plain)
+                            Button {
+                                airline = String(f.prefix(2)); number = String(f.dropFirst(2)); lookUp()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    AirlineLogo(code: String(f.prefix(2)), size: 30)
+                                    Text(f).font(.headline)
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
+                                }
+                                .padding(14).background(Theme.card, in: .rect(cornerRadius: 18))
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -54,7 +73,7 @@ struct FlightsView: View {
         }
     }
 
-    private var cleaned: String { number.uppercased().filter { $0.isLetter || $0.isNumber } }
+    private var cleaned: String { (airline + number).uppercased().filter { $0.isLetter || $0.isNumber } }
 
     private func lookUp() {
         let f = cleaned
@@ -64,10 +83,12 @@ struct FlightsView: View {
     }
 }
 
-/// One flight: MapKit map with the route and the plane, live times, gates, the aircraft, and the
-/// Lock Screen Live Activity switch.
+/// One flight, with everything the website's flight page has: Apple Maps route with the plane, the
+/// flight card (live times, gates, bags), Lock Screen tracking, shared loads, flight info, plane and
+/// seats, standby estimate, where's my plane, in-flight numbers, weather and lounges.
 struct FlightDetailView: View {
     let ref: FlightRef
+    @EnvironmentObject private var app: AppState
     @StateObject private var live = LiveActivities.shared
     @State private var reply: FlightReply?
     @State private var legIndex = 0
@@ -85,22 +106,31 @@ struct FlightDetailView: View {
             VStack(spacing: 16) {
                 if let error { Text(error).foregroundStyle(Theme.bad).padding() }
                 if reply == nil && error == nil { ProgressView().padding(.top, 80) }
-                if let msg = reply?.message, legs.isEmpty { Text(msg).foregroundStyle(.secondary).padding() }
+                if let msg = reply?.message, legs.isEmpty {
+                    Panel { Text(msg).foregroundStyle(.secondary) }
+                }
                 if let leg {
                     if legs.count > 1 {
                         Picker("Leg", selection: $legIndex) {
                             ForEach(legs.indices, id: \.self) { i in Text("\(legs[i].dep) → \(legs[i].arr)").tag(i) }
-                        }.pickerStyle(.segmented)
+                        }
+                        .pickerStyle(.segmented)
                     }
                     if let d = depAirport, let a = arrAirport {
                         FlightMap(leg: leg, dep: d, arr: a)
-                            .frame(height: 300)
+                            .frame(height: 280)
                             .clipShape(.rect(cornerRadius: 24))
                     }
                     hero(leg)
-                    actions(leg)
-                    details(leg)
-                    if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
+                    if let note { Text(note).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+                    SharedLoadsPanel(ref: ref, leg: leg)
+                    info(leg)
+                    plane(leg)
+                    odds(leg)
+                    if let i = leg.inbound { inbound(i, leg) }
+                    if let p = leg.position { inFlight(p) }
+                    weather(leg)
+                    LoungesPanel(dep: leg.dep, arr: leg.arr)
                 }
             }
             .padding(16)
@@ -131,90 +161,198 @@ struct FlightDetailView: View {
         arrAirport = await Airports.shared.get(leg.arr)
     }
 
-    // MARK: pieces
+    // MARK: the flight card, gates and actions
 
     private func hero(_ leg: Leg) -> some View {
-        VStack(spacing: 16) {
-            HStack {
-                AirlineLogo(code: leg.airline.isEmpty ? String(ref.flight.prefix(2)) : leg.airline, size: 40)
-                VStack(alignment: .leading) {
-                    Text(ref.flight).font(.title3.weight(.bold))
-                    Text(Day.pretty(ref.date)).font(.subheadline).foregroundStyle(.secondary)
+        TimelineView(.periodic(from: .now, by: 60)) { _ in
+            FlightCard(
+                flight: ref.flight, airline: leg.airline.isEmpty ? String(ref.flight.prefix(2)) : leg.airline,
+                dep: leg.dep, arr: leg.arr,
+                depCity: depAirport?.city ?? leg.airportNames?.dep, arrCity: arrAirport?.city ?? leg.airportNames?.arr,
+                depBest: leg.depBest, depSched: leg.depScheduled, depDelay: leg.times?.depDelay,
+                arrBest: leg.arrBest, arrSched: leg.arrScheduled, arrDelay: leg.times?.arrDelay,
+                plus: leg.plusDays, minutes: leg.duration, progress: leg.progress, status: leg.status2
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    gateRow("Departs", terminal: leg.gates?.depTerminal, gate: leg.gates?.depGate, bags: nil)
+                    gateRow("Arrives", terminal: leg.gates?.arrTerminal, gate: leg.gates?.arrGate, bags: leg.gates?.baggage)
+                    HStack(spacing: 10) {
+                        Button { Task { await toggleTracking(leg) } } label: {
+                            Label(tracking ? "Stop tracking" : "Lock Screen", systemImage: tracking ? "xmark.circle" : "iphone.badge.play")
+                                .frame(maxWidth: .infinity).frame(height: 28)
+                        }
+                        .buttonStyle(.glassProminent)
+                        Button { Task { await addToHome(leg) } } label: {
+                            Label("Add to Home", systemImage: "plus").frame(maxWidth: .infinity).frame(height: 28)
+                        }
+                        .buttonStyle(.glass)
+                    }
+                    .padding(.top, 4)
+                    Button { openTravelSite() } label: {
+                        Label("Check loads on your employee travel site", systemImage: "arrow.up.right.square")
+                            .frame(maxWidth: .infinity).frame(height: 28)
+                    }
+                    .buttonStyle(.glass)
                 }
+            }
+        }
+    }
+
+    private func gateRow(_ label: String, terminal: String?, gate: String?, bags: String?) -> some View {
+        HStack(spacing: 6) {
+            Text(label).font(.caption.weight(.bold)).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
+            Text("Terminal").font(.subheadline).foregroundStyle(.secondary)
+            GateChip(value: terminal)
+            Text("Gate").font(.subheadline).foregroundStyle(.secondary)
+            GateChip(value: gate, strong: true)
+            if let bags {
+                Text("Bags").font(.subheadline).foregroundStyle(.secondary)
+                GateChip(value: bags, strong: true)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func toggleTracking(_ leg: Leg) async {
+        if tracking {
+            await live.stop(ref); tracking = false; note = nil
+        } else {
+            do { try live.start(leg, ref: ref); tracking = true; note = "Tracking on your Lock Screen and Dynamic Island." }
+            catch { note = error.localizedDescription }
+        }
+    }
+
+    /// Like the website: copy the flight number, then open the employee travel site to search the route.
+    private func openTravelSite() {
+        UIPasteboard.general.string = ref.flight
+        note = "Copied \(ref.flight). Search \(leg?.dep ?? "") to \(leg?.arr ?? ""), \(Day.pretty(ref.date)) on your travel site."
+        if let url = URL(string: UserDefaults.standard.string(forKey: "wp.loadsUrl") ?? "https://travelnet.delta.com/user") {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    // MARK: sections
+
+    private func info(_ leg: Leg) -> some View {
+        Panel(title: "Flight info") {
+            HStack {
+                Text(leg.duration.map { "\(fmtDuration($0)) flight time" } ?? "Flight time not listed")
+                    .font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
-                StatusPill(phase: leg.phase, text: leg.statusText)
+                Pill(status: leg.status2, small: true)
             }
             HStack(alignment: .top) {
-                end(code: leg.dep, city: depAirport?.city, time: leg.depShown, scheduled: leg.depScheduled, late: leg.delayMin >= 5)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(leg.depBest ?? leg.depScheduled ?? "—").font(.title2.weight(.bold))
+                        .foregroundStyle(timeColor(best: leg.depBest, sched: leg.depScheduled, delay: leg.times?.depDelay))
+                    Text(untilText(leg.depAbs, prefix: "Departs") ?? "Departed").font(.footnote).foregroundStyle(.secondary)
+                }
                 Spacer()
-                Image(systemName: "airplane").font(.title2).foregroundStyle(Color.accentColor).padding(.top, 14)
-                Spacer()
-                end(code: leg.arr, city: arrAirport?.city, time: leg.arrShown, scheduled: leg.arrScheduled,
-                    late: (leg.times?.arrDelay ?? 0) >= 5, trailing: true)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(leg.arrBest ?? leg.arrScheduled ?? "—").font(.title2.weight(.bold))
+                        .foregroundStyle(timeColor(best: leg.arrBest, sched: leg.arrScheduled, delay: leg.times?.arrDelay))
+                    Text(untilText(leg.arrAbs, prefix: "Arrives") ?? "Arrived").font(.footnote).foregroundStyle(.secondary)
+                }
             }
-            ProgressView(value: leg.progress).tint(Theme.color(for: leg.phase == "scheduled" ? "enroute" : leg.phase))
-        }
-        .padding(18)
-        .background(Theme.card, in: .rect(cornerRadius: 24))
-    }
-
-    private func end(code: String, city: String?, time: String, scheduled: String?, late: Bool, trailing: Bool = false) -> some View {
-        VStack(alignment: trailing ? .trailing : .leading, spacing: 2) {
-            Text(code).font(.system(size: 40, weight: .bold, design: .rounded))
-            if let city { Text(city).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
-            Text(time).font(.title3.weight(.semibold)).foregroundStyle(scheduled != nil && scheduled != time ? (late ? Theme.bad : Theme.ok) : .primary)
-            if let scheduled, scheduled != time { Text(scheduled).font(.caption).strikethrough().foregroundStyle(.secondary) }
+            ProgressView(value: leg.progress).tint(leg.status2.color == .secondary ? Color.accentColor : leg.status2.color)
+            if (leg.times?.depDelay ?? 0) > 0 || (leg.times?.arrDelay ?? 0) > 0 {
+                Text(lateText(leg)).font(.footnote).foregroundStyle(Theme.warn)
+            }
+            Text("Times are local to each airport.\(leg.live ? "" : " Live times, gates and status appear close to departure.")")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
-    private func actions(_ leg: Leg) -> some View {
-        HStack(spacing: 12) {
-            Button {
-                Task {
-                    if tracking { await live.stop(ref); tracking = false; note = nil }
-                    else {
-                        do { try live.start(leg, ref: ref); tracking = true; note = "Tracking on your Lock Screen and Dynamic Island." }
-                        catch { note = error.localizedDescription }
+    private func plane(_ leg: Leg) -> some View {
+        Panel(title: "Plane details") {
+            let ac = leg.aircraft
+            if let name = ac?.name ?? ac?.type {
+                Text(name).font(.title3.weight(.bold))
+                let facts: [String?] = [
+                    ac?.name != nil ? ac?.type : nil,
+                    ac?.reg.map { "Tail \($0)" },
+                    ac?.age.map { "\(Int($0)) years old" } ?? ac?.built.map { "Built \($0)" },
+                    ac?.engine.map { e in ac?.engineCount.map { "\(Int($0)) × \(e)" } ?? e },
+                ].compactMap { $0 }
+                if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary) }
+            } else {
+                Text("The aircraft type isn't listed for this flight yet.").font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let cab = leg.cabin {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(cab.classes, id: \.self) { SeatChip(count: $0.seats, label: $0.name) }
+                        if let t = cab.total { SeatChip(count: t, label: "Seats", tint: .accentColor) }
                     }
                 }
-            } label: {
-                Label(tracking ? "Stop tracking" : "Track on Lock Screen", systemImage: tracking ? "xmark.circle" : "iphone.badge.play")
-                    .frame(maxWidth: .infinity)
+                Text("\(cab.checked ? "Confirmed layout for this aircraft type." : "Typical layout for this aircraft type.") The exact plane on the day can differ.\(cab.note.map { " \($0)" } ?? "")")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            .buttonStyle(.glassProminent)
-            Button { Task { await addToHome(leg) } } label: {
-                Label("Add to Home", systemImage: "plus").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.glass)
         }
-        .controlSize(.large)
     }
 
-    private func details(_ leg: Leg) -> some View {
-        VStack(spacing: 0) {
-            row("Departs", [leg.gates?.depTerminal.map { "Terminal \($0)" }, leg.gates?.depGate.map { "Gate \($0)" }])
-            row("Arrives", [leg.gates?.arrTerminal.map { "Terminal \($0)" }, leg.gates?.arrGate.map { "Gate \($0)" }])
-            row("Bags", [leg.gates?.baggage.map { "Belt \($0)" }])
-            row("Plane", [leg.aircraft?.name ?? leg.aircraft?.type, leg.aircraft?.reg])
-            if let p = leg.position {
-                row("Now", [p.altFt.map { "\(Int($0).formatted()) ft" }, p.speedKt.map { "\(Int($0)) kt" }])
+    @ViewBuilder private func odds(_ leg: Leg) -> some View {
+        if let o = Odds.estimate(date: leg.times?.schedDep?.date ?? ref.date, time: leg.depScheduled, aircraft: leg.aircraft?.type) {
+            Panel(title: "Standby estimate") {
+                HStack(spacing: 8) {
+                    Text(o.level.rawValue).font(.subheadline.weight(.bold))
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .foregroundStyle(o.color).background(o.color.opacity(0.16), in: .capsule)
+                    Spacer()
+                }
+                ForEach(Array(o.reasons.prefix(4).enumerated()), id: \.offset) { _, r in
+                    Label(r.text, systemImage: r.good ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .font(.subheadline).foregroundStyle(r.good ? Theme.ok : Theme.warn)
+                }
+                Text("An estimate from the day, season, time and plane size. It's not real load data; check your airline's employee travel site for that.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 18).padding(.vertical, 6)
-        .background(Theme.card, in: .rect(cornerRadius: 24))
     }
 
-    @ViewBuilder private func row(_ label: String, _ parts: [String?]) -> some View {
-        let text = parts.compactMap { $0 }.joined(separator: " · ")
-        if !text.isEmpty {
-            HStack {
-                Text(label).foregroundStyle(.secondary)
-                Spacer()
-                Text(text).fontWeight(.semibold).multilineTextAlignment(.trailing)
-            }
-            .padding(.vertical, 12)
+    private func inbound(_ i: Inbound, _ leg: Leg) -> some View {
+        Panel(title: "Where's my plane") {
+            let late = (i.likelyDelay ?? 0) > 0
+            Text(inboundText(i, leg)).font(.subheadline).foregroundStyle(late ? Theme.warn : Theme.ok)
+            Text("The most common cause of delays is a late incoming plane.").font(.footnote).foregroundStyle(.secondary)
         }
     }
+
+    private func lateText(_ leg: Leg) -> String {
+        var s = "Running late"
+        let d = Int(leg.times?.depDelay ?? 0), a = Int(leg.times?.arrDelay ?? 0)
+        if d > 0 { s += ": leaving \(d) min behind schedule" }
+        if a > 0 { s += ", arriving \(a) min late" }
+        return s + "."
+    }
+
+    private func inboundText(_ i: Inbound, _ leg: Leg) -> String {
+        var s = "\(leg.aircraft?.reg ?? "The plane") is coming in as \(i.flight ?? "another flight") from \(i.from ?? "?"), "
+        s += "expected at \(leg.dep) at \(i.expectedArr ?? "?")"
+        if let l = i.lateBy, l > 5 { s += " (\(Int(l)) min late)" }
+        s += "."
+        if let d = i.likelyDelay, d > 0 { s += " That likely delays this flight by about \(Int(d)) minutes." }
+        else { s += " That leaves enough time to turn the plane around." }
+        return s
+    }
+
+    private func inFlight(_ p: Leg.Position) -> some View {
+        Panel(title: "In flight") {
+            KVRow(label: "Altitude", value: p.altFt.map { "\(Int($0).formatted()) ft" })
+            KVRow(label: "Ground speed", value: p.speedKt.map { "\(Int($0)) kt" })
+            KVRow(label: "Heading", value: p.heading.map { "\(Int($0))°" })
+        }
+    }
+
+    private func weather(_ leg: Leg) -> some View {
+        Panel(title: "Weather") {
+            WeatherSide(code: leg.dep, side: leg.weather?.dep, when: "departure")
+            Divider()
+            WeatherSide(code: leg.arr, side: leg.weather?.arr, when: "arrival")
+        }
+    }
+
+    // MARK: add to Home
 
     /// Adds this flight as a new trip (or option) on Home, through the same synced list the website uses.
     private func addToHome(_ leg: Leg) async {
@@ -246,7 +384,207 @@ struct FlightDetailView: View {
     }
 }
 
-/// Apple Maps: the great-circle route, both airports, and the plane (live position, else by the clock).
+private struct WeatherSide: View {
+    let code: String
+    let side: LegWeather.Side?
+    let when: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(code).font(.headline)
+                if let cat = side?.now?.category {
+                    Text(cat).font(.caption.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2)
+                        .foregroundStyle(catColor(cat)).background(catColor(cat).opacity(0.16), in: .capsule)
+                }
+                Spacer()
+                if let t = side?.now?.tempF { Text("\(Int(t))°F").font(.title3.weight(.bold)) }
+            }
+            if side?.now == nil && side?.forecast == nil {
+                Text("No weather report available for this airport.").font(.footnote).foregroundStyle(.secondary)
+            }
+            if let n = side?.now {
+                KVRow(label: "Wind", value: wind(n.windDir, n.windKt, n.gustKt))
+                KVRow(label: "Visibility", value: n.visibility.map { "\($0.formatted()) mi" })
+                KVRow(label: "Weather", value: n.wx)
+            }
+            if let f = side?.forecast {
+                KVRow(label: "Forecast at \(when)", value: [f.condition, f.tempF.map { "\(Int($0))°F" }].compactMap { $0 }.joined(separator: ", "))
+                KVRow(label: "Chance of rain", value: f.precipChance.map { "\(Int($0))%" })
+            }
+        }
+    }
+
+    private func wind(_ dir: Double?, _ kt: Double?, _ gust: Double?) -> String? {
+        guard let kt else { return nil }
+        if kt == 0 { return "Calm" }
+        return "\(dir.map { "\(Int($0))° " } ?? "")\(Int(kt)) kt\(gust.map { ", gusts \(Int($0))" } ?? "")"
+    }
+
+    private func catColor(_ c: String) -> Color {
+        switch c { case "VFR": return Theme.ok; case "MVFR": return .accentColor; case "IFR": return Theme.bad; default: return .purple }
+    }
+}
+
+/// Shared loads from the Requests feed, with the website's chance colours.
+private struct SharedLoadsPanel: View {
+    let ref: FlightRef
+    let leg: Leg
+    @EnvironmentObject private var app: AppState
+    @State private var request: LoadRequest?
+    @State private var loaded = false
+    @State private var sharing = false
+
+    var body: some View {
+        Panel(title: "Shared loads") {
+            if !loaded {
+                Text("Loading…").font(.subheadline).foregroundStyle(.secondary)
+            } else if let r = request, let a = r.answers.last {
+                if let c = a.chance {
+                    HStack(spacing: 6) {
+                        Circle().fill(c.color).frame(width: 8, height: 8)
+                        Text(c.label).font(.subheadline.weight(.bold)).foregroundStyle(c.color)
+                    }
+                }
+                HStack(spacing: 8) {
+                    if let v = a.first { SeatChip(count: v, label: "First") }
+                    if let v = a.comfort { SeatChip(count: v, label: "Comfort+") }
+                    if let v = a.main { SeatChip(count: v, label: "Main") }
+                    if let v = a.standby { SeatChip(count: v, label: "Standby", tint: Theme.warn) }
+                }
+                if let n = a.note { Text(n).font(.subheadline) }
+                Text(fromText(a)).font(.footnote).foregroundStyle(.secondary)
+            } else if let r = request {
+                Text("\(r.mine ? "You" : r.byName) asked for loads; no answers yet.").font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Text("Nobody has shared loads for \(ref.flight) yet.").font(.subheadline).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 10) {
+                if request == nil {
+                    Button { app.tab = .requests } label: { Text("Ask others").frame(maxWidth: .infinity) }.buttonStyle(.glass)
+                }
+                Button { sharing = true } label: {
+                    Text(request?.answers.isEmpty == false ? "Update loads" : "Share loads you saw").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glass)
+            }
+        }
+        .task(id: ref) { await load(fresh: false) }
+        .sheet(isPresented: $sharing) {
+            ShareLoadsSheet(ref: ref, leg: leg) { Task { await load(fresh: true) } }
+                .presentationDetents([.medium, .large])
+        }
+    }
+
+    private func fromText(_ a: LoadAnswer) -> String {
+        var s = "From " + (a.mine ? "you" : (a.byName ?? "someone"))
+        if let at = a.at { s += ", " + Date(timeIntervalSince1970: at / 1000).formatted(.relative(presentation: .named)) }
+        if let c = a.chance { s += ". " + c.detail + "." }
+        return s
+    }
+
+    private func load(fresh: Bool) async {
+        if fresh { _ = await LoadsFeed.shared.list(fresh: true) }
+        request = await LoadsFeed.shared.request(flight: ref.flight, date: ref.date, dep: leg.dep)
+        loaded = true
+    }
+}
+
+/// "Share loads you saw": seats open per cabin and the standby list, typed from the travel site.
+private struct ShareLoadsSheet: View {
+    let ref: FlightRef
+    let leg: Leg
+    let done: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var first = ""
+    @State private var comfort = ""
+    @State private var main = ""
+    @State private var standby = ""
+    @State private var noteText = ""
+    @State private var message: String?
+    @State private var busy = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    field("First", $first); field("Comfort+", $comfort); field("Main", $main); field("Standby list", $standby)
+                    TextField("Note (optional)", text: $noteText)
+                } footer: {
+                    Text("Type what you see on your employee travel site for \(ref.flight), \(leg.dep) to \(leg.arr). Leave a box empty if it isn't shown.")
+                }
+                if let message { Text(message).foregroundStyle(Theme.bad) }
+            }
+            .navigationTitle("Share loads")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Share") { Task { await send() } }.disabled(busy || [first, comfort, main].allSatisfy(\.isEmpty))
+                }
+            }
+        }
+    }
+
+    private func field(_ label: String, _ v: Binding<String>) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            TextField("—", text: v).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 80)
+        }
+    }
+
+    private func send() async {
+        busy = true
+        var body: [String: Any] = ["flight": ref.flight, "date": ref.date, "dep": leg.dep, "arr": leg.arr, "airline": leg.airline]
+        if let t = leg.depScheduled { body["time"] = t }
+        for (k, v) in [("first", first), ("comfort", comfort), ("main", main), ("standby", standby)] {
+            if let n = Int(v) { body[k] = n }
+        }
+        if !noteText.isEmpty { body["note"] = noteText }
+        do {
+            let _: Empty = try await API.shared.send("api/requests/loads", body: body)
+            done(); dismiss()
+        } catch { message = error.localizedDescription }
+        busy = false
+    }
+}
+
+/// Priority Pass lounges at both airports (the website's built-in US list).
+private struct LoungesPanel: View {
+    let dep: String
+    let arr: String
+    @State private var lists: [String: [Lounge]] = [:]
+    @State private var loaded = false
+
+    var body: some View {
+        Panel(title: "Priority Pass lounges") {
+            ForEach([dep, arr], id: \.self) { code in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(code) (\(code == dep ? "departure" : "arrival"))").font(.headline)
+                    let list = (lists[code] ?? []).filter { $0.type == "lounge" }
+                    if loaded && list.isEmpty {
+                        Text("No Priority Pass lounges listed here. The built-in list covers US airports.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    ForEach(list, id: \.self) { l in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(l.name).font(.subheadline.weight(.semibold))
+                            Text([l.where, l.hours].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .task {
+            for c in [dep, arr] { lists[c] = await Lounges.shared.at(c) ?? [] }
+            loaded = true
+        }
+    }
+}
+
+/// Apple Maps: the great-circle route, both airports, and the plane: live position, else by the clock
+/// (at the departure end before take-off, the arrival end after landing, nudged off the dots).
 struct FlightMap: View {
     let leg: Leg
     let dep: Airport
@@ -258,14 +596,12 @@ struct FlightMap: View {
                 .stroke(Color.accentColor.opacity(0.9), style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [2, 7]))
             Annotation(dep.code, coordinate: dep.coordinate) { dot }
             Annotation(arr.code, coordinate: arr.coordinate) { dot }
-            if let plane = planeSpot {
-                Annotation("", coordinate: plane, anchor: .center) {
-                    Image(systemName: "airplane")
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(.white)
-                        .shadow(radius: 3)
-                        .rotationEffect(.degrees(heading - 90))
-                }
+            Annotation("", coordinate: planeSpot, anchor: .center) {
+                PlaneShape()
+                    .fill(.white)
+                    .frame(width: 26, height: 26)
+                    .shadow(color: .black.opacity(0.5), radius: 3)
+                    .rotationEffect(.degrees(heading))
             }
         }
         .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
@@ -279,21 +615,23 @@ struct FlightMap: View {
     private var region: MKMapRect {
         let a = MKMapPoint(dep.coordinate), b = MKMapPoint(arr.coordinate)
         let r = MKMapRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
-        let padX = max(r.width * 0.25, 200_000), padY = max(r.height * 0.35, 200_000)
-        return r.insetBy(dx: -padX, dy: -padY)
+        let pad = max(max(r.width, r.height) * 0.3, 300_000)
+        return r.insetBy(dx: -pad, dy: -pad)
     }
 
-    private var planeSpot: CLLocationCoordinate2D? {
-        if let p = leg.position { return CLLocationCoordinate2D(latitude: p.lat, longitude: p.lng) }
+    private var fraction: Double {
         let f = leg.progress
-        guard leg.phase == "enroute", f > 0, f < 1 else { return nil }
-        return Geo.along(dep.coordinate, arr.coordinate, f)
+        return min(0.94, max(0.06, f))
+    }
+
+    private var planeSpot: CLLocationCoordinate2D {
+        if let p = leg.position { return CLLocationCoordinate2D(latitude: p.lat, longitude: p.lng) }
+        return Geo.along(dep.coordinate, arr.coordinate, fraction)
     }
 
     private var heading: Double {
         if let h = leg.position?.heading { return h }
-        let here = planeSpot ?? dep.coordinate
-        return Geo.bearing(here, arr.coordinate)
+        return Geo.bearing(planeSpot, arr.coordinate)
     }
 }
 

@@ -51,13 +51,14 @@ jobs:
           name: Waypoint-unsigned-ipa
           path: Waypoint-unsigned.ipa
           retention-days: 30
-      # A plain .ipa link (no zip around it): the "ios-latest" release, replaced by every build on main.
-      - name: Publish to the ios-latest release
-        if: github.ref == 'refs/heads/main'
+      # A plain .ipa link (no zip around it): main → the "ios-latest" release, other branches →
+      # "ios-preview" (to try a change before it goes to main). Each build replaces the last.
+      - name: Publish the .ipa as a release download
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete ios-latest --yes --cleanup-tag || true
-          gh release create ios-latest Waypoint-unsigned.ipa --target "$GITHUB_SHA" --prerelease \
-            --title "Waypoint for iPhone (latest build)" \
+          TAG=$([ "$GITHUB_REF" = "refs/heads/main" ] && echo ios-latest || echo ios-preview)
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" Waypoint-unsigned.ipa --target "$GITHUB_SHA" --prerelease \
+            --title "Waypoint for iPhone ($TAG, ${GITHUB_REF_NAME})" \
             --notes "Unsigned build from $GITHUB_SHA. Install with Sideloadly on a computer (see ios/README.md)."
