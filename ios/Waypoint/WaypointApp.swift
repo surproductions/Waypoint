@@ -1,0 +1,132 @@
+import SwiftUI
+import UIKit
+
+@main
+struct WaypointApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var app = AppState.shared
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(app)
+                .tint(Color.accentColor)
+        }
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        Notifications.shared.setUp()
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Notifications.shared.registered(deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        // Happens on builds without push (no Apple Developer account yet). The bell in the app still works.
+    }
+}
+
+enum AppTab: Hashable { case home, flights, routes, map, requests }
+
+/// Who's signed in, which tab is showing, and what a tapped notification wants opened.
+@MainActor
+final class AppState: ObservableObject {
+    static let shared = AppState()
+
+    enum Phase: Equatable { case loading, signedOut, signedIn(User) }
+
+    @Published var phase: Phase = .loading
+    @Published var tab: AppTab = .home
+    @Published var openFlight: FlightRef?
+    @Published var webReload = 0
+
+    var user: User? { if case .signedIn(let u) = phase { return u } else { return nil } }
+
+    func check() async {
+        do {
+            let me: Me = try await API.shared.get("api/auth/me")
+            if let u = me.user { signedIn(u) } else { phase = .signedOut }
+        } catch {
+            // Offline: keep whoever was signed in rather than throwing them out.
+            if case .loading = phase { phase = .signedOut }
+        }
+    }
+
+    func signedIn(_ u: User) {
+        phase = .signedIn(u)
+        webReload += 1
+        Task { await Notifications.shared.askAndRegister() }
+    }
+
+    func signOut() async {
+        let _: Empty? = try? await API.shared.send("api/auth/signout")
+        for c in HTTPCookieStorage.shared.cookies(for: Config.server) ?? [] { HTTPCookieStorage.shared.deleteCookie(c) }
+        await WebCookies.clear()
+        await LiveActivities.shared.endAll()
+        phase = .signedOut
+        tab = .home
+    }
+
+    /// A notification's link: "/?flight=DL123&date=2026-10-09", "/?tab=requests", ...
+    func open(_ link: String) {
+        guard let comps = URLComponents(string: link.hasPrefix("http") ? link : Config.server.absoluteString + link) else { return }
+        let q = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).compactMap { i in i.value.map { (i.name, $0) } })
+        if let f = q["flight"], let d = q["date"] {
+            tab = .flights
+            openFlight = FlightRef(flight: f, date: d)
+        } else if q["tab"] == "requests" {
+            tab = .requests
+        } else {
+            tab = .home
+        }
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Group {
+            switch app.phase {
+            case .loading:
+                ZStack { Theme.background.ignoresSafeArea(); ProgressView() }
+            case .signedOut:
+                SignInView()
+            case .signedIn:
+                MainView()
+            }
+        }
+        .task { await app.check() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, app.user != nil {
+                Task { await LiveActivities.shared.refreshAll() }
+            }
+        }
+    }
+}
+
+enum Theme {
+    static let background = Color("LaunchBackground")
+    static let card = Color(uiColor: UIColor { t in
+        t.userInterfaceStyle == .dark ? UIColor(red: 0.067, green: 0.102, blue: 0.180, alpha: 1) : .white
+    })
+    static let ok = Color(red: 0.20, green: 0.70, blue: 0.40)
+    static let warn = Color(red: 0.95, green: 0.62, blue: 0.15)
+    static let bad = Color(red: 0.90, green: 0.27, blue: 0.24)
+
+    static func color(for phase: String) -> Color {
+        switch phase {
+        case "cancelled", "diverted": return bad
+        case "delayed": return warn
+        case "enroute": return .accentColor
+        case "landed": return ok
+        default: return .secondary
+        }
+    }
+}

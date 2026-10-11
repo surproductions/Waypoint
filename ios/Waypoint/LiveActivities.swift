@@ -1,0 +1,79 @@
+import ActivityKit
+import Foundation
+
+/// Flights on the Lock Screen and in the Dynamic Island. The app updates them whenever it's open;
+/// with push set up (Apple Developer account + APNS_* keys on the server) the server's 10-minute
+/// check updates them too, even when the app is closed.
+@MainActor
+final class LiveActivities: ObservableObject {
+    static let shared = LiveActivities()
+    private var tokens: [String: String] = [:] // activity id → push token
+
+    func isTracking(_ ref: FlightRef) -> Bool {
+        Activity<FlightAttributes>.activities.contains { $0.attributes.flight == ref.flight && $0.attributes.date == ref.date }
+    }
+
+    func start(_ leg: Leg, ref: FlightRef) throws {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            throw APIError(message: "Live Activities are turned off. Turn them on in iPhone Settings → Waypoint → Live Activities.")
+        }
+        if isTracking(ref) { return }
+        let attrs = FlightAttributes(flight: ref.flight, airline: leg.airline, dep: leg.dep, arr: leg.arr, date: ref.date)
+        let content = ActivityContent(state: leg.activityState, staleDate: Date().addingTimeInterval(45 * 60))
+        let activity: Activity<FlightAttributes>
+        do {
+            activity = try Activity.request(attributes: attrs, content: content, pushType: .token)
+        } catch {
+            // Builds without push still get a Live Activity; it updates while the app is open.
+            activity = try Activity.request(attributes: attrs, content: content, pushType: nil)
+        }
+        let depAbs = leg.depAbs ?? 0
+        Task {
+            for await data in activity.pushTokenUpdates {
+                let hex = data.map { String(format: "%02x", $0) }.joined()
+                self.tokens[activity.id] = hex
+                let _: Empty? = try? await API.shared.send("api/apns/activity", body: [
+                    "token": hex, "flight": ref.flight, "date": ref.date, "dep": leg.dep, "arr": leg.arr,
+                    "depAbs": depAbs, "env": Config.pushEnvironment,
+                ])
+            }
+        }
+    }
+
+    func stop(_ ref: FlightRef) async {
+        for a in Activity<FlightAttributes>.activities where a.attributes.flight == ref.flight && a.attributes.date == ref.date {
+            await end(a)
+        }
+    }
+
+    func endAll() async {
+        for a in Activity<FlightAttributes>.activities { await end(a) }
+    }
+
+    private func end(_ a: Activity<FlightAttributes>) async {
+        if let t = tokens[a.id] {
+            let _: Empty? = try? await API.shared.send("api/apns/activity/\(t)", method: "DELETE")
+            tokens[a.id] = nil
+        }
+        await a.end(nil, dismissalPolicy: .immediate)
+    }
+
+    func update(_ leg: Leg, ref: FlightRef) async {
+        for a in Activity<FlightAttributes>.activities where a.attributes.flight == ref.flight && a.attributes.date == ref.date {
+            let state = leg.activityState
+            if state.phase == "landed" || state.phase == "cancelled" {
+                await a.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(2 * 3600)))
+            } else {
+                await a.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(45 * 60)))
+            }
+        }
+    }
+
+    /// When the app comes to the front: fresh status for every tracked flight (5-minute cache).
+    func refreshAll() async {
+        for a in Activity<FlightAttributes>.activities {
+            let ref = FlightRef(flight: a.attributes.flight, date: a.attributes.date, dep: a.attributes.dep)
+            if let leg = try? await FlightCache.shared.leg(ref) { await update(leg, ref: ref) }
+        }
+    }
+}

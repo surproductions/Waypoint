@@ -1,0 +1,51 @@
+# Builds the iPhone app (ios/) on a Mac and saves Waypoint-unsigned.ipa as a download on the run's page.
+# Unsigned: it must be signed before it can go on a phone (Sideloadly/AltStore with an Apple ID now;
+# with an Apple Developer account this workflow can sign it and send it to TestFlight later).
+name: iOS app
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: App icon from the website's icon (1024 px, no transparency)
+        run: |
+          sips -s format jpeg public/icon-512.png --out /tmp/icon.jpg
+          sips -s format png -z 1024 1024 /tmp/icon.jpg --out ios/Waypoint/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+      - name: Make the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project Waypoint.xcodeproj -scheme Waypoint -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error:|warning: .*deprecated|BUILD" || true
+          test -d build/Build/Products/Release-iphoneos/Waypoint.app
+      - name: Show errors
+        if: failure()
+        working-directory: ios
+        run: grep -E "error:" -A3 build.log | head -150 || true
+      - name: Package the .ipa
+        run: |
+          mkdir -p out/Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/Waypoint.app out/Payload/
+          cd out && zip -qry ../Waypoint-unsigned.ipa Payload
+          ls -lh ../Waypoint-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Waypoint-unsigned-ipa
+          path: Waypoint-unsigned.ipa
+          retention-days: 30

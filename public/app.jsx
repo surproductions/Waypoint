@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.100';
+const APP_VERSION = '2026-10-03.101';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -6236,7 +6236,11 @@ function QuotaBanner({ admin, onSettings }) {
 
 // First open in Safari on iPhone (not from the Home Screen): how to add Waypoint as an app.
 const A2HS_KEY = 'wp.a2hs';
-const isStandalone = () => window.navigator.standalone === true || Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
+// Inside the iPhone app (ios/: a WKWebView that adds "WaypointApp/" to its user agent) the native app
+// has its own tab bar, maps, alerts and Live Activities, so the web tab bar and Home Screen guide hide.
+const IN_APP = typeof navigator !== 'undefined' && /WaypointApp\//.test(navigator.userAgent);
+if (IN_APP) document.documentElement.classList.add('in-app');
+const isStandalone = () => IN_APP || window.navigator.standalone === true || Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function HomeScreenGuide({ open, onClose }) {
   const [android, setAndroid] = useState(null);
@@ -7220,6 +7224,11 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       history.replaceState(null, '', '/');
     }
     if (qs.get('trip')) { openSharedTrip(qs.get('trip')); history.replaceState(null, '', '/'); }
+    // The iPhone app opens each of its web tabs straight on that page.
+    if (IN_APP && ['routes', 'map', 'settings', 'plan'].includes(qs.get('tab'))) {
+      if (qs.get('tab') === 'settings') openSettings(); else setTab(qs.get('tab'));
+      history.replaceState(null, '', '/');
+    }
   }, []);
   // A trip a companion sent: show who and what, then add it to Home with them as a companion.
   async function openSharedTrip(id) {

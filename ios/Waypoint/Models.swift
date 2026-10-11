@@ -1,0 +1,367 @@
+import Foundation
+import CoreLocation
+
+// The server's JSON sometimes has numbers where text is expected (gates, terminals) or the other way
+// round, so these read either.
+extension KeyedDecodingContainer {
+    func str(_ k: Key) -> String? {
+        if let s = try? decodeIfPresent(String.self, forKey: k) { return s.isEmpty ? nil : s }
+        if let i = try? decodeIfPresent(Int.self, forKey: k) { return String(i) }
+        if let d = try? decodeIfPresent(Double.self, forKey: k) { return String(d) }
+        return nil
+    }
+    func num(_ k: Key) -> Double? {
+        if let d = try? decodeIfPresent(Double.self, forKey: k) { return d }
+        if let s = try? decodeIfPresent(String.self, forKey: k) { return Double(s) }
+        return nil
+    }
+    func bool(_ k: Key) -> Bool { (try? decodeIfPresent(Bool.self, forKey: k)) ?? false }
+}
+
+/// Decodes what it can and skips bad items instead of failing the whole list.
+struct Lossy<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+}
+
+// MARK: - Account
+
+struct User: Decodable, Equatable {
+    let id: String
+    let email: String?
+    let name: String?
+}
+
+struct Me: Decodable {
+    let user: User?
+    let admin: Bool?
+}
+
+struct StartReply: Decodable {
+    let sent: Bool?
+    let needsName: Bool?
+    let needsInvite: Bool?
+}
+
+struct VerifyReply: Decodable {
+    let user: User?
+    let needsPersonal: Bool?
+}
+
+// MARK: - Trips on Home (synced list 'plans')
+
+struct Segment: Decodable, Hashable {
+    let flight: String
+    let airline: String?
+    let dep: String
+    let arr: String
+    let date: String
+    let time: String?
+    let arrTime: String?
+    let depAbs: Double?
+    let arrAbs: Double?
+
+    enum CodingKeys: String, CodingKey { case flight, airline, dep, arr, date, time, arrTime, depAbs, arrAbs }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        flight = c.str(.flight) ?? ""
+        airline = c.str(.airline)
+        dep = c.str(.dep) ?? ""
+        arr = c.str(.arr) ?? ""
+        date = c.str(.date) ?? ""
+        time = c.str(.time)
+        arrTime = c.str(.arrTime)
+        depAbs = c.num(.depAbs)
+        arrAbs = c.num(.arrAbs)
+    }
+
+    var ref: FlightRef { FlightRef(flight: flight, date: date, dep: dep) }
+    var airlineCode: String { airline ?? String(flight.prefix(2)) }
+
+    /// Live status is worth asking for from 6 hours before departure until 2 hours after landing.
+    var inLiveWindow: Bool {
+        let now = Date().timeIntervalSince1970 * 1000
+        guard let d = depAbs else { return date == Day.today }
+        let end = arrAbs ?? d + 6 * 3600e3
+        return now > d - 6 * 3600e3 && now < end + 2 * 3600e3
+    }
+}
+
+struct TripOption: Decodable, Hashable {
+    let segments: [Segment]
+    enum CodingKeys: String, CodingKey { case segments }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        segments = ((try? c.decode([Lossy<Segment>].self, forKey: .segments)) ?? []).compactMap(\.value)
+    }
+}
+
+struct Plan: Decodable, Identifiable, Hashable {
+    let key: String
+    let title: String?
+    let options: [TripOption]
+    var id: String { key }
+
+    enum CodingKeys: String, CodingKey { case key, title, options }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = c.str(.key) ?? UUID().uuidString
+        title = c.str(.title)
+        options = ((try? c.decode([Lossy<TripOption>].self, forKey: .options)) ?? []).compactMap(\.value)
+            .filter { !$0.segments.isEmpty }
+    }
+
+    var firstDate: String { options.first?.segments.first?.date ?? "" }
+    var lastDate: String { options.flatMap(\.segments).map(\.date).max() ?? firstDate }
+}
+
+struct SyncReply: Decodable {
+    struct Stored: Decodable { let v: [Lossy<Plan>]?; let at: Double? }
+    struct Lists: Decodable { let plans: Stored? }
+    let lists: Lists?
+    var plans: [Plan] { lists?.plans?.v?.compactMap(\.value) ?? [] }
+}
+
+// MARK: - A flight (GET /api/flight)
+
+struct FlightRef: Hashable, Identifiable {
+    let flight: String
+    let date: String
+    var dep: String? = nil
+    var id: String { "\(flight)|\(date)|\(dep ?? "")" }
+}
+
+struct LocalTime: Decodable, Hashable {
+    let date: String?
+    let time: String?
+}
+
+struct FlightReply: Decodable {
+    let flight: String?
+    let date: String?
+    let legs: [Lossy<Leg>]?
+    let message: String?
+    var allLegs: [Leg] { legs?.compactMap(\.value) ?? [] }
+}
+
+struct Leg: Decodable, Hashable {
+    struct Times: Decodable, Hashable {
+        let schedDep, schedArr, estDep, actDep, estArr, actArr: LocalTime?
+        let depDelay, arrDelay: Double?
+        enum CodingKeys: String, CodingKey { case schedDep, schedArr, estDep, actDep, estArr, actArr, depDelay, arrDelay }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            schedDep = try? c.decodeIfPresent(LocalTime.self, forKey: .schedDep)
+            schedArr = try? c.decodeIfPresent(LocalTime.self, forKey: .schedArr)
+            estDep = try? c.decodeIfPresent(LocalTime.self, forKey: .estDep)
+            actDep = try? c.decodeIfPresent(LocalTime.self, forKey: .actDep)
+            estArr = try? c.decodeIfPresent(LocalTime.self, forKey: .estArr)
+            actArr = try? c.decodeIfPresent(LocalTime.self, forKey: .actArr)
+            depDelay = c.num(.depDelay)
+            arrDelay = c.num(.arrDelay)
+        }
+    }
+    struct Gates: Decodable, Hashable {
+        let depTerminal, depGate, arrTerminal, arrGate, baggage: String?
+        enum CodingKeys: String, CodingKey { case depTerminal, depGate, arrTerminal, arrGate, baggage }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            depTerminal = c.str(.depTerminal); depGate = c.str(.depGate)
+            arrTerminal = c.str(.arrTerminal); arrGate = c.str(.arrGate); baggage = c.str(.baggage)
+        }
+    }
+    struct Position: Decodable, Hashable {
+        let lat: Double, lng: Double
+        let altFt, speedKt, heading, percent: Double?
+        enum CodingKeys: String, CodingKey { case lat, lng, altFt, speedKt, heading, percent }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard let la = c.num(.lat), let lo = c.num(.lng) else {
+                throw DecodingError.dataCorruptedError(forKey: .lat, in: c, debugDescription: "no position")
+            }
+            lat = la; lng = lo
+            altFt = c.num(.altFt); speedKt = c.num(.speedKt); heading = c.num(.heading); percent = c.num(.percent)
+        }
+    }
+    struct Aircraft: Decodable, Hashable {
+        let type, name, reg: String?
+        let age: Double?
+        enum CodingKeys: String, CodingKey { case type, name, reg, age }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            type = c.str(.type); name = c.str(.name); reg = c.str(.reg); age = c.num(.age)
+        }
+    }
+
+    let airline: String
+    let dep: String
+    let arr: String
+    let depAbs: Double?
+    let arrAbs: Double?
+    let duration: Double?
+    let status: String?
+    let live: Bool
+    let times: Times?
+    let gates: Gates?
+    let position: Position?
+    let aircraft: Aircraft?
+
+    enum CodingKeys: String, CodingKey { case airline, dep, arr, depAbs, arrAbs, duration, status, live, times, gates, position, aircraft }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        airline = c.str(.airline) ?? ""
+        dep = c.str(.dep) ?? ""
+        arr = c.str(.arr) ?? ""
+        depAbs = c.num(.depAbs); arrAbs = c.num(.arrAbs); duration = c.num(.duration)
+        status = c.str(.status)
+        live = c.bool(.live)
+        times = try? c.decodeIfPresent(Times.self, forKey: .times)
+        gates = try? c.decodeIfPresent(Gates.self, forKey: .gates)
+        position = try? c.decodeIfPresent(Position.self, forKey: .position)
+        aircraft = try? c.decodeIfPresent(Aircraft.self, forKey: .aircraft)
+    }
+
+    // Best known local times ("HH:mm"), and the scheduled ones to strike through when they differ.
+    var depShown: String { times?.actDep?.time ?? times?.estDep?.time ?? times?.schedDep?.time ?? "--:--" }
+    var arrShown: String { times?.actArr?.time ?? times?.estArr?.time ?? times?.schedArr?.time ?? "--:--" }
+    var depScheduled: String? { times?.schedDep?.time }
+    var arrScheduled: String? { times?.schedArr?.time }
+    var delayMin: Int { Int(max(0, times?.depDelay ?? 0)) }
+    var depDate: Date? { depAbs.map { Date(timeIntervalSince1970: $0 / 1000) } }
+    var arrDate: Date? { arrAbs.map { Date(timeIntervalSince1970: $0 / 1000) } }
+
+    /// The status pill, worked out like the website's flightStatus.
+    var phase: String {
+        let s = (status ?? "").lowercased()
+        if s == "cancelled" { return "cancelled" }
+        if s == "diverted" { return "diverted" }
+        if s == "landed" { return "landed" }
+        if s == "active" || s == "en-route" { return "enroute" }
+        let now = Date()
+        if let d = depDate, let a = arrDate, !live {
+            if now > a { return "landed" }
+            if now > d { return "enroute" }
+        }
+        if delayMin >= 15 { return "delayed" }
+        return "scheduled"
+    }
+    var statusText: String {
+        switch phase {
+        case "cancelled": return "Cancelled"
+        case "diverted": return "Diverted"
+        case "landed": return "Landed"
+        case "enroute": return "In the air"
+        case "delayed": return "Delayed \(delayMin)m"
+        default:
+            if live, let d = depDate, d.timeIntervalSinceNow < 3 * 3600 { return "On time" }
+            return "Scheduled"
+        }
+    }
+
+    /// 0...1 along the route, from the live report or the clock.
+    var progress: Double {
+        if phase == "landed" { return 1 }
+        if let p = position?.percent { return min(1, max(0, p / 100)) }
+        guard let d = depDate, let a = arrDate, a > d else { return 0 }
+        return min(1, max(0, Date().timeIntervalSince(d) / a.timeIntervalSince(d)))
+    }
+
+    var activityState: FlightAttributes.ContentState {
+        FlightAttributes.ContentState(
+            phase: phase == "diverted" ? "cancelled" : phase, statusText: statusText, delayMin: delayMin,
+            depTime: depShown, arrTime: arrShown, depGate: gates?.depGate, arrGate: gates?.arrGate,
+            baggage: gates?.baggage, depAbs: depAbs ?? 0, arrAbs: arrAbs ?? 0)
+    }
+}
+
+// MARK: - Airports (GET /api/airports/list: [code, city, name, country, routes, lat, lon])
+
+struct Airport: Hashable {
+    let code: String
+    let city: String
+    let name: String
+    let country: String
+    let coordinate: CLLocationCoordinate2D
+
+    static func == (a: Airport, b: Airport) -> Bool { a.code == b.code }
+    func hash(into h: inout Hasher) { h.combine(code) }
+}
+
+private struct AirportRow: Decodable {
+    let airport: Airport?
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        let code = (try? c.decode(String.self)) ?? ""
+        let city = (try? c.decode(String.self)) ?? ""
+        let name = (try? c.decode(String.self)) ?? ""
+        let country = (try? c.decode(String.self)) ?? ""
+        _ = try? c.decode(Double.self)
+        let lat = try? c.decode(Double.self)
+        let lon = try? c.decode(Double.self)
+        if let lat, let lon, !code.isEmpty {
+            airport = Airport(code: code, city: city, name: name, country: country,
+                              coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon))
+        } else { airport = nil }
+    }
+}
+private struct AirportList: Decodable { let airports: [Lossy<AirportRow>] }
+
+/// Every served airport, fetched once per app run (the server caches it; the phone keeps it a day).
+actor Airports {
+    static let shared = Airports()
+    private var byCode: [String: Airport] = [:]
+    private var loading: Task<Void, Never>?
+
+    func get(_ code: String) async -> Airport? {
+        if byCode.isEmpty { await load() }
+        return byCode[code]
+    }
+
+    private func load() async {
+        if let loading { await loading.value; return }
+        let t = Task {
+            if let list: AirportList = try? await API.shared.get("api/airports/list") {
+                var map: [String: Airport] = [:]
+                for row in list.airports { if let a = row.value?.airport { map[a.code] = a } }
+                byCode = map
+            }
+        }
+        loading = t
+        await t.value
+        loading = nil
+    }
+}
+
+/// Five-minute memory of flight lookups, like the website's apiCached (saves flight-data quota).
+actor FlightCache {
+    static let shared = FlightCache()
+    private var store: [String: (at: Date, reply: FlightReply)] = [:]
+
+    func reply(_ ref: FlightRef, fresh: Bool = false) async throws -> FlightReply {
+        let k = "\(ref.flight)|\(ref.date)"
+        if !fresh, let hit = store[k], Date().timeIntervalSince(hit.at) < 300 { return hit.reply }
+        let r: FlightReply = try await API.shared.get("api/flight", ["flight": ref.flight, "date": ref.date])
+        store[k] = (Date(), r)
+        return r
+    }
+
+    func leg(_ ref: FlightRef, fresh: Bool = false) async throws -> Leg? {
+        let legs = try await reply(ref, fresh: fresh).allLegs
+        return legs.first { $0.dep == ref.dep } ?? legs.first
+    }
+}
+
+enum Day {
+    static let iso: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+    static var today: String { iso.string(from: Date()) }
+    static func pretty(_ s: String) -> String {
+        guard let d = iso.date(from: s) else { return s }
+        return d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+    }
+}

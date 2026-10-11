@@ -1492,3 +1492,8 @@ textarea { width: 100%; font: inherit; font-size: 15px; color: var(--ink); backg
 .cost-line .cost-note { display: block; color: var(--ink-2); font-size: 13px; margin-top: 2px; }
 .auth-invite { text-transform: uppercase; letter-spacing: .12em; text-align: center; font-size: 22px; }
 .invite-code { font-family: ui-monospace, Menlo, monospace; letter-spacing: .06em; }
+
+/* Inside the iPhone app: the native tab bar replaces the web one. */
+.in-app .tabbar { display: none; }
+.in-app .app { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+.in-app .toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }

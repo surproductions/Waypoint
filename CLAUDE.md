@@ -327,18 +327,40 @@ iPhone (often saved to the Home Screen).
 - lib/weather.js: NOAA METAR + Open-Meteo (free, no key). lib/cabins.json: Delta
   cabin layouts by aircraft type (checked: true = confirmed source).
 
+## iPhone app (ios/)
+- Native SwiftUI app, iOS 26+, same server and accounts (README in ios/). XcodeGen project.yml (bundle id
+  app.waypoint.standby + .widgets extension); GitHub Actions .github/workflows/ios.yml builds it on macos-26
+  and uploads Waypoint-unsigned.ipa (no signing until the Apple Developer account exists). Can't be built
+  in this Linux container: push the branch and read the Actions run.
+- Native: SignInView (auth/start + verify, invite step, admin by 7 logo taps), HomeView (trips from GET
+  /api/sync, live status only in the live window via FlightCache 5 min), FlightsView/FlightDetailView
+  (/api/flight, MapKit FlightMap with geodesic line and the plane, "Add to Home" edits the synced plans
+  list as raw JSON so unknown fields survive), LiveActivities (ActivityKit; WaypointWidgets draws the Lock
+  Screen + Dynamic Island; push token → POST /api/apns/activity), Notifications (categories WP_FLIGHT /
+  WP_GENERAL, token → POST /api/apns/register, tap opens userInfo.url via AppState.open). Liquid Glass via
+  the system TabView (tabBarMinimizeBehavior) and .glassEffect / .glass buttons.
+- Web inside the app: WebTab (WKWebView, cookies copied from the app, UA "WaypointApp/") for Routes, Map,
+  Requests, Settings; the site sets html.in-app (IN_APP in app.jsx): hides its tab bar, no Home Screen
+  guide, opens ?tab=routes|map|settings|plan. Other sites open in Safari; alert/confirm/prompt are native.
+- Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
+  inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or
+  production); alerts.run calls updateActivities (la:all; liveActivityState in server.js from the cached
+  AirLabs alertflight record; only changes pushed, alert on gate change / +15 min / cancel / landed, end on
+  landed or cancelled; skipped more than 6 h before departure). FlightAttributes.ContentState keys must
+  match liveActivityState.
+
 ## Render environment variables
 AIRLABS_API_KEY, AERODATABOX_KEY, TRAVELPAYOUTS_TOKEN, UPSTASH_REDIS_REST_URL,
 UPSTASH_REDIS_REST_TOKEN, ALERT_SECRET, MCP_SECRET, ADMIN_PASSWORD, MAIL_FROM and
 RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ANTHROPIC_API_KEY (trip planner), SERPAPI_KEY (live prices), CLAUDE_MONTHLY_CREDITS, MAX_ACCOUNTS, MAX_SESSIONS, PASSKEY_ORIGIN, ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
-VAPID_PRIVATE_KEY, VAPID_SUBJECT, MAX_PAGES, ROUTES_PAGE_LIMIT, ALERT_CACHE_MS.
+VAPID_PRIVATE_KEY, VAPID_SUBJECT, APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, MAX_PAGES, ROUTES_PAGE_LIMIT, ALERT_CACHE_MS.
 The admin can also save AirLabs/AeroDataBox/Travelpayouts/SerpApi/Claude keys in Settings (server-wide).
 
 ## Known limits
 - AirLabs free keys return at most 50 rows per request with no further pages, so
   big-airport boards need AeroDataBox (the app warns when capped).
 - No free hotel/car price APIs remain; Waypoint links out (Booking.com, Kayak, ID90).
-- Live Activities and real Liquid Glass need a native app; the user declined that.
+- Live Activities, MapKit and real Liquid Glass exist only in the iPhone app (ios/), not the website.
 
 ## Testing
 No test suite. Check syntax with `node --check`, compile JSX with Babel

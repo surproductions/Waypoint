@@ -11,6 +11,9 @@ const { buildSchedule, verifyItineraries } = require('./lib/verify');
 const store = require('./lib/store');
 const explore = require('./lib/explore');
 const inbox = require('./lib/inbox');
+const apns = require('./lib/apns');
+// Every bell notification also goes to the person's iPhones (the iOS app; needs the APNS_* keys).
+inbox.onAdd((uid, item) => apns.notify(uid, item).catch(() => {}));
 const credits = require('./lib/credits');
 const livePrice = require('./lib/liveprice');
 const odds = require('./lib/odds');
@@ -45,7 +48,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.100';
+const VERSION = '2026-10-03.101';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -244,6 +247,7 @@ app.delete('/api/admin/users/:id', wrap(async (req, res) => {
   await requests.purgeUser(String(req.params.id));
   await sync.purge(String(req.params.id));
   await fareWatch.purge(String(req.params.id));
+  await apns.purge(String(req.params.id));
   res.json({ ok: true });
 }));
 app.get('/api/admin/keys', (req, res) => res.json({ keys: keys.summary(), persistent: keys.persistent(), credits: credits.settings() }));
@@ -1282,8 +1286,39 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
       },
     ).catch(e => ({ error: e.message }));
   }
+  // Live Activities in the iPhone app: push status changes to the Lock Screen and Dynamic Island.
+  if (serverAirLabs && apns.ready()) {
+    result.liveActivities = await apns.updateActivities(async a => {
+      const lv = await cached(`alertflight:${a.flight}`, ALERT_CACHE_MS, noStats(),
+        () => airlabsData('flight', { flight_iata: a.flight }, serverAirLabs, { calls: 0 })).catch(() => null);
+      if (!lv || lv.dep_iata !== a.dep || String(lv.dep_time || '').slice(0, 10) !== a.date) return null;
+      return liveActivityState(lv);
+    }).catch(e => ({ error: e.message }));
+  }
   res.json(result);
 }));
+
+// The Live Activity's content (ios/Shared/FlightAttributes.swift ContentState) from an AirLabs flight.
+function liveActivityState(lv) {
+  const utc = s => (s ? Date.parse(String(s).replace(' ', 'T') + 'Z') : 0);
+  const hm = s => String(s || '').slice(11, 16);
+  const delay = Math.max(0, Number(lv.dep_delayed ?? lv.delayed ?? 0) || 0);
+  const raw = String(lv.status || 'scheduled');
+  const phase = raw === 'cancelled' ? 'cancelled' : raw === 'landed' ? 'landed' : raw === 'active' || raw === 'en-route' ? 'enroute' : delay >= 15 ? 'delayed' : 'scheduled';
+  const statusText = { cancelled: 'Cancelled', landed: 'Landed', enroute: 'In the air', delayed: `Delayed ${delay}m`, scheduled: 'On time' }[phase];
+  return {
+    phase, statusText, delayMin: delay,
+    depTime: hm(lv.dep_actual || lv.dep_estimated || lv.dep_time), arrTime: hm(lv.arr_actual || lv.arr_estimated || lv.arr_time),
+    depGate: lv.dep_gate || null, arrGate: lv.arr_gate || null, baggage: lv.arr_baggage || null,
+    depAbs: utc(lv.dep_actual_utc || lv.dep_estimated_utc || lv.dep_time_utc), arrAbs: utc(lv.arr_actual_utc || lv.arr_estimated_utc || lv.arr_time_utc),
+  };
+}
+
+// iPhone app: its push token (banners for bell notifications) and Live Activities to keep updated.
+app.post('/api/apns/register', wrap(async (req, res) => res.json(await apns.register(signedInUser(req), req.body?.token, req.body?.env))));
+app.delete('/api/apns/register/:token', wrap(async (req, res) => { await apns.unregister(signedInUser(req), req.params.token); res.json({ ok: true }); }));
+app.post('/api/apns/activity', wrap(async (req, res) => res.json(await apns.trackActivity(signedInUser(req), req.body || {}))));
+app.delete('/api/apns/activity/:token', wrap(async (req, res) => { await apns.stopActivity(signedInUser(req), req.params.token); res.json({ ok: true }); }));
 
 // Fare watch (Settings → Price watches; "Alert me if it drops" after Check live price).
 app.get('/api/farewatch', wrap(async (req, res) => res.json({ watches: await fareWatch.list(req.auth.user.id), max: fareWatch.MAX })));

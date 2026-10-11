@@ -1,0 +1,7 @@
+build/
+Waypoint.xcodeproj/
+Waypoint/Info.plist
+Waypoint/Waypoint.entitlements
+WaypointWidgets/Info.plist
+Waypoint/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+build.log
