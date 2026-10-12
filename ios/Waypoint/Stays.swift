@@ -8,7 +8,13 @@ import WebKit
 // prices and references are typed in by the person.
 
 struct Stay: Identifiable, Hashable {
-    enum Kind: String, CaseIterable { case hotel, car }
+    enum Kind: String, CaseIterable {
+        case hotel, car, flight
+        var noun: String { self == .hotel ? "hotel" : self == .car ? "car" : "flight" }
+        var icon: String { self == .hotel ? "bed.double.fill" : self == .car ? "car.fill" : "airplane" }
+        var startLabel: String { self == .hotel ? "Check in" : self == .car ? "Pick up" : "Departs" }
+        var endLabel: String { self == .hotel ? "Check out" : "Drop off" }
+    }
     enum Status: String { case idea, chosen, booked }
 
     var id: String
@@ -87,7 +93,7 @@ struct TripStays: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(stays.filter { $0.status != .idea }) { s in
                 HStack(spacing: 10) {
-                    Image(systemName: s.kind == .hotel ? "bed.double.fill" : "car.fill").foregroundStyle(Color.accentColor).frame(width: 22)
+                    Image(systemName: s.kind.icon).foregroundStyle(Color.accentColor).frame(width: 22)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(s.name).font(.subheadline.weight(.semibold)).lineLimit(1)
                         Text(summary(s)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -98,7 +104,7 @@ struct TripStays: View {
                 }
             }
             Button { open = true } label: {
-                Label(stays.isEmpty ? "Plan hotel & car" : "Hotel & car (\(stays.count) saved)", systemImage: "bed.double")
+                Label(stays.isEmpty ? "Hotel, car & paid flights" : "Hotel, car & flights (\(stays.count) saved)", systemImage: "bed.double")
                     .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).frame(height: 26)
             }
             .buttonStyle(.glass)
@@ -112,7 +118,7 @@ struct TripStays: View {
     }
 
     private func summary(_ s: Stay) -> String {
-        var parts = ["\(Day.pretty(s.from)) – \(Day.pretty(s.to))"]
+        var parts = [s.kind == .flight ? Day.pretty(s.from) : "\(Day.pretty(s.from)) – \(Day.pretty(s.to))"]
         if let p = s.priceText { parts.append(p) }
         if !s.ref.isEmpty { parts.append("Ref \(s.ref)") }
         return parts.joined(separator: " · ")
@@ -135,6 +141,7 @@ struct StaysSheet: View {
     @State private var message: String?
 
     private var arrival: Segment? { plan.options.first?.segments.last }
+    private var departure: Segment? { plan.options.first?.segments.first }
     private var shown: [Stay] {
         stays.filter { $0.kind == kind }.sorted {
             if $0.status != $1.status { return rank($0.status) < rank($1.status) }
@@ -147,19 +154,30 @@ struct StaysSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Picker("", selection: $kind) {
-                        Text("Hotel").tag(Stay.Kind.hotel); Text("Rental car").tag(Stay.Kind.car)
+                        Text("Hotel").tag(Stay.Kind.hotel); Text("Rental car").tag(Stay.Kind.car); Text("Flight").tag(Stay.Kind.flight)
                     }
                     .pickerStyle(.segmented)
 
-                    Panel(title: kind == .hotel ? "Find a hotel" : "Find a rental car") {
-                        DatePicker(kind == .hotel ? "Check in" : "Pick up", selection: $from, displayedComponents: .date)
-                        DatePicker(kind == .hotel ? "Check out" : "Drop off", selection: $to, in: from..., displayedComponents: .date)
+                    Panel(title: kind == .hotel ? "Find a hotel" : kind == .car ? "Find a rental car" : "Find a paid flight") {
+                        DatePicker(kind.startLabel, selection: $from, displayedComponents: .date)
+                        if kind != .flight {
+                            DatePicker(kind.endLabel, selection: $to, in: from..., displayedComponents: .date)
+                        }
                         Button { browsing = expediaURL() } label: {
-                            Label("Search Expedia near \(arrival?.arr ?? "your destination")", systemImage: "magnifyingglass")
+                            Label(kind == .flight ? "Search Expedia: \(departure?.dep ?? "") to \(arrival?.arr ?? "")" : "Search Expedia near \(arrival?.arr ?? "your destination")",
+                                  systemImage: "magnifyingglass")
                                 .frame(maxWidth: .infinity).frame(height: 28)
                         }
                         .buttonStyle(.glassProminent)
-                        Text("Expedia opens inside Waypoint. On a \(kind == .hotel ? "hotel" : "car") you like, tap **Save this option** to keep it here and compare.")
+                        if kind == .flight {
+                            Button { browsing = googleFlightsURL() } label: {
+                                Label("Compare on Google Flights", systemImage: "airplane").frame(maxWidth: .infinity).frame(height: 26)
+                            }
+                            .buttonStyle(.glass)
+                        }
+                        Text(kind == .flight
+                             ? "For a paid ticket (a confirmed backup, or when standby looks too tight). It opens inside Waypoint; tap **Save this option** on a fare you like."
+                             : "Expedia opens inside Waypoint. On a \(kind.noun) you like, tap **Save this option** to keep it here and compare.")
                             .font(.footnote).foregroundStyle(.secondary)
                         Button { saving = Stay(kind: kind, name: "", link: "", price: nil, from: Day.iso.string(from: from), to: Day.iso.string(from: to)) } label: {
                             Label("Add one by hand", systemImage: "square.and.pencil")
@@ -170,7 +188,7 @@ struct StaysSheet: View {
                     if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
 
                     if shown.isEmpty {
-                        Text("No \(kind == .hotel ? "hotels" : "cars") saved yet.").font(.subheadline).foregroundStyle(.secondary)
+                        Text("No \(kind.noun)s saved yet.").font(.subheadline).foregroundStyle(.secondary)
                     } else {
                         Text(shown.count > 1 ? "SAVED · CHEAPEST FIRST" : "SAVED").font(.caption.weight(.bold)).foregroundStyle(.secondary)
                     }
@@ -183,7 +201,7 @@ struct StaysSheet: View {
                 .padding(16)
             }
             .screen()
-            .navigationTitle("Hotel & car")
+            .navigationTitle("Hotel, car & flights")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task { await load() }
@@ -216,7 +234,8 @@ struct StaysSheet: View {
 
     private func load() async {
         stays = (try? await HomeSync.stays(plan.key)) ?? []
-        // Dates from the trip: arrive on the last flight's day, 3 nights by default.
+        // Dates from the trip: arrive on the last flight's day, 3 nights by default (a paid flight: the
+        // trip's own day).
         if let a = arrival, let d = Day.iso.date(from: a.date) {
             from = d; to = d.addingTimeInterval(3 * 86400)
         }
@@ -226,6 +245,17 @@ struct StaysSheet: View {
     /// Expedia search links with the trip's place and dates filled in.
     private func expediaURL() -> URL? {
         let code = arrival?.arr ?? ""
+        if kind == .flight {
+            let us = DateFormatter(); us.locale = Locale(identifier: "en_US_POSIX"); us.dateFormat = "MM/dd/yyyy"
+            var c = URLComponents(string: "https://www.expedia.com/Flights-Search")!
+            c.queryItems = [
+                .init(name: "trip", value: "oneway"),
+                .init(name: "leg1", value: "from:\(departure?.dep ?? ""),to:\(code),departure:\(us.string(from: from))TANYT"),
+                .init(name: "passengers", value: "adults:1"),
+                .init(name: "mode", value: "search"),
+            ]
+            return c.url
+        }
         if kind == .hotel {
             var c = URLComponents(string: "https://www.expedia.com/Hotel-Search")!
             c.queryItems = [
@@ -243,6 +273,13 @@ struct StaysSheet: View {
             .init(name: "date1", value: us.string(from: from)), .init(name: "date2", value: us.string(from: to)),
             .init(name: "time1", value: "1000AM"), .init(name: "time2", value: "1000AM"),
         ]
+        return c.url
+    }
+
+    private func googleFlightsURL() -> URL? {
+        let q = "Flights from \(departure?.dep ?? "") to \(arrival?.arr ?? "") on \(Day.iso.string(from: from)) one way"
+        var c = URLComponents(string: "https://www.google.com/travel/flights")!
+        c.queryItems = [.init(name: "q", value: q)]
         return c.url
     }
 
@@ -271,7 +308,7 @@ struct StaysSheet: View {
             return y
         }
         if let i = list.firstIndex(where: { $0.id == s.id }), list[i].status != .booked { list[i].status = .chosen }
-        if await save(list) { message = "\(s.name) is the \(s.kind == .hotel ? "hotel" : "car") for this trip." }
+        if await save(list) { message = "\(s.name) is the \(s.kind.noun) for this trip." }
     }
 
     private func remove(_ s: Stay) async {
@@ -294,7 +331,7 @@ private struct StayRow: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(stay.name.isEmpty ? "Unnamed" : stay.name).font(.headline)
-                    Text("\(Day.pretty(stay.from)) – \(Day.pretty(stay.to))\(stay.kind == .hotel && stay.nights > 0 ? " · \(stay.nights) night\(stay.nights == 1 ? "" : "s")" : "")")
+                    Text(stay.kind == .flight ? Day.pretty(stay.from) : "\(Day.pretty(stay.from)) – \(Day.pretty(stay.to))\(stay.kind == .hotel && stay.nights > 0 ? " · \(stay.nights) night\(stay.nights == 1 ? "" : "s")" : "")")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -344,17 +381,19 @@ private struct StayEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField(stay.kind == .hotel ? "Hotel name" : "Rental company and car", text: $stay.name)
-                    TextField("Link (Expedia page)", text: $stay.link).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField(stay.kind == .hotel ? "Hotel name" : stay.kind == .car ? "Rental company and car" : "Airline, flight and times (e.g. DL 1234 7:05am)", text: $stay.name)
+                    TextField("Link (booking page)", text: $stay.link).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     HStack {
                         Text("Total price $")
                         TextField("0", text: $priceText).keyboardType(.decimalPad)
                     }
-                    DatePicker(stay.kind == .hotel ? "Check in" : "Pick up", selection: $fromDate, displayedComponents: .date)
-                    DatePicker(stay.kind == .hotel ? "Check out" : "Drop off", selection: $toDate, in: fromDate..., displayedComponents: .date)
-                    TextField("Notes (area, breakfast, free cancellation…)", text: $stay.note, axis: .vertical)
+                    DatePicker(stay.kind.startLabel, selection: $fromDate, displayedComponents: .date)
+                    if stay.kind != .flight {
+                        DatePicker(stay.kind.endLabel, selection: $toDate, in: fromDate..., displayedComponents: .date)
+                    }
+                    TextField(stay.kind == .flight ? "Notes (fare type, bags, refundable…)" : "Notes (area, breakfast, free cancellation…)", text: $stay.note, axis: .vertical)
                 } footer: {
-                    Text("Type the total price shown on Expedia so you can compare options.")
+                    Text("Type the total price shown on the booking site so you can compare options.")
                 }
                 Section("Booking") {
                     Picker("Status", selection: $stay.status) {
@@ -363,11 +402,15 @@ private struct StayEditor: View {
                         Text("Booked").tag(Stay.Status.booked)
                     }
                     if stay.status == .booked {
-                        TextField("Booking reference / itinerary number", text: $stay.ref).textInputAutocapitalization(.characters)
-                        Toggle("Free cancellation until", isOn: $hasCancel)
+                        TextField(stay.kind == .flight ? "Confirmation code / ticket number" : "Booking reference / itinerary number", text: $stay.ref)
+                            .textInputAutocapitalization(.characters)
+                        Toggle(stay.kind == .flight ? "Refundable until" : "Free cancellation until", isOn: $hasCancel)
                         if hasCancel { DatePicker("Cancel by", selection: $cancelDate, displayedComponents: .date) }
                         Link(destination: URL(string: "https://www.expedia.com/trips")!) {
                             Label("Manage or cancel on Expedia", systemImage: "arrow.up.right.square")
+                        }
+                        if stay.kind == .flight, let u = URL(string: stay.link), !stay.link.isEmpty {
+                            Link(destination: u) { Label("Open the booking page", systemImage: "arrow.up.right.square") }
                         }
                     }
                 }
@@ -384,7 +427,7 @@ private struct StayEditor: View {
                         s.name = s.name.trimmingCharacters(in: .whitespaces)
                         s.price = Double(priceText.replacingOccurrences(of: ",", with: ""))
                         s.from = Day.iso.string(from: fromDate)
-                        s.to = Day.iso.string(from: toDate)
+                        s.to = Day.iso.string(from: s.kind == .flight ? fromDate : toDate)
                         s.cancelBy = s.status == .booked && hasCancel ? Day.iso.string(from: cancelDate) : ""
                         done(s); dismiss()
                     }

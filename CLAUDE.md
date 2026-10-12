@@ -360,13 +360,14 @@ iPhone (often saved to the Home Screen).
   Requests, Settings, Explore; the site sets html.in-app (IN_APP in app.jsx): hides its tab bar, no Home Screen
   guide, opens ?tab=routes|map|settings|plan. Other sites open in Safari; alert/confirm/prompt are native.
 - Hotel & car (Stays.swift, the "middle option": no booking API, Waypoint never reads the sites):
-  TripStays under each trip on Home → StaysSheet: Hotel / Rental car, dates from the trip's arrival (3
+  TripStays under each trip on Home → StaysSheet: Hotel / Rental car / Flight (a paid ticket: Expedia
+  Flights-Search one-way prefilled from the trip's first dep to last arr, plus Google Flights; one date), dates from the trip's arrival (3
   nights), "Search Expedia" opens InAppBrowser (WKWebView, Back/Forward, "Save this option" takes the page
   title + URL) with Expedia Hotel-Search / carsearch links prefilled; StayEditor: name, link, total price
   (typed), dates, notes, status idea/chosen/booked, booking reference, free-cancel-until date, "Manage or
   cancel on Expedia" (expedia.com/trips). Options list cheapest first; Choose = the one hotel / car linked
   to the trip's flights. Saved on the trip as plans[].stays [{id, kind, name, link, price, note, from, to,
-  status, ref, cancelBy, added}] in the synced Home list (HomeSync keeps other fields). Delete asks first.
+  status, ref, cancelBy, added}] (kind hotel|car|flight) in the synced Home list (HomeSync keeps other fields). Delete asks first.
 - Deleting in the app always asks first (confirmationDialog): Home trips/options (TripSection ⋯ menu or
   long-press a card → removes the option, or the trip, from the synced plans list as raw JSON), My map
   places, bell notifications (one or Clear all), Sign out.
