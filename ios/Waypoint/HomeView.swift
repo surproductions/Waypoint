@@ -223,6 +223,7 @@ private struct TripSection: View {
                         }
                 }
             }
+            TripStays(plan: plan)
         }
         .confirmationDialog(pending?.title ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
                             titleVisibility: .visible, presenting: pending) { p in
