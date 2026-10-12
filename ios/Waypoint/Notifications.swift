@@ -1,12 +1,23 @@
 import Foundation
+import SwiftUI
 import UIKit
 import UserNotifications
 
 /// Real iPhone notifications: everything that lands in the Waypoint bell also arrives as a banner
 /// (the server sends it through Apple push, lib/apns.js). Flight ones have a "View flight" button and
-/// are grouped by kind; tapping one opens the right screen.
+/// are grouped by kind; tapping one opens the right screen. People can turn them off for this iPhone
+/// (the server forgets the phone) and send themselves a test.
 final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifications()
+
+    private let tokenKey = "wp.pushToken"
+    private let onKey = "wp.notify"      // this iPhone wants Waypoint notifications (default on)
+    static let askedKey = "wp.notifyAsked" // the first-launch prompt was shown
+
+    var wanted: Bool {
+        get { UserDefaults.standard.object(forKey: onKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: onKey) }
+    }
 
     func setUp() {
         let center = UNUserNotificationCenter.current()
@@ -19,24 +30,76 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         ])
     }
 
-    /// Asks once (iPhone remembers the answer), then gets this phone's push token.
-    func askAndRegister() async {
-        let center = UNUserNotificationCenter.current()
-        let settings = await center.notificationSettings()
-        var allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
-        if settings.authorizationStatus == .notDetermined {
-            allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-        }
-        if allowed {
+    func status() async -> UNAuthorizationStatus {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    /// Already allowed: make sure the server knows this phone (on every sign-in and app open).
+    func registerIfAllowed() async {
+        let s = await status()
+        if wanted && (s == .authorized || s == .provisional) {
             await MainActor.run { UIApplication.shared.registerForRemoteNotifications() }
         }
     }
 
+    /// Asks iPhone for permission (only once ever; after that iPhone Settings decides), then registers.
+    @discardableResult
+    func askAndRegister() async -> Bool {
+        UserDefaults.standard.set(true, forKey: Self.askedKey)
+        let center = UNUserNotificationCenter.current()
+        var allowed = false
+        switch await status() {
+        case .authorized, .provisional, .ephemeral: allowed = true
+        case .notDetermined: allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        default: allowed = false
+        }
+        if allowed {
+            wanted = true
+            await MainActor.run { UIApplication.shared.registerForRemoteNotifications() }
+        }
+        return allowed
+    }
+
+    /// Turn Waypoint notifications on or off for this iPhone.
+    func setWanted(_ on: Bool) async -> Bool {
+        if on { return await askAndRegister() }
+        wanted = false
+        if let t = UserDefaults.standard.string(forKey: tokenKey) {
+            let _: Empty? = try? await API.shared.send("api/apns/register/\(t)", method: "DELETE")
+        }
+        return false
+    }
+
     func registered(_ token: Data) {
         let hex = token.map { String(format: "%02x", $0) }.joined()
+        UserDefaults.standard.set(hex, forKey: tokenKey)
+        guard wanted else { return }
         Task {
             let _: Empty? = try? await API.shared.send("api/apns/register", body: ["token": hex, "env": Config.pushEnvironment])
         }
+    }
+
+    /// "Send a test notification": through the server (Apple push) when that's set up, otherwise a test
+    /// made on this iPhone so you can still see what a Waypoint notification looks like.
+    func sendTest() async -> String {
+        let s = await status()
+        guard s == .authorized || s == .provisional else {
+            return "Notifications are off for Waypoint. Turn them on first."
+        }
+        struct Reply: Decodable { let ready: Bool; let devices: Int; let sent: Int }
+        if wanted, let r: Reply = try? await API.shared.send("api/apns/test"), r.ready, r.sent > 0 {
+            return "Sent from Waypoint's server. It should arrive in a few seconds."
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "Waypoint test"
+        content.body = "This is what a Waypoint notification looks like."
+        content.sound = .default
+        content.categoryIdentifier = "WP_GENERAL"
+        content.userInfo = ["url": "/"]
+        let request = UNNotificationRequest(identifier: "wp-test-\(Date().timeIntervalSince1970)", content: content,
+                                            trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3, repeats: false))
+        try? await UNUserNotificationCenter.current().add(request)
+        return "Test sent from this iPhone; it shows in about 3 seconds. Alerts from Waypoint's server (flight changes, answers to requests) start once Apple push is set up with the Apple Developer account."
     }
 
     // Show banners even while Waypoint is open.
@@ -50,5 +113,110 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         let link = response.notification.request.content.userInfo["url"] as? String ?? "/"
         Task { @MainActor in AppState.shared.open(link) }
         completionHandler()
+    }
+}
+
+/// Shown once, the first time the app opens after signing in: what notifications are for, then iPhone's
+/// own permission question.
+struct NotificationPrompt: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var busy = false
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "bell.badge.fill")
+                .font(.system(size: 44)).foregroundStyle(Color.accentColor)
+                .padding(.top, 28)
+            Text("Turn on notifications?").font(.title2.weight(.bold))
+            VStack(alignment: .leading, spacing: 12) {
+                row("airplane", "Delays, gate changes and cancellations for flights on Home")
+                row("bubble.left.and.bubble.right.fill", "Answers when someone shares loads for your request")
+                row("clock.badge.exclamationmark", "Tight connections, so you can plan a backup")
+            }
+            .padding(.horizontal, 6)
+            Spacer(minLength: 0)
+            Button {
+                Task { busy = true; await Notifications.shared.askAndRegister(); busy = false; dismiss() }
+            } label: { Text("Turn on notifications").font(.headline).frame(maxWidth: .infinity).frame(height: 32) }
+                .buttonStyle(.glassProminent).disabled(busy)
+            Button("Not now") {
+                UserDefaults.standard.set(true, forKey: Notifications.askedKey)
+                dismiss()
+            }
+            .font(.subheadline)
+            Text("You can change this any time: profile picture → Notifications.").font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(24)
+        .presentationDetents([.medium, .large])
+    }
+
+    private func row(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).foregroundStyle(Color.accentColor).frame(width: 24)
+            Text(text).font(.subheadline)
+        }
+    }
+}
+
+/// Profile picture → Notifications: on/off for this iPhone, a test, and where to fix it if iPhone blocks them.
+struct NotificationSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var system: UNAuthorizationStatus = .notDetermined
+    @State private var on = Notifications.shared.wanted
+    @State private var message: String?
+    @State private var busy = false
+
+    private var blocked: Bool { system == .denied }
+    private var allowed: Bool { system == .authorized || system == .provisional || system == .ephemeral }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("Notifications on this iPhone", isOn: Binding(get: { on && allowed }, set: { v in
+                        Task {
+                            busy = true
+                            let result = await Notifications.shared.setWanted(v)
+                            on = v && result
+                            await refresh()
+                            message = v ? (result ? "Notifications are on." : "iPhone didn't allow notifications. Turn them on in iPhone Settings.") : "Notifications are off for this iPhone."
+                            busy = false
+                        }
+                    }))
+                    .disabled(busy || blocked)
+                    if blocked {
+                        Text("iPhone is blocking Waypoint's notifications.").foregroundStyle(Theme.warn)
+                        Button("Open iPhone Settings") {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                        }
+                    }
+                } footer: {
+                    Text("Delays, gate changes and cancellations for flights on Home, answers to your load requests, and tight connections.")
+                }
+                Section {
+                    Button {
+                        Task { busy = true; message = await Notifications.shared.sendTest(); busy = false }
+                    } label: { Label("Send a test notification", systemImage: "paperplane") }
+                    .disabled(busy || !allowed)
+                } footer: {
+                    if let message { Text(message) }
+                }
+                Section {
+                    Text("Which load requests notify you (answers only, or every new request too) is set in the Requests tab under Notify me.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Notifications")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .task { await refresh() }
+            .onChange(of: scenePhase) { _, p in if p == .active { Task { await refresh() } } }
+        }
+    }
+
+    private func refresh() async {
+        system = await Notifications.shared.status()
+        on = Notifications.shared.wanted
     }
 }

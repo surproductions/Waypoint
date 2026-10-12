@@ -48,7 +48,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.103';
+const VERSION = '2026-10-03.104';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -1040,6 +1040,7 @@ const clientIp = req => String(req.get('x-forwarded-for') || req.ip || '').split
 const member = async req => req.auth.user;
 // Push to people; forget phones whose registration has expired.
 const pushAll = list => Promise.all((list || []).map(async n => {
+  if (!n.subscription?.endpoint) return; // the iPhone app: Apple push goes out from the bell instead
   const r = await alerts.send(n.subscription, n.payload);
   if (r.gone) await requests.dropPush(n.member);
 })).catch(() => {});
@@ -1219,7 +1220,7 @@ app.delete('/api/requests/:id', wrap(async (req, res) => {
 }));
 app.post('/api/requests/push', wrap(async (req, res) => {
   const mode = ['off', 'answers', 'all'].includes(req.body?.mode) ? req.body.mode : 'off';
-  res.json(await requests.setPush(await member(req), req.body?.subscription || null, mode));
+  res.json(await requests.setPush(await member(req), req.body?.subscription || null, mode, req.body?.app === true));
 }));
 
 // Called every 10 minutes by a free scheduler such as cron-job.org.
@@ -1316,6 +1317,7 @@ function liveActivityState(lv) {
 
 // iPhone app: its push token (banners for bell notifications) and Live Activities to keep updated.
 app.post('/api/apns/register', wrap(async (req, res) => res.json(await apns.register(signedInUser(req), req.body?.token, req.body?.env))));
+app.post('/api/apns/test', wrap(async (req, res) => res.json(await apns.test(signedInUser(req)))));
 app.delete('/api/apns/register/:token', wrap(async (req, res) => { await apns.unregister(signedInUser(req), req.params.token); res.json({ ok: true }); }));
 app.post('/api/apns/activity', wrap(async (req, res) => res.json(await apns.trackActivity(signedInUser(req), req.body || {}))));
 app.delete('/api/apns/activity/:token', wrap(async (req, res) => { await apns.stopActivity(signedInUser(req), req.params.token); res.json({ ok: true }); }));

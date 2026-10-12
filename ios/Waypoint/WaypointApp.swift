@@ -60,7 +60,8 @@ final class AppState: ObservableObject {
     func signedIn(_ u: User) {
         phase = .signedIn(u)
         webReload += 1
-        Task { await Notifications.shared.askAndRegister() }
+        // Already allowed: register this phone. Not asked yet: MainView shows NotificationPrompt once.
+        Task { await Notifications.shared.registerIfAllowed() }
     }
 
     func signOut() async {

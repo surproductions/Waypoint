@@ -17,6 +17,7 @@ struct MyMapView: View {
     @State private var editingHome = false
     @State private var homeDraft = ""
     @State private var camera: MapCameraPosition = .automatic
+    @State private var removing: Place?
 
     struct Place: Identifiable, Hashable {
         let code, city, country: String
@@ -69,6 +70,12 @@ struct MyMapView: View {
             .task { await load() }
             .refreshable { await load() }
             .onChange(of: homeCode) { _, _ in Task { await loadHome() } }
+            .confirmationDialog(removing.map { "Remove \($0.city) (\($0.code)) from your map?" } ?? "",
+                                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                                titleVisibility: .visible, presenting: removing) { p in
+                Button("Remove", role: .destructive) { Task { await remove(p.code) } }
+                Button("Cancel", role: .cancel) {}
+            }
             .alert("Home airport", isPresented: $editingHome) {
                 TextField("ATL", text: $homeDraft).textInputAutocapitalization(.characters)
                 Button("Save") { Task { await saveHome() } }
@@ -167,7 +174,7 @@ struct MyMapView: View {
                         }
                         .buttonStyle(.plain)
                         Spacer()
-                        Button(role: .destructive) { Task { await remove(p.code) } } label: { Image(systemName: "trash") }
+                        Button(role: .destructive) { removing = p } label: { Image(systemName: "trash") }
                             .buttonStyle(.borderless)
                     }
                 }

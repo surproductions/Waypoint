@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.103';
+const APP_VERSION = '2026-10-03.104';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -5709,7 +5709,7 @@ function AccountPanel({ account, admin, onRenamed, onSignOut, settings, update }
       </div>
       {msg && <p className="warn-text">{msg}</p>}
       {!admin && <ChangeEmail account={account} onChanged={onRenamed} />}
-      {!admin && <PasskeyPanel />}
+      {!admin && !IN_APP && <PasskeyPanel />}
       <DeviceList />
     </section>
   );
@@ -6352,11 +6352,11 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
           </>
         )}
       </section>
-      <section className="panel">
+      {!IN_APP && <section className="panel">
         <h2>Add to Home Screen</h2>
         <p>{isStandalone() ? 'You\u2019re using Waypoint from your Home Screen.' : 'Use Waypoint like an app: full screen, its own icon, and phone alerts on iPhone.'}</p>
         <div className="actions"><button type="button" className="secondary" onClick={() => window.dispatchEvent(new Event('wp-a2hs'))}>Show me how</button></div>
-      </section>
+      </section>}
 
       {admin && <AdminDashboard active={active} />}
       {admin && <AdminCostTables />}
@@ -6383,7 +6383,12 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
           onChange={e => update({ loadsUrl: e.target.value.trim() })} />
       </section>
 
-      <section className="panel">
+      {IN_APP ? (
+        <section className="panel">
+          <h2>Phone alerts</h2>
+          <p>In the iPhone app, notifications are set in the app itself: tap your profile picture on Home → Notifications to turn them on or off and send a test.</p>
+        </section>
+      ) : <section className="panel">
         <h2>Phone alerts</h2>
         <label className="check">
           <input type="checkbox" checked={settings.autoAlerts !== false} onChange={e => update({ autoAlerts: e.target.checked })} />
@@ -6398,7 +6403,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
           </button>
         </div>
         {alertMsg && <p className="meta-line">{alertMsg}</p>}
-      </section>
+      </section>}
 
       <FlightDataLimits admin={admin} active={active} usage={usage} />
 
@@ -7463,6 +7468,13 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const requestPush = async mode => {
     try {
       let subscription = null;
+      if (IN_APP) {
+        // The iPhone app sends its own notifications (Apple push from the bell).
+        await reqApi(settings, 'POST', '/push', { subscription: null, mode, app: true });
+        setToast(mode === 'all' ? "You'll get a notification for new requests and for answers to yours."
+          : mode === 'answers' ? "You'll get a notification when someone answers your requests." : 'Request notifications are off.');
+        return;
+      }
       if (mode !== 'off') {
         if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
           setToast('To get notifications on iPhone, add Waypoint to your Home Screen (Share → Add to Home Screen) and open it from there.');

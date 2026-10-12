@@ -4,6 +4,7 @@ import SwiftUI
 /// Requests show the website's pages inside the app (WebTab) until they're rebuilt natively.
 struct MainView: View {
     @EnvironmentObject private var app: AppState
+    @State private var askNotifications = false
 
     var body: some View {
         TabView(selection: $app.tab) {
@@ -18,6 +19,15 @@ struct MainView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        .sheet(isPresented: $askNotifications) { NotificationPrompt() }
+        .task {
+            // First open after signing in: explain notifications, then iPhone asks (once).
+            let asked = UserDefaults.standard.bool(forKey: Notifications.askedKey)
+            if !asked, await Notifications.shared.status() == .notDetermined {
+                try? await Task.sleep(for: .seconds(1))
+                askNotifications = true
+            }
+        }
     }
 }
 
@@ -31,6 +41,8 @@ struct HomeView: View {
     @State private var unread = 0
     @State private var weather: [String: TripWx] = [:]
     @AppStorage("wp.theme") private var theme = "system"
+    @State private var showNotifications = false
+    @State private var confirmSignOut = false
 
     private var upcoming: [Plan] {
         let cutoff = Day.iso.string(from: Date().addingTimeInterval(-86400))
@@ -47,7 +59,7 @@ struct HomeView: View {
                     } else if upcoming.isEmpty {
                         EmptyHome()
                     }
-                    ForEach(upcoming) { TripSection(plan: $0, weather: weather) }
+                    ForEach(upcoming) { TripSection(plan: $0, weather: weather) { await load() } }
                 }
                 .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
             }
@@ -63,8 +75,9 @@ struct HomeView: View {
                             Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
                         } label: { Label("Appearance", systemImage: "circle.lefthalf.filled") }
                         .pickerStyle(.menu)
+                        Button { showNotifications = true } label: { Label("Notifications", systemImage: "bell.badge") }
                         Button { showSettings = true } label: { Label("All settings", systemImage: "gearshape") }
-                        Button(role: .destructive) { Task { await app.signOut() } } label: {
+                        Button(role: .destructive) { confirmSignOut = true } label: {
                             Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
                         }
                     } label: {
@@ -103,6 +116,11 @@ struct HomeView: View {
                     WebTab(page: "settings", title: "Settings")
                         .toolbar { Button("Done") { showSettings = false } }
                 }
+            }
+            .sheet(isPresented: $showNotifications) { NotificationSettingsView() }
+            .confirmationDialog("Sign out of Waypoint on this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) { Task { await app.signOut() } }
+                Button("Cancel", role: .cancel) {}
             }
             .sheet(isPresented: $showBell, onDismiss: { Task { if let r: InboxReply = try? await API.shared.get("api/inbox") { unread = r.unread ?? 0 } } }) {
                 InboxView()
@@ -155,6 +173,16 @@ struct Avatar: View {
 private struct TripSection: View {
     let plan: Plan
     let weather: [String: TripWx]
+    let changed: () async -> Void
+    @State private var pending: Pending?
+    @State private var error: String?
+
+    /// What the person asked to delete, waiting for "Are you sure?".
+    struct Pending: Identifiable {
+        let id = UUID()
+        let title: String
+        let option: Int? // nil = the whole trip
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -162,7 +190,22 @@ private struct TripSection: View {
                 Text(heading).font(.title2.weight(.bold))
                 Spacer()
                 Text(Day.pretty(plan.firstDate)).font(.subheadline).foregroundStyle(.secondary)
+                Menu {
+                    ForEach(Array(plan.options.enumerated()), id: \.offset) { i, o in
+                        Button(role: .destructive) {
+                            pending = Pending(title: "Remove \(label(o))\(plan.options.count > 1 ? " (Plan \(letter(i)))" : "") from Home?", option: i)
+                        } label: { Label("Remove \(label(o))", systemImage: "minus.circle") }
+                    }
+                    if plan.options.count > 1 {
+                        Button(role: .destructive) {
+                            pending = Pending(title: "Delete the whole \(heading) trip from Home?", option: nil)
+                        } label: { Label("Delete whole trip", systemImage: "trash") }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.title3).foregroundStyle(.secondary)
+                }
             }
+            if let error { Text(error).font(.footnote).foregroundStyle(Theme.bad) }
             ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
                 if plan.options.count > 1 {
                     Text("PLAN \(String(UnicodeScalar(UInt8(65 + min(i, 25)))))\(i == 0 ? " · FIRST CHOICE" : " · BACKUP")")
@@ -173,9 +216,42 @@ private struct TripSection: View {
                 ForEach(option.segments, id: \.self) { seg in
                     NavigationLink(value: seg.ref) { PlanFlightCard(seg: seg, weather: weatherFor(seg)) }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                pending = Pending(title: "Remove \(label(option)) from Home?", option: i)
+                            } label: { Label("Remove from Home", systemImage: "trash") }
+                        }
                 }
             }
         }
+        .confirmationDialog(pending?.title ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                            titleVisibility: .visible, presenting: pending) { p in
+            Button(p.option == nil ? "Delete trip" : "Remove", role: .destructive) { Task { await remove(p) } }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func label(_ o: TripOption) -> String { o.segments.map(\.flight).joined(separator: " + ") }
+    private func letter(_ i: Int) -> String { String(UnicodeScalar(UInt8(65 + min(i, 25)))) }
+
+    /// Changes the synced Home list (the same one the website uses), keeping fields the app doesn't know.
+    private func remove(_ p: Pending) async {
+        do {
+            let raw = try await API.shared.json("api/sync", ["have": ""]) as? [String: Any]
+            var plans = (((raw?["lists"] as? [String: Any])?["plans"] as? [String: Any])?["v"] as? [[String: Any]]) ?? []
+            guard let i = plans.firstIndex(where: { ($0["key"] as? String) == plan.key }) else { await changed(); return }
+            if let o = p.option, plan.options.indices.contains(o) {
+                let flights = plan.options[o].segments.map(\.flight)
+                var options = plans[i]["options"] as? [[String: Any]] ?? []
+                options.removeAll { (($0["segments"] as? [[String: Any]]) ?? []).map { $0["flight"] as? String ?? "" } == flights }
+                if options.isEmpty { plans.remove(at: i) } else { plans[i]["options"] = options }
+            } else {
+                plans.remove(at: i)
+            }
+            let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": plans])
+            error = nil
+            await changed()
+        } catch { self.error = error.localizedDescription }
     }
 
     private var heading: String {
@@ -281,6 +357,8 @@ struct InboxView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var items: [InboxItem] = []
     @State private var loaded = false
+    @State private var deleting: InboxItem?
+    @State private var confirmClear = false
 
     var body: some View {
         NavigationStack {
@@ -307,12 +385,7 @@ struct InboxView: View {
                         }
                     }
                     .swipeActions {
-                        Button(role: .destructive) {
-                            Task {
-                                let _: Empty? = try? await API.shared.send("api/inbox/\(n.id)", method: "DELETE")
-                                items.removeAll { $0.id == n.id }
-                            }
-                        } label: { Label("Delete", systemImage: "trash") }
+                        Button(role: .destructive) { deleting = n } label: { Label("Delete", systemImage: "trash") }
                     }
                 }
             }
@@ -325,14 +398,28 @@ struct InboxView: View {
                         Button("Mark all as read") {
                             Task { let _: Empty? = try? await API.shared.send("api/inbox/read", body: ["id": "all"]); await load() }
                         }
-                        Button("Clear all", role: .destructive) {
-                            Task { let _: Empty? = try? await API.shared.send("api/inbox/all", method: "DELETE"); await load() }
-                        }
+                        Button("Clear all", role: .destructive) { confirmClear = true }
                     } label: { Image(systemName: "ellipsis") }
                 }
             }
             .task { await load() }
             .refreshable { await load() }
+            .confirmationDialog("Delete this notification?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible, presenting: deleting) { n in
+                Button("Delete", role: .destructive) {
+                    Task {
+                        let _: Empty? = try? await API.shared.send("api/inbox/\(n.id)", method: "DELETE")
+                        items.removeAll { $0.id == n.id }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .confirmationDialog("Clear all notifications?", isPresented: $confirmClear, titleVisibility: .visible) {
+                Button("Clear all", role: .destructive) {
+                    Task { let _: Empty? = try? await API.shared.send("api/inbox/all", method: "DELETE"); await load() }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
         }
     }
 

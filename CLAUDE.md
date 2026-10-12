@@ -359,6 +359,17 @@ iPhone (often saved to the Home Screen).
 - Web inside the app: WebTab (WKWebView, cookies copied from the app, UA "WaypointApp/") for Routes,
   Requests, Settings, Explore; the site sets html.in-app (IN_APP in app.jsx): hides its tab bar, no Home Screen
   guide, opens ?tab=routes|map|settings|plan. Other sites open in Safari; alert/confirm/prompt are native.
+- Deleting in the app always asks first (confirmationDialog): Home trips/options (TripSection ⋯ menu or
+  long-press a card → removes the option, or the trip, from the synced plans list as raw JSON), My map
+  places, bell notifications (one or Clear all), Sign out.
+- Notifications in the app: NotificationPrompt shows once after sign-in (wp.notifyAsked) before iPhone's
+  own question; profile picture → Notifications (NotificationSettingsView): on/off for this iPhone (off =
+  DELETE /api/apns/register/<token>, wp.notify), "Send a test notification" (POST /api/apns/test when
+  APNs is set up, else a local notification), Open iPhone Settings when blocked. Requests → Notify me in
+  the app posts { app: true } (requests.setPush keeps the choice without a browser subscription; pushAll
+  skips null subscriptions, Apple push goes out from the bell). Website-only settings are hidden when
+  IN_APP: Add to Home Screen, Phone alerts (replaced by a pointer to the app's Notifications), Face ID
+  (passkeys don't work in the app's web view).
 - Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
   inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or
   production); alerts.run calls updateActivities (la:all; liveActivityState in server.js from the cached
