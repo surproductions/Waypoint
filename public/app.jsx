@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.105';
+const APP_VERSION = '2026-10-03.106';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -6172,6 +6172,11 @@ function FlightDataLimits({ admin, active, usage }) {
             <div className="key-row">
               <input type="number" inputMode="numeric" min="0" value={val(sv.id)} aria-label={`${sv.name} monthly limit`}
                 onChange={e => setDraft({ ...draft, [sv.id]: e.target.value })} />
+              <button type="button" className="secondary" disabled={!sv.used} onClick={async () => {
+                if (!window.confirm(`Reset ${sv.name}'s count for this month to 0? Do this when the key's allowance really is fresh (a new key is counted separately anyway). If the real allowance is used up, the service will refuse lookups even after a reset.`)) return;
+                setMsg('');
+                try { setQ(await postJSON('/api/admin/quota/reset', { service: sv.id })); setMsg(`${sv.name} count reset to 0.`); } catch (e) { setMsg(e.message); }
+              }}>Reset count</button>
             </div>
           </div>
         );
@@ -6188,7 +6193,7 @@ function FlightDataLimits({ admin, active, usage }) {
       <div className="actions"><button type="button" className="secondary" disabled={!changed} onClick={save}>Save limits</button></div>
       {msg && <p className="meta-line">{msg}</p>}
       <p className="hint">
-        Counted for the server's keys{usage?.sharedCache === false ? ' since the server last started' : ''}. AeroDataBox counts some requests
+        Counted for each key separately: saving a new key in API keys starts its count at 0.{usage?.sharedCache === false ? ' Counts restart when the server restarts.' : ''} AeroDataBox counts some requests
         as more than one unit, so if you're unsure set its limit a bit under your plan's units and check your RapidAPI dashboard.
       </p>
     </section>

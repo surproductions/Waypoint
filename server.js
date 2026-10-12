@@ -48,7 +48,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.105';
+const VERSION = '2026-10-03.106';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -1543,6 +1543,10 @@ app.delete('/api/admin/cache', wrap(async (req, res) => {
 // the admin also sees each service's use and sets the limits.
 app.get('/api/quota', wrap(async (req, res) => {
   res.json(await quota.status(req.auth?.user?.id, Boolean(req.auth?.admin)));
+}));
+app.post('/api/admin/quota/reset', wrap(async (req, res) => {
+  try { await quota.reset(String(req.body?.service || '')); } catch (e) { throw new HttpError(e.message, e.status || 400); }
+  res.json(await quota.status(req.auth.user.id, true));
 }));
 app.put('/api/admin/quota', wrap(async (req, res) => {
   const b = req.body || {};

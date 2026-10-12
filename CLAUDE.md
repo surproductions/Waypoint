@@ -281,7 +281,10 @@ iPhone (often saved to the Home Screen).
   /flight, /departures, /arrivals, /requests/flights that made an upstream call count one; past the
   limit only cached results (QuotaError otherwise); the admin and alerts.run aren't limited. Responses
   a limit cut short carry quotaNotice; api() turns it (and the 429 error) into a 'wp-quota' event →
-  toast, and apiCached doesn't keep them. QuotaBanner (top of main) shows "paused" to everyone and the
+  toast, and apiCached doesn't keep them. Counts are per key (store.usageKey); the in-memory count remembers which key (k) so a new key
+  starts at 0 at once. "Reset count" per service (POST /api/admin/quota/reset {service}, quota.reset →
+  store.resetUsage) sets this month's count for the current key to 0 and allows the 70/90/100% notes again.
+  QuotaBanner (top of main) shows "paused" to everyone and the
   admin's 70%+ warning; GET /api/quota, PUT /api/admin/quota; Settings → Flight data limits (admin;
   replaces "Requests this month") or "Flight lookups today" (everyone else).
 - Home Screen guide (HomeScreenGuide): opens once (localStorage wp.a2hs) on a phone browser that isn't
