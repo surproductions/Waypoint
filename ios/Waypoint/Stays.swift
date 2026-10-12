@@ -4,8 +4,10 @@ import WebKit
 // Hotel & car for a trip (the "middle option"): search Expedia inside the app, save the options you like
 // (name, link, price), compare them, choose one (it's linked to that trip's flights), then add the booking
 // reference and cancel-by date once booked. Kept on the trip itself (plans[].stays in the synced Home
-// list), so it follows the person to the website and other phones. Waypoint never reads Expedia's pages:
-// prices and references are typed in by the person.
+// list), so it follows the person to the website and other phones. "Save this option" only reads what the
+// page itself publishes for sharing (its title, og:title and schema.org name/address/price) plus any text
+// the person selected, all on the phone; nothing is scraped in the background, and booking references
+// are typed in by the person.
 
 struct Stay: Identifiable, Hashable {
     enum Kind: String, CaseIterable {
@@ -28,11 +30,12 @@ struct Stay: Identifiable, Hashable {
     var status: Status
     var ref: String       // booking reference
     var cancelBy: String  // free cancellation until (yyyy-MM-dd), optional
+    var address: String   // hotel address or car pick-up desk, optional
     var added: Double
 
     init(kind: Kind, name: String, link: String, price: Double?, from: String, to: String) {
         id = UUID().uuidString; self.kind = kind; self.name = name; self.link = link; self.price = price
-        note = ""; self.from = from; self.to = to; status = .idea; ref = ""; cancelBy = ""
+        note = ""; self.from = from; self.to = to; status = .idea; ref = ""; cancelBy = ""; address = ""
         added = Date().timeIntervalSince1970 * 1000
     }
 
@@ -44,12 +47,13 @@ struct Stay: Identifiable, Hashable {
         note = d["note"] as? String ?? ""; from = d["from"] as? String ?? ""; to = d["to"] as? String ?? ""
         status = Status(rawValue: d["status"] as? String ?? "") ?? .idea
         ref = d["ref"] as? String ?? ""; cancelBy = d["cancelBy"] as? String ?? ""
+        address = d["address"] as? String ?? ""
         added = (d["added"] as? NSNumber)?.doubleValue ?? 0
     }
 
     var dict: [String: Any] {
         var d: [String: Any] = ["id": id, "kind": kind.rawValue, "name": name, "link": link, "note": note,
-                                "from": from, "to": to, "status": status.rawValue, "ref": ref, "cancelBy": cancelBy, "added": added]
+                                "from": from, "to": to, "status": status.rawValue, "ref": ref, "cancelBy": cancelBy, "address": address, "added": added]
         if let price { d["price"] = price }
         return d
     }
@@ -80,6 +84,37 @@ enum HomeSync {
         }
         all[i]["stays"] = stays.map(\.dict)
         let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": all])
+        // Already shared with family: keep their link up to date.
+        if all[i]["share"] is [String: Any] { _ = try? await postShare(all[i]) }
+    }
+
+    private struct ShareReply: Decodable { let id: String; let editKey: String }
+
+    private static func postShare(_ plan: [String: Any]) async throws -> ShareReply {
+        let share = plan["share"] as? [String: Any]
+        var body: [String: Any] = ["plan": plan]
+        if let id = share?["id"] as? String { body["id"] = id }
+        if let key = share?["editKey"] as? String { body["editKey"] = key }
+        return try await API.shared.send("api/share", body: body)
+    }
+
+    /// "Share with family": a read-only link to the trip (flights, hotel, car), the same link the website
+    /// makes. Made once, then kept up to date; the id is saved on the trip so every device reuses it.
+    static func shareTrip(_ key: String) async throws -> URL {
+        var all = try await plans()
+        guard let i = all.firstIndex(where: { ($0["key"] as? String) == key }) else {
+            throw APIError(message: "This trip isn't on Home anymore.")
+        }
+        let r = try await postShare(all[i])
+        let old = all[i]["share"] as? [String: Any]
+        if old?["id"] as? String != r.id || old?["editKey"] as? String != r.editKey {
+            all[i]["share"] = ["id": r.id, "editKey": r.editKey]
+            let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": all])
+        }
+        var c = URLComponents(url: Config.server, resolvingAgainstBaseURL: false)!
+        c.path = "/"
+        c.queryItems = [.init(name: "share", value: r.id)]
+        return c.url!
     }
 }
 
@@ -206,10 +241,9 @@ struct StaysSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task { await load() }
             .sheet(item: Binding(get: { browsing.map { BrowserTarget(url: $0) } }, set: { browsing = $0?.url })) { t in
-                InAppBrowser(start: t.url) { title, url in
+                InAppBrowser(start: t.url) { clip in
                     browsing = nil
-                    saving = Stay(kind: kind, name: cleanTitle(title), link: url.absoluteString, price: nil,
-                                  from: Day.iso.string(from: from), to: Day.iso.string(from: to))
+                    saving = stay(from: clip)
                 }
             }
             .sheet(item: $saving) { s in
@@ -283,10 +317,30 @@ struct StaysSheet: View {
         return c.url
     }
 
-    private func cleanTitle(_ t: String) -> String {
-        // "Hotel Name | Expedia" → "Hotel Name"
-        let first = t.components(separatedBy: " | ").first ?? t
-        return first.replacingOccurrences(of: " - Expedia", with: "").trimmingCharacters(in: .whitespaces)
+    /// A new option from the page that was open: a tidy name, the price the person selected (or the one
+    /// the page publishes), and the hotel's address.
+    private func stay(from clip: PageClip) -> Stay {
+        var s = Stay(kind: kind, name: niceName(clip), link: clip.url.absoluteString, price: clip.price,
+                     from: Day.iso.string(from: from), to: Day.iso.string(from: to))
+        s.address = clip.address
+        return s
+    }
+
+    private func niceName(_ clip: PageClip) -> String {
+        let route = "\(departure?.dep ?? "") → \(arrival?.arr ?? "")"
+        if kind == .flight {
+            // Search pages only say "Flights" or "Expedia"; name it after the trip instead.
+            let n = PageClip.tidy(clip.name ?? clip.title)
+            let generic = n.isEmpty || n.range(of: #"(?i)^(flights?|expedia|google flights|search|results|book)\b"#, options: .regularExpression) != nil
+            if generic { return clip.airline.map { "Flight \(route) · \($0)" } ?? "Flight \(route)" }
+            return n
+        }
+        if let n = clip.name, !n.isEmpty { return PageClip.tidy(n) }
+        let t = PageClip.tidy(clip.title)
+        if t.isEmpty || t.range(of: #"(?i)^(hotels?|hotel search|car rentals?|rental cars?|expedia)\b"#, options: .regularExpression) != nil {
+            return kind == .hotel ? "Hotel near \(arrival?.arr ?? "")" : "Rental car at \(arrival?.arr ?? "")"
+        }
+        return t
     }
 
     private func save(_ list: [Stay]) async -> Bool {
@@ -349,6 +403,7 @@ private struct StayRow: View {
             } else if stay.status == .chosen {
                 Label("Chosen for this trip", systemImage: "star.fill").font(.caption.weight(.semibold)).foregroundStyle(Theme.warn)
             }
+            if !stay.address.isEmpty { Label(stay.address, systemImage: "mappin.and.ellipse").font(.footnote).foregroundStyle(.secondary) }
             if !stay.note.isEmpty { Text(stay.note).font(.footnote).foregroundStyle(.secondary) }
             HStack(spacing: 8) {
                 if !stay.link.isEmpty { Button("Open", action: open).buttonStyle(.glass) }
@@ -383,6 +438,9 @@ private struct StayEditor: View {
                 Section {
                     TextField(stay.kind == .hotel ? "Hotel name" : stay.kind == .car ? "Rental company and car" : "Airline, flight and times (e.g. DL 1234 7:05am)", text: $stay.name)
                     TextField("Link (booking page)", text: $stay.link).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    if stay.kind != .flight {
+                        TextField(stay.kind == .hotel ? "Address" : "Pick-up location", text: $stay.address, axis: .vertical)
+                    }
                     HStack {
                         Text("Total price $")
                         TextField("0", text: $priceText).keyboardType(.decimalPad)
@@ -447,7 +505,7 @@ private struct StayEditor: View {
 /// A browser inside Waypoint (Expedia and other booking sites) with Back/Forward and "Save this option".
 struct InAppBrowser: View {
     let start: URL
-    let save: (String, URL) -> Void
+    let save: (PageClip) -> Void
     @Environment(\.dismiss) private var dismiss
     @StateObject private var page = BrowserModel()
 
@@ -457,6 +515,12 @@ struct InAppBrowser: View {
                 .ignoresSafeArea(edges: .bottom)
                 .navigationTitle(page.title.isEmpty ? "Loading…" : page.title)
                 .navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    Text("Tip: select the total price on the page, then tap Save this option.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity).padding(.vertical, 6)
+                        .background(.bar)
+                }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                     ToolbarItemGroup(placement: .bottomBar) {
@@ -464,7 +528,7 @@ struct InAppBrowser: View {
                         Button { page.web?.goForward() } label: { Image(systemName: "chevron.forward") }.disabled(!page.canGoForward)
                         Spacer()
                         Button {
-                            if let u = page.url { save(page.title, u) }
+                            Task { if let c = await page.clip() { save(c) } }
                         } label: { Label("Save this option", systemImage: "bookmark.fill").labelStyle(.titleAndIcon) }
                         .buttonStyle(.glassProminent)
                         .disabled(page.url == nil)
@@ -481,6 +545,14 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var canGoBack = false
     @Published var canGoForward = false
     weak var web: WKWebView?
+
+    /// What "Save this option" keeps from the open page (see PageClip).
+    func clip() async -> PageClip? {
+        guard let w = web, let u = w.url ?? url else { return nil }
+        let raw = try? await w.evaluateJavaScript(PageClip.script) as? String
+        let d = raw.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [:]
+        return PageClip(d, url: u, fallbackTitle: w.title ?? title)
+    }
 
     private func sync(_ w: WKWebView) {
         title = w.title ?? ""; url = w.url; canGoBack = w.canGoBack; canGoForward = w.canGoForward
@@ -502,4 +574,92 @@ private struct BrowserView: UIViewRepresentable {
         return web
     }
     func updateUIView(_ web: WKWebView, context: Context) {}
+}
+
+/// Details for a saved option, read from the open page when the person taps Save: only what the page
+/// publishes for link previews and search engines (title, og:title, schema.org JSON-LD) and the text the
+/// person selected. Everything is optional; the editor lets them fix it before saving.
+struct PageClip {
+    let url: URL
+    let title: String
+    let name: String?
+    let address: String
+    let price: Double?
+    let airline: String?
+
+    init(_ d: [String: Any], url: URL, fallbackTitle: String) {
+        self.url = url
+        let og = (d["og"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        title = og.isEmpty ? (d["title"] as? String ?? fallbackTitle) : og
+        let n = (d["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        name = n.isEmpty ? nil : n
+        address = (d["address"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // A price the person selected wins over what the page publishes.
+        price = Self.money(d["selection"] as? String ?? "") ?? (d["price"] as? NSNumber)?.doubleValue
+            ?? Self.money(d["price"] as? String ?? "")
+        let a = (d["airline"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        airline = a.isEmpty ? nil : a
+    }
+
+    /// "$1,234.56 total" → 1234.56 (the biggest amount when several are selected, i.e. the total).
+    static func money(_ text: String) -> Double? {
+        guard !text.isEmpty, let re = try? NSRegularExpression(pattern: #"(?:US\$|\$|USD\s?)?\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?"#) else { return nil }
+        let ns = text as NSString
+        let values = re.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m -> Double? in
+            let whole = ns.substring(with: m.range(at: 1)).replacingOccurrences(of: ",", with: "")
+            let cents = m.range(at: 2).location == NSNotFound ? "" : "." + ns.substring(with: m.range(at: 2))
+            return Double(whole + cents)
+        }.filter { $0 > 0 && $0 < 100_000 }
+        return values.max()
+    }
+
+    /// "Hotel Name, Miami (2026 prices) | Expedia" → "Hotel Name, Miami".
+    static func tidy(_ t: String) -> String {
+        var s = t
+        for sep in [" | ", " – ", " - ", " — "] {
+            if let r = s.range(of: sep, options: .backwards),
+               s[r.upperBound...].range(of: #"(?i)expedia|hotels\.com|booking|kayak|google|priceline|orbitz|travelocity|deals?|prices?|reviews?"#, options: .regularExpression) != nil {
+                s = String(s[..<r.lowerBound])
+            }
+        }
+        s = s.replacingOccurrences(of: #"\s*\((?:[^)]*(?:\d{4}|price|deal|review|updated)[^)]*)\)"#, with: "", options: [.regularExpression, .caseInsensitive])
+        s = s.replacingOccurrences(of: #"(?i)^(book|cheap|compare)\s+"#, with: "", options: .regularExpression)
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Runs in the open page; returns JSON text.
+    static let script = #"""
+    (function () {
+      var out = { title: document.title || '', selection: String(window.getSelection ? window.getSelection() : '').slice(0, 300) };
+      var og = document.querySelector('meta[property="og:title"]');
+      if (og) out.og = og.getAttribute('content') || '';
+      var want = /^(Hotel|LodgingBusiness|Resort|Motel|Hostel|Product|Offer|AutoRental|Flight|Car)$/;
+      function addr(a) {
+        if (!a) return '';
+        if (typeof a === 'string') return a;
+        return [a.streetAddress, a.addressLocality, a.addressRegion, a.postalCode].filter(Boolean).join(', ');
+      }
+      function price(o) {
+        if (!o) return null;
+        if (Array.isArray(o)) o = o[0];
+        return o.price || o.lowPrice || (o.priceSpecification && o.priceSpecification.price) || null;
+      }
+      function visit(x) {
+        if (!x || typeof x !== 'object') return;
+        if (Array.isArray(x)) { x.forEach(visit); return; }
+        if (x['@graph']) visit(x['@graph']);
+        var t = [].concat(x['@type'] || []).join(' ');
+        if (t.split(' ').some(function (k) { return want.test(k); })) {
+          if (!out.name && x.name) out.name = String(x.name);
+          if (!out.address && x.address) out.address = addr(x.address);
+          if (out.price == null) { var p = price(x.offers) || x.price; if (p != null) out.price = p; }
+          if (!out.airline && x.provider && x.provider.name) out.airline = String(x.provider.name);
+        }
+      }
+      document.querySelectorAll('script[type="application/ld+json"]').forEach(function (s) {
+        try { visit(JSON.parse(s.textContent)); } catch (e) {}
+      });
+      return JSON.stringify(out);
+    })()
+    """#
 }

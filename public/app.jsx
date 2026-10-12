@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.106';
+const APP_VERSION = '2026-10-03.107';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -6016,6 +6016,44 @@ function AdminPanel({ active }) {
 }
 
 /* ---------- family view of a shared plan ---------- */
+// Hotel, rental car and paid flights saved on the trip in the iPhone app: booked and chosen ones first,
+// other options people were comparing after.
+const STAY_KIND = { hotel: 'Hotel', car: 'Rental car', flight: 'Paid flight' };
+function SharedStays({ stays }) {
+  if (!stays.length) return null;
+  const money = n => `$${Math.round(n).toLocaleString()}`;
+  const when = s => (s.kind === 'flight' || s.from === s.to ? fmtDay(s.from) : `${fmtDay(s.from)} – ${fmtDay(s.to)}`);
+  const main = stays.filter(s => s.status !== 'idea');
+  const ideas = stays.filter(s => s.status === 'idea').sort((a, b) => (a.price ?? 1e9) - (b.price ?? 1e9));
+  const card = s => (
+    <div className="stay-card" key={`${s.kind}${s.name}${s.from}`}>
+      <div className="stay-head">
+        <span className="lbl">{STAY_KIND[s.kind]}</span>
+        {s.status !== 'idea' && <span className={s.status === 'booked' ? 'tag ok' : 'tag'}>{s.status === 'booked' ? 'Booked' : 'Chosen'}</span>}
+      </div>
+      <b>{s.name || STAY_KIND[s.kind]}</b>
+      <div className="meta-line">{when(s)}{s.price != null ? ` · ${money(s.price)}` : ''}</div>
+      {s.address && <div className="meta-line">{s.address}</div>}
+      {s.ref && <div className="meta-line">Booking reference: <b>{s.ref}</b></div>}
+      {s.cancelBy && <div className="meta-line">Free cancellation until {fmtDay(s.cancelBy)}</div>}
+      {s.note && <p className="request-note">{s.note}</p>}
+      {s.link && <a className="link no-print" href={s.link} target="_blank" rel="noopener">Open booking page</a>}
+    </div>
+  );
+  return (
+    <section className="panel shared-stays">
+      <h2>Hotel, car and flights</h2>
+      {main.length ? main.map(card) : <p className="meta-line">Nothing chosen or booked yet.</p>}
+      {ideas.length > 0 && (
+        <details>
+          <summary>Other options being compared ({ideas.length})</summary>
+          {ideas.map(card)}
+        </details>
+      )}
+    </section>
+  );
+}
+
 function SharedView({ id }) {
   const [state, setState] = useState({ status: 'loading' });
   useEffect(() => { window.hideSplash?.(); }, []);
@@ -6036,7 +6074,12 @@ function SharedView({ id }) {
         {state.status === 'done' && (
           <>
             <p className="meta-line">Updated {new Date(state.data.updated).toLocaleString()}. Plan A is the first choice; B and C are backups.</p>
+            <div className="actions no-print">
+              <button type="button" className="secondary" onClick={() => window.print()}>Save as PDF</button>
+            </div>
+            <p className="hint no-print">Save as PDF opens the print screen: choose Save to Files (iPhone: pinch out on the preview, then Share → Save to Files) to keep a copy offline.</p>
             <PlanTab settings={{ minConnect: 45 }} plans={plans} setPlans={() => {}} marks={{}} onLoads={() => {}} readOnly shareId={id} />
+            <SharedStays stays={state.data.plan.stays || []} />
             {!state.data.liveAvailable && <p className="hint">Live status isn't set up for shared links on this server.</p>}
           </>
         )}
@@ -7537,7 +7580,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       setToast(`Couldn't share: ${e.message}`);
     }
   };
-  const sharedSig = JSON.stringify(plans.filter(p => p.share).map(p => [p.key, p.options]));
+  const sharedSig = JSON.stringify(plans.filter(p => p.share).map(p => [p.key, p.options, p.stays || null]));
   useOnChange(() => {
     plans.filter(p => p.share).forEach(p => {
       fetch('/api/share', {

@@ -362,15 +362,24 @@ iPhone (often saved to the Home Screen).
 - Web inside the app: WebTab (WKWebView, cookies copied from the app, UA "WaypointApp/") for Routes,
   Requests, Settings, Explore; the site sets html.in-app (IN_APP in app.jsx): hides its tab bar, no Home Screen
   guide, opens ?tab=routes|map|settings|plan. Other sites open in Safari; alert/confirm/prompt are native.
-- Hotel & car (Stays.swift, the "middle option": no booking API, Waypoint never reads the sites):
+- Hotel & car (Stays.swift, the "middle option": no booking API, nothing read in the background):
   TripStays under each trip on Home → StaysSheet: Hotel / Rental car / Flight (a paid ticket: Expedia
   Flights-Search one-way prefilled from the trip's first dep to last arr, plus Google Flights; one date), dates from the trip's arrival (3
-  nights), "Search Expedia" opens InAppBrowser (WKWebView, Back/Forward, "Save this option" takes the page
-  title + URL) with Expedia Hotel-Search / carsearch links prefilled; StayEditor: name, link, total price
+  nights), "Search Expedia" opens InAppBrowser (WKWebView, Back/Forward, "Save this option" runs PageClip.script on
+  the open page: og:title/title, schema.org JSON-LD name/address/price/provider and the text the person selected;
+  a selected $ amount wins over the page's price; PageClip.tidy strips "| Expedia", "(2026 prices)" etc.;
+  generic flight titles become "Flight ATL → LHR"; a tip bar says to select the price first) with Expedia Hotel-Search / carsearch links prefilled; StayEditor: name, link, total price
   (typed), dates, notes, status idea/chosen/booked, booking reference, free-cancel-until date, "Manage or
   cancel on Expedia" (expedia.com/trips). Options list cheapest first; Choose = the one hotel / car linked
   to the trip's flights. Saved on the trip as plans[].stays [{id, kind, name, link, price, note, from, to,
-  status, ref, cancelBy, added}] (kind hotel|car|flight) in the synced Home list (HomeSync keeps other fields). Delete asks first.
+  status, ref, cancelBy, address, added}] (kind hotel|car|flight) in the synced Home list (HomeSync keeps other fields). Delete asks first.
+- Family sharing (TripShare.swift + TripSection ⋯ menu): "Share with family" = HomeSync.shareTrip → POST /api/share
+  with the raw plan (reuses plans[].share {id, editKey}, saved back on the trip) → share sheet with /?share=<id>;
+  saveStays re-posts a shared trip so the link stays current. /api/share keeps only safe stay fields (kind, name,
+  https link, price, dates, status, ref, cancelBy, note, address); the website's SharedView shows them (SharedStays:
+  booked/chosen cards, other options folded) and has "Save as PDF" (window.print; @media print in styles.css);
+  sharedSig includes stays. "Save as PDF" in the app = TripPDF (HTML → UIMarkupTextPrintFormatter →
+  UIPrintPageRenderer, US Letter, multi-page) → share sheet (Save to Files, Mail, Print).
 - Deleting in the app always asks first (confirmationDialog): Home trips/options (TripSection ⋯ menu or
   long-press a card → removes the option, or the trip, from the synced plans list as raw JSON), My map
   places, bell notifications (one or Clear all), Sign out.

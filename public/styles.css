@@ -1497,3 +1497,16 @@ textarea { width: 100%; font: inherit; font-size: 15px; color: var(--ink); backg
 .in-app .tabbar { display: none; }
 .in-app .app { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
 .in-app .toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+
+/* Family link: hotel / car / paid flights, and a clean printout for Save as PDF. */
+.shared-stays .stay-card { padding: 12px 0; border-top: 1px solid var(--rule); display: grid; gap: 3px; }
+.shared-stays .stay-card:first-of-type { border-top: 0; }
+.stay-head { display: flex; align-items: center; gap: 8px; }
+.shared-stays details summary { margin-top: 10px; cursor: pointer; color: var(--airway); font-weight: 600; }
+@media print {
+  .no-print, .tabbar, .toast, button, .actions { display: none !important; }
+  body, .app { background: #fff !important; color: #000 !important; }
+  .panel { box-shadow: none !important; border: 1px solid #ccc; break-inside: avoid; background: #fff !important; color: #000 !important; }
+  .shared-stays details { display: block; }
+  .shared-stays details > * { display: block; }
+}

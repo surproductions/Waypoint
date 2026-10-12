@@ -48,7 +48,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.106';
+const VERSION = '2026-10-03.107';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -866,7 +866,18 @@ app.post('/api/share', wrap(async (req, res) => {
   }
   const newId = id || crypto.randomBytes(6).toString('base64url');
   const key = editKey && id ? editKey : crypto.randomBytes(12).toString('base64url');
-  const entry = { plan: { title: plan.title, options: plan.options }, editKey: key, updated: Date.now() };
+  // Hotel / car / paid flights saved on the trip in the iPhone app (plans[].stays), so family see the whole
+  // itinerary: only the fields worth showing, nothing else from the trip.
+  const str = (v, n) => String(v ?? '').slice(0, n);
+  const stays = (Array.isArray(plan.stays) ? plan.stays : []).slice(0, 30)
+    .filter(x => x && ['hotel', 'car', 'flight'].includes(x.kind))
+    .map(x => ({
+      kind: x.kind, name: str(x.name, 120), link: /^https:\/\//.test(x.link || '') ? str(x.link, 600) : '',
+      price: Number.isFinite(Number(x.price)) && x.price !== null && x.price !== '' ? Number(x.price) : null,
+      from: str(x.from, 10), to: str(x.to, 10), status: ['idea', 'chosen', 'booked'].includes(x.status) ? x.status : 'idea',
+      ref: str(x.ref, 40), cancelBy: str(x.cancelBy, 10), note: str(x.note, 300), address: str(x.address, 200),
+    }));
+  const entry = { plan: { title: plan.title, options: plan.options, stays }, editKey: key, updated: Date.now() };
   shares.set(newId, entry);
   await store.set('share:' + newId, entry, SHARE_TTL);
   res.json({ id: newId, editKey: key, persistent: store.enabled });

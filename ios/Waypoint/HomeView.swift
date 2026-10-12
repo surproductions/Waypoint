@@ -176,6 +176,8 @@ private struct TripSection: View {
     let changed: () async -> Void
     @State private var pending: Pending?
     @State private var error: String?
+    @State private var sharing: ShareItems?
+    @State private var busy = false
 
     /// What the person asked to delete, waiting for "Are you sure?".
     struct Pending: Identifiable {
@@ -191,6 +193,9 @@ private struct TripSection: View {
                 Spacer()
                 Text(Day.pretty(plan.firstDate)).font(.subheadline).foregroundStyle(.secondary)
                 Menu {
+                    Button { Task { await shareLink() } } label: { Label("Share with family", systemImage: "person.2.fill") }
+                    Button { Task { await sharePDF() } } label: { Label("Save as PDF", systemImage: "doc.richtext") }
+                    Divider()
                     ForEach(Array(plan.options.enumerated()), id: \.offset) { i, o in
                         Button(role: .destructive) {
                             pending = Pending(title: "Remove \(label(o))\(plan.options.count > 1 ? " (Plan \(letter(i)))" : "") from Home?", option: i)
@@ -202,8 +207,11 @@ private struct TripSection: View {
                         } label: { Label("Delete whole trip", systemImage: "trash") }
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle").font(.title3).foregroundStyle(.secondary)
+                    if busy { ProgressView() } else {
+                        Image(systemName: "ellipsis.circle").font(.title3).foregroundStyle(.secondary)
+                    }
                 }
+                .disabled(busy)
             }
             if let error { Text(error).font(.footnote).foregroundStyle(Theme.bad) }
             ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
@@ -230,6 +238,28 @@ private struct TripSection: View {
             Button(p.option == nil ? "Delete trip" : "Remove", role: .destructive) { Task { await remove(p) } }
             Button("Cancel", role: .cancel) {}
         }
+        .sheet(item: $sharing) { s in ActivityView(items: s.items).presentationDetents([.medium, .large]) }
+    }
+
+    /// The family link (same as the website's): anyone with it sees the flights, hotel and car, read-only.
+    private func shareLink() async {
+        busy = true; defer { busy = false }
+        do {
+            let url = try await HomeSync.shareTrip(plan.key)
+            error = nil
+            sharing = ShareItems(items: ["Our trip \(heading) on Waypoint (flights, hotel and car; it updates when plans change):", url])
+        } catch { self.error = "Couldn't make the family link: \(error.localizedDescription)" }
+    }
+
+    /// A PDF of the trip to keep offline (Save to Files, Mail, Print…).
+    private func sharePDF() async {
+        busy = true; defer { busy = false }
+        do {
+            let stays = (try? await HomeSync.stays(plan.key)) ?? []
+            let url = try TripPDF.make(title: "Trip: \(heading)", plan: plan, stays: stays)
+            error = nil
+            sharing = ShareItems(items: [url])
+        } catch { self.error = "Couldn't make the PDF: \(error.localizedDescription)" }
     }
 
     private func label(_ o: TripOption) -> String { o.segments.map(\.flight).joined(separator: " + ") }
