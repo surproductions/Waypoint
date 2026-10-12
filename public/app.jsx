@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.104';
+const APP_VERSION = '2026-10-03.105';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -91,7 +91,13 @@ const syncOut = (k, v) => (k === 'plans' ? v.map(({ watch, ...p }) => p) : v);
 function syncMerge(k, server, local) {
   const id = syncIdOf[k];
   const mine = new Map(local.map(x => [id(x), x]));
-  const out = server.map(x => mine.get(id(x)) || x);
+  // A trip's hotel / car / paid-flight list (plans[].stays) is edited in the iPhone app: keep the server's
+  // when this device's copy of the trip doesn't have one.
+  const out = server.map(x => {
+    const l = mine.get(id(x));
+    if (!l) return x;
+    return k === 'plans' && x.stays && !l.stays ? { ...l, stays: x.stays } : l;
+  });
   for (const x of local) if (!server.some(y => id(y) === id(x))) out.push(x);
   return k === 'plans' ? keepWatch(out, local) : out;
 }
