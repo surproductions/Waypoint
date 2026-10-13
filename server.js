@@ -50,7 +50,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.108';
+const VERSION = '2026-10-03.109';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -1685,7 +1685,7 @@ app.post('/api/admin/quota/reset', wrap(async (req, res) => {
 }));
 app.put('/api/admin/quota', wrap(async (req, res) => {
   const b = req.body || {};
-  try { await quota.setSettings({ airlabs: b.airlabs, adb: b.adb, daily: b.daily }); } catch (e) { throw new HttpError(e.message); }
+  try { await quota.setSettings({ airlabs: b.airlabs, adb: b.adb, fa: b.fa, serpapi: b.serpapi, daily: b.daily }); } catch (e) { throw new HttpError(e.message); }
   res.json(await quota.status(req.auth.user.id, true));
 }));
 

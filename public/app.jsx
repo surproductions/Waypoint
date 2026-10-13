@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.108';
+const APP_VERSION = '2026-10-03.109';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -6227,7 +6227,10 @@ function FlightDataLimits({ admin, active, usage }) {
           <div className="key-block" key={sv.id}>
             <span className="lbl">{sv.name} this month</span>
             {sv.limit > 0 && <div className="credit-bar" aria-hidden="true"><span style={{ width: `${pct}%`, background: pct >= 90 ? 'var(--bad)' : pct >= 70 ? 'var(--warn)' : undefined }} /></div>}
-            <p className="meta-line"><b>{sv.used.toLocaleString()}</b>{sv.limit ? ` of ${sv.limit.toLocaleString()} (${pct}%)` : ' (no limit set)'}{sv.limit && sv.used >= sv.limit ? ': paused' : ''}</p>
+            {sv.noKey
+              ? <p className="meta-line">No key added yet. Limit when it's added: {sv.limit ? sv.limit.toLocaleString() : 'none'}</p>
+              : <p className="meta-line"><b>{sv.used.toLocaleString()}</b>{sv.limit ? ` of ${sv.limit.toLocaleString()} (${pct}%)` : ' (no limit set)'}{sv.limit && sv.used >= sv.limit ? ': paused' : ''}</p>}
+            {sv.id === 'fa' && <p className="hint">FlightAware has no spending limit of its own, so this is the safety limit: Waypoint stops using it here and switches to the other services until the 1st. Keep it under $5 of lookups (its free amount each month): $4.50 ÷ the price of one "flights by ident" lookup on FlightAware's fee list.</p>}
             <div className="key-row">
               <input type="number" inputMode="numeric" min="0" value={val(sv.id)} aria-label={`${sv.name} monthly limit`}
                 onChange={e => setDraft({ ...draft, [sv.id]: e.target.value })} />

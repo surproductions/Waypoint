@@ -319,7 +319,7 @@ iPhone (often saved to the Home Screen).
 - lib/mcp.js: Claude connector at /mcp/MCP_SECRET (stateless Streamable HTTP).
 - Backups when a service runs out (Oct 2026): live status in /api/flight comes from liveRecords(): FlightAware
   AeroAPI first (lib/flightaware.js, key 'flightaware' / FLIGHTAWARE_API_KEY, Personal plan ≈ $5 free a month ≈
-  1,000 lookups, quota service 'fa' default 900; GET /flights/<ICAO ident>, cached 2 min as fa:<flight>, mapped
+  1,000 lookups, quota service 'fa' default 300 (FlightAware has no spending cap of its own, so this is the safety limit; Flight data limits lists every service for the admin, noKey ones too, and PUT /api/admin/quota takes airlabs/adb/fa/serpapi/daily); GET /flights/<ICAO ident>, cached 2 min as fa:<flight>, mapped
   by toLive() to an AirLabs-shaped record with _source) → AirLabs /flight → AeroDataBox flightOnDate (adbToLive).
   The AirLabs weekly schedule there is optional (a quota error just means rows = []). In the air with no
   position: lib/opensky.js (free, no key) asks OpenSky for a 6°×6° box around where the plane should be and
