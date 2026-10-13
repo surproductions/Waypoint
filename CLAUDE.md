@@ -382,7 +382,13 @@ iPhone (often saved to the Home Screen).
   nights), "Search Expedia" opens InAppBrowser (WKWebView, Back/Forward, "Save this option" runs PageClip.script on
   the open page: og:title/title, schema.org JSON-LD name/address/price/provider and the text the person selected;
   a selected $ amount wins over the page's price; PageClip.tidy strips "| Expedia", "(2026 prices)" etc.;
-  generic flight titles become "Flight ATL → LHR"; a tip bar says to select the price first) with Expedia Hotel-Search / carsearch links prefilled; StayEditor: name, link, total price
+  generic flight titles become "Flight ATL → LHR"; a tip bar says to select the price first; the script also reads
+  the visible page: h1, the labelled "Total"/"Pay now"/"Total due" amount (price order: selection > total > JSON-LD),
+  up to 4 detail lines (room/bed, "or similar" car, fare class, times, breakfast/mileage, refund terms) → note, and
+  "Free cancellation until …" → cancelBy (PageClip.cancelDate). BrowserModel remembers name/address/details from
+  earlier pages that describe exactly one listing (JSON-LD count == 1, read 1.5 s after each load) and fills the
+  reserve page's gaps with them; isGeneric() skips step titles like "Secure booking"/"Review and book"; cars fall
+  back to the "… or similar" line) with Expedia Hotel-Search / carsearch links prefilled; StayEditor: name, link, total price
   (typed), dates, notes, status idea/chosen/booked, booking reference, free-cancel-until date, "Manage or
   cancel on Expedia" (expedia.com/trips). Options list cheapest first; Choose = the one hotel / car linked
   to the trip's flights. Saved on the trip as plans[].stays [{id, kind, name, link, price, note, from, to,

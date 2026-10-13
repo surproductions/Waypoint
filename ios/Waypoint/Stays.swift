@@ -323,6 +323,8 @@ struct StaysSheet: View {
         var s = Stay(kind: kind, name: niceName(clip), link: clip.url.absoluteString, price: clip.price,
                      from: Day.iso.string(from: from), to: Day.iso.string(from: to))
         s.address = clip.address
+        s.note = clip.details
+        if let c = clip.cancelBy { s.cancelBy = c }
         return s
     }
 
@@ -331,16 +333,21 @@ struct StaysSheet: View {
         if kind == .flight {
             // Search pages only say "Flights" or "Expedia"; name it after the trip instead.
             let n = PageClip.tidy(clip.name ?? clip.title)
-            let generic = n.isEmpty || n.range(of: #"(?i)^(flights?|expedia|google flights|search|results|book)\b"#, options: .regularExpression) != nil
+            let generic = n.isEmpty || PageClip.isGeneric(n)
             if generic { return clip.airline.map { "Flight \(route) · \($0)" } ?? "Flight \(route)" }
             return n
         }
         if let n = clip.name, !n.isEmpty { return PageClip.tidy(n) }
-        let t = PageClip.tidy(clip.title)
-        if t.isEmpty || t.range(of: #"(?i)^(hotels?|hotel search|car rentals?|rental cars?|expedia)\b"#, options: .regularExpression) != nil {
-            return kind == .hotel ? "Hotel near \(arrival?.arr ?? "")" : "Rental car at \(arrival?.arr ?? "")"
+        // Checkout pages are titled "Secure booking", "Review and book"… so try the page heading, then the title.
+        for candidate in [clip.heading ?? "", clip.title] {
+            let t = PageClip.tidy(candidate)
+            if !t.isEmpty && !PageClip.isGeneric(t) { return t }
         }
-        return t
+        // A car's checkout names the car ("Nissan Versa or similar") rather than titling the page with it.
+        if kind == .car, let car = clip.details.components(separatedBy: " · ").first(where: { $0.localizedCaseInsensitiveContains("or similar") }) {
+            return car
+        }
+        return kind == .hotel ? "Hotel near \(arrival?.arr ?? "")" : "Rental car at \(arrival?.arr ?? "")"
     }
 
     private func save(_ list: [Stay]) async -> Bool {
@@ -545,19 +552,44 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var canGoBack = false
     @Published var canGoForward = false
     weak var web: WKWebView?
+    /// Name, address and description seen on earlier pages (the hotel's own page), so the reserve page,
+    /// which often leaves them out, still gets them. Only for this browsing session; nothing is sent anywhere.
+    private var memory: [String: Any] = [:]
 
-    /// What "Save this option" keeps from the open page (see PageClip).
+    private func read(_ w: WKWebView) async -> [String: Any] {
+        let raw = try? await w.evaluateJavaScript(PageClip.script) as? String
+        return raw.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [:]
+    }
+
+    private func remember(_ d: [String: Any]) {
+        // Only a page about one hotel or car (not a list of search results) is worth remembering.
+        guard (d["count"] as? NSNumber)?.intValue == 1 else { return }
+        for k in ["name", "address", "airline"] {
+            if let v = d[k] as? String, !v.isEmpty { memory[k] = v }
+        }
+        if let v = d["details"] as? String, !v.isEmpty { memory["details"] = v }
+        if let v = d["cancel"] as? String, !v.isEmpty { memory["cancel"] = v }
+    }
+
+    /// What "Save this option" keeps from the open page (see PageClip), filled in from earlier pages.
     func clip() async -> PageClip? {
         guard let w = web, let u = w.url ?? url else { return nil }
-        let raw = try? await w.evaluateJavaScript(PageClip.script) as? String
-        let d = raw.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [:]
+        var d = await read(w)
+        for (k, v) in memory where ((d[k] as? String) ?? "").isEmpty { d[k] = v }
         return PageClip(d, url: u, fallbackTitle: w.title ?? title)
     }
 
     private func sync(_ w: WKWebView) {
         title = w.title ?? ""; url = w.url; canGoBack = w.canGoBack; canGoForward = w.canGoForward
     }
-    func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) { sync(w) }
+    func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
+        sync(w)
+        Task {
+            // Give pages that draw themselves a moment, then note what this one says.
+            try? await Task.sleep(for: .seconds(1.5))
+            remember(await read(w))
+        }
+    }
     func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) { sync(w) }
 }
 
@@ -586,6 +618,9 @@ struct PageClip {
     let address: String
     let price: Double?
     let airline: String?
+    let heading: String?
+    let details: String
+    let cancelBy: String?
 
     init(_ d: [String: Any], url: URL, fallbackTitle: String) {
         self.url = url
@@ -594,11 +629,40 @@ struct PageClip {
         let n = (d["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         name = n.isEmpty ? nil : n
         address = (d["address"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        // A price the person selected wins over what the page publishes.
-        price = Self.money(d["selection"] as? String ?? "") ?? (d["price"] as? NSNumber)?.doubleValue
-            ?? Self.money(d["price"] as? String ?? "")
+        // A price the person selected wins, then the page's "Total", then the price it publishes.
+        price = Self.money(d["selection"] as? String ?? "") ?? (d["total"] as? NSNumber)?.doubleValue
+            ?? (d["price"] as? NSNumber)?.doubleValue ?? Self.money(d["price"] as? String ?? "")
         let a = (d["airline"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         airline = a.isEmpty ? nil : a
+        let h = (d["h1"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        heading = h.isEmpty ? nil : h
+        details = (d["details"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        cancelBy = Self.cancelDate(d["cancel"] as? String ?? "")
+    }
+
+    /// "Mon, Oct 20 at 11:59pm" / "October 20, 2026" → "2026-10-20" (the next such date when no year is shown).
+    static func cancelDate(_ text: String) -> String? {
+        var t = text.components(separatedBy: " at ").first ?? text
+        t = t.replacingOccurrences(of: #"^[A-Za-z]{3,9},\s*"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: " .,;")).trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        for format in ["MMM d, yyyy", "MMMM d, yyyy", "MMM d yyyy", "MMMM d yyyy", "M/d/yyyy", "MMM d", "MMMM d"] {
+            f.dateFormat = format
+            guard let d = f.date(from: t) else { continue }
+            var date = d
+            if !format.contains("y") {
+                let cal = Calendar(identifier: .gregorian)
+                var c = cal.dateComponents([.month, .day], from: d)
+                c.year = cal.component(.year, from: Date())
+                guard var withYear = cal.date(from: c) else { continue }
+                if withYear < Date().addingTimeInterval(-86400) { withYear = cal.date(byAdding: .year, value: 1, to: withYear) ?? withYear }
+                date = withYear
+            }
+            return Day.iso.string(from: date)
+        }
+        return nil
     }
 
     /// "$1,234.56 total" → 1234.56 (the biggest amount when several are selected, i.e. the total).
@@ -611,6 +675,12 @@ struct PageClip {
             return Double(whole + cents)
         }.filter { $0 > 0 && $0 < 100_000 }
         return values.max()
+    }
+
+    /// Page titles that name the step, not the hotel / car / flight.
+    static func isGeneric(_ t: String) -> Bool {
+        t.range(of: #"(?i)^(flights?|hotels?|hotel search|car rentals?|rental cars?|expedia|google flights|search|results|book|secure (booking|checkout)|checkout|check out|payment|review|review and book|complete your booking|trip details|your trip|confirm|almost done)\b"#,
+                options: .regularExpression) != nil
     }
 
     /// "Hotel Name, Miami (2026 prices) | Expedia" → "Hotel Name, Miami".
@@ -650,6 +720,7 @@ struct PageClip {
         if (x['@graph']) visit(x['@graph']);
         var t = [].concat(x['@type'] || []).join(' ');
         if (t.split(' ').some(function (k) { return want.test(k); })) {
+          if (x.name) out.count = (out.count || 0) + 1;
           if (!out.name && x.name) out.name = String(x.name);
           if (!out.address && x.address) out.address = addr(x.address);
           if (out.price == null) { var p = price(x.offers) || x.price; if (p != null) out.price = p; }
@@ -659,6 +730,40 @@ struct PageClip {
       document.querySelectorAll('script[type="application/ld+json"]').forEach(function (s) {
         try { visit(JSON.parse(s.textContent)); } catch (e) {}
       });
+      // What the page shows (the reserve page often has no structured data): its heading, the total,
+      // and a few lines that describe the room, car or fare and its cancellation terms.
+      var h1 = document.querySelector('h1');
+      if (h1) out.h1 = (h1.innerText || '').trim().slice(0, 120);
+      var text = ((document.body && document.body.innerText) || '').slice(0, 60000);
+      var lines = text.split('\n').map(function (s) { return s.replace(/\s+/g, ' ').trim(); }).filter(function (s) { return s && s.length < 160; });
+      var money = /(?:US\$|\$)\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{2}))?/;
+      function amt(s) { var m = s.match(money); return m ? parseFloat(m[1].replace(/,/g, '') + (m[2] ? '.' + m[2] : '')) : null; }
+      var totals = [];
+      for (var i = 0; i < lines.length; i++) {
+        var L = lines[i];
+        if (/^(trip total|total|total due( today)?|total price|amount due|due today|pay now|price total|total cost)\b/i.test(L) && !/per night|avg|average/i.test(L)) {
+          for (var j = i; j < Math.min(lines.length, i + 3); j++) { var a = amt(lines[j]); if (a) { totals.push(a); break; } }
+        }
+      }
+      if (totals.length) out.total = Math.max.apply(null, totals);
+      var picks = [];
+      function pick(re, max) {
+        for (var k = 0; k < lines.length; k++) {
+          var s = lines[k];
+          if (s.length > (max || 80) || /\$/.test(s) || picks.indexOf(s) >= 0) continue;
+          if (re.test(s)) { picks.push(s); return; }
+        }
+      }
+      pick(/\b(room|suite|studio|king|queen|double|twin|bunk)\b/i);
+      pick(/\bor similar\b/i);
+      pick(/\b(economy|compact|mid-?size|intermediate|standard|full-?size|premium|luxury|suv|minivan|convertible)\b.*\b(car|suv|van)\b/i);
+      pick(/\b(basic economy|main cabin|comfort\+?|premium select|delta one|first class|business class|economy class)\b/i);
+      pick(/\b\d{1,2}:\d{2}\s?(am|pm)\b.*\b\d{1,2}:\d{2}\s?(am|pm)\b/i, 100);
+      pick(/\b(breakfast included|free breakfast|all inclusive|unlimited mileage)\b/i);
+      pick(/\b(free cancell?ation|fully refundable|non-?refundable|partially refundable)\b/i, 100);
+      out.details = picks.slice(0, 4).join(' · ');
+      var c = text.match(/(?:free cancell?ation|fully refundable|cancel for free)\s+(?:until|before|by)\s+([^\n.(]{4,40})/i);
+      if (c) out.cancel = c[1].trim();
       return JSON.stringify(out);
     })()
     """#
