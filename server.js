@@ -16,6 +16,8 @@ const apns = require('./lib/apns');
 inbox.onAdd((uid, item) => apns.notify(uid, item).catch(() => {}));
 const credits = require('./lib/credits');
 const livePrice = require('./lib/liveprice');
+const flightAware = require('./lib/flightaware');
+const openSky = require('./lib/opensky');
 const odds = require('./lib/odds');
 const fareWatch = require('./lib/farewatch');
 const costs = require('./lib/costs');
@@ -31,7 +33,7 @@ const crypto = require('crypto');
 const quota = require('./lib/quota');
 adb.onRequest(key => quota.gate('adb', key));
 adb.onFull(() => quota.providerFull('adb'));
-quota.setKeyLookup(service => keys.get(service));
+quota.setKeyLookup(service => keys.get(service === 'fa' ? 'flightaware' : service));
 // Quota warnings (70%, 90%, used up) go to the admin's bell.
 quota.onWarn(payload => inbox.add('admin', payload, 'info'));
 const cabins = require('./lib/cabins.json');
@@ -48,7 +50,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.107';
+const VERSION = '2026-10-03.108';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -256,7 +258,7 @@ app.put('/api/admin/credits', wrap(async (req, res) => {
 }));
 app.put('/api/admin/keys', wrap(async (req, res) => {
   const b = req.body || {};
-  res.json({ keys: await keys.set({ airlabs: b.airlabs, adb: b.adb, tp: b.tp, claude: b.claude, serpapi: b.serpapi }) });
+  res.json({ keys: await keys.set({ airlabs: b.airlabs, adb: b.adb, tp: b.tp, claude: b.claude, serpapi: b.serpapi, flightaware: b.flightaware }) });
 }));
 app.put('/api/admin/rules', wrap(async (req, res) => {
   res.json(await accounts.setRules(req.body || {}));
@@ -445,8 +447,19 @@ app.get('/api/admin/dashboard', wrap(async (req, res) => {
   });
 }));
 
+// Backup when AirLabs can't answer (monthly limit used up, or no key): Google Flights via SerpApi.
+async function googleRoutes(opts) {
+  const serp = keys.get('serpapi');
+  if (!serp || !(await quota.available('serpapi'))) return null;
+  try {
+    const g = await livePrice.routes(opts, serp, cached, code => places.info(code)?.tz);
+    quota.clearBlocked();
+    return g;
+  } catch { return null; }
+}
+const GOOGLE_NOTE = "This month's route data is used up, so these flights come from Google Flights: real times for that date and prices, but no gates or terminals.";
+
 app.get('/api/search', wrap(async (req, res) => {
-  const apiKey = apiKeyFrom(req);
   const stats = { calls: 0, cached: 0, truncated: false };
   const from = airportCode(req.query.from, 'From');
   const to = airportCode(req.query.to, 'To');
@@ -467,7 +480,31 @@ app.get('/api/search', wrap(async (req, res) => {
     notBefore: req.query.hideDeparted === '1' ? Date.now() : 0,
   };
   const started = Date.now();
-  const result = await findItineraries(opts, p => getRoutes(p, apiKey, stats));
+  const apiKey = keys.get('airlabs');
+  let result = null;
+  let airlabsOut = !apiKey || !(await quota.available('airlabs'));
+  if (!airlabsOut) {
+    try {
+      result = await findItineraries(opts, p => getRoutes(p, apiKey, stats));
+    } catch (e) {
+      if (!e.quota) throw e;
+      airlabsOut = e.quota === 'monthly';
+      if (!airlabsOut) throw e;
+    }
+    // Searches skip airports they couldn't fetch, so a used-up limit shows up here rather than as an error.
+    if (result && !result.itineraries.length && quota.hitMonthly('airlabs')) airlabsOut = true;
+  }
+  if (airlabsOut) {
+    const g = await googleRoutes(opts);
+    if (g) {
+      return res.json({
+        itineraries: g.itineraries, warnings: [GOOGLE_NOTE], truncated: false, staleSkipped: 0, verify: null,
+        source: 'google', googleLink: g.link || null, stats: { calls: stats.calls, cached: stats.cached, ms: Date.now() - started },
+      });
+    }
+    if (!apiKey) throw new HttpError("Flight data isn't set up yet. The admin needs to add the AirLabs key in Settings.", 503);
+    if (!result) throw new quota.QuotaError(quota.settings().airlabs ? "Route searches are paused until next month because this month's flight data is used up." : 'Route searches are paused.', 'monthly');
+  }
 
   // Check first flights against the airline's real schedule for that date.
   const adbKey = keys.get('adb');
@@ -1270,6 +1307,18 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
         };
       }
     }
+    // Last backup: FlightAware (its free allowance is kept for lookups, so it's tried after the others).
+    const serverFa = keys.get('flightaware');
+    if (!st && serverFa && await quota.available('fa')) {
+      const list = await cached(`fa:${f.flight}`, ALERT_CACHE_MS, noStats(), () => flightAware.flights(f.flight, serverFa)).catch(() => []);
+      const lv = list.find(x => x.dep_iata === f.dep && (!x.arr_iata || !f.arr || x.arr_iata === f.arr) && String(x.dep_time || '').slice(0, 10) === f.date);
+      if (lv) {
+        st = {
+          status: lv.status, delay: lv.dep_delayed || 0, est: (lv.dep_estimated || '').slice(11, 16) || null,
+          gate: lv.dep_gate, cancelled: lv.status === 'cancelled', baggage: lv.arr_baggage, reg: lv.reg_number,
+        };
+      }
+    }
     // Late incoming plane, checked at most every 30 minutes per aircraft.
     if (st && st.reg && serverAdb && f.depAbs) {
       const legs = await cached(`adbreg:${st.reg}:${f.date}`, 30 * 60e3, noStats(),
@@ -1363,8 +1412,64 @@ async function safe(promise) {
   try { return await promise; } catch { return null; }
 }
 
+// An AeroDataBox leg in the shape of an AirLabs live record (used when the other services can't answer).
+function adbToLive(m, flight) {
+  const tz = code => places.info(code)?.tz;
+  const at = (date, t) => (date && t ? `${date} ${t}` : null);
+  const utcText = ms => (Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') : null);
+  const depDate = m.schedDepDate;
+  const arrLocal = Number.isFinite(m.arrUtc) ? flightAware.local(new Date(m.arrUtc).toISOString(), tz(m.arr)) : null;
+  const s = String(m.status || '').toLowerCase();
+  const mm = t => (t ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) : null);
+  const delay = m.revisedDep && m.schedDep ? Math.max(0, mm(m.revisedDep) - mm(m.schedDep)) : 0;
+  return {
+    flight_iata: flight, airline_iata: flight.slice(0, 2), dep_iata: m.dep, arr_iata: m.arr,
+    dep_time: at(depDate, m.schedDep), dep_time_utc: utcText(m.depUtc),
+    dep_estimated: m.revisedDep && m.revisedDep !== m.schedDep ? at(depDate, m.revisedDep) : null,
+    dep_estimated_utc: m.revisedDep && m.revisedDep !== m.schedDep && Number.isFinite(m.depUtc) ? utcText(m.depUtc + delay * 60e3) : null,
+    arr_time: arrLocal, arr_time_utc: utcText(m.arrUtc),
+    arr_estimated: Number.isFinite(m.arrRevisedUtc) && m.arrRevisedUtc !== m.arrUtc ? flightAware.local(new Date(m.arrRevisedUtc).toISOString(), tz(m.arr)) : null,
+    arr_estimated_utc: Number.isFinite(m.arrRevisedUtc) && m.arrRevisedUtc !== m.arrUtc ? utcText(m.arrRevisedUtc) : null,
+    dep_delayed: delay, dep_gate: m.depGate, dep_terminal: m.depTerminal, arr_gate: m.arrGate, arr_terminal: m.arrTerminal,
+    arr_baggage: m.baggage, reg_number: m.reg, model: m.aircraft,
+    status: s.startsWith('cancel') ? 'cancelled' : s === 'arrived' || s === 'landed' ? 'landed' : s === 'departed' || s === 'enroute' ? 'active' : 'scheduled',
+    _source: 'AeroDataBox',
+  };
+}
+
+// Live status for a flight number on a local date, from the first service that can answer:
+// FlightAware (if its key is set) → AirLabs → AeroDataBox. Returns AirLabs-shaped records (one per leg).
+async function liveRecords(flight, date, stats) {
+  const onDate = r => r && r.dep_iata && String(r.dep_time || '').slice(0, 10) === date;
+  const fa = keys.get('flightaware');
+  if (fa && await quota.available('fa')) {
+    try {
+      const list = await cached(`fa:${flight}`, 2 * 60e3, stats, () => flightAware.flights(flight, fa));
+      const hits = list.filter(onDate);
+      if (hits.length) return { records: hits, other: null };
+    } catch (e) { if (e.status === 401) stats.faError = e.message; }
+  }
+  const al = keys.get('airlabs');
+  let other = null;
+  if (al && await quota.available('airlabs')) {
+    const raw = await cached(`flight:${flight}`, 60e3, stats, () => airlabsData('flight', { flight_iata: flight }, al, stats))
+      .catch(e => { if (e.status === 401) throw e; return null; });
+    const lv = raw && !Array.isArray(raw) && raw.dep_iata ? raw : null;
+    if (onDate(lv)) return { records: [lv], other: null };
+    other = lv;
+  }
+  const adbKey = keys.get('adb');
+  if (adbKey && await quota.available('adb')) {
+    const legs = await cached(`adbflight:${flight}:${date}`, 10 * 60e3, noStats(), () => adb.flightOnDate(flight, date, adbKey, { adb: 0 }))
+      .catch(() => []);
+    const recs = legs.filter(m => m.dep && m.schedDepDate === date).map(m => adbToLive(m, flight));
+    if (recs.length) return { records: recs, other };
+  }
+  return { records: [], other };
+}
+
 app.get('/api/flight', wrap(async (req, res) => {
-  const apiKey = apiKeyFrom(req);
+  const apiKey = keys.get('airlabs');
   const stats = { calls: 0, cached: 0, truncated: false };
   const flight = String(req.query.flight || '').toUpperCase().replace(/\s+/g, '');
   if (!/^[A-Z0-9]{2}\d{1,4}[A-Z]?$/.test(flight)) {
@@ -1373,12 +1478,18 @@ app.get('/api/flight', wrap(async (req, res) => {
   const date = isoDate(req.query.date);
   const day0 = dayStart(date);
 
-  const [{ rows }, liveRaw] = await Promise.all([
-    getRoutes({ flight_iata: flight }, apiKey, stats),
-    cached(`flight:${flight}`, 60e3, stats, () => airlabsData('flight', { flight_iata: flight }, apiKey, stats))
-      .catch(e => { if (e.status === 401) throw e; return null; }),
+  if (!apiKey && !keys.get('flightaware') && !keys.get('adb')) {
+    throw new HttpError("Flight data isn't set up yet. The admin needs to add a flight data key in Settings.", 503);
+  }
+  // The weekly schedule (AirLabs) is a nice-to-have here: if its limit is used up, live records alone will do.
+  const [{ rows }, liveSet] = await Promise.all([
+    apiKey ? getRoutes({ flight_iata: flight }, apiKey, stats).catch(e => { if (e.quota) return { rows: [] }; throw e; }) : { rows: [] },
+    liveRecords(flight, date, stats),
   ]);
-  const live = liveRaw && !Array.isArray(liveRaw) && liveRaw.dep_iata ? liveRaw : null;
+  const lives = liveSet.records;
+  // Another service answered, so the person doesn't need to hear that AirLabs is used up.
+  if (lives.length) quota.clearBlocked();
+  const live = lives[0] || liveSet.other || null;
 
   const seen = new Set();
   const legs = [];
@@ -1391,7 +1502,7 @@ app.get('/api/flight', wrap(async (req, res) => {
   legs.sort((a, b) => (a.depMin - a.depOff) - (b.depMin - b.depOff));
   const runDays = [...new Set(legs.flatMap(l => (l.days.length ? l.days : DAYS)))];
   const onDay = legs.filter(l => operatesOn(l, day0));
-  const liveOnDate = live && (live.dep_time || '').slice(0, 10) === date ? live : null;
+  const liveOnDate = lives[0] || null;
 
   if (!onDay.length && !liveOnDate) {
     const msg = legs.length
@@ -1400,13 +1511,12 @@ app.get('/api/flight', wrap(async (req, res) => {
     return res.json({ flight, date, legs: [], message: msg, stats });
   }
 
-  // Build one entry per leg; fall back to the live record alone if needed.
-  const base = onDay.length ? onDay : [null];
-  const entries = base.map(l => {
+  // Build one entry per leg; fall back to the live records alone if needed.
+  const base = onDay.length ? onDay.map(l => [l, null]) : lives.map(x => [null, x]);
+  const entries = base.map(([l, own]) => {
     // Live data belongs to one flight; match both airports so a same-number
     // flight later in the day doesn't inherit its gate or status.
-    const lv = liveOnDate && (!l || (liveOnDate.dep_iata === l.dep && (!liveOnDate.arr_iata || liveOnDate.arr_iata === l.arr)))
-      ? liveOnDate : null;
+    const lv = own || lives.find(x => x.dep_iata === l.dep && (!x.arr_iata || x.arr_iata === l.arr)) || null;
     const inst = l ? instanceOn(l, day0) : null;
     const schedDep = l ? localParts(inst.depAbs, l.depOff) : localPart(lv.dep_time);
     const schedArr = l ? localParts(inst.arrAbs, l.arrOff) : localPart(lv.arr_time);
@@ -1427,6 +1537,8 @@ app.get('/api/flight', wrap(async (req, res) => {
       duration: l?.duration || lv?.duration || null,
       status: lv?.status || null,
       live: Boolean(lv),
+      liveSource: lv ? (lv._source || 'AirLabs') : null,
+      flightIcao: lv?.flight_icao || null,
       times: {
         schedDep, schedArr,
         estDep: localPart(lv?.dep_estimated), actDep: localPart(lv?.dep_actual),
@@ -1511,6 +1623,18 @@ app.get('/api/flight', wrap(async (req, res) => {
       adbCheck = { error: e.message };
     }
   }
+
+  // In the air with no position from the flight data: ask OpenSky (free) where the plane is.
+  await Promise.all(entries.map(async e => {
+    if (e.position || ['landed', 'cancelled'].includes(e.status) || !e.depAbs || !e.arrAbs) return;
+    if (Date.now() < e.depAbs || Date.now() > e.arrAbs + 3600e3) return;
+    const a = places.info(e.dep), b = places.info(e.arr);
+    if (!a || !b) return;
+    const pos = await safe(cached(`osky:${flight}:${e.dep}`, 2 * 60e3, noStats(), () => openSky.position({
+      flight, icaoFlight: e.flightIcao, from: { lat: a.lat, lon: a.lon }, to: { lat: b.lat, lon: b.lon }, depAbs: e.depAbs, arrAbs: e.arrAbs,
+    })));
+    if (pos && !pos.onGround) e.position = pos;
+  }));
 
   // Weather: one METAR request for every airport, then forecasts per airport.
   const icaos = entries.flatMap(e => [e.depIcao, e.arrIcao]);

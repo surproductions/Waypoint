@@ -317,6 +317,20 @@ iPhone (often saved to the Home Screen).
   route, cached AirLabs routes) and HMAC-signs each result; unsigned asks (e.g. from a
   saved plan) are checked against the schedule by flight number before saving.
 - lib/mcp.js: Claude connector at /mcp/MCP_SECRET (stateless Streamable HTTP).
+- Backups when a service runs out (Oct 2026): live status in /api/flight comes from liveRecords(): FlightAware
+  AeroAPI first (lib/flightaware.js, key 'flightaware' / FLIGHTAWARE_API_KEY, Personal plan ≈ $5 free a month ≈
+  1,000 lookups, quota service 'fa' default 900; GET /flights/<ICAO ident>, cached 2 min as fa:<flight>, mapped
+  by toLive() to an AirLabs-shaped record with _source) → AirLabs /flight → AeroDataBox flightOnDate (adbToLive).
+  The AirLabs weekly schedule there is optional (a quota error just means rows = []). In the air with no
+  position: lib/opensky.js (free, no key) asks OpenSky for a 6°×6° box around where the plane should be and
+  matches the ICAO callsign (cached 2 min, osky:). alerts.run tries AirLabs → AeroDataBox → FlightAware (last, to
+  keep its allowance for lookups). Route search: when AirLabs has no key or hit its monthly limit (quota.available,
+  quota.hitMonthly), googleRoutes() → livePrice.routes(): the same SerpApi Google Flights search as live prices
+  (cache live2:<from>:<to>:<date>, 45 min) turned into itineraries (source 'google', price, operatedBy,
+  aircraftName; times made absolute with each airport's tz) plus GOOGLE_NOTE; quota.clearBlocked() drops the
+  "paused" notice when a backup answered. /api/quota adds backups (names still working while something is
+  paused); QuotaBanner then says which backup is used. The flight screen says "Live status from FlightAware" /
+  "Plane position from the OpenSky Network" (liveSource, position.source). Never read Google's pages directly.
 - lib/fares.js: Travelpayouts Aviasales Data API (cached prices, a guide only).
 - lib/liveprice.js: live prices = Google Flights via SerpApi (key 'serpapi' / SERPAPI_KEY; free plan 250
   searches a month). GET /api/live-price?dep&arr&date&flights=DL1,DL2 → { price (this flight, exact or
@@ -401,9 +415,9 @@ iPhone (often saved to the Home Screen).
 ## Render environment variables
 AIRLABS_API_KEY, AERODATABOX_KEY, TRAVELPAYOUTS_TOKEN, UPSTASH_REDIS_REST_URL,
 UPSTASH_REDIS_REST_TOKEN, ALERT_SECRET, MCP_SECRET, ADMIN_PASSWORD, MAIL_FROM and
-RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ANTHROPIC_API_KEY (trip planner), SERPAPI_KEY (live prices), CLAUDE_MONTHLY_CREDITS, MAX_ACCOUNTS, MAX_SESSIONS, PASSKEY_ORIGIN, ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
+RESEND_API_KEY or BREVO_API_KEY (sign-in codes). Optional: ANTHROPIC_API_KEY (trip planner), SERPAPI_KEY (live prices + Google route backup), FLIGHTAWARE_API_KEY (live status), CLAUDE_MONTHLY_CREDITS, MAX_ACCOUNTS, MAX_SESSIONS, PASSKEY_ORIGIN, ALLOWED_EMAIL_DOMAINS, VAPID_PUBLIC_KEY,
 VAPID_PRIVATE_KEY, VAPID_SUBJECT, APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, MAX_PAGES, ROUTES_PAGE_LIMIT, ALERT_CACHE_MS.
-The admin can also save AirLabs/AeroDataBox/Travelpayouts/SerpApi/Claude keys in Settings (server-wide).
+The admin can also save AirLabs/AeroDataBox/Travelpayouts/SerpApi/FlightAware/Claude keys in Settings (server-wide).
 
 ## Known limits
 - AirLabs free keys return at most 50 rows per request with no further pages, so

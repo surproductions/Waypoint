@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.107';
+const APP_VERSION = '2026-10-03.108';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -735,7 +735,7 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
 
   return (
     <>
-      <Stats stats={data.stats} truncated={data.truncated} fromPhone={data.fromPhone} />
+      {data.source !== 'google' && <Stats stats={data.stats} truncated={data.truncated} fromPhone={data.fromPhone} />}
       {data.verify && !data.verify.error && (
         <p className="meta-line ok-text">
           Checked against the airline's schedule for this date
@@ -752,7 +752,11 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
           in {query.maxAgeDays}+ days. These are often retimed or discontinued. Change this in Settings.
         </p>
       )}
-      {data.warnings?.length > 0 && (
+      {data.source === 'google' ? (
+        <p className="meta-line warn-text">
+          {data.warnings?.[0]}{data.googleLink && <> <a href={data.googleLink} target="_blank" rel="noopener">Open in Google Flights</a></>}
+        </p>
+      ) : data.warnings?.length > 0 && (
         <p className="meta-line warn-text">{data.warnings.length} connecting airport lookup(s) failed and were skipped.</p>
       )}
       {list.length === 0 ? (
@@ -3240,6 +3244,17 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
           })()}
           {d.message && <div className="empty">{d.message}</div>}
           {d.liveNote && <p className="meta-line">{d.liveNote}</p>}
+          {(() => {
+            const from = [...new Set(d.legs.map(e => e.liveSource).filter(x => x && x !== 'AirLabs'))];
+            const pos = d.legs.some(e => e.position?.source === 'OpenSky');
+            if (!from.length && !pos) return null;
+            return (
+              <p className="meta-line">
+                {from.length > 0 && `Live status from ${from.join(' and ')}.`}{from.length > 0 && pos && ' '}
+                {pos && 'Plane position from the OpenSky Network.'}
+              </p>
+            );
+          })()}
           {d.adbCheck?.found === false && (
             <div className="error" role="alert">
               The airline's schedule has no {d.flight} on {fmtDay(d.date)}. It probably doesn't operate that day,
@@ -5744,7 +5759,8 @@ const KEY_INFO = [
   ['airlabs', 'AirLabs (routes and flight times)', 'Needed for searches. Get a key from your airlabs.co dashboard. Free plan: 1,000 requests a month.'],
   ['adb', 'AeroDataBox (departure boards, schedule checks)', 'Optional. rapidapi.com → AeroDataBox → free Basic plan → copy the X-RapidAPI-Key. 600 units a month.'],
   ['tp', 'Travelpayouts (prices)', 'Optional. travelpayouts.com → Aviasales program → Tools → API → copy the token.'],
-  ['serpapi', 'SerpApi (live prices)', 'Optional. serpapi.com → sign up (free plan: 250 searches a month) → Dashboard → copy your API key. Turns on "Check live price" (Google Flights prices). Each tap on a new route and day uses one search; repeats within 45 minutes are free. Set its monthly limit in Flight data limits.'],
+  ['flightaware', 'FlightAware (live flight status)', 'Optional. flightaware.com/aeroapi → sign up for the Personal plan (about $5 of free use a month, roughly 1,000 flight lookups; set a monthly spending limit so it never charges) → API keys → copy the key. Used first for live status, gates and delays; AirLabs and AeroDataBox take over when it runs out. Plane positions in the air come from the OpenSky Network, free with no key.'],
+  ['serpapi', 'SerpApi (Google Flights)', 'Optional. serpapi.com → sign up (free plan: 250 searches a month) → Dashboard → copy your API key. Turns on "Check live price" (Google Flights prices), and route searches use Google Flights when AirLabs runs out for the month. Each new route and day uses one search; repeats within 45 minutes are free. Set its monthly limit in Flight data limits.'],
   ['claude', 'Claude (trip planner)', 'Optional. console.anthropic.com → API keys → create a key. With it, Ask Waypoint plans trips with Claude; without it, it uses the built-in guide. Each plan costs a few cents.'],
 ];
 
@@ -6269,7 +6285,9 @@ function QuotaBanner({ admin, onSettings }) {
   }, []);
   if (!q) return null;
   let text = '', tone = 'notice';
-  if (q.paused?.length) {
+  if (q.paused?.length && q.backups?.length) {
+    text = `${q.paused.join(' and ')} ${q.paused.length > 1 ? 'are' : 'is'} used up until ${q.refill}, so Waypoint is using ${q.backups.join(' and ')} instead. A few details (like gates on route searches) may be missing.`;
+  } else if (q.paused?.length) {
     text = `Live flight lookups are paused until ${q.refill}: this month's flight data is used up. Saved results, your flights on Home and everything else still work.`;
     tone = 'notice bad';
   } else if (admin) {
