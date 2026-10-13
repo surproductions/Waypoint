@@ -332,6 +332,11 @@ struct StaysSheet: View {
         let route = "\(departure?.dep ?? "") → \(arrival?.arr ?? "")"
         if kind == .flight {
             // Search pages only say "Flights" or "Expedia"; name it after the trip instead.
+            // Best: the flight numbers on the page ("DL 1234 + DL 56 · ATL → LHR").
+            if !clip.flights.isEmpty {
+                let nums = clip.flights.prefix(3).map { "\($0.prefix(2)) \($0.dropFirst(2))" }.joined(separator: " + ")
+                return "\(nums) · \(route)"
+            }
             let n = PageClip.tidy(clip.name ?? clip.title)
             let generic = n.isEmpty || PageClip.isGeneric(n)
             if generic { return clip.airline.map { "Flight \(route) · \($0)" } ?? "Flight \(route)" }
@@ -344,8 +349,14 @@ struct StaysSheet: View {
             if !t.isEmpty && !PageClip.isGeneric(t) { return t }
         }
         // A car's checkout names the car ("Nissan Versa or similar") rather than titling the page with it.
-        if kind == .car, let car = clip.details.components(separatedBy: " · ").first(where: { $0.localizedCaseInsensitiveContains("or similar") }) {
-            return car
+        if kind == .car {
+            let car = clip.details.components(separatedBy: " · ").first(where: { $0.localizedCaseInsensitiveContains("or similar") })
+            switch (clip.vendor, car) {
+            case let (v?, c?): return "\(v) · \(c)"
+            case let (nil, c?): return c
+            case let (v?, nil): return "\(v) rental car at \(arrival?.arr ?? "")"
+            default: break
+            }
         }
         return kind == .hotel ? "Hotel near \(arrival?.arr ?? "")" : "Rental car at \(arrival?.arr ?? "")"
     }
@@ -564,7 +575,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
     private func remember(_ d: [String: Any]) {
         // Only a page about one hotel or car (not a list of search results) is worth remembering.
         guard (d["count"] as? NSNumber)?.intValue == 1 else { return }
-        for k in ["name", "address", "airline"] {
+        for k in ["name", "address", "airline", "vendor"] {
             if let v = d[k] as? String, !v.isEmpty { memory[k] = v }
         }
         if let v = d["details"] as? String, !v.isEmpty { memory["details"] = v }
@@ -615,12 +626,14 @@ struct PageClip {
     let url: URL
     let title: String
     let name: String?
-    let address: String
+    var address: String
     let price: Double?
     let airline: String?
     let heading: String?
     let details: String
     let cancelBy: String?
+    let flights: [String]   // flight numbers seen on the page (DL1234)
+    let vendor: String?     // rental company
 
     init(_ d: [String: Any], url: URL, fallbackTitle: String) {
         self.url = url
@@ -638,6 +651,12 @@ struct PageClip {
         heading = h.isEmpty ? nil : h
         details = (d["details"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         cancelBy = Self.cancelDate(d["cancel"] as? String ?? "")
+        flights = (d["flights"] as? [String]) ?? []
+        let v = (d["vendor"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        vendor = v.isEmpty ? nil : v
+        // A car's pick-up place goes where a hotel's address would.
+        let pickup = (d["pickup"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if address.isEmpty && !pickup.isEmpty { address = pickup }
     }
 
     /// "Mon, Oct 20 at 11:59pm" / "October 20, 2026" → "2026-10-20" (the next such date when no year is shown).
@@ -679,7 +698,7 @@ struct PageClip {
 
     /// Page titles that name the step, not the hotel / car / flight.
     static func isGeneric(_ t: String) -> Bool {
-        t.range(of: #"(?i)^(flights?|hotels?|hotel search|car rentals?|rental cars?|expedia|google flights|search|results|book|secure (booking|checkout)|checkout|check out|payment|review|review and book|complete your booking|trip details|your trip|confirm|almost done)\b"#,
+        t.range(of: #"(?i)^(flights?|hotels?|hotel search|car rentals?|rental cars?|expedia|google flights|google|search|results|book|booking options|select (your )?(departing|returning|flight)|choose|secure (booking|checkout)|checkout|check out|payment|review|review and book|complete your booking|trip details|your trip|confirm|almost done)\b"#,
                 options: .regularExpression) != nil
     }
 
@@ -741,11 +760,41 @@ struct PageClip {
       var totals = [];
       for (var i = 0; i < lines.length; i++) {
         var L = lines[i];
-        if (/^(trip total|total|total due( today)?|total price|amount due|due today|pay now|price total|total cost)\b/i.test(L) && !/per night|avg|average/i.test(L)) {
+        if (/^(trip total|total|total due( today| at pick-?up)?|total price|amount due|due today|pay now|pay at pick-?up|price total|total cost|estimated total|lowest total price|total for \d+ travell?ers?|flight total)\b/i.test(L) && !/per (night|day)|avg|average/i.test(L)) {
           for (var j = i; j < Math.min(lines.length, i + 3); j++) { var a = amt(lines[j]); if (a) { totals.push(a); break; } }
         }
       }
       if (totals.length) out.total = Math.max.apply(null, totals);
+      else {
+        // Google Flights / Expedia flight pages: "$289 one way", "$512 round trip", "Book with Delta $289".
+        for (var q = 0; q < lines.length && out.total == null; q++) {
+          if (/\b(one way|round trip|roundtrip|book with)\b/i.test(lines[q]) && amt(lines[q])) out.total = amt(lines[q]);
+        }
+      }
+      // Flight numbers: "DL 1234", "Delta 1234", "Delta Air Lines 1234".
+      var AIR = { delta: 'DL', american: 'AA', united: 'UA', southwest: 'WN', alaska: 'AS', jetblue: 'B6', spirit: 'NK', frontier: 'F9',
+        hawaiian: 'HA', 'air france': 'AF', klm: 'KL', 'virgin atlantic': 'VS', 'british airways': 'BA', lufthansa: 'LH', aeromexico: 'AM',
+        'korean air': 'KE', westjet: 'WS', 'air canada': 'AC', emirates: 'EK', 'qatar airways': 'QR', etihad: 'EY', latam: 'LA', 'sun country': 'SY', allegiant: 'G4' };
+      var CODES = /^(DL|AA|UA|WN|AS|B6|NK|F9|HA|AF|KL|VS|BA|LH|AM|KE|WS|AC|EK|QR|EY|LA|SY|G4|9E|OO|YX|MQ|OH|QX|IB|AZ|LX|TK|NH|JL|CX|SQ|QF|VA|CM|AV|SV)$/;
+      var fl = [];
+      var mCode, reCode = /\b([A-Z0-9]{2}) ?(\d{1,4})\b/g;
+      while ((mCode = reCode.exec(text)) && fl.length < 4) { if (CODES.test(mCode[1]) && /[A-Z]/.test(mCode[1])) { var f1 = mCode[1] + mCode[2]; if (fl.indexOf(f1) < 0) fl.push(f1); } }
+      var reName = /\b(Delta|American|United|Southwest|Alaska|JetBlue|Spirit|Frontier|Hawaiian|Air France|KLM|Virgin Atlantic|British Airways|Lufthansa|Aeromexico|Korean Air|WestJet|Air Canada|Emirates|Qatar Airways|Etihad|LATAM|Sun Country|Allegiant)(?: Air ?Lines| Airlines| Airways)?(?: flight)? (\d{1,4})\b/g, mName;
+      while ((mName = reName.exec(text)) && fl.length < 4) {
+        var f2 = AIR[mName[1].toLowerCase()] + mName[2];
+        if (fl.indexOf(f2) < 0) fl.push(f2);
+        if (!out.airline) out.airline = mName[1];
+      }
+      if (fl.length) out.flights = fl;
+      // Rental company and pick-up place.
+      var vendor = text.match(/\b(Hertz|Avis|Enterprise|Budget|National|Alamo|Sixt|Thrifty|Dollar|Fox Rent A Car|Payless|Advantage|Europcar|Zipcar|Turo)\b/);
+      if (vendor) out.vendor = vendor[1];
+      for (var pu = 0; pu < lines.length; pu++) {
+        var mp = lines[pu].match(/^pick-?up(?: location)?\s*[:\-–]?\s*(.*)$/i);
+        if (!mp) continue;
+        var place = mp[1] || lines[pu + 1] || '';
+        if (place && !/\d{1,2}:\d{2}|^(mon|tue|wed|thu|fri|sat|sun)/i.test(place)) { out.pickup = place.slice(0, 120); break; }
+      }
       var picks = [];
       function pick(re, max) {
         for (var k = 0; k < lines.length; k++) {
@@ -756,9 +805,11 @@ struct PageClip {
       }
       pick(/\b(room|suite|studio|king|queen|double|twin|bunk)\b/i);
       pick(/\bor similar\b/i);
+      pick(/^(economy|compact|mid-?size|intermediate|standard|full-?size|premium|luxury|suv|minivan|convertible|pickup truck)( (car|suv|van|elite|special))?$/i);
       pick(/\b(economy|compact|mid-?size|intermediate|standard|full-?size|premium|luxury|suv|minivan|convertible)\b.*\b(car|suv|van)\b/i);
-      pick(/\b(basic economy|main cabin|comfort\+?|premium select|delta one|first class|business class|economy class)\b/i);
+      pick(/\b(basic economy|main cabin|comfort\+?|premium select|delta one|first class|business class|economy class|premium economy)\b/i);
       pick(/\b\d{1,2}:\d{2}\s?(am|pm)\b.*\b\d{1,2}:\d{2}\s?(am|pm)\b/i, 100);
+      pick(/^(nonstop|\d stops?)\b/i, 60);
       pick(/\b(breakfast included|free breakfast|all inclusive|unlimited mileage)\b/i);
       pick(/\b(free cancell?ation|fully refundable|non-?refundable|partially refundable)\b/i, 100);
       out.details = picks.slice(0, 4).join(' · ');

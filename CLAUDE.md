@@ -387,8 +387,11 @@ iPhone (often saved to the Home Screen).
   up to 4 detail lines (room/bed, "or similar" car, fare class, times, breakfast/mileage, refund terms) → note, and
   "Free cancellation until …" → cancelBy (PageClip.cancelDate). BrowserModel remembers name/address/details from
   earlier pages that describe exactly one listing (JSON-LD count == 1, read 1.5 s after each load) and fills the
-  reserve page's gaps with them; isGeneric() skips step titles like "Secure booking"/"Review and book"; cars fall
-  back to the "… or similar" line) with Expedia Hotel-Search / carsearch links prefilled; StayEditor: name, link, total price
+  reserve page's gaps with them; isGeneric() skips step titles like "Secure booking"/"Review and book"/"Booking options".
+  Totals also from "Estimated total", "Pay at pick-up", "Lowest total price" (Google Flights), "Trip total", else a
+  "$… one way/round trip/Book with" line. Flights: flight numbers from "DL 1234" (known codes) or "Delta 1234" →
+  name "DL 1234 + DL 56 · ATL → LHR", plus times, stops and fare class in the note. Cars: rental company (Hertz,
+  Avis…) + the "… or similar" line as the name, car class in the note, the Pick-up place as the address) with Expedia Hotel-Search / carsearch links prefilled; StayEditor: name, link, total price
   (typed), dates, notes, status idea/chosen/booked, booking reference, free-cancel-until date, "Manage or
   cancel on Expedia" (expedia.com/trips). Options list cheapest first; Choose = the one hotel / car linked
   to the trip's flights. Saved on the trip as plans[].stays [{id, kind, name, link, price, note, from, to,
