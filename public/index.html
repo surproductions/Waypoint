@@ -8,8 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="description" content="Plan standby trips and share loads with other airline employees.">
   <meta name="apple-mobile-web-app-title" content="Waypoint">
-  <meta name="theme-color" content="#F2F5FA" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#070C1A" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#1D4698" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#18398A" media="(prefers-color-scheme: dark)">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -40,11 +40,13 @@
     // Appearance: 'system' (default), 'light' or 'dark', applied before anything draws.
     window.applyTheme = function (theme) {
       var root = document.documentElement;
+      // Changing the look later (not at start-up) fades the colors instead of snapping.
+      if (document.body) { root.classList.add('theming'); setTimeout(function () { root.classList.remove('theming'); }, 450); }
       if (theme === 'light' || theme === 'dark') root.setAttribute('data-theme', theme);
       else root.removeAttribute('data-theme');
       var dark = theme === 'dark' || (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
       document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
-        if (theme === 'light' || theme === 'dark') { m.removeAttribute('media'); m.setAttribute('content', dark ? '#070C1A' : '#F2F5FA'); }
+        if (theme === 'light' || theme === 'dark') { m.removeAttribute('media'); m.setAttribute('content', dark ? '#18398A' : '#1D4698'); }
       });
     };
     try { window.applyTheme((JSON.parse(localStorage.getItem('waypoint.settings.v1') || '{}').theme) || 'system'); } catch (e) {}

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.109';
+const APP_VERSION = '2026-10-03.110';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4298,8 +4298,9 @@ function optionTrouble(o, status, settings) {
   return null;
 }
 
-function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, onEnableAlerts, onCost }) {
+function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, onEnableAlerts, onCost, onStatus }) {
   const [status, setStatus] = useState({});
+  useEffect(() => { if (onStatus) onStatus(status); }, [status]);
   const wxFor = useTripWeather(plans, status, settings);
   const [busy, setBusy] = useState('');
 
@@ -4475,7 +4476,10 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
       {!readOnly && (
         <div className={`select-bar${selecting ? ' on' : ''}`}>
           {!selecting ? (
-            <button type="button" className="link" onClick={() => setSelecting(true)}>Select flights to delete</button>
+            <>
+              <b className="sec-title">Your trips</b>
+              <button type="button" className="link" onClick={() => setSelecting(true)}>Select to delete</button>
+            </>
           ) : (
             <>
               <button type="button" className="link" onClick={() => setPicked(picked.size === allIds.length ? new Set() : new Set(allIds))}>
@@ -6083,8 +6087,8 @@ function SharedView({ id }) {
   const plans = state.data ? [{ key: id, title: state.data.plan.title, options: state.data.plan.options }] : [];
   return (
     <div className="app">
-      <header className="top"><h1>Waypoint</h1><p>Shared trip</p></header>
-      <main>
+      <header className="hero"><div className="hero-title"><h1>Waypoint</h1><p>Shared trip</p></div></header>
+      <main className="stage">
         {state.status === 'loading' && <Loading text="Loading trip…" />}
         {state.status === 'error' && <div className="error">{state.message}</div>}
         {state.status === 'done' && (
@@ -7162,6 +7166,77 @@ const TABS = [
   },
 ];
 
+// Blue area at the top of every screen. On Home it shows the next flight (first choices only,
+// with the live delay when Home has one) and three round shortcuts.
+const greeting = name => {
+  const h = new Date().getHours();
+  const part = h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  const first = String(name || '').trim().split(/\s+/)[0];
+  return first && !first.includes('@') ? `${part}, ${first}` : `${part}!`;
+};
+const untilText = ms => {
+  const min = Math.max(0, Math.round(ms / 60000));
+  if (min < 1) return 'now';
+  if (min < 48 * 60) return `in ${fmtDur(min)}`;
+  return `in ${Math.round(min / 1440)} days`;
+};
+function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const id = setInterval(() => tick(n => n + 1), 30000); return () => clearInterval(id); }, []);
+  const now = Date.now();
+  const timed = s => {
+    const v = status && status[segKey(s)];
+    const live = v && !v.error && !v.missing ? v : null;
+    const delay = (live && live.delay) || 0;
+    const dep = ((live && live.depAbs) || s.depAbs) + delay * 60000;
+    const arr = ((live && live.arrAbs) || s.arrAbs || s.depAbs) + ((live && live.arrDelay) ?? delay) * 60000;
+    return { s, dep, arr, time: (live && live.est) || s.time, cancelled: /cancel/i.test(String(live && live.status || '')) };
+  };
+  const next = plans.flatMap(p => (p.options[0] ? p.options[0].segments : []))
+    .filter(s => s.depAbs).map(timed).filter(x => x.arr > now)
+    .sort((a, b) => a.dep - b.dep)[0];
+  const flying = next && next.dep <= now && !next.cancelled;
+  const ring = next && !next.cancelled
+    ? (flying ? (now - next.dep) / Math.max(1, next.arr - next.dep) : 1 - Math.min(1, (next.dep - now) / (24 * 3600e3)))
+    : 0;
+  return (
+    <div className="hero-body">
+      {next ? (
+        <button type="button" className="hero-next" onClick={() => onOpen(next.s)}
+          aria-label={`Next flight ${next.s.flight}, ${next.s.dep} to ${next.s.arr}. Open it.`}>
+          <span className="hero-label">{next.cancelled ? 'Cancelled' : flying ? 'In the air now' : 'Next flight'}</span>
+          <span className="hero-big">
+            <b>{next.s.dep}</b>
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{ICON.flights}</svg>
+            <b>{next.s.arr}</b>
+          </span>
+          <span className="hero-sub">{next.s.flight} · {next.s.date === todayISO() ? 'Today' : fmtDay(next.s.date)}{next.time ? ` · ${next.time}` : ''}</span>
+          {!next.cancelled && (
+            <span className="hero-count">
+              <svg className="hero-ring" viewBox="0 0 36 36" aria-hidden="true">
+                <circle cx="18" cy="18" r="14" />
+                <circle cx="18" cy="18" r="14" pathLength="100" style={{ strokeDasharray: `${Math.round(ring * 100)} 100` }} />
+              </svg>
+              {flying ? `Lands ${untilText(next.arr - now)}` : `Leaves ${untilText(next.dep - now)}`}
+            </span>
+          )}
+        </button>
+      ) : (
+        <div className="hero-next">
+          <span className="hero-label">Your trips</span>
+          <span className="hero-big"><b>No trips yet</b></span>
+          <span className="hero-sub">Add a flight and it shows up here.</span>
+        </div>
+      )}
+      <div className="hero-actions">
+        <button type="button" className="hero-act main" data-haptic onClick={onAdd}><i><Icon name="plus" /></i>Add flight</button>
+        <button type="button" className="hero-act" data-haptic onClick={onRoutes}><i><Icon name="routes" /></i>Find routes</button>
+        <button type="button" className="hero-act" data-haptic aria-expanded={tipsOpen} onClick={onTips}><i><Icon name="info" /></i>Tips</button>
+      </div>
+    </div>
+  );
+}
+
 function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const [account, setAccount] = useState(initialAccount);
   const [serverKeys, setServerKeys] = useState(initialKeys || {});
@@ -7212,6 +7287,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const closeA2hs = () => { setA2hs(false); try { localStorage.setItem(A2HS_KEY, String(Date.now())); } catch {} };
   const [profileOpen, setProfileOpen] = useState(false);
   const [homeInfo, setHomeInfo] = useState(false);
+  const [homeStatus, setHomeStatus] = useState({});
   const [quickAdd, setQuickAdd] = useState(false);
   const [assistOpen, setAssistOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
@@ -7667,46 +7743,37 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
 
   return (
     <div className="app">
-      {/* No page title (the tab bar names the page): profile on the left, actions on the right. */}
-      <header className="top">
-        <button type="button" className="avatar-btn" aria-label="Your profile and settings" aria-expanded={profileOpen}
-          onClick={() => setProfileOpen(true)}>
-          <Avatar account={account} settings={settings} />
-        </button>
-        <span className="top-space" />
-        {tab === 'plan' && (
-          <button type="button" className="icon-btn" aria-label="About Home" aria-expanded={homeInfo}
-            onClick={() => setHomeInfo(v => !v)}>
-            <Icon name="info" />
+      {/* Blue area: profile and greeting, Ask and the bell; Home adds the next flight and shortcuts. */}
+      <header className={`hero${tab === 'plan' ? ' hero-home' : ''}`}>
+        <div className="hero-bar">
+          <button type="button" className="avatar-btn" aria-label="Your profile and settings" aria-expanded={profileOpen}
+            onClick={() => setProfileOpen(true)}>
+            <Avatar account={account} settings={settings} />
           </button>
-        )}
-        <button type="button" className="icon-btn" aria-label="Ask Waypoint" onClick={() => setAssistOpen(true)}>
-          <Icon name="ask" />
-        </button>
-        <button type="button" className="icon-btn bell-btn" aria-label={`Notifications${notes.unread ? `, ${notes.unread} unread` : ''}`}
-          onClick={() => { setNotesOpen(true); notes.reload(); }}>
-          <Icon name="bell" />
-          {notes.unread > 0 && <span className="badge">{notes.unread > 99 ? '99+' : notes.unread}</span>}
-        </button>
-        {tab === 'plan' && (
-          <button type="button" className="icon-btn icon-btn-primary" aria-label="Add a flight" onClick={() => setQuickAdd(true)}>
-            <Icon name="plus" />
+          <span className="hero-hello">{greeting(account.name)}</span>
+          <button type="button" className="icon-btn" aria-label="Ask Waypoint" onClick={() => setAssistOpen(true)}>
+            <Icon name="ask" />
           </button>
+          <button type="button" className="icon-btn bell-btn" aria-label={`Notifications${notes.unread ? `, ${notes.unread} unread` : ''}`}
+            onClick={() => { setNotesOpen(true); notes.reload(); }}>
+            <Icon name="bell" />
+            {notes.unread > 0 && <span className="badge">{notes.unread > 99 ? '99+' : notes.unread}</span>}
+          </button>
+        </div>
+        {tab === 'plan' ? (
+          <HomeHero plans={plans} status={homeStatus} tipsOpen={homeInfo}
+            onOpen={seg => { setFlightRequest({ flight: seg.flight, date: seg.date, n: Date.now() }); setFlightMode('flight'); setTab('flight'); window.scrollTo(0, 0); }}
+            onAdd={() => setQuickAdd(true)} onRoutes={() => { setTab('routes'); window.scrollTo(0, 0); }}
+            onTips={() => setHomeInfo(v => !v)} />
+        ) : active && (
+          <div className="hero-title" key={tab}>
+            <h1>{active.label}</h1>
+            <p>{active.title}</p>
+          </div>
         )}
       </header>
       {notesOpen && <NotificationPanel inbox={notes} onClose={() => setNotesOpen(false)}
         onGo={url => { setNotesOpen(false); goUrl(url); }} />}
-      {tab === 'plan' && homeInfo && (
-        <div className="home-info" role="note">
-          <p>Your trips for upcoming travel days, with a first choice and backups.</p>
-          <ul>
-            <li>Flights around today update by themselves every few minutes.</li>
-            <li>Tap a flight for full details, or + to add one by flight number.</li>
-            <li>Flights leave Home by themselves 2 hours after they land. Tap "I flew this" to keep them in My flights.</li>
-          </ul>
-          <button type="button" className="link" onClick={() => setHomeInfo(false)}>Got it</button>
-        </div>
-      )}
       {assistOpen && (
         <Assistant settings={settings} chat={assistChat} setChat={setAssistChat} onClose={() => setAssistOpen(false)}
           onGo={t => { setAssistOpen(false); if (t === 'flight') setFlightMode('flight'); setTab(t); window.scrollTo(0, 0); }}
@@ -7726,7 +7793,18 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       )}
       <LoadsCtx.Provider value={loadsActions}>
       <MarksContext.Provider value={marks}>
-      <main>
+      <main className="stage">
+        {tab === 'plan' && homeInfo && (
+          <div className="home-info" role="note">
+            <p>Your trips for upcoming travel days, with a first choice and backups.</p>
+            <ul>
+              <li>Flights around today update by themselves every few minutes.</li>
+              <li>Tap a flight for full details, or Add flight to add one by flight number.</li>
+              <li>Flights leave Home by themselves 2 hours after they land. Tap "I flew this" to keep them in My flights.</li>
+            </ul>
+            <button type="button" className="link" onClick={() => setHomeInfo(false)}>Got it</button>
+          </div>
+        )}
         <OfflineBanner />
         <QuotaBanner admin={admin} onSettings={openSettings} />
         {!settings.hasAirLabs && !settings.hasAdb && tab !== 'settings' && tab !== 'requests' && tab !== 'map' && (
@@ -7735,25 +7813,25 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
               : "Flight searches aren't set up yet. The admin needs to add the flight data key."}
           </div>
         )}
-        <div hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} request={routesRequest} costRequest={costRequest}
+        <div className="pane" hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} request={routesRequest} costRequest={costRequest}
           onAddPlan={addToPlan} inPlan={inPlan} onPrefillRequest={prefillRequest} /></div>
 
-        <div hidden={tab !== 'flight'}>
+        <div className="pane" hidden={tab !== 'flight'}>
           <div className="segmented mode-switch three" role="tablist">
             {[['flight', 'Flight'], ['dep', 'Departures'], ['arr', 'Arrivals'], ['log', 'My flights']].map(([v, l]) => (
               <button type="button" key={v} role="tab" aria-selected={flightMode === v} onClick={() => setFlightMode(v)}>{l}</button>
             ))}
           </div>
-          <div hidden={flightMode !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} onAddPlan={addToPlan} inPlan={inPlan}
+          <div className="pane" hidden={flightMode !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} onAddPlan={addToPlan} inPlan={inPlan}
             onFlew={logFlights} isFlown={isFlown} hasAlerts={hasAlerts} onFlightAlerts={toggleFlightAlerts} /></div>
-          <div hidden={flightMode !== 'log'}><FlightLog settings={settings} flown={flown} setFlown={setFlown} onToast={setToast} /></div>
-          <div hidden={flightMode !== 'dep'}><DeparturesTab dir="dep" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
-          <div hidden={flightMode !== 'arr'}><DeparturesTab dir="arr" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
+          <div className="pane" hidden={flightMode !== 'log'}><FlightLog settings={settings} flown={flown} setFlown={setFlown} onToast={setToast} /></div>
+          <div className="pane" hidden={flightMode !== 'dep'}><DeparturesTab dir="dep" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
+          <div className="pane" hidden={flightMode !== 'arr'}><DeparturesTab dir="arr" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
         </div>
-        <div hidden={tab !== 'plan'}>
+        <div className="pane" hidden={tab !== 'plan'}>
           <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow}
             onCost={p => { setCostRequest({ legs: p.options[0].segments.map(x => ({ from: x.dep, to: x.arr, airline: x.airline || x.flight.slice(0, 2) })), n: Date.now() }); setTab('routes'); window.scrollTo(0, 0); }}
-            active={tab === 'plan'} onFlew={logFlights} isFlown={isFlown}
+            active={tab === 'plan'} onFlew={logFlights} isFlown={isFlown} onStatus={setHomeStatus}
             onEnableAlerts={settings.autoAlerts === false ? null : async () => {
               if (!pushOk) { setToast('To get alerts on iPhone, add Waypoint to your Home Screen (Share → Add to Home Screen) and open it from there.'); return; }
               if (Notification.permission === 'denied') { setToast('Notifications are blocked. Turn them on in iPhone Settings → Notifications → Waypoint.'); return; }
@@ -7764,17 +7842,16 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
             onGo={t => { setTab(t); if (t === 'flight') setFlightMode('flight'); window.scrollTo(0, 0); }}
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
-        <div hidden={tab !== 'map'}><PlacesTab settings={settings} active={tab === 'map'} onExplore={openExplore}
+        <div className="pane" hidden={tab !== 'map'}><PlacesTab settings={settings} active={tab === 'map'} onExplore={openExplore}
           savedTrips={savedTrips} onRemoveTrip={id => { if (window.confirm('Delete this saved itinerary?')) setSavedTrips(l => l.filter(x => x.id !== id)); }}
           onPlan={() => { setAssistOpen(true); }} /></div>
-        <div hidden={tab !== 'requests'}>
+        <div className="pane" hidden={tab !== 'requests'}>
           <RequestsTab settings={settings} account={account} onRenamed={onRenamed} active={tab === 'requests'} onOpenTravelNet={openTravelNet} onAsk={askLoads}
             onToast={setToast} onPush={requestPush} refreshKey={requestsKey} prefill={requestPrefill} />
         </div>
-        <div hidden={tab !== 'settings'}>
+        <div className="pane" hidden={tab !== 'settings'}>
           <div className="settings-bar">
             <button type="button" className="back-btn" onClick={() => { setTab(backTab.current || 'plan'); window.scrollTo(0, 0); }}>‹ Back</button>
-            <h2>Settings</h2>
           </div>
           <SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts}
           account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} onKeysChanged={onKeysChanged} /></div>
@@ -7794,9 +7871,9 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       </LoadsCtx.Provider>
       <nav className="tabbar" aria-label="Sections">
         {TABS.filter(t => !t.hidden).map(t => (
-          <button key={t.id} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
+          <button key={t.id} aria-label={t.label} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{t.icon}</svg>
-            {t.label}
+            <span>{t.label}</span>
           </button>
         ))}
       </nav>

@@ -68,10 +68,18 @@ iPhone (often saved to the Home Screen).
   through letters into BOARD_CITIES; rows go STANDBY amber → BOARDING blue → CLEARED + seat green, one
   step every 1.6 s; live clock). Plain DOM/CSS, pauses when hidden, still with reduced motion.
   Headline "Your seat is out there." (Replaced an earlier globe that looked too much like Soar.)
-- Look: deep navy dark mode (#070C1A background, #111A2E cards) and clean light mode,
-  blue (--airway) for anything highlighted; colors are CSS variables in styles.css.
+- Look (Nov 2026, based on a banking-app reference the user sent): every screen starts with a blue area
+  (.hero, gradient --hero-a → --hero-b, full width, also the theme-color) and the content sits on a rounded
+  sheet over it (main.stage). Light mode: #F3F5F8 page, white borderless cards with a soft shadow (--shadow,
+  --card-line transparent), royal blue --airway #1F55C4. Dark mode: deep navy (#070C1A background, #111A2E
+  cards, outlined, no shadow), --airway #4DA3FF. Pill buttons and segmented switches, 14px-radius boxes with a
+  blue focus ring. Colors are CSS variables in styles.css; the newest look is the last block of the file.
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
-  via window.applyTheme in index.html, applied before first paint.
+  via window.applyTheme in index.html, applied before first paint (later changes fade via html.theming).
+- Motion (end of styles.css): --spring / --ease curves; tab panes (.pane) fade up when shown; cards rise one
+  after another (animation fill "backwards" so a pressed card can still shrink); buttons and cards shrink
+  slightly when pressed; sheets slide up with a grab handle; menus, toast and the tab bar spring in; the
+  status dot of a flight in the air pulses. prefers-reduced-motion turns all of it off.
 - Icons: one solid, rounded style (ICON map + <Icon name>, even-odd cut-outs) for the tab bar
   (home, routes, flights, map, requests) and header (info, ask, bell, plus). Inside buttons and text use
   <InlineIcon name> (same icons, currentColor, .inline-icon), never colored emoji (no 🔔 ✈ ⏰ 👍).
@@ -94,12 +102,15 @@ iPhone (often saved to the Home Screen).
   else every 10 min. Flights not on Home: "🔔 Alert me about this
   flight" on a Flights lookup (flightAlerts screen key, its own one-option watch); hidden for flights
   already on Home.
-- Tab bar: a floating frosted pill (inset 12px, rounded, blurred), the active tab on its own rounded
-  blue-tinted highlight; .app bottom padding and the toast sit above it.
-- Header: no page title at all (the tab bar names the page). Profile icon top left (ProfileMenu opens
-  from the left); on the right: ⓘ (Home only, tips), Ask Waypoint chat, the notification bell, and +
-  (Home only, QuickAdd: airline + flight number + date → add straight to Home, or go to Routes).
-  The Settings screen keeps a "‹ Back  Settings" bar since it isn't in the tab bar.
+- Tab bar: a compact floating frosted pill, centred; tabs are icons and only the active tab shows its name
+  (the label slides open); .app bottom padding and the toast sit above it.
+- Header = the blue area (.hero): profile icon top left (ProfileMenu opens from the left), a greeting
+  ("Good morning, <first name>"), then Ask Waypoint chat and the notification bell. On Home (HomeHero) it adds
+  the next flight (first choices only: big DEP ✈ ARR, flight · day · time, "Leaves in 3h 18m" with a small ring,
+  using Home's live delay via PlanTab onStatus; tap opens the flight) and three round shortcuts: Add flight
+  (QuickAdd: airline + flight number + date → add straight to Home, or go to Routes), Find routes, Tips.
+  Other tabs show the page name and one line about it (TABS label/title; hidden in the iPhone app).
+  The Settings screen keeps a "‹ Back" button since it isn't in the tab bar.
 - Notification bell (useInbox, NotificationPanel; server lib/inbox.js, GET /api/inbox, POST
   /api/inbox/read {id|'all'}, DELETE /api/inbox/:id|all): every notification Waypoint sends, per
   account in Upstash nt:<accountId> (newest 60, 30 days), whether or not a phone push went out:
