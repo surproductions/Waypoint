@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.113';
+const APP_VERSION = '2026-10-03.114';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -3218,6 +3218,10 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
                     {added ? '✓ In your plan' : '+ Add to plan'}
                   </button>
                 )}
+                {segs.length === 1 && (!segs[0].depAbs || segs[0].depAbs > Date.now()) && (
+                  <a className="secondary add-plan as-link seat-link" href={seatMapUrl(segs[0])} target="_blank" rel="noopener"
+                    title={seatMapHint(segs[0])}>{seatMapLabel(segs[0])}</a>
+                )}
                 {onFlightAlerts && (() => {
                   const on = hasAlerts(segs);
                   const ended = segs[segs.length - 1].arrAbs && segs[segs.length - 1].arrAbs < Date.now();
@@ -3749,6 +3753,24 @@ function googleFlightsUrl(from, to, date) {
   return `https://www.google.com/travel/flights?q=${encodeURIComponent(q)}`;
 }
 
+// "See the seat map": the airline's own public flight search for this route and day, opened in the
+// browser (Waypoint never reads it). Delta's results have a Seats link next to each flight; the link
+// format is the one Delta's own deals page uses. Other airlines go to Google Flights to pick the flight.
+function seatMapUrl(seg) {
+  const airline = seg.airline || String(seg.flight || '').slice(0, 2);
+  if (airline === 'DL' && /^\d{4}-\d{2}-\d{2}$/.test(seg.date || '')) {
+    const [y, m, d] = seg.date.split('-');
+    return 'https://www.delta.com/flightsearch/search?action=findFlights&datesFlexible=false&tripType=ONE_WAY&awardTravel=false&priceSchedule=price'
+      + `&originCity=${seg.dep}&destinationCity=${seg.arr}&departureDate=${m}/${d}/${y}&departureTime=AT&paxCount=1`
+      + '&searchByCabin=true&cabinFareClass=MAIN&deltaOnlySearch=false&deltaOnly=&Go=Find+Flights';
+  }
+  return googleFlightsUrl(seg.dep, seg.arr, seg.date);
+}
+const seatMapLabel = seg => ((seg.airline || String(seg.flight || '').slice(0, 2)) === 'DL' ? "See the seat map on Delta's site" : 'Find the seat map (Google Flights)');
+const seatMapHint = seg => ((seg.airline || String(seg.flight || '').slice(0, 2)) === 'DL'
+  ? `On Delta's results, tap Seats next to ${seg.flight}.` : `Pick ${seg.flight}, then view seats on the airline's site.`)
+  + ' Open seats on a map are not loads: many booked passengers get their seat at the gate.';
+
 function reminderUrl(seg, hoursBefore, what) {
   const start = new Date(seg.depAbs - hoursBefore * 3600e3).toISOString();
   const title = `${what}: ${seg.flight} ${seg.dep}-${seg.arr} ${seg.time || ''}`.trim();
@@ -4040,9 +4062,11 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
       <button type="button" onClick={() => onOpenTravelNet(seg)}><span aria-hidden="true">↗</span> Check loads on your travel site</button>
       {future && <button type="button" onClick={() => onAskLoads(seg)}><span aria-hidden="true">✦</span> Ask others for loads</button>}
       {onAddPlan && <button type="button" onClick={() => onAddPlan({ segments: [seg] })}><span aria-hidden="true">＋</span> Add to plan</button>}
+      {future && <a href={seatMapUrl(seg)} target="_blank" rel="noopener"><span aria-hidden="true">▦</span> {seatMapLabel(seg)}</a>}
       {seg.depAbs && seg.depAbs - Date.now() > 3600e3 && (
         <a href={reminderUrl(seg, 3, 'Check loads')}><InlineIcon name="clock" /> Remind me 3 hours before</a>
       )}
+      {future && <p className="hint seat-hint">{seatMapHint(seg)}</p>}
     </div>
   );
   return (

@@ -205,6 +205,11 @@ iPhone (often saved to the Home Screen).
   update every minute.
   Live times (timeTone) are red when later than scheduled, green when on time or early, plain
   when there's no live time; the scheduled time shows struck through beneath.
+- "See the seat map" (seatMapUrl in app.jsx, seatMapURL in FlightViews.swift; future flights only): a link out,
+  nothing is read. Delta → delta.com/flightsearch/search?action=findFlights&tripType=ONE_WAY&originCity&
+  destinationCity&departureDate=MM/DD/YYYY… (the format Delta's own deals page uses; results have a Seats link
+  per flight); other airlines → Google Flights for the route and day. A hint says open seats on a map are
+  not loads. Seat counts from maps are never typed into or mixed with the shared loads.
 - PlaneCard (between Flight info and the map) shows the aircraft prominently: name, type,
   tail, age, engines and the cabin seat counts (replaces the old Aircraft/Cabins sections).
 - Shared loads: FlightLoads (Loads sheet, flight screen) and Routes → Shared loads

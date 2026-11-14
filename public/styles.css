@@ -1766,3 +1766,5 @@ input[type="checkbox"]:focus { box-shadow: none; }
 /* In the iPhone app: the page's blue starts exactly where the app's blue top ends (one flat color at the
    top). */
 .in-app .hero { background: linear-gradient(180deg, var(--hero-a) 0, var(--hero-a) 30%, var(--hero-b) 100%); }
+.fl-actions .seat-hint { padding: 8px 2px 0; margin: 0; border: 0; }
+.seat-link { justify-content: center; }

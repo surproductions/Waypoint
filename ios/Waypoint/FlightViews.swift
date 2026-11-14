@@ -207,6 +207,19 @@ struct FlightDetailView: View {
                             .frame(maxWidth: .infinity).frame(height: 28)
                     }
                     .buttonStyle(.glass)
+                    if leg.depDate.map({ $0 > Date() }) ?? true, let url = seatMapURL(leg) {
+                        Button {
+                            note = leg.airline == "DL"
+                                ? "On Delta's results, tap Seats next to \(ref.flight). Open seats on a map are not loads."
+                                : "Pick \(ref.flight), then view seats on the airline's site. Open seats on a map are not loads."
+                            UIApplication.shared.open(url)
+                        } label: {
+                            Label(leg.airline == "DL" ? "See the seat map on Delta's site" : "Find the seat map (Google Flights)",
+                                  systemImage: "square.grid.3x3.fill")
+                                .frame(maxWidth: .infinity).frame(height: 28)
+                        }
+                        .buttonStyle(.glass)
+                    }
                 }
             }
         }
@@ -234,6 +247,19 @@ struct FlightDetailView: View {
             do { try live.start(leg, ref: ref); tracking = true; note = "Tracking on your Lock Screen and Dynamic Island." }
             catch { note = error.localizedDescription }
         }
+    }
+
+    /// The airline's own public flight search for this route and day (same links as the website's seatMapUrl).
+    private func seatMapURL(_ leg: Leg) -> URL? {
+        let p = ref.date.split(separator: "-")
+        if leg.airline == "DL", p.count == 3 {
+            return URL(string: "https://www.delta.com/flightsearch/search?action=findFlights&datesFlexible=false&tripType=ONE_WAY&awardTravel=false&priceSchedule=price"
+                + "&originCity=\(leg.dep)&destinationCity=\(leg.arr)&departureDate=\(p[1])/\(p[2])/\(p[0])&departureTime=AT&paxCount=1"
+                + "&searchByCabin=true&cabinFareClass=MAIN&deltaOnlySearch=false&deltaOnly=&Go=Find+Flights")
+        }
+        var c = URLComponents(string: "https://www.google.com/travel/flights")
+        c?.queryItems = [URLQueryItem(name: "q", value: "Flights from \(leg.dep) to \(leg.arr) on \(ref.date) one way")]
+        return c?.url
     }
 
     /// Like the website: copy the flight number, then open the employee travel site to search the route.
