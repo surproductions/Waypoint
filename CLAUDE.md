@@ -76,6 +76,10 @@ iPhone (often saved to the Home Screen).
   blue focus ring. Colors are CSS variables in styles.css; the newest look is the last block of the file.
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
   via window.applyTheme in index.html, applied before first paint (later changes fade via html.theming).
+- Boxes are soft, not outlined (second pass, the user found dark boxes with borders "boxed"): cards have no
+  outline in either mode (--card-line transparent); typed boxes, chips, quiet buttons and the segmented switch
+  are a tint of the card (--field = 6% ink on the card, --field-line a faint edge), 16px radius. Check boxes
+  are a round tick inside a pill (.check; blue fill + white tick and a blue pill edge when on).
 - Motion (end of styles.css): --spring / --ease curves; tab panes (.pane) fade up when shown; cards rise one
   after another (animation fill "backwards" so a pressed card can still shrink); buttons and cards shrink
   slightly when pressed; sheets slide up with a grab handle; menus, toast and the tab bar spring in; the
@@ -383,8 +387,9 @@ iPhone (often saved to the Home Screen).
   light mode; PressStyle (shrink on press) and riseIn (staggered entrance) give the motion. Home hides the
   system top bar: the profile circle (menu), greeting and bell are plain translucent circles on the blue
   (no glass capsules). Avatar uses the website's color (the site posts avatarColor with theme/homeAirport →
-  wp.avatarColor; else the same id hash and palette as defaultAvatarColor). WebTab's top bar is the same blue
-  (toolbarBackground heroA, dark scheme) so it joins the web page's blue area (.in-app .hero has no highlight). My map and the
+  wp.avatarColor; else the same id hash and palette as defaultAvatarColor). WebTab paints Theme.heroA behind
+  the status bar and its (transparent) top bar, with a white title, and .in-app .hero starts flat at --hero-a,
+  so the top is one color; Settings opens as a full-screen cover (a sheet showed a third, dimmed blue above). My map and the
   flight detail screen keep their own layouts; the system Liquid Glass tab bar stays.
 - Live Activity content (ios/Shared/FlightAttributes.swift ContentState; the app fills it in Leg.activityState,
   the server in liveActivityState, same key names): status, live + crossed-out scheduled times, delay,

@@ -11,15 +11,25 @@ struct WebTab: View {
 
     var body: some View {
         WebPage(page: page, query: query, reload: app.webReload)
-            .background(Theme.background.ignoresSafeArea())
-            .containerBackground(Theme.background, for: .navigation)
+            // The same blue behind the status bar and top bar as the page's own blue area just below,
+            // so the top reads as one color.
+            .background {
+                VStack(spacing: 0) {
+                    Theme.heroA.frame(height: 260)
+                    Theme.background
+                }
+                .ignoresSafeArea()
+            }
+            .containerBackground(Theme.heroA, for: .navigation)
             .ignoresSafeArea(edges: .bottom)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            // The top bar is the same blue as the page's own blue area below it, so they read as one.
-            .toolbarBackground(Theme.heroA, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(title).font(.headline).foregroundStyle(.white)
+                }
+            }
     }
 }
 

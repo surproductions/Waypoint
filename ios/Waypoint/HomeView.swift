@@ -133,7 +133,7 @@ struct HomeView: View {
                 }
             }
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
-            .sheet(isPresented: $showSettings) {
+            .fullScreenCover(isPresented: $showSettings) {
                 NavigationStack {
                     WebTab(page: "settings", title: "Settings")
                         .toolbar { Button("Done") { showSettings = false } }
