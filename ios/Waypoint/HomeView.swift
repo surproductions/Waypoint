@@ -49,21 +49,34 @@ struct HomeView: View {
         return plans.filter { $0.lastDate >= cutoff }.sorted { $0.firstDate < $1.firstDate }
     }
 
+    /// The next flight among first choices (still to leave, or in the air), for the blue area.
+    private var nextFlight: Segment? {
+        let now = Date().timeIntervalSince1970 * 1000
+        return upcoming.compactMap { $0.options.first }.flatMap(\.segments)
+            .filter { s in s.depAbs.map { (s.arrAbs ?? $0) > now } ?? false }
+            .min { ($0.depAbs ?? 0) < ($1.depAbs ?? 0) }
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
+            HeroScreen {
+                HomeHero(name: app.user?.name, next: nextFlight, loaded: loaded,
+                         onAdd: { app.tab = .flights }, onRoutes: { app.tab = .routes }, onRequests: { app.tab = .requests })
+            } content: {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad) }
                     if !loaded {
-                        ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
+                        ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
                     } else if upcoming.isEmpty {
-                        EmptyHome()
+                        EmptyHome().riseIn()
+                    } else {
+                        Text("Your trips").font(.title3.weight(.bold))
                     }
-                    ForEach(upcoming) { TripSection(plan: $0, weather: weather) { await load() } }
+                    ForEach(Array(upcoming.enumerated()), id: \.element.id) { i, plan in
+                        TripSection(plan: plan, weather: weather) { await load() }.riseIn(min(i, 5))
+                    }
                 }
-                .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
             }
-            .screen()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
@@ -95,10 +108,6 @@ struct HomeView: View {
                                 }
                             }
                     }
-                }
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { app.tab = .flights } label: { Image(systemName: "plus") }
                 }
             }
             .refreshable { await load() }
@@ -152,6 +161,102 @@ struct HomeView: View {
         if let wx: [String: Lossy<TripWx>] = try? await API.shared.get("api/trip-weather", ["at": at]) {
             weather = wx.compactMapValues(\.value)
         }
+    }
+}
+
+/// Home's blue area: a greeting, the next flight with a countdown, and three round shortcuts.
+private struct HomeHero: View {
+    let name: String?
+    let next: Segment?
+    let loaded: Bool
+    let onAdd: () -> Void
+    let onRoutes: () -> Void
+    let onRequests: () -> Void
+
+    private var greeting: String {
+        let h = Calendar.current.component(.hour, from: Date())
+        let part = h < 5 ? "Good evening" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"
+        let first = (name ?? "").split(separator: " ").first.map(String.init) ?? ""
+        return first.isEmpty || first.contains("@") ? "\(part)!" : "\(part), \(first)"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(greeting).font(.headline.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading)
+            Group {
+                if let s = next {
+                    NavigationLink(value: s.ref) { nextBlock(s) }.buttonStyle(PressStyle(scale: 0.97))
+                } else {
+                    VStack(spacing: 4) {
+                        Text("Your trips").font(.subheadline).opacity(0.66)
+                        Text(loaded ? "No trips yet" : "Loading…").font(.system(size: 34, weight: .bold))
+                        Text("Add a flight and it shows up here.").font(.subheadline).opacity(0.82)
+                    }
+                }
+            }
+            .padding(.top, 18)
+            .riseIn()
+            HStack(spacing: 26) {
+                HeroAction(title: "Add flight", icon: "plus", main: true, action: onAdd).riseIn(1)
+                HeroAction(title: "Find routes", icon: "point.topleft.down.to.point.bottomright.curvepath.fill", action: onRoutes).riseIn(2)
+                HeroAction(title: "Requests", icon: "bubble.left.and.bubble.right.fill", action: onRequests).riseIn(3)
+            }
+            .padding(.top, 22)
+        }
+    }
+
+    private func nextBlock(_ s: Segment) -> some View {
+        let now = Date()
+        let dep = s.depAbs.map { Date(timeIntervalSince1970: $0 / 1000) }
+        let arr = s.arrAbs.map { Date(timeIntervalSince1970: $0 / 1000) }
+        let flying = dep.map { $0 <= now } ?? false
+        let day = s.date == Day.today ? "Today" : Day.pretty(s.date)
+        return VStack(spacing: 4) {
+            Text(flying ? "In the air now" : "Next flight").font(.subheadline).opacity(0.66)
+            HStack(spacing: 12) {
+                Text(s.dep)
+                Image(systemName: "airplane").font(.system(size: 22, weight: .semibold)).opacity(0.85)
+                Text(s.arr)
+            }
+            .font(.system(size: 40, weight: .bold))
+            Text([s.flight, day, s.time].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).opacity(0.82)
+            Group {
+                if flying, let a = arr, a > now {
+                    Label("Lands in \(a, style: .relative)", systemImage: "clock.fill")
+                } else if let d = dep, d > now {
+                    Label("Leaves in \(d, style: .relative)", systemImage: "clock.fill")
+                }
+            }
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .background(.white.opacity(0.14), in: .capsule)
+            .padding(.top, 8)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(.rect)
+    }
+}
+
+private struct HeroAction: View {
+    let title: String
+    let icon: String
+    var main = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundStyle(main ? Theme.heroA : .white)
+                    .frame(width: 58, height: 58)
+                    .background(main ? Color.white : Color.white.opacity(0.14), in: .circle)
+                    .shadow(color: .black.opacity(main ? 0.18 : 0), radius: 10, y: 6)
+                Text(title).font(.footnote.weight(.medium))
+            }
+            .frame(minWidth: 78)
+        }
+        .buttonStyle(PressStyle(scale: 0.9))
     }
 }
 
@@ -379,6 +484,7 @@ private struct EmptyHome: View {
         }
         .padding(20)
         .background(Theme.card, in: .rect(cornerRadius: 24))
+        .shadow(color: Theme.shadow, radius: 14, y: 6)
     }
 }
 

@@ -161,6 +161,7 @@ struct FlightCard<Footer: View>: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.card, in: .rect(cornerRadius: 24))
+        .shadow(color: Theme.shadow, radius: 14, y: 6)
     }
 }
 
@@ -210,6 +211,7 @@ struct Panel<Content: View>: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.card, in: .rect(cornerRadius: 24))
+        .shadow(color: Theme.shadow, radius: 14, y: 6)
     }
 }
 

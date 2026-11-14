@@ -376,6 +376,12 @@ iPhone (often saved to the Home Screen).
   Screen + Dynamic Island; push token → POST /api/apns/activity), Notifications (categories WP_FLIGHT /
   WP_GENERAL, token → POST /api/apns/register, tap opens userInfo.url via AppState.open). Liquid Glass via
   the system TabView (tabBarMinimizeBehavior) and .glassEffect / .glass buttons.
+- The native screens use the website's Nov 2026 look: HeroScreen (Screen.swift) = blue gradient area
+  (Theme.heroA/heroB) with the content on a rounded sheet; Home's HomeHero has the greeting, next flight
+  (first choices, timetable times) with a "Leaves in / Lands in" countdown and three round shortcuts (Add
+  flight → Flights tab, Find routes, Requests); Flights has a short blue title area. Cards get Theme.shadow in
+  light mode; PressStyle (shrink on press) and riseIn (staggered entrance) give the motion. My map and the
+  flight detail screen keep their own layouts; the system Liquid Glass tab bar stays.
 - Live Activity content (ios/Shared/FlightAttributes.swift ContentState; the app fills it in Leg.activityState,
   the server in liveActivityState, same key names): status, live + crossed-out scheduled times, delay,
   terminals, gates, bag belt, aircraft, tail, height and speed in the air (rounded to 1,000 ft / 10 mph so

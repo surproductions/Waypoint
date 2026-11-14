@@ -15,7 +15,13 @@ struct FlightsView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollView {
+            HeroScreen {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Flights").font(.system(size: 32, weight: .bold))
+                    Text("Look up any flight by its number").font(.subheadline).opacity(0.75)
+                }
+                .padding(.top, 8)
+            } content: {
                 VStack(alignment: .leading, spacing: 18) {
                     Panel(title: "Look up a flight") {
                         HStack(spacing: 10) {
@@ -57,16 +63,15 @@ struct FlightsView: View {
                                     Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
                                 }
                                 .padding(14).background(Theme.card, in: .rect(cornerRadius: 18))
+                                .shadow(color: Theme.shadow, radius: 10, y: 4)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressStyle(scale: 0.97))
                         }
                     }
                 }
-                .padding(16)
             }
-            .screen()
             .keyboardDone("Find flight") { lookUp() }
-            .navigationTitle("Flights")
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
             .onChange(of: app.openFlight) { _, ref in
                 if let ref { path = [ref]; app.openFlight = nil }

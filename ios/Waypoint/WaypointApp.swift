@@ -124,6 +124,17 @@ enum Theme {
     static let card = Color(uiColor: UIColor { t in
         t.userInterfaceStyle == .dark ? UIColor(red: 0.067, green: 0.102, blue: 0.180, alpha: 1) : .white
     })
+    /// The blue area at the top of each screen (the website's --hero-a / --hero-b).
+    static let heroA = Color(uiColor: UIColor { t in
+        t.userInterfaceStyle == .dark ? UIColor(red: 0.094, green: 0.224, blue: 0.541, alpha: 1) : UIColor(red: 0.114, green: 0.275, blue: 0.596, alpha: 1)
+    })
+    static let heroB = Color(uiColor: UIColor { t in
+        t.userInterfaceStyle == .dark ? UIColor(red: 0.047, green: 0.118, blue: 0.306, alpha: 1) : UIColor(red: 0.090, green: 0.227, blue: 0.518, alpha: 1)
+    })
+    /// Cards float on a soft shadow in light mode; dark mode has none.
+    static let shadow = Color(uiColor: UIColor { t in
+        t.userInterfaceStyle == .dark ? .clear : UIColor(red: 0.06, green: 0.11, blue: 0.2, alpha: 0.08)
+    })
     static let ok = Color(red: 0.20, green: 0.70, blue: 0.40)
     static let warn = Color(red: 0.95, green: 0.62, blue: 0.15)
     static let bad = Color(red: 0.90, green: 0.27, blue: 0.24)
