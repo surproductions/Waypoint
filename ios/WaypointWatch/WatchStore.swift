@@ -256,15 +256,15 @@ final class WatchStore: ObservableObject {
             let plans = (lists?["plans"] as? [String: Any])?["v"] as? [[String: Any]] ?? []
             trips = plans.compactMap(WTrip.init(json:))
             if let data = try? JSONSerialization.data(withJSONObject: plans) { defaults.set(data, forKey: "wp.trips") }
-            error = nil
+            self.error = nil
             updated = Date()
         } catch WError.signedOut {
             signIn(token: "", server: server, name: "")
             return
         } catch WError.message(let m) {
-            error = m
+            self.error = m
         } catch {
-            error = "Couldn't update."
+            self.error = "Couldn't update."
         }
         var seen = Set<String>()
         let flights = trips.flatMap { $0.options.flatMap(\.flights) }.filter { $0.inLiveWindow && seen.insert($0.key).inserted }
@@ -280,12 +280,12 @@ final class WatchStore: ObservableObject {
             let legs = raw?["legs"] as? [[String: Any]] ?? []
             if let leg = legs.first(where: { wStr($0["dep"]) == f.dep }) ?? legs.first {
                 live[f.key] = WLive(leg: leg)
-                error = nil
+                self.error = nil
             }
         } catch WError.signedOut {
             signIn(token: "", server: server, name: "")
         } catch WError.message(let m) {
-            error = m
+            self.error = m
         } catch {}
     }
 }
