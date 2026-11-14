@@ -50,7 +50,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.110';
+const VERSION = '2026-10-03.111';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -1372,6 +1372,13 @@ function liveActivityState(lv) {
     depTime: hm(lv.dep_actual || lv.dep_estimated || lv.dep_time), arrTime: hm(lv.arr_actual || lv.arr_estimated || lv.arr_time),
     depGate: lv.dep_gate || null, arrGate: lv.arr_gate || null, baggage: lv.arr_baggage || null,
     depAbs: utc(lv.dep_actual_utc || lv.dep_estimated_utc || lv.dep_time_utc), arrAbs: utc(lv.arr_actual_utc || lv.arr_estimated_utc || lv.arr_time_utc),
+    // Extra details. Height and speed are rounded so a small change isn't pushed as news.
+    depTerminal: lv.dep_terminal ? String(lv.dep_terminal) : null, arrTerminal: lv.arr_terminal ? String(lv.arr_terminal) : null,
+    depSched: hm(lv.dep_time) || null, arrSched: hm(lv.arr_time) || null,
+    arrDelayMin: Math.max(0, Number(lv.arr_delayed ?? 0) || 0),
+    aircraft: lv.model || lv.aircraft_icao || null, tail: lv.reg_number || null,
+    altFt: phase === 'enroute' && lv.alt != null ? Math.round(lv.alt * 3.28084 / 1000) * 1000 : null,
+    speedMph: phase === 'enroute' && lv.speed != null ? Math.round(lv.speed / 1.609344 / 10) * 10 : null,
   };
 }
 

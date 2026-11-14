@@ -357,7 +357,7 @@ iPhone (often saved to the Home Screen).
 
 ## iPhone app (ios/)
 - Native SwiftUI app, iOS 26+, same server and accounts (README in ios/). XcodeGen project.yml (bundle id
-  app.waypoint.standby + .widgets extension); GitHub Actions .github/workflows/ios.yml builds it on macos-26
+  app.waypoint.standby + .widgets extension + .watchkitapp Apple Watch app); GitHub Actions .github/workflows/ios.yml builds it on macos-26
   and uploads Waypoint-unsigned.ipa, also published as a plain download: release ios-latest (main) or
   ios-preview (other branches) .../releases/download/<tag>/Waypoint-unsigned.ipa (unsigned until the
   Apple Developer account exists). Can't be built
@@ -376,6 +376,21 @@ iPhone (often saved to the Home Screen).
   Screen + Dynamic Island; push token → POST /api/apns/activity), Notifications (categories WP_FLIGHT /
   WP_GENERAL, token → POST /api/apns/register, tap opens userInfo.url via AppState.open). Liquid Glass via
   the system TabView (tabBarMinimizeBehavior) and .glassEffect / .glass buttons.
+- Live Activity content (ios/Shared/FlightAttributes.swift ContentState; the app fills it in Leg.activityState,
+  the server in liveActivityState, same key names): status, live + crossed-out scheduled times, delay,
+  terminals, gates, bag belt, aircraft, tail, height and speed in the air (rounded to 1,000 ft / 10 mph so
+  small changes aren't pushed), countdown to leaving/landing; app only: inbound plane and landing weather.
+  Every added key is optional. The widget also has a .small layout (supplementalActivityFamilies) for the
+  Apple Watch Smart Stack.
+- Apple Watch app (ios/WaypointWatch, bundle app.waypoint.standby.watchkitapp, watchOS 26, embedded in the
+  iPhone app under Waypoint.app/Watch; the workflow checks it's there): no sign-in screen. The iPhone's
+  WatchLink (WatchConnectivity updateApplicationContext) hands over { token = wp_session cookie, server, name }
+  on sign-in and each time the app comes to the front, and an empty token on sign-out. WatchStore then reads
+  GET /api/sync (trips, kept on the watch for offline) and GET /api/flight for flights in the live window
+  (6 h before to 2 h after, 5-minute memory, max 8, counts toward the person's daily lookups like the phone).
+  Screens: trip list (first choice + backups, status pill, time, gate) and a flight screen (progress, times,
+  countdown, terminals, gates, belt, plane, height/speed, Refresh). Its own small JSON models (it shares no
+  code with the iPhone target). Read-only: adding and deleting stay on the phone.
 - Map tab is native: MyMapView (MapKit; synced 'visited' list read/written as raw JSON via /api/sync, home
   airport gold dot + geodesic lines, tap a dot, stats, add by code; home airport from wp.homeAirport, else
   the most common first departure on Home). Its ⋯ menu opens the website's Explore / Saved trips (WebTab

@@ -5,6 +5,7 @@ options:
   bundleIdPrefix: app.waypoint
   deploymentTarget:
     iOS: "26.0"
+    watchOS: "26.0"
   createIntermediateGroups: true
 settings:
   base:
@@ -48,6 +49,7 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     dependencies:
       - target: WaypointWidgets
+      - target: WaypointWatch
     scheme: {}
   WaypointWidgets:
     type: app-extension
@@ -66,3 +68,24 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.waypoint.standby.widgets
+  # Apple Watch app (travels inside the iPhone app; signs in through it, see Waypoint/WatchLink.swift).
+  WaypointWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: WaypointWatch
+    info:
+      path: WaypointWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Waypoint
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: app.waypoint.standby
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.waypoint.standby.watchkitapp
+        TARGETED_DEVICE_FAMILY: "4"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor

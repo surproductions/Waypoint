@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         Notifications.shared.setUp()
+        WatchLink.shared.start()
         return true
     }
 
@@ -62,12 +63,14 @@ final class AppState: ObservableObject {
         webReload += 1
         // Already allowed: register this phone. Not asked yet: MainView shows NotificationPrompt once.
         Task { await Notifications.shared.registerIfAllowed() }
+        WatchLink.shared.push(signedIn: true, name: u.name)
     }
 
     func signOut() async {
         let _: Empty? = try? await API.shared.send("api/auth/signout")
         for c in HTTPCookieStorage.shared.cookies(for: Config.server) ?? [] { HTTPCookieStorage.shared.deleteCookie(c) }
         await WebCookies.clear()
+        WatchLink.shared.push(signedIn: false, name: nil)
         await LiveActivities.shared.endAll()
         phase = .signedOut
         tab = .home
@@ -110,6 +113,7 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, app.user != nil {
                 Task { await LiveActivities.shared.refreshAll() }
+                WatchLink.shared.push(signedIn: true, name: app.user?.name)
             }
         }
     }

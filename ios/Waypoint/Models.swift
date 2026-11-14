@@ -295,10 +295,31 @@ struct Leg: Decodable, Hashable {
     }
 
     var activityState: FlightAttributes.ContentState {
-        FlightAttributes.ContentState(
+        var s = FlightAttributes.ContentState(
             phase: phase == "diverted" ? "cancelled" : phase, statusText: statusText, delayMin: delayMin,
             depTime: depShown, arrTime: arrShown, depGate: gates?.depGate, arrGate: gates?.arrGate,
             baggage: gates?.baggage, depAbs: depAbs ?? 0, arrAbs: arrAbs ?? 0)
+        s.depTerminal = gates?.depTerminal
+        s.arrTerminal = gates?.arrTerminal
+        s.depSched = depScheduled
+        s.arrSched = arrScheduled
+        s.arrDelayMin = times?.arrDelay.map { Int(max(0, $0)) }
+        s.aircraft = aircraft?.name ?? aircraft?.type
+        s.tail = aircraft?.reg
+        if phase == "enroute", let p = position {
+            // Rounded, so small changes don't count as news.
+            s.altFt = p.altFt.map { Int(($0 / 1000).rounded()) * 1000 }
+            s.speedMph = p.speedKt.map { Int(($0 * 1.15078 / 10).rounded()) * 10 }
+        }
+        if let from = inbound?.from {
+            let late = Int(inbound?.lateBy ?? 0)
+            s.inbound = late >= 10 ? "Plane coming from \(from), \(late)m late" : "Plane coming from \(from)"
+        }
+        let temp = weather?.arr?.forecast?.tempF ?? weather?.arr?.now?.tempF
+        let sky = weather?.arr?.forecast?.condition ?? weather?.arr?.now?.wx
+        let wx = [temp.map { "\(Int($0.rounded()))°F" }, sky?.lowercased()].compactMap { $0 }
+        if !wx.isEmpty { s.arrWeather = wx.joined(separator: ", ") }
+        return s
     }
 }
 

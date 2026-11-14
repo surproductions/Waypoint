@@ -1,4 +1,4 @@
-# Builds the iPhone app (ios/) on a Mac and saves Waypoint-unsigned.ipa as a download on the run's page.
+# Builds the iPhone app with its Apple Watch app (ios/) on a Mac and saves Waypoint-unsigned.ipa as a download on the run's page.
 # Unsigned: it must be signed before it can go on a phone (Sideloadly/AltStore with an Apple ID now;
 # with an Apple Developer account this workflow can sign it and send it to TestFlight later).
 name: iOS app
@@ -25,6 +25,9 @@ jobs:
         run: |
           sips -s format jpeg public/icon-512.png --out /tmp/icon.jpg
           sips -s format png -z 1024 1024 /tmp/icon.jpg --out ios/Waypoint/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          cp ios/Waypoint/Assets.xcassets/AppIcon.appiconset/AppIcon.png ios/WaypointWatch/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+      - name: Apple Watch build tools (downloaded only if this Mac doesn't have them)
+        run: xcodebuild -showsdks | grep -qi watchos || sudo xcodebuild -downloadPlatform watchOS
       - name: Make the Xcode project
         working-directory: ios
         run: xcodegen generate
@@ -33,7 +36,7 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project Waypoint.xcodeproj -scheme Waypoint -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1 || true
           grep -E "error:|warning: .*deprecated|BUILD" build.log || true
           # Only a real success counts (a failed build can leave a half-made app behind).
@@ -46,6 +49,9 @@ jobs:
         run: |
           mkdir -p out/Payload
           cp -R ios/build/Build/Products/Release-iphoneos/Waypoint.app out/Payload/
+          # The Apple Watch app travels inside the iPhone app.
+          ls out/Payload/Waypoint.app/Watch
+          test -d out/Payload/Waypoint.app/Watch/WaypointWatch.app
           cd out && zip -qry ../Waypoint-unsigned.ipa Payload
           ls -lh ../Waypoint-unsigned.ipa
       - uses: actions/upload-artifact@v4

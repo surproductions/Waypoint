@@ -9,44 +9,43 @@ struct WaypointWidgets: WidgetBundle {
     }
 }
 
-/// The flight on the Lock Screen and in the Dynamic Island.
+/// The flight on the Lock Screen, in the Dynamic Island and (the small layout) in the Apple Watch's
+/// Smart Stack.
 struct FlightLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FlightAttributes.self) { context in
-            LockScreenView(attrs: context.attributes, state: context.state)
+            ActivityRoot(attrs: context.attributes, state: context.state)
                 .activityBackgroundTint(Color.black.opacity(0.55))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let s = context.state, a = context.attributes
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 1) {
                         Text(a.dep).font(.title2.weight(.bold))
-                        Text(s.depTime).font(.subheadline).foregroundStyle(s.isLate ? .orange : .secondary)
+                        TimeText(best: s.depTime, sched: s.depSched, late: s.isLate, dim: .secondary)
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    VStack(alignment: .trailing, spacing: 2) {
+                    VStack(alignment: .trailing, spacing: 1) {
                         Text(a.arr).font(.title2.weight(.bold))
-                        Text(s.arrTime).font(.subheadline).foregroundStyle(.secondary)
+                        TimeText(best: s.arrTime, sched: s.arrSched, late: s.arrLate, dim: .secondary)
                     }
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    VStack(spacing: 2) {
+                    VStack(spacing: 1) {
                         Text(a.flight).font(.headline)
                         Text(s.statusText).font(.caption.weight(.semibold)).foregroundStyle(tone(s))
+                        Countdown(state: s).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 6) {
                         Progress(state: s)
-                        HStack {
-                            if let g = s.depGate { Label("Gate \(g)", systemImage: "door.left.hand.open") }
-                            Spacer()
-                            if let b = s.baggage { Label("Belt \(b)", systemImage: "suitcase.rolling") }
-                            else if let g = s.arrGate { Label("Arrives gate \(g)", systemImage: "airplane.arrival") }
+                        Facts(state: s).font(.caption.weight(.semibold))
+                        if let extra = s.extraLine ?? s.aircraft {
+                            Text(extra).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
-                        .font(.caption.weight(.semibold))
                     }
                 }
             } compactLeading: {
@@ -61,6 +60,7 @@ struct FlightLiveActivity: Widget {
             }
             .keylineTint(tone(s))
         }
+        .supplementalActivityFamilies([.small])
     }
 
     private func compactRight(_ s: FlightAttributes.ContentState) -> String {
@@ -79,47 +79,145 @@ private func tone(_ s: FlightAttributes.ContentState) -> Color {
     return .green
 }
 
+/// Lock Screen on the iPhone, the small layout on the watch.
+private struct ActivityRoot: View {
+    @Environment(\.activityFamily) private var family
+    let attrs: FlightAttributes
+    let state: FlightAttributes.ContentState
+
+    var body: some View {
+        if family == .small {
+            SmallView(attrs: attrs, state: state)
+        } else {
+            LockScreenView(attrs: attrs, state: state)
+        }
+    }
+}
+
 private struct LockScreenView: View {
     let attrs: FlightAttributes
     let state: FlightAttributes.ContentState
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Image(systemName: "airplane").font(.headline)
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "airplane").font(.subheadline.weight(.bold))
                 Text(attrs.flight).font(.headline)
-                Spacer()
+                if let plane = state.aircraft {
+                    Text(plane).font(.caption).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                }
+                Spacer(minLength: 6)
                 Text(state.statusText)
                     .font(.caption.weight(.bold))
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(tone(state).opacity(0.25), in: .capsule)
                     .foregroundStyle(tone(state))
+                    .lineLimit(1)
             }
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(attrs.dep).font(.system(size: 30, weight: .bold, design: .rounded))
-                    Text(state.depTime).font(.subheadline.weight(.semibold)).foregroundStyle(state.isLate ? .orange : .white.opacity(0.8))
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 0) {
-                    Text(attrs.arr).font(.system(size: 30, weight: .bold, design: .rounded))
-                    Text(state.arrTime).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
-                }
+            HStack(spacing: 10) {
+                Text(attrs.dep).font(.system(size: 28, weight: .bold, design: .rounded))
+                Progress(state: state)
+                Text(attrs.arr).font(.system(size: 28, weight: .bold, design: .rounded))
             }
-            Progress(state: state)
-            HStack {
-                if let g = state.depGate { Text("Gate \(g)") }
-                Spacer()
-                if let b = state.baggage { Text("Bags: belt \(b)") }
-                else if let d = state.depDate, !state.inAir, state.phase != "landed", d > Date() {
-                    Text("Leaves \(d, style: .relative)")
-                }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                TimeText(best: state.depTime, sched: state.depSched, late: state.isLate, dim: .white.opacity(0.9))
+                Spacer(minLength: 4)
+                Countdown(state: state).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                Spacer(minLength: 4)
+                TimeText(best: state.arrTime, sched: state.arrSched, late: state.arrLate, dim: .white.opacity(0.9))
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.white.opacity(0.85))
+            Facts(state: state).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+            if let extra = state.extraLine {
+                Text(extra).font(.caption2).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+            }
         }
-        .padding(16)
+        .padding(.horizontal, 16).padding(.vertical, 12)
         .foregroundStyle(.white)
+    }
+}
+
+/// Apple Watch Smart Stack: the essentials only.
+private struct SmallView: View {
+    let attrs: FlightAttributes
+    let state: FlightAttributes.ContentState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(attrs.flight).font(.caption.weight(.bold))
+                Spacer(minLength: 4)
+                Text(state.statusText).font(.caption2.weight(.bold)).foregroundStyle(tone(state)).lineLimit(1)
+            }
+            HStack(spacing: 6) {
+                Text(attrs.dep).font(.headline)
+                Progress(state: state)
+                Text(attrs.arr).font(.headline)
+            }
+            HStack(spacing: 4) {
+                Text(state.depTime).foregroundStyle(state.isLate ? .orange : .primary)
+                Spacer(minLength: 2)
+                if let g = state.depGate, !state.inAir, !state.done { Text("Gate \(g)") }
+                else if let b = state.baggage { Text("Belt \(b)") }
+                Spacer(minLength: 2)
+                Text(state.arrTime).foregroundStyle(state.arrLate ? .orange : .primary)
+            }
+            .font(.caption2.weight(.semibold))
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+    }
+}
+
+/// The live time, with the scheduled one crossed out beside it when they differ.
+private struct TimeText: View {
+    let best: String
+    let sched: String?
+    let late: Bool
+    let dim: Color
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(best).font(.subheadline.weight(.semibold)).foregroundStyle(late ? Color.orange : dim)
+            if let sched, sched != best {
+                Text(sched).font(.caption2).strikethrough().foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+    }
+}
+
+/// "Leaves in 2 hr" before departure, "Lands in 1 hr" in the air; counts down by itself.
+private struct Countdown: View {
+    let state: FlightAttributes.ContentState
+
+    var body: some View {
+        Group {
+            if state.done {
+                EmptyView()
+            } else if state.inAir, let a = state.arrDate, a > Date() {
+                Text("Lands in \(a, style: .relative)")
+            } else if !state.inAir, let d = state.depDate, d > Date() {
+                Text("Leaves in \(d, style: .relative)")
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .multilineTextAlignment(.center)
+    }
+}
+
+/// Terminal and gate on the left (height and speed in the air); arrival terminal, gate and belt on the right.
+private struct Facts: View {
+    let state: FlightAttributes.ContentState
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let l = state.leftFacts { Text(l) }
+            Spacer(minLength: 4)
+            if let r = state.rightFacts { Text(r) }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
     }
 }
 

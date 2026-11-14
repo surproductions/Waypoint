@@ -4,6 +4,9 @@ A native SwiftUI app (iOS 26+) that uses the same Waypoint server and accounts a
 
 - **Native:** sign-in, Home (trips), Flights (lookup + flight details), Apple Maps (MapKit) route map,
   Live Activities (Lock Screen + Dynamic Island, `WaypointWidgets`), iPhone notifications with buttons.
+- **Apple Watch (`WaypointWatch`):** trips on Home with live times, gates and status. It has no sign-in
+  of its own: the iPhone app hands over its sign-in (`WatchLink.swift`). It installs with the iPhone app.
+  Live Activities also show in the watch's Smart Stack.
 - **Web inside the app:** Routes, Map, Requests and Settings load the website in a WKWebView
   (`WebTab.swift`); the site hides its own tab bar when it sees `WaypointApp/` in the user agent.
 - **Liquid Glass:** the system tab bar, toolbars and `.glassEffect` / `.glass` buttons (iOS 26 SDK).
@@ -14,7 +17,8 @@ GitHub builds it on a Mac (`.github/workflows/ios.yml`): every push that touches
 from `project.yml`; to open it on a Mac: `brew install xcodegen && cd ios && xcodegen && open Waypoint.xcodeproj`.
 
 ## Signing and push (needs the Apple Developer account, $99/year)
-1. Register the bundle ids `app.waypoint.standby` and `app.waypoint.standby.widgets` (or change them in
+1. Register the bundle ids `app.waypoint.standby`, `app.waypoint.standby.widgets` and
+   `app.waypoint.standby.watchkitapp` (or change them in
    `project.yml` and `APNS_BUNDLE_ID`), with Push Notifications on the app id.
 2. Make an APNs key (.p8) and set on Render: `APNS_KEY` (the file's text), `APNS_KEY_ID`, `APNS_TEAM_ID`,
    `APNS_BUNDLE_ID`. Then bell notifications reach iPhones and Live Activities update from the server.
