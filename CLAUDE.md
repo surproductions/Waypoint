@@ -380,7 +380,11 @@ iPhone (often saved to the Home Screen).
   (Theme.heroA/heroB) with the content on a rounded sheet; Home's HomeHero has the greeting, next flight
   (first choices, timetable times) with a "Leaves in / Lands in" countdown and three round shortcuts (Add
   flight → Flights tab, Find routes, Requests); Flights has a short blue title area. Cards get Theme.shadow in
-  light mode; PressStyle (shrink on press) and riseIn (staggered entrance) give the motion. My map and the
+  light mode; PressStyle (shrink on press) and riseIn (staggered entrance) give the motion. Home hides the
+  system top bar: the profile circle (menu), greeting and bell are plain translucent circles on the blue
+  (no glass capsules). Avatar uses the website's color (the site posts avatarColor with theme/homeAirport →
+  wp.avatarColor; else the same id hash and palette as defaultAvatarColor). WebTab's top bar is the same blue
+  (toolbarBackground heroA, dark scheme) so it joins the web page's blue area (.in-app .hero has no highlight). My map and the
   flight detail screen keep their own layouts; the system Liquid Glass tab bar stays.
 - Live Activity content (ios/Shared/FlightAttributes.swift ContentState; the app fills it in Leg.activityState,
   the server in liveActivityState, same key names): status, live + crossed-out scheduled times, delay,

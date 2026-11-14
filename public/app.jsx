@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.111';
+const APP_VERSION = '2026-10-03.112';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -7719,8 +7719,8 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   // iPhone app: tell it the Appearance and home airport (its own screens follow them), and let its
   // Appearance menu change ours.
   useEffect(() => {
-    try { window.webkit?.messageHandlers?.wp?.postMessage({ theme: stored.theme || 'system', homeAirport: stored.homeAirport || '' }); } catch {}
-  }, [stored.theme, stored.homeAirport]);
+    try { window.webkit?.messageHandlers?.wp?.postMessage({ theme: stored.theme || 'system', homeAirport: stored.homeAirport || '', avatarColor: avatarColor(stored, account) }); } catch {}
+  }, [stored.theme, stored.homeAirport, stored.avatarColor, account?.id]);
   useEffect(() => { if (IN_APP) window.__wpSetTheme = t => update({ theme: t }); }, []);
   const active = TABS.find(t => t.id === tab);
   const [flightRequest, setFlightRequest] = useState(null);

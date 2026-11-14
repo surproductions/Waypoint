@@ -16,6 +16,10 @@ struct WebTab: View {
             .ignoresSafeArea(edges: .bottom)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            // The top bar is the same blue as the page's own blue area below it, so they read as one.
+            .toolbarBackground(Theme.heroA, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
     }
 }
 
@@ -114,6 +118,9 @@ private struct WebPage: UIViewRepresentable {
             }
             if let h = body["homeAirport"] as? String, h.count == 3 {
                 UserDefaults.standard.set(h, forKey: "wp.homeAirport")
+            }
+            if let a = body["avatarColor"] as? String, a.hasPrefix("#"), a.count == 7 {
+                UserDefaults.standard.set(a, forKey: "wp.avatarColor")
             }
         }
 

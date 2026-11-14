@@ -57,11 +57,56 @@ struct HomeView: View {
             .min { ($0.depAbs ?? 0) < ($1.depAbs ?? 0) }
     }
 
+    /// Profile circle (menu), greeting and the bell, drawn on the blue itself as plain circles.
+    private var topRow: some View {
+        HStack(spacing: 10) {
+            Menu {
+                if let u = app.user { Text(u.name ?? u.email ?? "Signed in") }
+                Picker(selection: Binding(get: { theme }, set: { t in
+                    theme = t
+                    NotificationCenter.default.post(name: .wpTheme, object: t)
+                })) {
+                    Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
+                } label: { Label("Appearance", systemImage: "circle.lefthalf.filled") }
+                .pickerStyle(.menu)
+                Button { showNotifications = true } label: { Label("Notifications", systemImage: "bell.badge") }
+                Button { showSettings = true } label: { Label("All settings", systemImage: "gearshape") }
+                Button(role: .destructive) { confirmSignOut = true } label: {
+                    Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
+                }
+            } label: {
+                Avatar(user: app.user, size: 42)
+                    .overlay(Circle().strokeBorder(.white.opacity(0.32), lineWidth: 2))
+            }
+            .accessibilityLabel("Your profile and settings")
+            Text(HomeHero.greeting(app.user?.name)).font(.headline.weight(.medium)).lineLimit(1)
+            Spacer(minLength: 8)
+            Button { showBell = true } label: {
+                Image(systemName: "bell.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 42, height: 42)
+                    .background(.white.opacity(0.14), in: .circle)
+                    .overlay(alignment: .topTrailing) {
+                        if unread > 0 {
+                            Text("\(min(unread, 99))").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                                .padding(.horizontal, 4).frame(minWidth: 18, minHeight: 18)
+                                .background(Theme.bad, in: .capsule).offset(x: 3, y: -3)
+                        }
+                    }
+            }
+            .buttonStyle(PressStyle(scale: 0.9))
+            .accessibilityLabel(unread > 0 ? "Notifications, \(unread) unread" : "Notifications")
+        }
+    }
+
     var body: some View {
         NavigationStack {
             HeroScreen {
-                HomeHero(name: app.user?.name, next: nextFlight, loaded: loaded,
-                         onAdd: { app.tab = .flights }, onRoutes: { app.tab = .routes }, onRequests: { app.tab = .requests })
+                VStack(spacing: 0) {
+                    topRow
+                    HomeHero(next: nextFlight, loaded: loaded,
+                             onAdd: { app.tab = .flights }, onRoutes: { app.tab = .routes }, onRequests: { app.tab = .requests })
+                }
             } content: {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad) }
@@ -77,39 +122,7 @@ struct HomeView: View {
                     }
                 }
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        if let u = app.user { Text(u.name ?? u.email ?? "Signed in") }
-                        Picker(selection: Binding(get: { theme }, set: { t in
-                            theme = t
-                            NotificationCenter.default.post(name: .wpTheme, object: t)
-                        })) {
-                            Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
-                        } label: { Label("Appearance", systemImage: "circle.lefthalf.filled") }
-                        .pickerStyle(.menu)
-                        Button { showNotifications = true } label: { Label("Notifications", systemImage: "bell.badge") }
-                        Button { showSettings = true } label: { Label("All settings", systemImage: "gearshape") }
-                        Button(role: .destructive) { confirmSignOut = true } label: {
-                            Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
-                        }
-                    } label: {
-                        Avatar(user: app.user)
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showBell = true } label: {
-                        Image(systemName: "bell.fill")
-                            .overlay(alignment: .topTrailing) {
-                                if unread > 0 {
-                                    Text("\(min(unread, 99))").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                                        .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
-                                        .background(Theme.bad, in: .capsule).offset(x: 9, y: -8)
-                                }
-                            }
-                    }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .refreshable { await load() }
             .task { await load() }
             .task {
@@ -166,14 +179,13 @@ struct HomeView: View {
 
 /// Home's blue area: a greeting, the next flight with a countdown, and three round shortcuts.
 private struct HomeHero: View {
-    let name: String?
     let next: Segment?
     let loaded: Bool
     let onAdd: () -> Void
     let onRoutes: () -> Void
     let onRequests: () -> Void
 
-    private var greeting: String {
+    static func greeting(_ name: String?) -> String {
         let h = Calendar.current.component(.hour, from: Date())
         let part = h < 5 ? "Good evening" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"
         let first = (name ?? "").split(separator: " ").first.map(String.init) ?? ""
@@ -182,7 +194,6 @@ private struct HomeHero: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(greeting).font(.headline.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading)
             Group {
                 if let s = next {
                     NavigationLink(value: s.ref) { nextBlock(s) }.buttonStyle(PressStyle(scale: 0.97))
@@ -260,17 +271,35 @@ private struct HeroAction: View {
     }
 }
 
+/// The profile circle. Its color matches the website: the one picked in Settings (the site tells the app,
+/// wp.avatarColor), else the same pick-by-account-id the site uses.
 struct Avatar: View {
     let user: User?
+    var size: CGFloat = 30
+    @AppStorage("wp.avatarColor") private var picked = ""
+
+    private static let palette = ["#2F7DF6", "#7C5CFA", "#E5487A", "#F0663A", "#E8A317", "#2FAE6B", "#14A3B8", "#5B6B8C"]
+
+    private static func color(hex: String) -> Color? {
+        guard hex.hasPrefix("#"), hex.count == 7, let v = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+        return Color(red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255, blue: Double(v & 255) / 255)
+    }
+
+    private var color: Color {
+        if let c = Avatar.color(hex: picked) { return c }
+        let id = user?.id ?? user?.email ?? user?.name ?? "x"
+        var h: UInt32 = 0
+        for u in id.utf16 { h = h &* 31 &+ UInt32(u) }
+        return Avatar.color(hex: Avatar.palette[Int(h % UInt32(Avatar.palette.count))]) ?? .blue
+    }
+
     var body: some View {
         let letter = String((user?.name ?? user?.email ?? "?").prefix(1)).uppercased()
-        let hues: [Color] = [.orange, .pink, .purple, .teal, .indigo, .green, .blue]
-        let color = hues[(user?.id ?? "").unicodeScalars.reduce(0) { $0 + Int($1.value) } % hues.count]
         Text(letter)
-            .font(.system(size: 15, weight: .bold))
+            .font(.system(size: size * 0.46, weight: .bold))
             .foregroundStyle(.white)
-            .frame(width: 30, height: 30)
-            .background(color.gradient, in: .circle)
+            .frame(width: size, height: size)
+            .background(color, in: .circle)
     }
 }
 

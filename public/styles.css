@@ -1725,3 +1725,5 @@ input:focus, select:focus, textarea:focus {
 }
 .tabbar { background: color-mix(in srgb, var(--sheet) 88%, transparent); }
 .stage > .notice { margin: 0 0 14px; }
+/* In the iPhone app the blue area continues the app's own blue top bar, so no highlight and less space. */
+.in-app .hero { background: linear-gradient(180deg, var(--hero-a), var(--hero-b)); padding-top: 6px; }
