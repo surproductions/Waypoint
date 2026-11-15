@@ -50,6 +50,15 @@
       });
     };
     try { window.applyTheme((JSON.parse(localStorage.getItem('waypoint.settings.v1') || '{}').theme) || 'system'); } catch (e) {}
+    // "At the top of the page" (styles.css uses it to pick the color Safari shows behind the clock and
+    // under its bottom bar: the top color at the top, the bottom color once scrolled).
+    (function () {
+      var root = document.documentElement;
+      var set = function () { root.classList.toggle('at-top', (window.scrollY || 0) < 24); };
+      set();
+      window.addEventListener('scroll', set, { passive: true });
+      window.addEventListener('pageshow', set);
+    })();
     window.__splashStart = Date.now();
     // Called by the app once it has something to show; stays at least ~0.9s so it never flickers.
     window.hideSplash = function () {

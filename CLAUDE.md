@@ -76,12 +76,15 @@ iPhone (often saved to the Home Screen).
   blue focus ring. Colors are CSS variables in styles.css; the newest look is the last block of the file.
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
   via window.applyTheme in index.html, applied before first paint (later changes fade via html.theming).
-- Behind the clock in iPhone Safari (iOS 26+ takes that color from the page background, not theme-color):
-  html and body are --hero-a while .hero is on the page and under sign-in and the splash (a dark navy page
-  color came out visibly lighter in Safari, so those screens start with --hero-a at the very top and fade to
-  navy; the hero's highlight stays off the top edge), and
-  the page color under full-screen views (.fl-sheet, .assist); .app is a full-height column and .stage fills
-  it (bottom padding lives on .stage, plus a paper box-shadow below for the bounce). End of styles.css.
+- Safari's bars on iPhone (iOS 26+; measured from the user's screenshots, theme-color is ignored): both the
+  strip behind the clock and the bottom bar take the page background (html/body), and Safari darkens it when
+  a fixed full-screen layer covers the page. So html/body are --hero-a only while html.at-top (scrollY < 24,
+  set by a small script in index.html) and the bottom color once scrolled (page color; the white sheet on
+  sign-in); sign-in (.auth) is a normal page, not a fixed layer, starting with --hero-a and fading to navy;
+  pages are always a bit taller than the screen (.app min-height 100dvh + 80px, extra padding under the
+  sign-in sheet) so at the top the bottom bar floats over content; the hero's highlight stays off the top
+  edge; .stage and .auth-sheet carry a box-shadow below for the bounce. Full-screen views (.fl-sheet,
+  .assist) are still fixed layers, so Safari may darken the bars there. End of styles.css.
 - Boxes are soft, not outlined (second pass, the user found dark boxes with borders "boxed"): cards have no
   outline in either mode (--card-line transparent); typed boxes, chips, quiet buttons and the segmented switch
   are a tint of the card (--field = 6% ink on the card, --field-line a faint edge), 16px radius. Check boxes

@@ -1774,19 +1774,29 @@ input[type="checkbox"]:focus { box-shadow: none; }
    So the page background is the color of whatever is at the top: blue under the blue area, navy on the
    sign-in and splash screens, the page color under full-screen views. The content sheet fills the rest
    of the screen (and a little beyond, for the bounce at the bottom) so no blue shows below it. */
-html:has(.hero), body:has(.hero) { background-color: var(--hero-a); }
-html:has(.auth), body:has(.auth), html:has(#splash), body:has(#splash) { background-color: var(--hero-a); }
-/* Safari showed a very dark page color lighter than asked (measured on a real iPhone), while the hero blue
-   came out exact. So sign-in starts with that same blue at the very top and fades into its navy, and the
-   blue area's soft highlight no longer reaches the top edge. */
-.auth { background: linear-gradient(180deg, var(--hero-a) 0, #0C1634 230px, #060B1A 520px, #03060F 100%); }
+/* Measured on a real iPhone: Safari colors BOTH the strip behind the clock and its bottom bar from the
+   page background, and darkens it when a fixed full-screen layer covers the page. So: the background is the
+   top color only while the page is at the top (html.at-top, set by a scroll listener in index.html) and the
+   bottom color once scrolled; sign-in is a normal page, not a fixed layer; and these pages are always a
+   little taller than the screen, so at the top Safari's bottom bar floats over the content instead of
+   showing a solid bar in the top color. */
+html.at-top:has(.hero), html.at-top:has(.hero) body, html.at-top:has(.auth), html.at-top:has(.auth) body,
+html:has(#splash), html:has(#splash) body { background-color: var(--hero-a); }
+html:not(.at-top):has(.auth), html:not(.at-top):has(.auth) body { background-color: var(--sheet); }
+body:has(.auth) { padding-top: 0; }
+.auth {
+  position: relative; inset: auto; z-index: auto; overflow: visible; min-height: 100vh; min-height: 100dvh;
+  background: linear-gradient(180deg, var(--hero-a) 0, #0C1634 230px, #060B1A 520px, #03060F 100%);
+}
+.auth::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 70vh; background: var(--hero-a); }
+.auth-sheet { padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 -12px 40px rgba(0, 0, 0, .25), 0 70vh 0 0 var(--sheet); }
 .hero {
   background:
     radial-gradient(60% 46% at 92% 58%, rgba(255, 255, 255, .10), transparent 70%),
     linear-gradient(180deg, var(--hero-a) 0, var(--hero-a) 12%, var(--hero-b) 100%);
 }
 html:has(.fl-sheet), body:has(.fl-sheet), html:has(.assist), body:has(.assist) { background-color: var(--paper); }
-.app:has(.hero) { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; padding-bottom: 0; }
+.app:has(.hero) { display: flex; flex-direction: column; min-height: calc(100vh + 80px); min-height: calc(100dvh + 80px); padding-bottom: 0; }
 .app:has(.hero) > .stage { flex: 1 0 auto; padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 70vh 0 0 var(--paper); }
 .in-app .app:has(.hero) > .stage { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
 @media print { html, body { background: #fff !important; } .app:has(.hero) > .stage { box-shadow: none; padding-bottom: 0; } }
