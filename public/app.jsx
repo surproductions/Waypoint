@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.117';
+const APP_VERSION = '2026-10-03.118';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -48,7 +48,7 @@ const STATE_KEY = 'waypoint.screen.';
 // Home is the first screen; Routes and Shared loads start clean (home airport, today, nonstop, no results) each time the app
 // opens and on sign-in or sign-out, except when the phone reloads it just after you
 // opened your employee travel site to check loads.
-const ROUTE_KEYS = ['r.mode', 'r.from', 'r.to', 'r.depart', 'r.round', 'r.ret', 'r.stops', 'r.airline',
+const ROUTE_KEYS = ['r.mode', 'r.from', 'r.to', 'r.depart', 'r.after', 'r.round', 'r.ret', 'r.stops', 'r.airline',
   // The app opens on Home.
   'tab',
   'r.state', 'r.dir', 'r.nearby', 'r.destFilter', 'lb.filter', 'aw.from', 'aw.date', 'aw.airline',
@@ -1109,6 +1109,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
   const [from, setFrom] = usePersisted('r.from', settings.homeAirport || '');
   const [to, setTo] = usePersisted('r.to', '');
   const [depart, setDepart] = usePersisted('r.depart', todayISO());
+  const [after, setAfter] = usePersisted('r.after', ''); // "Leaving after" HH:MM, blank = any time
   const [roundTrip, setRoundTrip] = usePersisted('r.round', false);
   const [ret, setRet] = usePersisted('r.ret', todayISO(7));
   const [stops, setStops] = usePersisted('r.stops', [0]);
@@ -1165,6 +1166,8 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
       maxAgeDays: settings.maxAgeDays,
       verify: settings.verifyRoutes && !settings.saver ? '1' : '0',
     };
+    // Only the outbound search is limited by "Leaving after"; the return shows the whole day.
+    const leave = /^\d{2}:\d{2}$/.test(after) ? { after } : {};
     setState({
       status: 'loading',
       message: maxStops >= 2
@@ -1188,9 +1191,9 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
         fromPhone: acc.fromPhone && d.fromPhone,
       }));
       const [out, back, ...altRes] = await Promise.all([
-        apiCached('/api/search', { ...common, from, to, date: depart }, settings, ttl).then(d => tag(d, to)),
+        apiCached('/api/search', { ...common, ...leave, from, to, date: depart }, settings, ttl).then(d => tag(d, to)),
         roundTrip ? apiCached('/api/search', { ...common, from: to, to: from, date: ret }, settings, 6 * 3600e3).then(d => tag(d, from)) : null,
-        ...alts.map(a => apiCached('/api/search', { ...common, from, to: a, date: depart }, settings, ttl).then(d => tag(d, a)).catch(() => null)),
+        ...alts.map(a => apiCached('/api/search', { ...common, ...leave, from, to: a, date: depart }, settings, ttl).then(d => tag(d, a)).catch(() => null)),
       ]);
       setDirection('out');
       setDestFilter('');
@@ -1248,18 +1251,28 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
           Also try airports near {to || 'the destination'}
         </label>
 
-        <div className={roundTrip ? 'row' : 'row single'}>
+        <div className="row">
           <label className="field">
             <span>Departing</span>
             <input type="date" value={depart} onChange={e => setDepart(e.target.value)} />
           </label>
-          {roundTrip && (
+          <label className="field">
+            <span>Leaving after</span>
+            <input type="time" value={after} onChange={e => setAfter(e.target.value)} aria-describedby="after-hint" />
+          </label>
+        </div>
+        <p className="hint" id="after-hint">
+          {after ? <>Only flights leaving {from || 'the first airport'} at {new Date(`2000-01-01T${after}:00`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} or later. <button type="button" className="link" onClick={() => setAfter('')}>Any time</button></>
+            : 'Leave the time empty to see the whole day.'}
+        </p>
+        {roundTrip && (
+          <div className="row single">
             <label className="field">
               <span>Returning</span>
               <input type="date" value={ret} min={depart} onChange={e => setRet(e.target.value)} />
             </label>
-          )}
-        </div>
+          </div>
+        )}
 
         <div className="block">
           <span className="lbl" id="stops-label">Stops</span>

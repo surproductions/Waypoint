@@ -228,6 +228,10 @@ iPhone (often saved to the Home Screen).
 - lib/engine.js: routes (AirLabs weekly patterns), codeshare dedupe onto the
   operating flight (regional carriers shown under their mainline brand via
   REGIONAL_BRANDS), connection search up to 3 stops with Pareto pruning.
+- Routes → "Leaving after" (r.after, HH:MM, blank = any; cleared with the other r.* keys): sent as after= to
+  /api/search for the outbound only → opts.afterMin; the engine skips first flights whose local departure
+  minute (leg.depMin) is earlier, before the per-stop result caps, and the Google backup results are filtered
+  the same way. No extra API calls (the airport route lists are the same cached ones).
 - lib/verify.js: corrects first flights against AeroDataBox's dated schedule
   (AirLabs patterns go stale across seasons, e.g. DL2235 07:25 vs 08:05).
 - Airport and airline boxes use CodeField (type-ahead): lists from /api/airports/list
