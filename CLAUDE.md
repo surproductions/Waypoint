@@ -76,6 +76,10 @@ iPhone (often saved to the Home Screen).
   blue focus ring. Colors are CSS variables in styles.css; the newest look is the last block of the file.
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
   via window.applyTheme in index.html, applied before first paint (later changes fade via html.theming).
+- Behind the clock in iPhone Safari (iOS 26+ takes that color from the page background, not theme-color):
+  html and body are --hero-a while .hero is on the page, navy (#0D1A3D) under sign-in and the splash, and
+  the page color under full-screen views (.fl-sheet, .assist); .app is a full-height column and .stage fills
+  it (bottom padding lives on .stage, plus a paper box-shadow below for the bounce). End of styles.css.
 - Boxes are soft, not outlined (second pass, the user found dark boxes with borders "boxed"): cards have no
   outline in either mode (--card-line transparent); typed boxes, chips, quiet buttons and the segmented switch
   are a tint of the card (--field = 6% ink on the card, --field-line a faint edge), 16px radius. Check boxes
