@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.118';
+const APP_VERSION = '2026-10-03.119';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -48,7 +48,7 @@ const STATE_KEY = 'waypoint.screen.';
 // Home is the first screen; Routes and Shared loads start clean (home airport, today, nonstop, no results) each time the app
 // opens and on sign-in or sign-out, except when the phone reloads it just after you
 // opened your employee travel site to check loads.
-const ROUTE_KEYS = ['r.mode', 'r.from', 'r.to', 'r.depart', 'r.after', 'r.round', 'r.ret', 'r.stops', 'r.airline',
+const ROUTE_KEYS = ['r.mode', 'r.from', 'r.to', 'r.depart', 'r.after', 'r.arriveBy', 'r.round', 'r.ret', 'r.stops', 'r.airline',
   // The app opens on Home.
   'tab',
   'r.state', 'r.dir', 'r.nearby', 'r.destFilter', 'lb.filter', 'aw.from', 'aw.date', 'aw.airline',
@@ -1110,6 +1110,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
   const [to, setTo] = usePersisted('r.to', '');
   const [depart, setDepart] = usePersisted('r.depart', todayISO());
   const [after, setAfter] = usePersisted('r.after', ''); // "Leaving after" HH:MM, blank = any time
+  const [arriveBy, setArriveBy] = usePersisted('r.arriveBy', ''); // "Arriving by" YYYY-MM-DDTHH:MM, blank = any
   const [roundTrip, setRoundTrip] = usePersisted('r.round', false);
   const [ret, setRet] = usePersisted('r.ret', todayISO(7));
   const [stops, setStops] = usePersisted('r.stops', [0]);
@@ -1167,7 +1168,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
       verify: settings.verifyRoutes && !settings.saver ? '1' : '0',
     };
     // Only the outbound search is limited by "Leaving after"; the return shows the whole day.
-    const leave = /^\d{2}:\d{2}$/.test(after) ? { after } : {};
+    const leave = { ...(/^\d{2}:\d{2}$/.test(after) ? { after } : {}), ...(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(arriveBy) ? { arriveBy: arriveBy.slice(0, 16) } : {}) };
     setState({
       status: 'loading',
       message: maxStops >= 2
@@ -1264,6 +1265,16 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
         <p className="hint" id="after-hint">
           {after ? <>Only flights leaving {from || 'the first airport'} at {new Date(`2000-01-01T${after}:00`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} or later. <button type="button" className="link" onClick={() => setAfter('')}>Any time</button></>
             : 'Leave the time empty to see the whole day.'}
+        </p>
+        <div className="row single">
+          <label className="field">
+            <span>Arriving by</span>
+            <input type="datetime-local" value={arriveBy} min={`${depart}T00:00`} onChange={e => setArriveBy(e.target.value)} aria-describedby="by-hint" />
+          </label>
+        </div>
+        <p className="hint" id="by-hint">
+          {arriveBy ? <>Only trips that land{to ? ` in ${to}` : ''} by {new Date(arriveBy).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}, local time there. <button type="button" className="link" onClick={() => setArriveBy('')}>Any time</button></>
+            : 'Leave it empty for any arrival time. Overnight flights land the next day, so pick the date too.'}
         </p>
         {roundTrip && (
           <div className="row single">

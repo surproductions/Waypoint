@@ -50,7 +50,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.118';
+const VERSION = '2026-10-03.119';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -480,6 +480,8 @@ app.get('/api/search', wrap(async (req, res) => {
     notBefore: req.query.hideDeparted === '1' ? Date.now() : 0,
     // "Leaving after": only first flights at or after this local time at the From airport (minutes of the day).
     afterMin: /^([01]\d|2[0-3]):[0-5]\d$/.test(req.query.after || '') ? Number(req.query.after.slice(0, 2)) * 60 + Number(req.query.after.slice(3, 5)) : 0,
+    // "Arriving by": the last flight lands by this local date and time at the To airport.
+    arriveBy: /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(req.query.arriveBy || '') ? req.query.arriveBy : '',
   };
   const started = Date.now();
   const apiKey = keys.get('airlabs');
@@ -501,6 +503,12 @@ app.get('/api/search', wrap(async (req, res) => {
     if (g && opts.afterMin) {
       const mins = t => (/^\d{2}:\d{2}/.test(String(t || '')) ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) : null);
       g.itineraries = (g.itineraries || []).filter(it => { const m = mins(it.legs?.[0]?.depTime); return m == null || m >= opts.afterMin; });
+    }
+    if (g && opts.arriveBy) {
+      g.itineraries = (g.itineraries || []).filter(it => {
+        const last = it.legs?.[it.legs.length - 1];
+        return !last || !last.arrDate || !last.arrTime || `${last.arrDate}T${String(last.arrTime).slice(0, 5)}` <= opts.arriveBy;
+      });
     }
     if (g) {
       return res.json({

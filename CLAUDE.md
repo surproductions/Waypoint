@@ -231,7 +231,10 @@ iPhone (often saved to the Home Screen).
 - Routes → "Leaving after" (r.after, HH:MM, blank = any; cleared with the other r.* keys): sent as after= to
   /api/search for the outbound only → opts.afterMin; the engine skips first flights whose local departure
   minute (leg.depMin) is earlier, before the per-stop result caps, and the Google backup results are filtered
-  the same way. No extra API calls (the airport route lists are the same cached ones).
+  the same way. No extra API calls (the airport route lists are the same cached ones). "Arriving by"
+  (r.arriveBy, a date and time, since overnight flights land the next day) → arriveBy=YYYY-MM-DDTHH:MM →
+  opts.arriveBy: trips whose last flight lands later (local date + time at the To airport) are dropped, also
+  before the caps and in the Google backup. Both apply to the outbound only.
 - lib/verify.js: corrects first flights against AeroDataBox's dated schedule
   (AirLabs patterns go stale across seasons, e.g. DL2235 07:25 vs 08:05).
 - Airport and airline boxes use CodeField (type-ahead): lists from /api/airports/list
