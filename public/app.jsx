@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.119';
+const APP_VERSION = '2026-10-03.120';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1083,6 +1083,8 @@ function AnywhereView({ settings, onPick }) {
       {d && (
         <section className="anywhere">
           <p className="meta-line">{d.total} nonstop destination{d.total === 1 ? '' : 's'} from {d.from} on {fmtDay(d.date)}{d.airline ? ` on ${airlineName(d.airline)}` : ''}{d.truncated ? ' (the free flight data shows only part of a big airport)' : ''}. Tap one to see its flights.</p>
+          {d.source?.kind === 'site' && <p className="hint">From the {d.source.name} website{d.source.until ? `, which only lists flights until ${d.source.until}` : ''}. Times are the latest the airport shows.</p>}
+          {d.source?.kind === 'weekly' && <p className="hint">From the weekly route list, so a flight that changed for this day may be missing or off by a few minutes.</p>}
           <ul className="aw-list">
             {d.destinations.map(x => (
               <li key={x.code}>
