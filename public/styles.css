@@ -1775,7 +1775,16 @@ input[type="checkbox"]:focus { box-shadow: none; }
    sign-in and splash screens, the page color under full-screen views. The content sheet fills the rest
    of the screen (and a little beyond, for the bounce at the bottom) so no blue shows below it. */
 html:has(.hero), body:has(.hero) { background-color: var(--hero-a); }
-html:has(.auth), body:has(.auth), html:has(#splash), body:has(#splash) { background-color: #0D1A3D; }
+html:has(.auth), body:has(.auth), html:has(#splash), body:has(#splash) { background-color: var(--hero-a); }
+/* Safari showed a very dark page color lighter than asked (measured on a real iPhone), while the hero blue
+   came out exact. So sign-in starts with that same blue at the very top and fades into its navy, and the
+   blue area's soft highlight no longer reaches the top edge. */
+.auth { background: linear-gradient(180deg, var(--hero-a) 0, #0C1634 230px, #060B1A 520px, #03060F 100%); }
+.hero {
+  background:
+    radial-gradient(60% 46% at 92% 58%, rgba(255, 255, 255, .10), transparent 70%),
+    linear-gradient(180deg, var(--hero-a) 0, var(--hero-a) 12%, var(--hero-b) 100%);
+}
 html:has(.fl-sheet), body:has(.fl-sheet), html:has(.assist), body:has(.assist) { background-color: var(--paper); }
 .app:has(.hero) { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; padding-bottom: 0; }
 .app:has(.hero) > .stage { flex: 1 0 auto; padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 70vh 0 0 var(--paper); }

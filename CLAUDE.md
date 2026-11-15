@@ -77,7 +77,9 @@ iPhone (often saved to the Home Screen).
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
   via window.applyTheme in index.html, applied before first paint (later changes fade via html.theming).
 - Behind the clock in iPhone Safari (iOS 26+ takes that color from the page background, not theme-color):
-  html and body are --hero-a while .hero is on the page, navy (#0D1A3D) under sign-in and the splash, and
+  html and body are --hero-a while .hero is on the page and under sign-in and the splash (a dark navy page
+  color came out visibly lighter in Safari, so those screens start with --hero-a at the very top and fade to
+  navy; the hero's highlight stays off the top edge), and
   the page color under full-screen views (.fl-sheet, .assist); .app is a full-height column and .stage fills
   it (bottom padding lives on .stage, plus a paper box-shadow below for the bounce). End of styles.css.
 - Boxes are soft, not outlined (second pass, the user found dark boxes with borders "boxed"): cards have no
