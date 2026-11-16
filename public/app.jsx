@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.133';
+const APP_VERSION = '2026-10-03.134';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1175,6 +1175,8 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
   useOnChange(() => setAirline(settings.homeAirline || ''), [settings.homeAirline]);
   useOnChange(() => { if (settings.homeAirport) setFrom(settings.homeAirport); }, [settings.homeAirport]);
   const [state, setState] = usePersisted('r.state', { status: 'idle' });
+  // A reload in the middle of an update: the saved results are what's shown, so drop the "updating…" note.
+  useEffect(() => { if (state.savedAt || state.failed) setState(st => ({ ...st, savedAt: null, failed: null })); }, []);
   const [direction, setDirection] = usePersisted('r.dir', 'out');
   const [nearbyOn, setNearbyOn] = usePersisted('r.nearby', false);
   useOnChange(() => {
@@ -1224,7 +1226,15 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
     };
     // Only the outbound search is limited by "Leaving after"; the return shows the whole day.
     const leave = { ...(/^\d{2}:\d{2}$/.test(after) ? { after } : {}), ...(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(arriveBy) ? { arriveBy: arriveBy.slice(0, 16) } : {}) };
-    setState({
+    // Searched this before on this phone: show those results at once while the fresh ones load.
+    const savedOut = !roundTrip && !nearbyOn ? peekCached('/api/search', { ...common, ...leave, from, to, date: depart }, settings) : null;
+    if (savedOut && Date.now() - savedOut.t >= ttl) {
+      setState({
+        status: 'done', out: { ...savedOut.v, itineraries: savedOut.v.itineraries.map(it => ({ ...it, dest: to })) }, back: null, alts: [],
+        savedAt: savedOut.t,
+        query: { from, to, depart, ret, roundTrip, maxHours: settings.maxHours, maxAgeDays: settings.maxAgeDays },
+      });
+    } else setState({
       status: 'loading',
       message: maxStops >= 2
         ? 'Searching connections. Multi-stop searches can take up to a minute the first time; repeats come from cache.'
@@ -1265,7 +1275,8 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
           .catch(err => setState(st => (st.status === 'done' ? { ...st, fares: { error: err.message } } : st)));
       }
     } catch (err) {
-      setState({ status: 'error', message: err.message });
+      if (savedOut) setState(st => ({ ...st, savedAt: null, failed: err.message }));
+      else setState({ status: 'error', message: err.message });
     }
   }
 
@@ -1382,6 +1393,8 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
 
       {state.status === 'done' && (
         <section aria-live="polite">
+          {state.failed ? <p className="saved-note warn-text">Showing results this phone saved earlier. Couldn't update: {state.failed}</p>
+            : <SavedNote at={state.savedAt} />}
           {q.roundTrip && (
             <div className="segmented" role="tablist">
               <button role="tab" aria-selected={direction === 'out'} onClick={() => setDirection('out')}>
@@ -4293,16 +4306,18 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
     } catch {}
   };
   const future = !seg.depAbs || seg.depAbs > Date.now();
+  // One main action (check loads), the rest as a row of small icon buttons.
   const actions = (
-    <div className="fl-actions">
-      <button type="button" onClick={() => onOpenTravelNet(seg)}><span aria-hidden="true">↗</span> Check loads on your travel site</button>
-      {future && <button type="button" onClick={() => onAskLoads(seg)}><span aria-hidden="true">✦</span> Ask others for loads</button>}
-      {onAddPlan && <button type="button" onClick={() => onAddPlan({ segments: [seg] })}><span aria-hidden="true">＋</span> Add to plan</button>}
-      {future && <a href={seatMapUrl(seg)} target="_blank" rel="noopener"><span aria-hidden="true">▦</span> {seatMapLabel(seg)}</a>}
-      {seg.depAbs && seg.depAbs - Date.now() > 3600e3 && (
-        <a href={reminderUrl(seg, 3, 'Check loads')}><InlineIcon name="clock" /> Remind me 3 hours before</a>
-      )}
-      {future && <p className="hint seat-hint">{seatMapHint(seg)}</p>}
+    <div className="fl-actions compact">
+      <button type="button" className="primary loads-primary" onClick={() => onOpenTravelNet(seg)}>Check loads on your travel site</button>
+      <div className="quick-actions">
+        {future && <button type="button" className="quick-act" onClick={() => onAskLoads(seg)}><InlineIcon name="requests" /><span>Ask others</span></button>}
+        {onAddPlan && <button type="button" className="quick-act" onClick={() => onAddPlan({ segments: [seg] })}><InlineIcon name="plus" /><span>Add to Home</span></button>}
+        {future && <a className="quick-act" href={seatMapUrl(seg)} target="_blank" rel="noopener" title={seatMapHint(seg)}><InlineIcon name="map" /><span>Seat map</span></a>}
+        {seg.depAbs && seg.depAbs - Date.now() > 3600e3 && (
+          <a className="quick-act" href={reminderUrl(seg, 3, 'Check loads')}><InlineIcon name="clock" /><span>Remind me</span></a>
+        )}
+      </div>
     </div>
   );
   return (
@@ -8335,7 +8350,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       </LoadsCtx.Provider>
       <nav className="tabbar" aria-label="Sections">
         {TABS.filter(t => !t.hidden).map(t => (
-          <button key={t.id} aria-label={t.label} aria-current={tab === t.id ? 'page' : undefined} onClick={() => (t.id === tab ? setTab(t.id) : transition(() => setTab(t.id)))}>
+          <button key={t.id} aria-label={t.label} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{t.icon}</svg>
             <span>{t.label}</span>
           </button>

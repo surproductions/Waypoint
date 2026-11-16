@@ -232,6 +232,7 @@ struct MyMapView: View {
         rebuild()
         adding = ""
         note = "Added \(a.city) (\(c))."
+        Haptic.success()
         await save()
     }
 

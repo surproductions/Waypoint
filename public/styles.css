@@ -1851,11 +1851,8 @@ html:has(.fl-sheet), body:has(.fl-sheet), html:has(.assist), body:has(.assist) {
 @media (hover: none) and (pointer: coarse) {
   html:not(.in-app) .edge { display: block; position: fixed; left: 0; right: 0; height: 6px; z-index: 2147483000; pointer-events: none; background: var(--paper); }
   .edge-top { top: 0; }
-  .edge-bottom { bottom: 0; }
   html.at-top:has(.hero) .edge-top, html.at-top:has(.auth) .edge-top, html:has(#splash) .edge-top { background: var(--hero-a); }
-  html:has(.auth) .edge-bottom { background: var(--sheet); }
   html:not(.at-top):has(.auth) .edge-top { background: var(--sheet); }
-  html:has(#splash) .edge-bottom { background: #060A16; }
   html:has(.fl-sheet) .edge, html:has(.assist) .edge { background: var(--paper); }
 }
 /* Sign-in while typing: extra room under the form so the box can sit above the keyboard. */
@@ -1893,7 +1890,8 @@ html.auth-typing .auth-sheet { padding-bottom: calc(100px + 55vh); }
 html.vt .fl-sheet { animation: none; }
 ::view-transition-group(wp-card) { animation-duration: .34s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); border-radius: 22px; overflow: hidden; }
 ::view-transition-old(wp-card), ::view-transition-new(wp-card) { height: 100%; object-fit: cover; object-position: top; }
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s; }
+/* Tabs switch instantly (like the iPhone's own tab bars): fading the whole page made the bars flash. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
 /* Times slide in from below when they change; pills fade to a new color. */
 .tick-in { display: inline-block; animation: wp-tick .45s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes wp-tick { from { transform: translateY(.45em); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -1952,3 +1950,31 @@ html.vt .fl-sheet { animation: none; }
   background: var(--card); color: var(--ink-2); font-size: 14px; letter-spacing: 1px; cursor: pointer;
 }
 .plan-seg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* Full-screen flight view: the compact action block (one main button + icon row). */
+.fl-actions.compact { display: grid; gap: 10px; margin: 0 0 14px; }
+.fl-actions.compact .loads-primary { margin: 0; }
+.fl-actions.compact .quick-act { border: 1px solid var(--rule); }
+.fl-actions.compact { border-top: 0; margin-top: 14px; }
+.fl-actions.compact .quick-act {
+  flex-direction: column; justify-content: center; gap: 4px; text-align: center; padding: 8px 4px;
+  font: 600 13px/1.2 var(--text); background: var(--card); border: 1px solid var(--rule); border-radius: 16px; color: var(--ink);
+}
+.fl-actions.compact .quick-act span { width: auto; color: inherit; }
+.fl-actions.compact .loads-primary {
+  display: block; text-align: center; padding: 0 16px; border: 0; border-radius: 999px; color: #fff; font: 600 17px var(--text);
+}
+.fl-actions.compact > :last-child { padding-bottom: 0; }
+
+/* ---------- one size scale (batch 5) ----------
+   Main buttons 52px / 17px, secondary 46px / 16px, chips 38px / 15px; cards 22px corners. */
+.primary { min-height: 52px; font-size: 17px; }
+.secondary { min-height: 46px; font-size: 16px; }
+.chip { min-height: 38px; font-size: 15px; }
+.panel, .plan-card, .fl-hero, .quick-act { border-radius: 22px; }
+.quick-act { border-radius: 18px; }
+/* In pop-up panels the form's main button stays in thumb reach at the bottom while you scroll. */
+.sheet form .primary[type="submit"] {
+  position: sticky; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); z-index: 2;
+  box-shadow: 0 -10px 24px var(--paper), 0 8px 20px color-mix(in srgb, var(--airway) 25%, transparent);
+}

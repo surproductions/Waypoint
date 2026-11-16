@@ -369,7 +369,7 @@ struct StaysSheet: View {
     private func upsert(_ s: Stay, note: String) async {
         var list = stays
         if let i = list.firstIndex(where: { $0.id == s.id }) { list[i] = s } else { list.append(s) }
-        if await save(list) { message = note }
+        if await save(list) { message = note; Haptic.success() }
     }
 
     /// One chosen hotel (and one car) per trip: it's the one linked to the flights.
@@ -384,7 +384,7 @@ struct StaysSheet: View {
     }
 
     private func remove(_ s: Stay) async {
-        if await save(stays.filter { $0.id != s.id }) { message = "Deleted." }
+        if await save(stays.filter { $0.id != s.id }) { message = "Deleted."; Haptic.removed() }
     }
 }
 

@@ -90,3 +90,9 @@ struct RiseIn: ViewModifier {
 extension View {
     func riseIn(_ order: Int = 0) -> some View { modifier(RiseIn(order: order)) }
 }
+
+/// A light tap you can feel when something is saved or removed (iPhone's own feedback).
+enum Haptic {
+    @MainActor static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+    @MainActor static func removed() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+}

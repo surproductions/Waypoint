@@ -425,6 +425,7 @@ private struct TripSection: View {
             }
             let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": plans])
             error = nil
+            Haptic.removed()
             await changed()
         } catch { self.error = error.localizedDescription }
     }

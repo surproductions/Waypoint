@@ -116,16 +116,21 @@ iPhone (often saved to the Home Screen).
 - Phone browser bar colors (styles.css "the strip behind the clock" + "part 2", index.html scroll listener):
   html.at-top = what's under the clock is still the blue/dark area (.hero bottom > 80px, or on sign-in the
   .auth-sheet top > 60px); the page background follows it. Two fixed 6px strips (.edge-top / .edge-bottom, touch
-  phones only, not in-app) give Safari each bar's real color: top follows at-top, bottom is always the sheet/page
-  color. Not yet confirmed on a real iPhone. Sign-in: focusing a box adds html.auth-typing (room under the form)
+  phones only, not in-app) give Safari each bar's real color; only .edge-top remains (follows at-top). Not yet confirmed on a real iPhone. The bottom strip was removed (Nov 2026): it made Safari draw a black bar
+  under the page. Sign-in: focusing a box adds html.auth-typing (room under the form)
   and scrolls the box to ~38% of the visible screen (visualViewport), so the keyboard never covers it.
 - Saved first: flight lookups (Flights tab, FlightSheet) show the phone's last copy at once via peekCached (up to
   12 h) with SavedNote "Saved N min ago · updating…", then the fresh result; if updating fails the saved copy stays
-  with a note.
+  with a note. Routes searches (one way, no nearby airports) do the same when the phone's copy is older than its TTL.
+  The full-screen flight view's actions are .fl-actions.compact: Check loads on your travel site + quick-acts (Ask
+  others, Add to Home, Seat map, Remind me). Size scale at the end of styles.css: primary 52px/17px, secondary 46px/
+  16px, chip 38px/15px, cards 22px corners; a .sheet form's submit .primary is sticky at the bottom.
+  iPhone app: Haptic.success() / Haptic.removed() (Screen.swift) on add to Home, share loads, save/delete a stay, add
+  a place, remove a trip.
 - Motion (app.jsx transition(update, from, to), styles.css "motion"): View Transitions where supported and not
   Reduce Motion. The tapped element (lastTap, a capture click listener) gets view-transition-name wp-card and grows
   into the .fl-sheet (openFlight/closeFlight, shrinks back on close) or into main.stage (Home card → Flights tab).
-  Tab switches cross-fade (.18s). <Tick v> slides a time in when its value changes (Home cards, flight hero);
+  Tabs switch instantly (a whole-page cross-fade made the bars flash on iPhone; root view-transition animation off). <Tick v> slides a time in when its value changes (Home cards, flight hero);
   pills fade colors; cards scale slightly when pressed.
 - Confirmations: never window.confirm. askConfirm(message, { ok, danger }) → Promise<boolean> shows ConfirmHost
   (mounted next to the app root): a bottom sheet with Cancel and a button named for the action (Delete, Remove,

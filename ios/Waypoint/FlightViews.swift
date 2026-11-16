@@ -428,6 +428,7 @@ struct FlightDetailView: View {
             }
             let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": plans])
             note = "Added \(ref.flight) to Home."
+            Haptic.success()
         } catch { note = error.localizedDescription }
     }
 }
@@ -594,6 +595,7 @@ private struct ShareLoadsSheet: View {
         if !noteText.isEmpty { body["note"] = noteText }
         do {
             let _: Empty = try await API.shared.send("api/requests/loads", body: body)
+            Haptic.success()
             done(); dismiss()
         } catch { message = error.localizedDescription }
         busy = false
