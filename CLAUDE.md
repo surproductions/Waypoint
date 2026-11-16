@@ -397,7 +397,8 @@ iPhone (often saved to the Home Screen).
   (descent, landing, taxi), accepted if within 90 min early / 4 h late of schedule (etaFrom 'position';
   times.estArr, arrDelay, arrAbs, position.etaMin). Otherwise providers just carry the departure delay over to
   the arrival. Client: live depAbs/arrAbs already include delays (HomeHero, PlanFlightCard add the delay only
-  to saved schedule times). Never read Google's pages directly.
+  to saved schedule times). With no position (oceanic), an airborne flight takes AeroDataBox's predictedTime, else
+  revisedTime, for the arrival when it differs 5+ min (etaFrom 'schedule'). Never read Google's pages directly.
 - lib/fares.js: Travelpayouts Aviasales Data API (cached prices, a guide only).
 - lib/liveprice.js: live prices = Google Flights via SerpApi (key 'serpapi' / SERPAPI_KEY; free plan 250
   searches a month). GET /api/live-price?dep&arr&date&flights=DL1,DL2 → { price (this flight, exact or

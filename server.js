@@ -51,7 +51,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.124';
+const VERSION = '2026-10-03.125';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -1732,6 +1732,22 @@ app.get('/api/flight', wrap(async (req, res) => {
     e.times.arrDelay = Math.max(0, Math.round((eta - e.schedArrAbs) / 60000));
     if (e.position) e.position.etaMin = Math.round((eta - Date.now()) / 60000);
     e.etaFrom = 'position';
+  }
+  // No position (over an ocean nobody's receivers reach): use the airline schedule service's own predicted or
+  // revised landing time when it has one, rather than the departure delay carried over.
+  for (const e of entries) {
+    if (e.etaFrom || e.liveSource === 'FlightAware' || !e.schedArrAbs) continue;
+    if (!['active', 'en-route', 'started'].includes(String(e.status || '').toLowerCase())) continue;
+    const m = e.airlineSchedule;
+    const t = Number.isFinite(m?.arrPredictedUtc) ? m.arrPredictedUtc : m?.arrRevisedUtc;
+    if (!Number.isFinite(t) || t < Date.now() || t < e.schedArrAbs - 90 * 60e3 || t > e.schedArrAbs + 6 * 3600e3) continue;
+    if (Math.abs(t - e.arrAbs) < 5 * 60e3) continue;
+    const local = flightAware.local(new Date(t).toISOString(), places.info(e.arr)?.tz);
+    if (!local) continue;
+    e.arrAbs = t;
+    e.times.estArr = { date: local.slice(0, 10), time: local.slice(11, 16) };
+    e.times.arrDelay = Math.max(0, Math.round((t - e.schedArrAbs) / 60000));
+    e.etaFrom = 'schedule';
   }
 
   // Weather: one METAR request for every airport, then forecasts per airport.
