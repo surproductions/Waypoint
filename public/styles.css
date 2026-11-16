@@ -1836,3 +1836,7 @@ html:has(.fl-sheet), body:has(.fl-sheet), html:has(.assist), body:has(.assist) {
 .trip-more > * { margin: 0; }
 .trip-more .checklist, .trip-more .companions { justify-self: stretch; }
 .trip-more .hint { font-size: 12.5px; }
+
+/* 12-hour times are wider ("11:02 AM"): the crossed-out scheduled time goes on its own line under the live one. */
+.fl-time span, .fl-time s, .dep-time, .tl-end b { white-space: nowrap; }
+.clock-12 .fl-time s { display: block; margin-left: 0; margin-top: 2px; }

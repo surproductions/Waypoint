@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.125';
+const APP_VERSION = '2026-10-03.126';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -692,9 +692,9 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
             <React.Fragment key={i}>
               <li className="leg" id={legKey(l.flight, l.depDate)}>
                 <div className="leg-route">
-                  <b>{l.dep}</b> {l.depTime}
+                  <b>{l.dep}</b> {tm(l.depTime)}
                   <span className="to">to</span>
-                  <b>{l.arr}</b> {l.arrTime}{l.arrUtc && ' UTC'}
+                  <b>{l.arr}</b> {tm(l.arrTime)}{l.arrUtc && ' UTC'}
                   {plus > 0 && <sup>+{plus}</sup>}
                 </div>
                 {legMeta(l, i)}
@@ -1134,7 +1134,7 @@ function AnywhereView({ settings, onPick }) {
                   <span className="aw-code">{x.code}</span>
                   <span className="aw-main">
                     <b>{x.city}{x.country && x.country !== 'US' ? <small> · {x.country}</small> : null}</b>
-                    <span className="meta-line">{x.count} flight{x.count === 1 ? '' : 's'} · {x.first}{x.count > 1 ? `–${x.last}` : ''} · best: {x.best.flight} at {x.best.depTime}</span>
+                    <span className="meta-line">{x.count} flight{x.count === 1 ? '' : 's'} · {tm(x.first)}{x.count > 1 ? `–${tm(x.last)}` : ''} · best: {x.best.flight} at {tm(x.best.depTime)}</span>
                   </span>
                   <OddsTag odds={{ level: x.best.level, reasons: x.best.reasons }} compact />
                 </button>
@@ -1307,7 +1307,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
           </label>
         </div>
         <p className="hint" id="after-hint">
-          {after ? <>Only flights leaving {from || 'the first airport'} at {new Date(`2000-01-01T${after}:00`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} or later. <button type="button" className="link" onClick={() => setAfter('')}>Any time</button></>
+          {after ? <>Only flights leaving {from || 'the first airport'} at {new Date(`2000-01-01T${after}:00`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: !window.__wp24 })} or later. <button type="button" className="link" onClick={() => setAfter('')}>Any time</button></>
             : 'Leave the time empty to see the whole day.'}
         </p>
         <div className="row single">
@@ -1317,7 +1317,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
           </label>
         </div>
         <p className="hint" id="by-hint">
-          {arriveBy ? <>Only trips that land{to ? ` in ${to}` : ''} by {new Date(arriveBy).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}, local time there. <button type="button" className="link" onClick={() => setArriveBy('')}>Any time</button></>
+          {arriveBy ? <>Only trips that land{to ? ` in ${to}` : ''} by {new Date(arriveBy).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: !window.__wp24 })}, local time there. <button type="button" className="link" onClick={() => setArriveBy('')}>Any time</button></>
             : 'Leave it empty for any arrival time. Overnight flights land the next day, so pick the date too.'}
         </p>
         {roundTrip && (
@@ -1714,8 +1714,8 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
                       return (
                         <div className="dep-time">
                           {best && best !== timeOf(f) ? (
-                            <><span className={tone}>{best}</span><s className="was">{timeOf(f)}</s></>
-                          ) : <span className={best ? tone : ''}>{timeOf(f)}</span>}
+                            <><span className={tone}>{tm(best)}</span><s className="was">{tm(timeOf(f))}</s></>
+                          ) : <span className={best ? tone : ''}>{tm(timeOf(f))}</span>}
                         </div>
                       );
                     })()}
@@ -1753,11 +1753,11 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
                     <div className="dep-right">
                       {arriving ? (
                         <div className="arrive">
-                          {f.depTime ? <><small>left </small>{f.depTime}</> : '—'}{f.depDays > 0 && <sup>−{f.depDays}</sup>}
+                          {f.depTime ? <><small>left </small>{tm(f.depTime)}</> : '—'}{f.depDays > 0 && <sup>−{f.depDays}</sup>}
                         </div>
                       ) : (
                         <div className="arrive">
-                          {f.arrTime}{f.arrUtc === true && ' UTC'}{f.arrDays > 0 && <sup>+{f.arrDays}</sup>}
+                          {tm(f.arrTime)}{f.arrUtc === true && ' UTC'}{f.arrDays > 0 && <sup>+{f.arrDays}</sup>}
                         </div>
                       )}
                       {f.duration ? fmtDur(f.duration) : ''}
@@ -1802,6 +1802,12 @@ function fmtClouds(clouds) {
   return clouds.map(c => (c.base != null ? `${c.cover} ${c.base.toLocaleString()} ft` : c.cover)).join(', ');
 }
 const fmtTime = p => (p ? p.time : null);
+// Clock style (Settings → Appearance → Time format): "13:05" → "1:05 PM" unless 24-hour is chosen.
+// Times stay "HH:MM" everywhere in the data; this is only for showing them.
+const tm = v => {
+  if (!v || window.__wp24 || typeof v !== 'string') return v;
+  return v.replace(/^(\d{1,2}):(\d{2})(?=$|\s)/, (_, h, m) => `${Number(h) % 12 || 12}:${m} ${Number(h) < 12 ? 'AM' : 'PM'}`);
+};
 
 function KV({ rows }) {
   const shown = rows.filter(([, v]) => v != null && v !== '');
@@ -1834,7 +1840,7 @@ function WeatherBlock({ title, w, when }) {
             ['Visibility', now.visibility != null ? `${now.visibility} mi` : null],
             ['Clouds', fmtClouds(now.clouds)],
             ['Weather', now.wx],
-            ['Observed', now.time ? new Date(now.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null],
+            ['Observed', now.time ? new Date(now.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: !window.__wp24 }) : null],
           ]} />
           {now.raw && (
             <details>
@@ -1872,7 +1878,7 @@ function ScheduleCheck({ e }) {
   if (a.schedDep && ours && a.schedDep !== ours) {
     return (
       <div className="error" role="alert">
-        Airline schedule for this date: departs {a.schedDep}, arrives {a.schedArr || '?'}.
+        Airline schedule for this date: departs {tm(a.schedDep)}, arrives {tm(a.schedArr) || '?'}.
         AirLabs shows {ours}, which is out of date.
       </div>
     );
@@ -1902,9 +1908,9 @@ function AirlineLogo({ code, size = 28 }) {
 function TimeLine({ depTime, dep, arrTime, arr, mid, plus }) {
   return (
     <div className="tl">
-      <div className="tl-end"><b>{depTime || '—'}</b><span>{dep}</span></div>
+      <div className="tl-end"><b>{tm(depTime) || '—'}</b><span>{dep}</span></div>
       <div className="tl-mid"><i /><span>{mid}</span><i /></div>
-      <div className="tl-end tl-r"><b>{arrTime || '—'}{plus > 0 && <sup>+{plus}</sup>}</b><span>{arr}</span></div>
+      <div className="tl-end tl-r"><b>{tm(arrTime) || '—'}{plus > 0 && <sup>+{plus}</sup>}</b><span>{arr}</span></div>
     </div>
   );
 }
@@ -2013,7 +2019,7 @@ function FlightHero({ e, flight, children }) {
       <div className="fl-route">
         <div>
           <div className="fl-code">{e.dep}</div>
-          <div className="fl-time"><span className={timeTone(depBest, depSched, t.depDelay)}>{depBest || depSched || '—'}</span>{depBest && depSched && depBest !== depSched && <s>{depSched}</s>}</div>
+          <div className="fl-time"><span className={timeTone(depBest, depSched, t.depDelay)}>{tm(depBest || depSched) || '—'}</span>{depBest && depSched && depBest !== depSched && <s>{tm(depSched)}</s>}</div>
           <div className="fl-city">{city(e.dep)}</div>
         </div>
         <div className="fl-arc">
@@ -2022,7 +2028,7 @@ function FlightHero({ e, flight, children }) {
         </div>
         <div className="fl-r">
           <div className="fl-code">{e.arr}</div>
-          <div className="fl-time"><span className={timeTone(arrBest, arrSched, t.arrDelay)}>{arrBest || arrSched || '—'}</span>{plus > 0 && <sup>+{plus}</sup>}{arrBest && arrSched && arrBest !== arrSched && <s>{arrSched}</s>}</div>
+          <div className="fl-time"><span className={timeTone(arrBest, arrSched, t.arrDelay)}>{tm(arrBest || arrSched) || '—'}</span>{plus > 0 && <sup>+{plus}</sup>}{arrBest && arrSched && arrBest !== arrSched && <s>{tm(arrSched)}</s>}</div>
           <div className="fl-city">{city(e.arr)}</div>
         </div>
       </div>
@@ -2059,13 +2065,13 @@ function FlightProgress({ e }) {
           return (
             <>
               <div>
-                <b className={timeTone(dBest, dSched, t.depDelay)}>{dBest || dSched || '—'}</b>
-                {dBest && dSched && dBest !== dSched && <s className="was">{dSched}</s>}
+                <b className={timeTone(dBest, dSched, t.depDelay)}>{tm(dBest || dSched) || '—'}</b>
+                {dBest && dSched && dBest !== dSched && <s className="was">{tm(dSched)}</s>}
                 <span>{clock.dep}</span>
               </div>
               <div className="fl-r">
-                <b className={timeTone(aBest, aSched, t.arrDelay)}>{aBest || aSched || '—'}</b>
-                {aBest && aSched && aBest !== aSched && <s className="was">{aSched}</s>}
+                <b className={timeTone(aBest, aSched, t.arrDelay)}>{tm(aBest || aSched) || '—'}</b>
+                {aBest && aSched && aBest !== aSched && <s className="was">{tm(aSched)}</s>}
                 <span>{clock.arr}</span>
               </div>
             </>
@@ -2510,7 +2516,7 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
       <div className="log-flight-main">
         <div><b>{f.flight}</b> <span className="log-route">{f.dep} → {f.arr}</span></div>
         <div className="meta-line">
-          {[fmtDay(f.date), f.time || null, aircraftLabel(f.aircraft) !== 'Aircraft not listed' ? aircraftLabel(f.aircraft) : null, f.aircraft?.reg || null].filter(Boolean).join(' · ')}
+          {[fmtDay(f.date), tm(f.time) || null, aircraftLabel(f.aircraft) !== 'Aircraft not listed' ? aircraftLabel(f.aircraft) : null, f.aircraft?.reg || null].filter(Boolean).join(' · ')}
         </div>
       </div>
       <button type="button" className="link" onClick={() => remove(f)} aria-label={`Remove ${f.flight}`}>Remove</button>
@@ -2555,7 +2561,7 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
                 return (
                   <div key={e.dep} className="log-found">
                     <div>
-                      <b>{f.flight}</b> {f.dep} → {f.arr} <span className="meta-line">{f.time}{f.arrTime ? `–${f.arrTime}` : ''}</span>
+                      <b>{f.flight}</b> {f.dep} → {f.arr} <span className="meta-line">{tm(f.time)}{f.arrTime ? `–${tm(f.arrTime)}` : ''}</span>
                       <div className="meta-line">{[aircraftLabel(f.aircraft), f.aircraft.reg].filter(Boolean).join(' · ')}</div>
                     </div>
                     <button type="button" className="primary" disabled={has(f)} onClick={() => save(f)}>{has(f) ? '✓ Saved' : 'Save'}</button>
@@ -3070,7 +3076,7 @@ function LegDetail({ e, checked, flight, actions, settings }) {
         <section className="sub">
           <h3>Where's my plane</h3>
           <p className={e.inbound.likelyDelay ? 'warn-text' : 'ok-text'}>
-            {e.aircraft.reg} is coming in as {e.inbound.flight} from {e.inbound.from}, expected at {e.dep} at {e.inbound.expectedArr}
+            {e.aircraft.reg} is coming in as {e.inbound.flight} from {e.inbound.from}, expected at {e.dep} at {tm(e.inbound.expectedArr)}
             {e.inbound.lateBy > 5 ? ` (${e.inbound.lateBy} min late)` : ''}.
             {e.inbound.likelyDelay
               ? ` That likely delays this flight by about ${e.inbound.likelyDelay} minutes.`
@@ -3169,7 +3175,7 @@ function QuickAdd({ settings, onAdd, inPlan, onClose, onRoutes }) {
                 <AirlineLogo code={segs[0].airline || st.d.flight.slice(0, 2)} size={26} />
                 <div>
                   <b>{st.d.flight}</b> {segs[0].dep} → {segs[segs.length - 1].arr}
-                  <div className="meta-line">{fmtDay(segs[0].date)}{segs[0].time ? ` · ${segs[0].time}` : ''}{segs[segs.length - 1].arrTime ? `–${segs[segs.length - 1].arrTime}` : ''}</div>
+                  <div className="meta-line">{fmtDay(segs[0].date)}{segs[0].time ? ` · ${tm(segs[0].time)}` : ''}{segs[segs.length - 1].arrTime ? `–${tm(segs[segs.length - 1].arrTime)}` : ''}</div>
                 </div>
               </div>
               <button type="button" className="primary" disabled={added} onClick={() => { onAdd({ segments: segs }); onClose(); }}>
@@ -3632,7 +3638,7 @@ function HomeCheck({ trip, settings }) {
       {state.status === 'error' && <p className="meta-line warn-text">{state.message}</p>}
       {state.status === 'done' && (
         <p className={state.total < 3 ? 'meta-line warn-text' : 'meta-line ok-text'}>
-          {state.total ? `${state.total} ways home on ${fmtDay(date)}, ${state.nonstop} nonstop. Last one leaves ${state.last.legs[0].depTime}.`
+          {state.total ? `${state.total} ways home on ${fmtDay(date)}, ${state.nonstop} nonstop. Last one leaves ${tm(state.last.legs[0].depTime)}.`
             : `No ways home found on ${fmtDay(date)} within 1 stop.`}
           {state.total > 0 && state.total < 3 && ' Few options; consider a backup day.'}
         </p>
@@ -3841,8 +3847,8 @@ const seatMapHint = seg => ((seg.airline || String(seg.flight || '').slice(0, 2)
 
 function reminderUrl(seg, hoursBefore, what) {
   const start = new Date(seg.depAbs - hoursBefore * 3600e3).toISOString();
-  const title = `${what}: ${seg.flight} ${seg.dep}-${seg.arr} ${seg.time || ''}`.trim();
-  const notes = `${seg.flight} departs ${seg.dep} ${fmtDay(seg.date)} ${seg.time || ''} for ${seg.arr}. Open Waypoint or your employee travel site.`;
+  const title = `${what}: ${seg.flight} ${seg.dep}-${seg.arr} ${tm(seg.time) || ''}`.trim();
+  const notes = `${seg.flight} departs ${seg.dep} ${fmtDay(seg.date)} ${tm(seg.time) || ''} for ${seg.arr}. Open Waypoint or your employee travel site.`;
   return `/api/ics?${new URLSearchParams({ start, title, notes, minutes: '15' })}`;
 }
 
@@ -3930,7 +3936,7 @@ function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet
         <dt>To</dt><dd>{seg.arr}</dd>
         <dt>Date</dt><dd>{fmtDay(seg.date)}</dd>
         <dt>Search</dt><dd>Standby, One Way</dd>
-        <dt>Look for</dt><dd><b>{seg.flight}</b>{seg.time ? ` at ${seg.time}` : ''}</dd>
+        <dt>Look for</dt><dd><b>{seg.flight}</b>{seg.time ? ` at ${tm(seg.time)}` : ''}</dd>
       </dl>
       <button type="button" className="primary seg-open" onClick={() => onOpenTravelNet(seg)}>
         Copy {seg.flight} and check loads
@@ -4011,7 +4017,7 @@ function BackupList({ trip, settings, onAddPlan, plans }) {
         return (
           <li key={it.id}>
             <div>
-              <b>{it.legs[0].depTime}</b> to {it.legs[it.legs.length - 1].arrTime}
+              <b>{tm(it.legs[0].depTime)}</b> to {tm(it.legs[it.legs.length - 1].arrTime)}
               <span className="meta-line"> {stopsLabel(it.stops)}{it.stops ? ` via ${it.airports.slice(1, -1).join(', ')}` : ''}</span>
               <div className="meta-line">{it.legs.map(l => l.flight).join(' + ')}, {fmtDur(it.totalMin)}</div>
             </div>
@@ -4118,7 +4124,7 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
     arrDate: given.arrDate || e.times.schedArr?.date, aircraft: given.aircraft || e.aircraft?.type,
   } : given;
   const share = async () => {
-    const text = `${seg.flight} ${seg.dep} to ${seg.arr}, ${fmtDay(seg.date)}${seg.time ? ` at ${seg.time}` : ''}`;
+    const text = `${seg.flight} ${seg.dep} to ${seg.arr}, ${fmtDay(seg.date)}${seg.time ? ` at ${tm(seg.time)}` : ''}`;
     try {
       if (navigator.share) await navigator.share({ title: seg.flight, text });
       else { await navigator.clipboard?.writeText(text); }
@@ -4186,8 +4192,8 @@ function PlanFlightCard({ s, st, mark, onOpen, picked, wx, tripDate }) {
   const gate = (v, isGate) => <span className={`gate-chip${isGate ? ' gate' : ''}${v ? '' : ' tbd'}`}>{v || 'TBD'}</span>;
   const timeCell = (best, sched, d, extra) => (
     <div className="fl-time">
-      <span className={timeTone(best, sched, d)}>{best || sched || '—'}</span>{extra}
-      {best && sched && best !== sched && <s>{sched}</s>}
+      <span className={timeTone(best, sched, d)}>{tm(best || sched) || '—'}</span>{extra}
+      {best && sched && best !== sched && <s>{tm(sched)}</s>}
     </div>
   );
   return (
@@ -4861,7 +4867,7 @@ function RequestCard({ r, settings, onOpenTravelNet, onChanged, onToast }) {
           : <span className="tag warn">Waiting</span>}
       </div>
       <p className="meta-line">
-        {fmtDay(r.date)}{r.time ? ` at ${r.time}` : ''}. Asked by {r.mine ? 'you' : r.byName}, {ago(r.created)}.
+        {fmtDay(r.date)}{r.time ? ` at ${tm(r.time)}` : ''}. Asked by {r.mine ? 'you' : r.byName}, {ago(r.created)}.
       </p>
       {r.note && <p className="request-note">{r.note}</p>}
       {r.answers.length > 0 && (
@@ -5250,7 +5256,7 @@ function LoadsBoard({ settings, onPrefillRequest }) {
               <div className="itin-airlines"><AirlineLogo code={r.airline || r.flight.slice(0, 2)} size={28} /><b>{r.flight}</b></div>
               {a ? <ChanceBadge a={a} /> : <span className="tag">Waiting for loads</span>}
             </div>
-            <div className="load-route"><b>{r.time || '—'}</b> {r.dep} <span aria-hidden="true">→</span> {r.arr}<span className="meta-line"> {fmtDay(r.date)}</span></div>
+            <div className="load-route"><b>{tm(r.time) || '—'}</b> {r.dep} <span aria-hidden="true">→</span> {r.arr}<span className="meta-line"> {fmtDay(r.date)}</span></div>
             {a ? (
               <>
                 <SeatChips a={a} />
@@ -6559,6 +6565,13 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
               onClick={() => update({ theme: v })}>{label}</button>
           ))}
         </div>
+        <span className="lbl" id="clock-label" style={{ marginTop: 14, display: 'block' }}>Time format</span>
+        <div className="theme-pick" role="group" aria-labelledby="clock-label">
+          {[['12', '12-hour (1:05 PM)'], ['24', '24-hour (13:05)']].map(([v, label]) => (
+            <button type="button" key={v} className="chip" aria-pressed={(settings.clock || '12') === v}
+              onClick={() => update({ clock: v })}>{label}</button>
+          ))}
+        </div>
         {canVibrate && (
           <>
             <label className="check">
@@ -6814,11 +6827,7 @@ function parseTime(t) {
   if (h > 23 || min > 59) return null;
   return { dir: m[1] === 'before' ? 'before' : 'after', hm: `${pad(h)}:${pad(min)}` };
 }
-const fmt12 = hm => {
-  if (!hm) return '';
-  const h = Number(hm.slice(0, 2)), m = hm.slice(3, 5);
-  return `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`;
-};
+const fmt12 = hm => tm(hm) || '';
 function parseFlight(t) {
   const m = t.match(/\b([A-Za-z]{2}|[A-Za-z]\d|\d[A-Za-z])\s?(\d{1,4})\b/g) || [];
   for (const x of m) {
@@ -7351,7 +7360,7 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{ICON.flights}</svg>
             <b>{next.s.arr}</b>
           </span>
-          <span className="hero-sub">{next.s.flight} · {next.s.date === todayISO() ? 'Today' : fmtDay(next.s.date)}{next.time ? ` · ${next.time}` : ''}</span>
+          <span className="hero-sub">{next.s.flight} · {next.s.date === todayISO() ? 'Today' : fmtDay(next.s.date)}{next.time ? ` · ${tm(next.time)}` : ''}</span>
           {!next.cancelled && (
             <span className="hero-count">
               <svg className="hero-ring" viewBox="0 0 36 36" aria-hidden="true">
@@ -7394,6 +7403,8 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   // Departures moved inside the Flight tab.
   useEffect(() => { if (tab === 'departures') { setTab('flight'); setFlightMode('dep'); } }, [tab]);
   const [toast, setToast] = useState('');
+  window.__wp24 = settings.clock === '24'; // set while rendering, so every screen below draws with it
+  document.documentElement.classList.toggle('clock-12', !window.__wp24);
   useEffect(() => { window.__wpHaptics = settings.haptics !== false; }, [settings.haptics]);
   // Sync trips, My flights, My map and itineraries with the account (see syncStart).
   useEffect(() => {
@@ -7787,7 +7798,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   };
 
   const openStaffTraveler = seg => {
-    const details = `${seg.flight} ${seg.dep}-${seg.arr} ${fmtDay(seg.date)}${seg.time ? ' ' + seg.time : ''}`;
+    const details = `${seg.flight} ${seg.dep}-${seg.arr} ${fmtDay(seg.date)}${seg.time ? ' ' + tm(seg.time) : ''}`;
     try { navigator.clipboard?.writeText(details); } catch {}
     window.open('https://stafftraveler.com/', '_blank', 'noopener');
     setToast(`Copied "${details}" for your StaffTraveler request.`);
