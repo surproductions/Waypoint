@@ -110,6 +110,12 @@ iPhone (often saved to the Home Screen).
   iPhone app: Shared/Clock.swift (Clock.show / Clock.short, UserDefaults wp.clock), profile menu → Time format
   (PUT /api/prefs, .wpClock → window.__wpSetClock in web pages, RootView .id(clock) redraws), read from
   /api/prefs at sign-in and from the site's wp message; the watch gets it in WatchLink's context (clockText).
+- Phone browser bar colors (styles.css "the strip behind the clock" + "part 2", index.html scroll listener):
+  html.at-top = what's under the clock is still the blue/dark area (.hero bottom > 80px, or on sign-in the
+  .auth-sheet top > 60px); the page background follows it. Two fixed 6px strips (.edge-top / .edge-bottom, touch
+  phones only, not in-app) give Safari each bar's real color: top follows at-top, bottom is always the sheet/page
+  color. Not yet confirmed on a real iPhone. Sign-in: focusing a box adds html.auth-typing (room under the form)
+  and scrolls the box to ~38% of the visible screen (visualViewport), so the keyboard never covers it.
 - Type: the phone's system font (San Francisco on iPhone) for both --text and --display; no web
   fonts. Sizes are calm, Soar-like: primary buttons 17px, secondary 16px, panel titles ~18px.
 - Haptic taps (haptic() in app.jsx): Android only (navigator.vibrate, canVibrate). iPhones can't (the

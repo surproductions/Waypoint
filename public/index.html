@@ -61,12 +61,41 @@
         if (!top) {
           var hero = document.querySelector('.hero');
           if (hero) top = hero.getBoundingClientRect().bottom > 80;
+          // Sign-in: the dark board stays under the clock until the white sheet has slid up to it.
+          var sheet = document.querySelector('.auth-sheet');
+          if (sheet) top = sheet.getBoundingClientRect().top > 60;
         }
         root.classList.toggle('at-top', top);
       };
       set();
       window.addEventListener('scroll', set, { passive: true });
       window.addEventListener('pageshow', set);
+    })();
+    // Sign-in boxes: when the keyboard opens, make room and slide the box you're typing in to the middle of
+    // what's left of the screen, so it's never hidden behind the keyboard.
+    (function () {
+      var timer = 0;
+      var place = function (el) {
+        if (document.activeElement !== el) return;
+        var vv = window.visualViewport;
+        var top = vv ? vv.offsetTop : 0, height = vv ? vv.height : window.innerHeight;
+        var r = el.getBoundingClientRect();
+        var want = top + height * 0.38 - r.height / 2;
+        if (Math.abs(r.top - want) > 24) window.scrollBy({ top: r.top - want, behavior: 'smooth' });
+      };
+      document.addEventListener('focusin', function (e) {
+        var el = e.target;
+        if (!el || !el.closest || !el.closest('.auth') || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) return;
+        clearTimeout(timer);
+        document.documentElement.classList.add('auth-typing');
+        // The keyboard takes a moment to slide up; place the box once it's open, and once more to be sure.
+        setTimeout(function () { place(el); }, 350);
+        setTimeout(function () { place(el); }, 800);
+      });
+      document.addEventListener('focusout', function (e) {
+        if (!e.target || !e.target.closest || !e.target.closest('.auth')) return;
+        timer = setTimeout(function () { document.documentElement.classList.remove('auth-typing'); }, 250);
+      });
     })();
     window.__splashStart = Date.now();
     // Called by the app once it has something to show; stays at least ~0.9s so it never flickers.
@@ -82,6 +111,8 @@
   </script>
 </head>
 <body>
+  <div class="edge edge-top" aria-hidden="true"></div>
+  <div class="edge edge-bottom" aria-hidden="true"></div>
   <div id="splash" aria-label="Loading Waypoint">
     <svg viewBox="0 0 64 64" aria-hidden="true">
       <circle cx="32" cy="32" r="28" fill="none" stroke="#CFE3FF" stroke-opacity=".28" stroke-width="2"/>
