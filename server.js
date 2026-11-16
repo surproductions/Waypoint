@@ -52,12 +52,16 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.129';
+const VERSION = '2026-10-03.130';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
 // Synced lists (a long logbook) get a bigger allowance on their own route.
 app.use((req, res, next) => (req.path.startsWith('/api/sync/') ? next() : jsonBody(req, res, next)));
+// The website's code, converted once here instead of on every phone (lib/appjs.js).
+const appJs = require('./lib/appjs');
+appJs.build();
+app.get('/app.js', appJs.serve);
 app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders: res => res.setHeader('Cache-Control', 'no-cache'),
 }));

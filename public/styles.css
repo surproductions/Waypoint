@@ -1860,3 +1860,29 @@ html:has(.fl-sheet), body:has(.fl-sheet), html:has(.assist), body:has(.assist) {
 }
 /* Sign-in while typing: extra room under the form so the box can sit above the keyboard. */
 html.auth-typing .auth-sheet { padding-bottom: calc(100px + 55vh); }
+
+/* Home card: one line about what's next ("Leaves in 42m · gate 44", "Lands 7:18 AM · in 8h 26m"). */
+.plan-next { display: block; margin: 2px 0 6px; font-size: 15px; font-weight: 600; color: var(--airway); text-align: left; }
+.plan-gates-label { color: var(--ink-2); font-weight: 600; margin-right: 2px; }
+
+/* Flight lookup: one main button, then the other actions as a row of small icon buttons. */
+.quick-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; }
+.quick-act {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-height: 64px; padding: 8px 4px; border-radius: 16px; border: 1px solid var(--rule);
+  background: var(--card); color: var(--ink); font: 600 13px/1.2 var(--text); text-decoration: none; cursor: pointer;
+  transition: transform .12s ease, background-color .2s ease;
+}
+.quick-act .inline-icon { width: 20px; height: 20px; margin: 0; color: var(--airway); }
+.quick-act:active { transform: scale(.96); }
+.quick-act.added { color: var(--ok); }
+.quick-act.added .inline-icon { color: var(--ok); }
+.quick-act:disabled { opacity: 1; cursor: default; }
+
+/* Home: pull down at the top to update live times. */
+.pull-hint { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.pull-hint.ready, .pull-hint.busy { color: var(--airway); }
+.pull-spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; }
+.pull-hint.busy .pull-spin { animation: wp-spin .8s linear infinite; }
+@keyframes wp-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pull-hint.busy .pull-spin { animation-duration: 2.4s; } }

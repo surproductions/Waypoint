@@ -1,16 +1,15 @@
 // Waypoint service worker: shows flight alerts and opens the flight on tap, and keeps the app's
 // own files on the phone so Waypoint opens with no signal (gates, jet bridges). Waypoint's files
 // are network-first (a new deploy shows up at once) with the saved copy as the fallback; the
-// React/Babel scripts from cdnjs and airline logos are cache-first. Other /api calls are never
+// React scripts from cdnjs and airline logos are cache-first. Other /api calls are never
 // cached here (the app keeps its own copies of what it needs).
-const SHELL_CACHE = 'wp-shell-v1';
+const SHELL_CACHE = 'wp-shell-v2';
 const CDN = [
   'https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js',
 ];
-const SHELL = ['/', '/app.jsx', '/styles.css', '/manifest.json', '/icon.svg', '/apple-touch-icon.png'];
-const NETWORK_FIRST = /^\/(app\.jsx|styles\.css|manifest\.json|icon\.svg|apple-touch-icon\.png|lounges\.json|index\.html)?$|^\/api\/(airports|airlines)\/list/;
+const SHELL = ['/', '/app.js', '/styles.css', '/manifest.json', '/icon.svg', '/apple-touch-icon.png'];
+const NETWORK_FIRST = /^\/(app\.jsx?|styles\.css|manifest\.json|icon\.svg|apple-touch-icon\.png|lounges\.json|index\.html)?$|^\/api\/(airports|airlines)\/list/;
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(SHELL_CACHE).then(c => Promise.all([

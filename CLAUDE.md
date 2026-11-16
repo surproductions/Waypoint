@@ -58,8 +58,11 @@ iPhone (often saved to the Home Screen).
   employees of other airlines can use their own. Code names like openTravelNet stay.
 
 ## Architecture
-- server.js: Express API + static files. No build step; the front end is React 18
-  UMD + Babel standalone (public/index.html loads public/app.jsx).
+- server.js: Express API + static files. No build step for deploys; the front end is React 18 UMD written in
+  public/app.jsx. lib/appjs.js compiles it once at server start (@babel/core + preset-react, compact) and serves
+  GET /app.js (gzip, ETag, no-cache); index.html loads /app.js, so phones no longer download Babel (2.8 MB) or
+  compile in the browser. If compiling fails, /app.js loads Babel standalone and app.jsx the old way.
+  sw.js caches /app.js (wp-shell-v2).
 - Splash and sign-in: the splash is plain HTML/CSS in public/index.html (shows before
   Babel compiles); the app calls window.hideSplash() when ready. Sign-in (SignIn in
   app.jsx) has no visible admin link: tapping the logo 7 times within 4 seconds opens
@@ -198,7 +201,14 @@ iPhone (often saved to the Home Screen).
   (or whole trips, or Select all) and deletes them after one confirm. Options leave Home by
   themselves 2 hours after their last flight lands (live landing time when known; a flight with
   no live report gets one cached check first, or waits 8 hours). The gate on a card is labelled
-  "Departs <airport>".
+  "Departs <airport>". Cards add a plan-next line ("Leaves in 42m · gate 44" within 4 h, "Lands 7:18 AM · in 8h
+  26m" in the air, "Landed · bags at belt 7"); after take-off the foot shows Arrives terminal/gate/belt (liveFor keeps
+  arrGate, arrTerminal, baggage, schedArrAbs). Trip headers say In the air / Landed / Today / Tomorrow by the real
+  departure time on the phone's clock. Pull down at the top of Home (pull state, touch listeners in PlanTab) fetches
+  fresh status for flights in the live window only. optionTrouble (Plan B) uses the landing delay once a flight has
+  left. flightStatus takes schedArrAbs: in the air it says "· Nm early" (green) when landing 10+ min early.
+  Flight lookup actions: one primary "Check loads" button, then .quick-actions (Add to Home, Alert me, I flew this,
+  Seat map) as small icon buttons.
 - Settings is not in the tab bar (Home, Routes, Flights, Requests). The profile icon top right
   (Avatar: first letter of the name on settings.avatarColor, else a colour picked from the account id)
   opens ProfileMenu: icon colour, Appearance, home airport/usual airline, All settings (the

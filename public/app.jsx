@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.129';
+const APP_VERSION = '2026-10-03.130';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1929,7 +1929,7 @@ function flightClock(e, now = Date.now()) {
 
 // One plain status for a flight, from the airline's status, delays and the clock.
 // tone: ok (green), warn (amber), bad (red), info (blue), muted (grey).
-function flightStatus({ status, depAbs, arrAbs, depDelay, arrDelay, live }, now = Date.now()) {
+function flightStatus({ status, depAbs, arrAbs, depDelay, arrDelay, live, schedArrAbs }, now = Date.now()) {
   const s = String(status || '').toLowerCase();
   const mins = ms => Math.round(ms / 60000);
   if (s.startsWith('cancel')) return { label: 'Cancelled', tone: 'bad' };
@@ -1940,7 +1940,10 @@ function flightStatus({ status, depAbs, arrAbs, depDelay, arrDelay, live }, now 
   }
   if (s === 'active' || s === 'en-route' || s === 'started') {
     if (depAbs && now - depAbs < 15 * 60e3) return { label: 'Departed', tone: 'info' };
+    // Once it's flying, what matters is the landing: say late or early by the arrival, not the departure.
     if (arrDelay >= 15) return { label: `In the air · ${arrDelay}m late`, tone: 'warn' };
+    const early = schedArrAbs && arrAbs ? mins(schedArrAbs - arrAbs) : 0;
+    if (early >= 10) return { label: `In the air · ${early}m early`, tone: 'ok' };
     return { label: 'In the air', tone: 'info' };
   }
   if (depDelay >= 15 && (!depAbs || now < depAbs + 60 * 60e3)) return { label: `Delayed ${depDelay}m`, tone: 'warn' };
@@ -1955,6 +1958,7 @@ function flightStatus({ status, depAbs, arrAbs, depDelay, arrDelay, live }, now 
 }
 const statusOfLeg = e => flightStatus({
   status: e.status, depAbs: e.depAbs, arrAbs: e.arrAbs, depDelay: e.times?.depDelay, arrDelay: e.times?.arrDelay, live: e.live,
+  schedArrAbs: e.schedArrAbs,
 });
 function StatusPill({ st, small }) {
   if (!st) return null;
@@ -3306,15 +3310,13 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
                 <button type="button" className="primary loads-primary" onClick={() => onLoads({ segments: segs })}>
                   Check loads, backups and fares
                 </button>
+                {/* The other actions in one row of small buttons, so the flight itself is on screen right away. */}
+                <div className="quick-actions">
                 {onAddPlan && (
-                  <button type="button" className={added ? 'secondary add-plan added' : 'secondary add-plan'} disabled={added}
+                  <button type="button" className={added ? 'quick-act added' : 'quick-act'} disabled={added}
                     onClick={() => onAddPlan({ segments: segs })}>
-                    {added ? '✓ In your plan' : '+ Add to plan'}
+                    <InlineIcon name={added ? 'check' : 'plus'} /><span>{added ? 'On Home' : 'Add to Home'}</span>
                   </button>
-                )}
-                {segs.length === 1 && (!segs[0].depAbs || segs[0].depAbs > Date.now()) && (
-                  <a className="secondary add-plan as-link seat-link" href={seatMapUrl(segs[0])} target="_blank" rel="noopener"
-                    title={seatMapHint(segs[0])}>{seatMapLabel(segs[0])}</a>
                 )}
                 {onFlightAlerts && (() => {
                   const on = hasAlerts(segs);
@@ -3322,21 +3324,28 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
                   // Flights on Home already get alerts automatically.
                   if ((added && !on) || (ended && !on)) return null;
                   return (
-                    <button type="button" className={on ? 'secondary add-plan added' : 'secondary add-plan'}
-                      onClick={() => onFlightAlerts(segs, !on)}>
-                      <InlineIcon name="bell" />{on ? 'Alerts on (tap to stop)' : 'Alert me about this flight'}
+                    <button type="button" className={on ? 'quick-act added' : 'quick-act'} aria-pressed={on}
+                      onClick={() => onFlightAlerts(segs, !on)} title={on ? 'Alerts on. Tap to stop.' : 'Alert me about this flight'}>
+                      <InlineIcon name="bell" /><span>{on ? 'Alerts on' : 'Alert me'}</span>
                     </button>
                   );
                 })()}
                 {onFlew && (() => {
                   const done = isFlown(segs);
                   return (
-                    <button type="button" className={done ? 'secondary add-plan added' : 'secondary add-plan'} disabled={done}
+                    <button type="button" className={done ? 'quick-act added' : 'quick-act'} disabled={done}
                       onClick={() => onFlew(segs, d.legs)}>
-                      <InlineIcon name={done ? 'check' : 'flights'} />{done ? 'In My flights' : 'I flew this'}
+                      <InlineIcon name={done ? 'check' : 'flights'} /><span>{done ? 'Flown' : 'I flew this'}</span>
                     </button>
                   );
                 })()}
+                {segs.length === 1 && (!segs[0].depAbs || segs[0].depAbs > Date.now()) && (
+                  <a className="quick-act" href={seatMapUrl(segs[0])} target="_blank" rel="noopener"
+                    title={`${seatMapLabel(segs[0])}. ${seatMapHint(segs[0])}`}>
+                    <InlineIcon name="map" /><span>Seat map</span>
+                  </a>
+                )}
+                </div>
               </div>
             );
           })()}
@@ -4206,7 +4215,7 @@ function PlanFlightCard({ s, st, mark, onOpen, picked, wx, tripDate }) {
   const mins = (live && live.duration) || (depAbs && arrAbs ? Math.round((arrAbs - depAbs) / 60000) : 0);
   const progress = dep && arr && arr > dep ? Math.min(1, Math.max(0, (now - dep) / (arr - dep))) : 0;
   const plus = s.arrDate && s.arrDate !== s.date ? dayDiff(s.date, s.arrDate) : 0;
-  const st2 = live ? flightStatus({ status: live.status, depAbs, arrAbs, depDelay: live.delay, arrDelay: live.arrDelay, live: true })
+  const st2 = live ? flightStatus({ status: live.status, depAbs, arrAbs, depDelay: live.delay, arrDelay: live.arrDelay, live: true, schedArrAbs: live.schedArrAbs })
     : flightStatus({ depAbs, arrAbs });
   const city = c => ap[c]?.city || '';
   const gate = (v, isGate) => <span className={`gate-chip${isGate ? ' gate' : ''}${v ? '' : ' tbd'}`}>{v || 'TBD'}</span>;
@@ -4223,6 +4232,22 @@ function PlanFlightCard({ s, st, mark, onOpen, picked, wx, tripDate }) {
         <span className="fl-no">{s.flight}{AIRLINE_NAMES[airline] ? <small> {airlineName(airline)}</small> : null}</span>
         <StatusPill st={st2} small />
       </span>
+      {(() => {
+        // One plain line about what happens next, like a departures board for just this flight.
+        if (!dep || !arr || /cancel/i.test(String(live?.status || ''))) return null;
+        const left = ms => fmtDur(Math.max(1, Math.round(ms / 60000)));
+        const landedNow = /landed|arrived/i.test(String(live?.status || '')) || now >= arr;
+        let text = null;
+        if (landedNow) {
+          if (now - arr > 3 * 3600e3) return null;
+          text = live?.baggage ? `Landed · bags at belt ${live.baggage}` : live?.arrGate ? `Landed · gate ${live.arrGate}` : null;
+        } else if (now >= dep) {
+          text = `Lands ${tm(arrBest || arrSched) || ''} · in ${left(arr - now)}`;
+        } else if (dep - now < 4 * 3600e3) {
+          text = `Leaves in ${left(dep - now)}${live?.gate ? ` · gate ${live.gate}` : ''}`;
+        }
+        return text ? <span className="plan-next">{text}</span> : null;
+      })()}
       <span className="fl-route">
         <span>
           <span className="fl-code">{s.dep}</span>
@@ -4241,13 +4266,22 @@ function PlanFlightCard({ s, st, mark, onOpen, picked, wx, tripDate }) {
       </span>
       {(() => {
         const showDate = s.date !== tripDate;
-        const gates = live && (live.gate || live.terminal);
+        // After take-off the departure gate no longer matters: show where it arrives and the bag belt.
+        const arriving = live && now >= dep && (live.arrGate || live.arrTerminal || live.baggage);
+        const gates = arriving || (live && (live.gate || live.terminal));
         if (!showDate && !gates && !wx && !mark) return null;
         return (
           <span className="plan-card-foot">
             {showDate && <span className="plan-date">{fmtDay(s.date)}</span>}
             <RatingTag mark={mark} />
-            {gates ? (
+            {arriving ? (
+              <span className="plan-gates">
+                <span className="plan-gates-label">Arrives</span>
+                {live.arrTerminal && <>Terminal {gate(live.arrTerminal)}</>}
+                {live.arrGate && <>Gate {gate(live.arrGate, true)}</>}
+                {live.baggage && <>Belt {gate(live.baggage)}</>}
+              </span>
+            ) : gates ? (
               <span className="plan-gates">
                 {live.terminal && <>Terminal {gate(live.terminal)}</>}
                 Gate {gate(live.gate, true)}
@@ -4411,11 +4445,15 @@ function optionTrouble(o, status, settings) {
     const live = st && !st.error && !st.missing ? st : null;
     if (live && (live.status === 'cancelled' || live.cancelled)) return { why: `${s.flight} is cancelled`, from: k };
     const next = o.segments[k + 1];
-    if (live && live.delay && next && s.arrAbs && next.depAbs) {
-      const spare = (next.depAbs - (s.arrAbs + live.delay * 60000)) / 60000;
+    // Once it has left, what counts is when it lands (late departures often make the time up in the air).
+    const flying = live && /active|en-route|started|landed|arrived/i.test(String(live.status || ''));
+    const landsAt = live && live.arrAbs ? live.arrAbs : s.arrAbs ? s.arrAbs + ((live && (flying ? live.arrDelay : live.delay)) || 0) * 60000 : null;
+    if (live && next && landsAt && next.depAbs) {
+      const spare = (next.depAbs - landsAt) / 60000;
       if (spare < 0) return { why: `the connection in ${s.arr} will likely be missed`, from: k + 1, at: s.arr };
     }
-    if (live && live.delay >= 30) return { why: `${s.flight} is ${live.delay} min late`, from: k };
+    const late = flying ? (live.arrDelay || 0) : (live && live.delay) || 0;
+    if (late >= 30) return { why: flying ? `${s.flight} is landing ${late} min late` : `${s.flight} is ${late} min late`, from: k };
   }
   const heavy = o.segments.find(s => (s.est || '').toLowerCase() === 'heavy');
   if (heavy && heavy.depAbs && heavy.depAbs > Date.now()) return { why: `${heavy.flight} looks Heavy for standby`, from: o.segments.indexOf(heavy), soft: true };
@@ -4495,7 +4533,8 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
         arrEst: t.actArr?.time || t.estArr?.time || e.airlineSchedule?.revisedArr || null,
         arrSched: e.airlineSchedule?.schedArr || t.schedArr?.time,
         arrDelay: t.arrDelay,
-        depAbs: e.depAbs, arrAbs: e.arrAbs, duration: e.duration,
+        depAbs: e.depAbs, arrAbs: e.arrAbs, duration: e.duration, schedArrAbs: e.schedArrAbs,
+        arrGate: e.gates?.arrGate, arrTerminal: e.gates?.arrTerminal, baggage: e.gates?.baggage,
         at: Date.now(),
       };
     } catch (err) {
@@ -4534,6 +4573,40 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
     const id = setInterval(run, 5 * 60e3);
     return () => clearInterval(id);
   }, [active, liveKey]);
+
+  // Pull down at the top of Home to refresh: fresh live status for the flights around now (the ones
+  // that can change), so it never spends lookups on next month's trips.
+  const [pull, setPull] = useState(0); // 0..1 while pulling, 2 while refreshing
+  const pullRef = React.useRef({ y: null, d: 0 });
+  useEffect(() => {
+    if (!active || readOnly || !liveKey) return undefined;
+    const start = e => { pullRef.current = { y: window.scrollY <= 0 && !document.querySelector('.fl-sheet, .assist') ? e.touches[0].clientY : null, d: 0 }; };
+    const move = e => {
+      const p = pullRef.current;
+      if (p.y == null) return;
+      p.d = Math.max(0, e.touches[0].clientY - p.y);
+      if (window.scrollY > 0) { p.y = null; setPull(0); return; }
+      setPull(v => (v === 2 ? 2 : Math.min(1, p.d / 90)));
+    };
+    const end = async () => {
+      const p = pullRef.current;
+      pullRef.current = { y: null, d: 0 };
+      if (p.d < 90) { setPull(v => (v === 2 ? 2 : 0)); return; }
+      setPull(2);
+      haptic();
+      const segs = plans.flatMap(pl => pl.options.flatMap(o => o.segments)).filter(isLiveWindow);
+      const seen = new Set();
+      await Promise.all(segs.filter(x => !seen.has(segKey(x)) && seen.add(segKey(x))).map(async x => {
+        const v = await liveFor(x, true);
+        setStatus(prev => ({ ...prev, [segKey(x)]: v }));
+      }));
+      setPull(0);
+    };
+    window.addEventListener('touchstart', start, { passive: true });
+    window.addEventListener('touchmove', move, { passive: true });
+    window.addEventListener('touchend', end);
+    return () => { window.removeEventListener('touchstart', start); window.removeEventListener('touchmove', move); window.removeEventListener('touchend', end); };
+  }, [active, readOnly, liveKey, plans]);
 
   // Flights leave Home by themselves 2 hours after they land (the last flight of an option,
   // using the live landing time when there is one). A flight still in the air stays.
@@ -4590,9 +4663,20 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
     const part = o => d.toLocaleDateString(undefined, { timeZone: 'UTC', ...o });
     const today = new Date(); const iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
     const tomorrow = new Date(today.getTime() + 86400e3);
+    // "Today"/"Tomorrow" from when the flight really leaves on this phone's clock (a Hong Kong morning
+    // departure is still this evening in Los Angeles), and "In the air" while it's flying.
+    const lv = s2 => { const v = status[segKey(s2)]; return v && !v.error && !v.missing ? v : null; };
+    const depAt = (lv(f) && lv(f).depAbs) || f.depAbs;
+    const arrAt = (lv(l) && lv(l).arrAbs) || l.arrAbs;
+    const now = Date.now();
+    const landed = /landed|arrived/i.test(String((lv(l) && lv(l).status) || ''));
+    const local = depAt ? iso(new Date(depAt)) : f.date;
+    const label = depAt && arrAt && now >= depAt && now < arrAt && !landed ? 'In the air'
+      : arrAt && (landed || now >= arrAt) ? 'Landed'
+      : local === iso(today) ? 'Today' : local === iso(tomorrow) ? 'Tomorrow' : part({ weekday: 'long' });
     return {
       date: f.date, dep: f.dep, arr: l.arr, month: part({ month: 'short' }), day: part({ day: 'numeric' }),
-      weekday: f.date === iso(today) ? 'Today' : f.date === iso(tomorrow) ? 'Tomorrow' : part({ weekday: 'long' }),
+      weekday: label,
       full: part({ weekday: 'long', month: 'long', day: 'numeric' }),
     };
   };
@@ -4619,6 +4703,13 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
   return (
     <>
       {readOnly && <p className="meta-line">Flights around today update by themselves every few minutes.</p>}
+      {pull > 0 && (
+        <div className={`pull-hint${pull === 2 ? ' busy' : pull >= 1 ? ' ready' : ''}`} role="status"
+          style={pull < 2 ? { opacity: pull, transform: `translateY(${Math.round(pull * 8)}px)` } : undefined}>
+          <span className="pull-spin" style={pull < 2 ? { transform: `rotate(${Math.round(pull * 270)}deg)` } : undefined} />
+          {pull === 2 ? 'Updating live times…' : pull >= 1 ? 'Let go to update' : 'Pull to update'}
+        </div>
+      )}
       {!readOnly && (
         <div className={`select-bar${selecting ? ' on' : ''}`}>
           {!selecting ? (
