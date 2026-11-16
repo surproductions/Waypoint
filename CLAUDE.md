@@ -163,6 +163,11 @@ iPhone (often saved to the Home Screen).
   open (on open, then every 5 min) through apiCached's 5-minute phone cache; Refresh live status
   fetches every flight in a trip fresh. Tapping a card opens it in the Flights tab (flightRequest,
   same cache), so another flight is one lookup away.
+  Home remembers the last live status per flight on the phone (localStorage wp.homeStatus, segKey → the liveFor
+  result with `at`, kept a day, only flights still on Home; not for family links), so opening the site shows
+  the last delay at once instead of the timetable. Refresh live status uses apiFresh, which also replaces the
+  phone's 5-minute copy so the background check can't bring back an older one; a quiet check that fails or
+  finds nothing keeps what was shown.
   Removing a flight or trip asks first (window.confirm); "Select flights to delete" picks options
   (or whole trips, or Select all) and deletes them after one confirm. Options leave Home by
   themselves 2 hours after their last flight lands (live landing time when known; a flight with
@@ -273,9 +278,20 @@ iPhone (often saved to the Home Screen).
   live price; max 5 per person; alerts.run checks ~15 due watches per run, each about once a day, via
   livePrice (serpapi limit applies); drop of $10+ or target reached → bell + that phone's push. Settings →
   Price watches.
-- Routes → Anywhere (AnywhereView; GET /api/anywhere?from&date&airline): nonstop destinations from the
-  weekly route list, ranked by the best lib/odds estimate (freq-aware), flights within 45 min skipped;
-  tapping one fills Routes and searches (autoSearch). Counts as a lookup.
+- Routes → Anywhere (AnywhereView; GET /api/anywhere?from&date&airline): nonstop destinations, ranked by the
+  best lib/odds estimate (freq-aware), flights within 45 min skipped; tapping one fills Routes and searches
+  (autoSearch). Counts as a lookup. Flights come from anywhereFlights() in server.js, best first (Nov 2026; the
+  weekly list alone missed most of LAX): 1. AeroDataBox's dated departures for that exact day (adbaw:<from>:
+  <airline>:<date>, 30 min for today, 6 h for later days; ~2 units per new airport+day; airline set → its own
+  numbers incl. codeshares, else operating flights only; plane names sized by planeCode()), 2. the airport's own
+  website, today only (lib/airportsites.js, site:<from> 20 min), 3. AirLabs' weekly route list. The response's
+  source { kind dated|site|weekly } drives a hint under the list.
+- lib/airportsites.js: readers for airports that publish their departures openly: MSP (mspairport.com table,
+  100 rows a page), DTW (proxy.metroairport.com JSON, next 12 h only, so `until`; Delta Connection rows come as
+  9E/OO… + Delta's number → DL, codeshare rows grouped by destination + gate), SFO (flysfo.com/flysfo/api/
+  flight-status, ~16 MB JSON with codeshare flags and aircraft). ATL, LAX, SEA, DEN and BOS sit behind bot
+  checks (Nov 2026): never work around those; add an airport only if its list is open. A site that changes its
+  page just returns nothing and Anywhere falls back to the weekly list.
 - Routes → Cost (CostView, estimateCost; lib/costs.js tables via GET /api/cost-tables, admin PUT
   /api/admin/cost-tables {…|reset}, Upstash cfg:costs; Settings → Cost tables): Delta non-rev = taxes only
   on flights coming back INTO the US: US arrival/customs/immigration/APHIS + what leaving that airport adds, which

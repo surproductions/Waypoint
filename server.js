@@ -24,6 +24,7 @@ const costs = require('./lib/costs');
 const sync = require('./lib/sync');
 const tripPlanner = require('./lib/tripplanner');
 const places = require('./lib/places');
+const airportSites = require('./lib/airportsites');
 const fares = require('./lib/fares');
 const alerts = require('./lib/alerts');
 const requests = require('./lib/requests');
@@ -50,7 +51,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.119';
+const VERSION = '2026-10-03.121';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -831,22 +832,70 @@ app.get('/api/wxrisk', wrap(async (req, res) => {
 
 // Where can I go today? Every nonstop destination from an airport on a day, ranked by the best
 // standby estimate among its flights (then more flights). Uses the weekly route list (cached).
+// AeroDataBox gives plane names ("Embraer 175"); the standby estimate sizes planes by code.
+function planeCode(name) {
+  const s = String(name || '');
+  if (!s || /^[A-Z0-9]{3,4}$/.test(s)) return s || null;
+  if (/embraer|erj|crj|canadair|dash|de havilland|atr|saab|beech|e1[79]\d|e-?jet/i.test(s)) return 'E75';
+  if (/a3[3-8]\d|\b7(4|6|7|8)\d\b/i.test(s)) return 'B77'; // A330/A350/A380, 747/767/777/787 (not 757)
+  return 'A320';
+}
+
+// Where "Where can I go?" gets its flights, best first:
+// 1. AeroDataBox's dated list for that exact day (every flight, any airport, any date; ~2 lookups,
+//    then saved), 2. the airport's own website (free, today only, a few airports, lib/airportsites.js),
+// 3. AirLabs' weekly route list (free plan stops at 50 rows, so big airports come up short).
+async function anywhereFlights(from, date, airline, req, stats) {
+  const tz = places.info(from)?.tz;
+  let today = date;
+  try { if (tz) today = airportSites.localParts(Date.now(), tz).date; } catch {}
+  const notes = [];
+  const adbKey = keys.get('adb');
+  if (adbKey && await quota.available('adb')) {
+    try {
+      const ttl = date === today ? 30 * 60e3 : 6 * 3600e3;
+      const list = await cached(`adbaw:${from}:${airline}:${date}`, ttl, stats,
+        () => adb.departures({ airport: from, date, after: '', before: '', airline, key: adbKey }, stats));
+      const flights = list.filter(f => f.depDate === date && f.live?.status !== 'cancelled' && (airline || !f.codeshare))
+        .map(f => ({ ...f, aircraft: planeCode(f.aircraft) }));
+      if (flights.length) { quota.clearBlocked(); return { flights, complete: true, source: { kind: 'dated', name: 'the airline schedule for that day' } }; }
+    } catch (e) {
+      if (e.status === 401) notes.push('AeroDataBox key not accepted');
+      else notes.push(e.message);
+    }
+  }
+  if (date === today && tz && airportSites.supports(from)) {
+    try {
+      const site = await cached(`site:${from}`, 20 * 60e3, stats, () => airportSites.departures(from, tz));
+      const flights = airportSites.pick(site.flights, airline).filter(f => !f.cancelled);
+      if (flights.length) {
+        quota.clearBlocked();
+        return { flights, complete: true, source: { kind: 'site', name: site.name, site: site.site, until: site.until } };
+      }
+    } catch (e) { notes.push(`${from} airport website: ${e.message}`); }
+  }
+  const apiKey = apiKeyFrom(req);
+  const { rows, complete } = await getRoutes({ dep_iata: from, airline_iata: airline }, apiKey, stats);
+  const { flights } = departuresForDay(rows, from, date, airline, 60);
+  return { flights, complete, source: { kind: 'weekly', name: 'the weekly route list' }, notes };
+}
+
 app.get('/api/anywhere', wrap(async (req, res) => {
   const from = String(req.query.from || '').toUpperCase();
   const date = String(req.query.date || '');
   const airline = /^[A-Z0-9]{2}$/.test(String(req.query.airline || '').toUpperCase()) ? String(req.query.airline).toUpperCase() : '';
   if (!/^[A-Z]{3}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError('Pick an airport and a date.');
-  const apiKey = apiKeyFrom(req);
-  const stats = { calls: 0, cached: 0, truncated: false };
-  const { rows, complete } = await getRoutes({ dep_iata: from, airline_iata: airline }, apiKey, stats);
-  const { flights } = departuresForDay(rows, from, date, airline, 60);
+  const stats = { calls: 0, cached: 0, adb: 0, truncated: false };
+  const { flights, complete, source } = await anywhereFlights(from, date, airline, req, stats);
   const now = Date.now();
   const byDest = new Map();
   for (const f of flights) {
+    if (!/^[A-Z]{3}$/.test(f.arr || '') || f.arr === from) continue;
     if (f.depAbs && f.depAbs < now + 45 * 60e3) continue; // gone, or too soon to make
     if (!byDest.has(f.arr)) byDest.set(f.arr, []);
     byDest.get(f.arr).push(f);
   }
+  for (const list of byDest.values()) list.sort((a, b) => (a.depAbs || 0) - (b.depAbs || 0) || String(a.depTime).localeCompare(String(b.depTime)));
   const out = [];
   for (const [arr, list] of byDest) {
     const ranked = list.map(f => ({ f, o: odds.legOdds({ depDate: date, depTime: f.depTime, aircraft: f.aircraft }, { freq: list.length }) }))
@@ -860,7 +909,7 @@ app.get('/api/anywhere', wrap(async (req, res) => {
     });
   }
   out.sort((a, b) => a.best.score - b.best.score || b.count - a.count);
-  res.json({ from, date, airline, destinations: out.slice(0, 60), total: out.length, truncated: !complete, stats });
+  res.json({ from, date, airline, destinations: out.slice(0, 80), total: out.length, truncated: !complete, source, stats });
 }));
 
 // Cost estimate tables (Delta non-rev taxes, ZED fares + taxes): everyone reads, the admin edits.
