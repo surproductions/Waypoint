@@ -1930,3 +1930,25 @@ html.vt .fl-sheet { animation: none; }
 @keyframes ask-up { from { opacity: 0; transform: translateY(24px) scale(.98); } }
 @media (min-width: 700px) { .ask-backdrop { align-items: center; } }
 @media (prefers-reduced-motion: reduce) { .ask-backdrop, .ask-box { animation: none; } }
+
+.saved-note { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
+.saved-note .pull-spin { width: 12px; height: 12px; animation: wp-spin .8s linear infinite; }
+
+/* Choices sheet (askActions): a stack of full-width rows. */
+.ask-menu { padding: 10px; }
+.ask-menu-title { margin: 6px 10px 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); text-align: center; }
+.ask-item, .ask-item-cancel {
+  display: block; width: 100%; min-height: 52px; border: 0; border-radius: 14px; margin-top: 6px;
+  background: var(--paper); color: var(--airway); font: 600 17px var(--text); cursor: pointer;
+}
+.ask-item.danger { color: var(--bad); }
+.ask-item:disabled { color: var(--ink-2); }
+.ask-item-cancel { margin-top: 12px; color: var(--ink); background: transparent; }
+.ask-item:active { transform: scale(.98); }
+
+/* Home option row: Loads, then everything else behind ••• (or press and hold a card). */
+.more-dots {
+  margin-left: auto; min-width: 44px; height: 36px; padding: 0 12px; border-radius: 18px; border: 1px solid var(--rule);
+  background: var(--card); color: var(--ink-2); font-size: 14px; letter-spacing: 1px; cursor: pointer;
+}
+.plan-seg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

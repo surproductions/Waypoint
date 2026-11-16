@@ -119,6 +119,9 @@ iPhone (often saved to the Home Screen).
   phones only, not in-app) give Safari each bar's real color: top follows at-top, bottom is always the sheet/page
   color. Not yet confirmed on a real iPhone. Sign-in: focusing a box adds html.auth-typing (room under the form)
   and scrolls the box to ~38% of the visible screen (visualViewport), so the keyboard never covers it.
+- Saved first: flight lookups (Flights tab, FlightSheet) show the phone's last copy at once via peekCached (up to
+  12 h) with SavedNote "Saved N min ago · updating…", then the fresh result; if updating fails the saved copy stays
+  with a note.
 - Motion (app.jsx transition(update, from, to), styles.css "motion"): View Transitions where supported and not
   Reduce Motion. The tapped element (lastTap, a capture click listener) gets view-transition-name wp-card and grows
   into the .fl-sheet (openFlight/closeFlight, shrinks back on close) or into main.stage (Home card → Flights tab).
@@ -206,7 +209,13 @@ iPhone (often saved to the Home Screen).
   Delete trip and the notes. Keep new trip controls inside More, not as extra rows. Styles: last block of styles.css.
   "Where can I go?" results are kept 30 min on the phone; a saved one says so with "Check again" (apiFresh), and
   a new APP_VERSION drops every saved lookup except /api/flight once (wp.httpVer).
-  Removing a flight or trip asks first (window.confirm); "Select flights to delete" picks options
+  Each option row is Loads + a ••• button; it and press-and-hold on a card (Hold / useLongPress, right-click
+  on desktop) open optionMenu via askActions: I flew this, Open flight details, Move up / Make first choice /
+  Move down, Remove. The trip's chips are Share with family, Cost, More ••• (Update every flight now, Checklist
+  and travel companions, Turn on phone alerts, Delete trip). askActions(title, [{label, danger, run}]) is the
+  bottom choices sheet (ActionsHost next to ConfirmHost). The blue top shows "Next trip" by date when no flight
+  has saved times.
+  Removing a flight or trip asks first (askConfirm); "Select flights to delete" picks options
   (or whole trips, or Select all) and deletes them after one confirm. Options leave Home by
   themselves 2 hours after their last flight lands (live landing time when known; a flight with
   no live report gets one cached check first, or waits 8 hours). The gate on a card is labelled

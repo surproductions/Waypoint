@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.132';
+const APP_VERSION = '2026-10-03.133';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -543,6 +543,17 @@ async function apiCached(path, params, settings, ttlMs) {
   return v;
 }
 // A fresh lookup that also replaces the phone's saved copy, so a later apiCached can't hand back an older one.
+// The phone's last saved copy of a lookup (any age up to maxAge), to show at once while a fresh one loads.
+function peekCached(path, params, settings, maxAge = 12 * 3600e3) {
+  const clean = Object.entries(params || {}).filter(([, v]) => v !== '' && v != null);
+  try {
+    const hit = JSON.parse(localStorage.getItem(`${HTTP_CACHE}${path}?${new URLSearchParams(clean)}${settings.hasAdb ? '&adb' : ''}`) || 'null');
+    return hit && Date.now() - hit.t < maxAge ? hit : null;
+  } catch { return null; }
+}
+// "Saved 12 min ago · updating…" over a result shown from the phone while the fresh one loads.
+const SavedNote = ({ at }) => (at ? <p className="saved-note"><span className="pull-spin" aria-hidden="true" /> Saved {ago(at)} · updating…</p> : null);
+
 async function apiFresh(path, params, settings) {
   const v = await api(path, params);
   if (v && v.quotaNotice) return v;
@@ -1818,6 +1829,64 @@ const confirmVerb = m => {
   if (v === 'Put every') return { ok: 'Reset', danger: true };
   return v ? { ok: v, danger: v !== 'Reset' } : { ok: 'OK', danger: false };
 };
+// A short list of choices that slides up from the bottom (Waypoint's own, like iPhone's action sheets).
+// askActions(title, [{ label, danger, run }]) runs the one picked; tapping outside or Cancel does nothing.
+let actionsHost = null;
+function askActions(title, actions) {
+  const list = actions.filter(Boolean);
+  if (!actionsHost || !list.length) return;
+  actionsHost({ title, actions: list });
+}
+function ActionsHost() {
+  const [q, setQ] = useState(null);
+  useEffect(() => { actionsHost = x => setQ(x); return () => { actionsHost = null; }; }, []);
+  useEffect(() => {
+    if (!q) return undefined;
+    const key = e => { if (e.key === 'Escape') setQ(null); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [q]);
+  if (!q) return null;
+  return (
+    <div className="ask-backdrop" onClick={() => setQ(null)}>
+      <div className="ask-box ask-menu" role="dialog" aria-modal="true" aria-label={q.title} onClick={e => e.stopPropagation()}>
+        {q.title && <p className="ask-menu-title">{q.title}</p>}
+        {q.actions.map((a, i) => (
+          <button type="button" key={i} className={a.danger ? 'ask-item danger' : 'ask-item'} disabled={a.disabled} data-haptic
+            onClick={() => { setQ(null); a.run && a.run(); }}>{a.label}</button>
+        ))}
+        <button type="button" className="ask-cancel ask-item-cancel" onClick={() => setQ(null)}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+// Press and hold (about half a second) on touch screens, or right-click with a mouse.
+function Hold({ onHold, className, children }) {
+  const h = useLongPress(() => onHold && onHold());
+  return <div className={className} {...(onHold ? h : {})}>{children}</div>;
+}
+function useLongPress(cb) {
+  const t = React.useRef(null);
+  const fired = React.useRef(false);
+  const start = e => {
+    fired.current = false;
+    const p = e.touches ? e.touches[0] : e;
+    const x = p.clientX, y = p.clientY;
+    clearTimeout(t.current);
+    t.current = setTimeout(() => { fired.current = true; haptic(); cb(); }, 480);
+    t.current.x = x; t.current.y = y;
+  };
+  const cancel = () => clearTimeout(t.current);
+  return {
+    onTouchStart: start,
+    onTouchMove: e => { const p = e.touches[0]; if (t.current && (Math.abs(p.clientX - t.current.x) > 10 || Math.abs(p.clientY - t.current.y) > 10)) cancel(); },
+    onTouchEnd: cancel,
+    onContextMenu: e => { e.preventDefault(); cancel(); fired.current = true; cb(); },
+    // Swallow the tap that ends a long press so it doesn't also open the flight.
+    onClickCapture: e => { if (fired.current) { e.stopPropagation(); e.preventDefault(); fired.current = false; } },
+  };
+}
+
 function ConfirmHost() {
   const [q, setQ] = useState(null);
   const okRef = React.useRef(null);
@@ -3303,15 +3372,19 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
       setState({ status: 'error', message: 'Choose an airline and enter a flight number.' });
       return;
     }
-    setState({ status: 'loading' });
+    // Seen this flight before on this phone: show that at once, then the fresh copy when it arrives.
+    const saved = peekCached('/api/flight', { flight: al + num, date: d }, settings);
+    setState(saved ? { status: 'done', data: saved.v, savedAt: saved.t } : { status: 'loading' });
+    if (saved) setScrollTo(Date.now());
     try {
       // Opened from Home: reuse the phone's 5-minute copy so it costs nothing extra.
       const data = cached ? await apiCached('/api/flight', { flight: al + num, date: d }, settings, 5 * 60e3)
-        : await api('/api/flight', { flight: al + num, date: d });
+        : await apiFresh('/api/flight', { flight: al + num, date: d }, settings);
       setState({ status: 'done', data });
-      setScrollTo(Date.now());
+      if (!saved) setScrollTo(Date.now());
     } catch (err) {
-      setState({ status: 'error', message: err.message });
+      if (saved) setState({ status: 'done', data: saved.v, savedAt: saved.t, failed: err.message });
+      else setState({ status: 'error', message: err.message });
     }
   }
 
@@ -3358,6 +3431,8 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
             <h2>{airlineName(d.flight.slice(0, 2))} {d.flight}</h2>
             <span className="meta-line">{fmtDay(d.date)}</span>
           </div>
+          {state.failed ? <p className="saved-note warn-text">Showing what this phone saved {ago(state.savedAt)}. Couldn't update: {state.failed}</p>
+            : <SavedNote at={state.savedAt} />}
           {d.legs.length > 0 && (() => {
             const segs = segsFromFlight(d);
             const added = inPlan ? inPlan(segs) : false;
@@ -4187,9 +4262,11 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
   const [state, setState] = useState({ status: 'loading' });
   useEffect(() => {
     let alive = true;
+    const saved = peekCached('/api/flight', { flight: given.flight, date: given.date }, settings);
+    if (saved) setState({ status: 'done', d: saved.v, savedAt: saved.t });
     apiCached('/api/flight', { flight: given.flight, date: given.date }, settings, 5 * 60e3)
       .then(d => alive && setState({ status: 'done', d }))
-      .catch(err => alive && setState({ status: 'error', error: err.message }));
+      .catch(err => alive && setState(saved ? { status: 'done', d: saved.v } : { status: 'error', error: err.message }));
     return () => { alive = false; };
   }, [given.flight, given.date]);
   useEffect(() => {
@@ -4241,6 +4318,7 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
         </div>
         {state.status === 'loading' && <Loading text={`Loading ${seg.flight}…`} />}
         {state.status === 'error' && <div className="error">{state.error}</div>}
+        <SavedNote at={state.savedAt} />
         {d && !e && <div className="empty">{d.message || `${seg.flight} isn't on the schedule for that date.`}</div>}
         {e && <LegDetail e={e} flight={d.flight} checked={d.adbCheck?.found === true} actions={actions} settings={settings} />}
       </div>
@@ -4736,6 +4814,17 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
       full: part({ weekday: 'long', month: 'long', day: 'numeric' }),
     };
   };
+  // Everything else for one flight option, from its ••• button or by pressing and holding its card.
+  const optionMenu = (pi, oi, o) => {
+    const p = plans[pi];
+    askActions(flightsIn(o), [
+      onFlew && !isFlown(o.segments) && { label: 'I flew this', run: () => onFlew(o.segments) },
+      { label: 'Open flight details', run: () => onOpenFlight && onOpenFlight(o.segments[0]) },
+      p.options.length > 1 && oi > 0 && { label: oi === 1 ? 'Make this the first choice' : 'Move up', run: () => move(pi, oi, -1) },
+      p.options.length > 1 && oi < p.options.length - 1 && { label: 'Move down', run: () => move(pi, oi, 1) },
+      { label: p.options.length > 1 ? 'Remove this option' : 'Remove from Home', danger: true, run: () => removeOption(pi, oi) },
+    ]);
+  };
   if (!plans.length) {
     return (
       <>
@@ -4820,7 +4909,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                   {o.segments.map(s => {
                     const st = status[segKey(s)];
                     return (
-                      <div key={segKey(s)} className="plan-seg">
+                      <Hold key={segKey(s)} className="plan-seg" onHold={readOnly || selecting ? null : () => optionMenu(pi, oi, o)}>
                         <PlanFlightCard s={s} st={st} wx={wxFor(s)} tripDate={w?.date} mark={marks[segKey(s)]} picked={selecting && picked.has(optId(p, o))}
                           onOpen={selecting ? () => toggle([optId(p, o)]) : onOpenFlight ? () => onOpenFlight(s) : null} />
                         {(() => {
@@ -4845,7 +4934,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                             </div>
                           );
                         })()}
-                      </div>
+                      </Hold>
                     );
                   })}
                   {!readOnly && !selecting && (() => {
@@ -4870,17 +4959,9 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                     return (
                       <div className="plan-actions">
                         <button type="button" className="loads-btn compact" onClick={() => onLoads({ segments: o.segments })}>Loads</button>
-                        {onFlew && (isFlown(o.segments)
-                          ? <span className="ok-text flew-tag">✓ Flown</span>
-                          : <button type="button" className="link" onClick={() => onFlew(o.segments)}>I flew this</button>)}
-                        {editing === id ? (
-                          <>
-                            {p.options.length > 1 && <button type="button" className="link" onClick={() => move(pi, oi, -1)} disabled={oi === 0}>Move up</button>}
-                            {p.options.length > 1 && <button type="button" className="link" onClick={() => move(pi, oi, 1)} disabled={oi === p.options.length - 1}>Move down</button>}
-                            <button type="button" className="link danger-text" onClick={() => removeOption(pi, oi)}>Remove</button>
-                            <button type="button" className="link quiet" onClick={() => setEditing('')}>Done</button>
-                          </>
-                        ) : <button type="button" className="link quiet" onClick={() => setEditing(id)}>Edit</button>}
+                        {onFlew && isFlown(o.segments) && <span className="ok-text flew-tag">✓ Flown</span>}
+                        <button type="button" className="more-dots" aria-label={`More for ${flightsIn(o)}`} data-haptic
+                          onClick={() => optionMenu(pi, oi, o)}>•••</button>
                       </div>
                     );
                   })()}
@@ -4890,14 +4971,22 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
           </ol>
           {!selecting && (
             <div className="trip-tools">
-              <button type="button" className="chip" disabled={busy === p.key} onClick={() => refresh(p)}>
-                {busy === p.key ? 'Updating…' : 'Refresh'}
-              </button>
-              {!readOnly && <button type="button" className="chip" onClick={() => onShare(p)}>{p.share ? 'Copy link' : 'Share'}</button>}
+              {readOnly && (
+                <button type="button" className="chip" disabled={busy === p.key} onClick={() => refresh(p)}>
+                  {busy === p.key ? 'Updating…' : 'Refresh'}
+                </button>
+              )}
+              {busy === p.key && !readOnly && <span className="meta-line">Updating…</span>}
+              {!readOnly && <button type="button" className="chip" onClick={() => onShare(p)}>{p.share ? 'Copy family link' : 'Share with family'}</button>}
               {!readOnly && onCost && <button type="button" className="chip" onClick={() => onCost(p)}>Cost</button>}
               {!readOnly && (
-                <button type="button" className={`chip${more === p.key ? ' on' : ''}`} aria-expanded={more === p.key}
-                  onClick={() => setMore(more === p.key ? '' : p.key)}>More {more === p.key ? '⌃' : '⌄'}</button>
+                <button type="button" className={`chip${more === p.key ? ' on' : ''}`} aria-label={`More for the ${w ? `${w.dep} to ${w.arr}` : ''} trip`}
+                  onClick={() => askActions(p.title, [
+                    { label: 'Update every flight now', run: () => refresh(p) },
+                    { label: more === p.key ? 'Hide checklist and companions' : 'Checklist and travel companions', run: () => setMore(more === p.key ? '' : p.key) },
+                    !p.watch && onEnableAlerts && { label: 'Turn on phone alerts', run: onEnableAlerts },
+                    { label: 'Delete trip', danger: true, run: () => removePlan(pi) },
+                  ])}>More •••</button>
               )}
             </div>
           )}
@@ -4905,10 +4994,8 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
             <div className="trip-more">
               <TripChecklist plan={p} onChange={np => setPlans(ps => ps.map(x => (x.key === p.key ? np : x)))} />
               <Companions plan={p} onChange={np => setPlans(ps => ps.map(x => (x.key === p.key ? np : x)))} />
-              {!p.watch && onEnableAlerts && <button type="button" className="link" onClick={onEnableAlerts}>Turn on phone alerts</button>}
-              <button type="button" className="link danger-text" onClick={() => removePlan(pi)}>Delete trip</button>
               <p className="hint">
-                Refresh checks every flight in this trip now; it uses about one AirLabs and one AeroDataBox request per flight.
+                "Update every flight now" (in More) checks every flight in this trip, about one lookup per flight; pulling down at the top of Home updates just the flights around now.
                 {p.share ? ' The family link updates when you change this plan.' : ''}
                 {p.watch ? ' Phone alerts are on for every flight in this trip: delays, gate changes and cancellations.' : ''}
                 {pushInfo && !pushInfo.ready ? ' Phone alerts need a one-time server setup (see the README).' : ''}
@@ -7561,7 +7648,19 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
             </span>
           )}
         </button>
-      ) : (
+      ) : plans.length ? (() => {
+        // Trips whose flights have no saved times: still show the next one by date.
+        const today = todayISO();
+        const up = plans.map(p => p.options[0]?.segments[0]).filter(x => x && x.date >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
+        if (!up) return null;
+        return (
+          <button type="button" className="hero-next" onClick={() => onOpen(up)}>
+            <span className="hero-label">Next trip</span>
+            <span className="hero-big"><b>{up.dep}</b><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{ICON.flights}</svg><b>{up.arr}</b></span>
+            <span className="hero-sub">{up.flight} · {up.date === today ? 'Today' : fmtDay(up.date)}{up.time ? ` · ${tm(up.time)}` : ''}</span>
+          </button>
+        );
+      })() : (
         <div className="hero-next">
           <span className="hero-label">Your trips</span>
           <span className="hero-big"><b>No trips yet</b></span>
@@ -8336,4 +8435,4 @@ function Root() {
 }
 
 const shareId = new URLSearchParams(location.search).get('share');
-ReactDOM.createRoot(document.getElementById('root')).render(<>{shareId ? <SharedView id={shareId} /> : <Root />}<ConfirmHost /></>);
+ReactDOM.createRoot(document.getElementById('root')).render(<>{shareId ? <SharedView id={shareId} /> : <Root />}<ConfirmHost /><ActionsHost /></>);
