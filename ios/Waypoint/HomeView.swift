@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The native tab bar (Liquid Glass on iOS 26+). Home and Flights are native; Routes, Map and
-/// Requests show the website's pages inside the app (WebTab) until they're rebuilt natively.
+/// The native tab bar (Liquid Glass on iOS 26+). Home, Flights, Routes and Map are native; Requests shows the
+/// website's page inside the app (WebTab) until it's rebuilt natively.
 struct MainView: View {
     @EnvironmentObject private var app: AppState
     @State private var askNotifications = false
@@ -11,7 +11,7 @@ struct MainView: View {
             Tab("Home", systemImage: "house.fill", value: AppTab.home) { HomeView() }
             Tab("Flights", systemImage: "airplane", value: AppTab.flights) { FlightsView() }
             Tab("Routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill", value: AppTab.routes) {
-                WebTab(page: "routes", title: "Routes")
+                RoutesView()
             }
             Tab("Map", systemImage: "map.fill", value: AppTab.map) { MyMapView() }
             Tab("Requests", systemImage: "bubble.left.and.bubble.right.fill", value: AppTab.requests) {

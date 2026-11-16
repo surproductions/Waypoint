@@ -492,6 +492,11 @@ iPhone (often saved to the Home Screen).
   Screens: trip list (first choice + backups, status pill, time, gate) and a flight screen (progress, times,
   countdown, terminals, gates, belt, plane, height/speed, Refresh). Its own small JSON models (it shares no
   code with the iPhone target). Read-only: adding and deleting stay on the phone.
+- Routes tab is native: RoutesView (From/To with swap, date, Nonstop/1/2 stops → GET /api/search; Google
+  backup note when source 'google'; ItinRow: flights, Clock times, length, stops/via, Odds for the first flight,
+  operated by, price; tap opens the first flight, hold for Add to Home (the whole trip as one option, raw JSON via
+  HomeSync.plans) or each flight; success haptic). ⋯ menu opens the website's Routes (Anywhere, Shared loads, Cost)
+  in a WebTab. Requests is still the website.
 - Map tab is native: MyMapView (MapKit; synced 'visited' list read/written as raw JSON via /api/sync, home
   airport gold dot + geodesic lines, tap a dot, stats, add by code; home airport from wp.homeAirport, else
   the most common first departure on Home). Its ⋯ menu opens the website's Explore / Saved trips (WebTab

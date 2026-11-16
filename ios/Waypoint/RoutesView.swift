@@ -1,0 +1,321 @@
+import SwiftUI
+
+/// Routes tab, native: from / to / date / stops → the same /api/search as the website (AirLabs routes checked
+/// against the airline's dated schedule, or Google Flights when AirLabs is used up). Tap a result for the
+/// flight; swipe or long-press to add the whole trip to Home. The website's extra Routes views (Anywhere,
+/// Shared loads, Cost) are one tap away in the ⋯ menu.
+struct RoutesView: View {
+    @AppStorage("wp.homeAirport") private var homeCode = ""
+    @AppStorage("wp.routes.to") private var lastTo = ""
+    @State private var from = ""
+    @State private var to = ""
+    @State private var date = Date()
+    @State private var stops = 0
+    @State private var path: [FlightRef] = []
+    @State private var reply: SearchReply?
+    @State private var busy = false
+    @State private var error: String?
+    @State private var note: String?
+    @State private var added = 0
+    @State private var showMore = false
+    @FocusState private var focus: Field?
+    enum Field { case from, to }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            HeroScreen {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Routes").font(.system(size: 32, weight: .bold))
+                    Text("Every way from A to B on a day").font(.subheadline).opacity(0.75)
+                }
+                .padding(.top, 8)
+            } content: {
+                VStack(alignment: .leading, spacing: 16) {
+                    form
+                    if let note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4) }
+                    if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad).padding(.horizontal, 4) }
+                    results
+                }
+            }
+            .keyboardDone("Search") { Task { await search() } }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
+            .navigationDestination(isPresented: $showMore) { WebTab(page: "routes", title: "More route tools") }
+            .overlay(alignment: .topTrailing) {
+                Menu {
+                    Button { showMore = true } label: {
+                        Label("Anywhere, shared loads and cost", systemImage: "ellipsis.circle")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.headline).foregroundStyle(.white)
+                        .frame(width: 40, height: 40).glassEffect(.regular.interactive(), in: .circle)
+                }
+                .padding(.trailing, 16).padding(.top, 4)
+            }
+            .sensoryFeedback(.success, trigger: added)
+            .onAppear {
+                if from.isEmpty { from = homeCode }
+                if to.isEmpty { to = lastTo }
+            }
+        }
+    }
+
+    // MARK: form
+
+    private var form: some View {
+        Panel(title: "Find routes") {
+            HStack(spacing: 8) {
+                codeBox("From", text: $from, field: .from)
+                Button {
+                    let f = from
+                    from = to
+                    to = f
+                } label: {
+                    Image(systemName: "arrow.left.arrow.right").font(.headline)
+                        .frame(width: 40, height: 50)
+                }
+                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                .accessibilityLabel("Swap From and To")
+                .padding(.top, 18)
+                codeBox("To", text: $to, field: .to)
+            }
+            DatePicker("Date", selection: $date, displayedComponents: .date)
+            Picker("Stops", selection: $stops) {
+                Text("Nonstop").tag(0); Text("1 stop").tag(1); Text("2 stops").tag(2)
+            }
+            .pickerStyle(.segmented)
+            Button { Task { await search() } } label: {
+                Group { if busy { ProgressView() } else { Text("Search routes").font(.headline) } }
+                    .frame(maxWidth: .infinity).frame(height: 30)
+            }
+            .buttonStyle(.glassProminent)
+            .disabled(busy || clean(from).count != 3 || clean(to).count != 3)
+        }
+    }
+
+    private func codeBox(_ label: String, text: Binding<String>, field: Field) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            TextField(label == "From" ? "ATL" : "LAX", text: text)
+                .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                .font(.title3.weight(.semibold))
+                .focused($focus, equals: field)
+                .submitLabel(field == .from ? .next : .search)
+                .onSubmit { if field == .from { focus = .to } else { Task { await search() } } }
+                .onChange(of: text.wrappedValue) { _, v in
+                    let c = clean(v)
+                    if c != v { text.wrappedValue = c }
+                    if c.count == 3 && field == .from && clean(to).count < 3 { focus = .to }
+                }
+                .padding(.horizontal, 14).frame(height: 50)
+                .background(Theme.background, in: .rect(cornerRadius: 14))
+        }
+    }
+
+    private func clean(_ s: String) -> String { String(s.uppercased().filter(\.isLetter).prefix(3)) }
+
+    // MARK: results
+
+    @ViewBuilder private var results: some View {
+        if let r = reply {
+            if r.source == "google", let w = r.warnings.first {
+                Text(w).font(.footnote).foregroundStyle(Theme.warn).padding(.horizontal, 4)
+            }
+            if r.itineraries.isEmpty {
+                Text("No flights found for that day with \(stops == 0 ? "no stops" : "up to \(stops) stop\(stops == 1 ? "" : "s")"). Try allowing a stop, or another day.")
+                    .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
+            } else {
+                Text("\(r.itineraries.count) WAY\(r.itineraries.count == 1 ? "" : "S") · TAP FOR DETAILS, HOLD TO ADD TO HOME")
+                    .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4)
+                ForEach(r.itineraries) { it in
+                    Button { open(it) } label: { ItinRow(it: it) }
+                        .buttonStyle(PressStyle(scale: 0.98))
+                        .contextMenu {
+                            Button { Task { await addToHome(it) } } label: { Label("Add to Home", systemImage: "plus") }
+                            ForEach(it.legs, id: \.flight) { l in
+                                Button { path.append(FlightRef(flight: l.flight, date: l.depDate, dep: l.dep)) } label: {
+                                    Label("Open \(l.flight)", systemImage: "airplane")
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    private func open(_ it: Itin) {
+        guard let l = it.legs.first else { return }
+        path.append(FlightRef(flight: l.flight, date: l.depDate, dep: l.dep))
+    }
+
+    // MARK: data
+
+    private func search() async {
+        let f = clean(from), t = clean(to)
+        guard f.count == 3, t.count == 3, f != t else { error = "Enter two different 3-letter airport codes."; return }
+        focus = nil
+        busy = true; error = nil; note = nil
+        defer { busy = false }
+        lastTo = t
+        let iso = Day.iso.string(from: date)
+        var q = ["from": f, "to": t, "date": iso, "maxStops": String(stops)]
+        if Calendar.current.isDateInToday(date) { q["hideDeparted"] = "1" }
+        do {
+            let r: SearchReply = try await API.shared.get("api/search", q)
+            withAnimation(.snappy) { reply = r }
+            if let n = r.quotaNotice { note = n }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    /// The whole trip (all its flights) as one option on Home, in the synced list the website uses.
+    private func addToHome(_ it: Itin) async {
+        guard let first = it.legs.first, let last = it.legs.last else { return }
+        do {
+            var plans = try await HomeSync.plans()
+            let segs: [[String: Any]] = it.legs.map { l in
+                var s: [String: Any] = ["flight": l.flight, "airline": l.airline ?? String(l.flight.prefix(2)), "dep": l.dep, "arr": l.arr,
+                                        "date": l.depDate, "time": l.depTime, "arrTime": l.arrTime]
+                if let v = l.depAbs { s["depAbs"] = v }
+                if let v = l.arrAbs { s["arrAbs"] = v }
+                if let d = l.arrDate { s["arrDate"] = d }
+                if let a = l.aircraft { s["aircraft"] = a }
+                return s
+            }
+            let key = "\(first.dep)|\(last.arr)|\(first.depDate)"
+            let flights = it.legs.map(\.flight)
+            if let i = plans.firstIndex(where: { ($0["key"] as? String) == key }) {
+                var options = plans[i]["options"] as? [[String: Any]] ?? []
+                if options.contains(where: { (($0["segments"] as? [[String: Any]]) ?? []).map { $0["flight"] as? String ?? "" } == flights }) {
+                    note = "\(flights.joined(separator: " + ")) is already on Home."; return
+                }
+                options.append(["segments": segs])
+                plans[i]["options"] = options
+            } else {
+                plans.append(["key": key, "title": "\(first.dep) to \(last.arr), \(Day.pretty(first.depDate))", "options": [["segments": segs]]])
+            }
+            let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": plans])
+            note = "Added \(flights.joined(separator: " + ")) to Home."
+            added += 1
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+// MARK: - search results
+
+struct SearchReply: Decodable {
+    let itineraries: [Itin]
+    let warnings: [String]
+    let source: String?
+    let quotaNotice: String?
+    enum CodingKeys: String, CodingKey { case itineraries, warnings, source, quotaNotice }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        itineraries = ((try? c.decode([Lossy<Itin>].self, forKey: .itineraries)) ?? []).compactMap(\.value)
+        warnings = (try? c.decode([String].self, forKey: .warnings)) ?? []
+        source = c.str(.source)
+        quotaNotice = c.str(.quotaNotice)
+    }
+}
+
+struct Itin: Decodable, Identifiable {
+    let id: String
+    let stops: Int
+    let totalMin: Int
+    let legs: [ItinLeg]
+    let price: Double?
+    enum CodingKeys: String, CodingKey { case id, stops, totalMin, legs, price }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        legs = ((try? c.decode([Lossy<ItinLeg>].self, forKey: .legs)) ?? []).compactMap(\.value)
+        id = c.str(.id) ?? legs.map(\.flight).joined(separator: "-")
+        stops = Int(c.num(.stops) ?? Double(max(0, legs.count - 1)))
+        totalMin = Int(c.num(.totalMin) ?? 0)
+        price = c.num(.price)
+    }
+}
+
+struct ItinLeg: Decodable {
+    let flight, dep, arr, depDate, depTime, arrTime: String
+    let airline, arrDate, aircraft, aircraftName, operatedBy: String?
+    let depAbs, arrAbs: Double?
+    enum CodingKeys: String, CodingKey { case flight, dep, arr, depDate, depTime, arrTime, airline, arrDate, aircraft, aircraftName, operatedBy, depAbs, arrAbs }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard let f = c.str(.flight), let d = c.str(.dep), let a = c.str(.arr), let dd = c.str(.depDate) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "leg"))
+        }
+        flight = f; dep = d; arr = a; depDate = dd
+        depTime = c.str(.depTime) ?? ""; arrTime = c.str(.arrTime) ?? ""
+        airline = c.str(.airline); arrDate = c.str(.arrDate); aircraft = c.str(.aircraft)
+        aircraftName = c.str(.aircraftName); operatedBy = c.str(.operatedBy)
+        depAbs = c.num(.depAbs); arrAbs = c.num(.arrAbs)
+    }
+}
+
+/// One way to get there: times, flights, stops, length and the standby estimate for the first flight.
+private struct ItinRow: View {
+    let it: Itin
+
+    var body: some View {
+        let first = it.legs.first, last = it.legs.last
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                AirlineLogo(code: first?.airline ?? String(first?.flight.prefix(2) ?? ""), size: 30)
+                Text(it.legs.map(\.flight).joined(separator: " + ")).font(.headline).lineLimit(1)
+                Spacer()
+                if let o = Odds.estimate(date: first?.depDate ?? "", time: first?.depTime, aircraft: first?.aircraft) {
+                    Text(o.level.rawValue).font(.caption.weight(.bold))
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(o.color.opacity(0.16), in: .capsule).foregroundStyle(o.color)
+                }
+            }
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(first.map { Clock.show($0.depTime) } ?? "").font(.title3.weight(.bold))
+                    Text(first?.dep ?? "").font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+                VStack(spacing: 2) {
+                    Text(duration).font(.subheadline.weight(.semibold))
+                    Text(stopsText).font(.caption).foregroundStyle(it.stops == 0 ? Theme.ok : .secondary)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text(last.map { Clock.show($0.arrTime) } ?? "").font(.title3.weight(.bold))
+                        if plusDays > 0 { Text("+\(plusDays)").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
+                    }
+                    Text(last?.arr ?? "").font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            if let extra = extraLine {
+                Text(extra).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .padding(16)
+        .background(Theme.card, in: .rect(cornerRadius: 20))
+        .shadow(color: Theme.shadow, radius: 10, y: 4)
+        .foregroundStyle(.primary)
+    }
+
+    private var duration: String {
+        let h = it.totalMin / 60, m = it.totalMin % 60
+        return h > 0 ? "\(h)h \(String(format: "%02d", m))m" : "\(m)m"
+    }
+    private var stopsText: String {
+        if it.stops == 0 { return "Nonstop" }
+        let via = it.legs.dropLast().map(\.arr).joined(separator: ", ")
+        return "\(it.stops) stop\(it.stops == 1 ? "" : "s") · \(via)"
+    }
+    private var plusDays: Int {
+        guard let a = it.legs.first?.depDate, let b = it.legs.last?.arrDate,
+              let x = Day.iso.date(from: a), let y = Day.iso.date(from: b) else { return 0 }
+        return max(0, Int((y.timeIntervalSince(x) / 86400).rounded()))
+    }
+    private var extraLine: String? {
+        var parts: [String] = []
+        if let op = it.legs.compactMap(\.operatedBy).first { parts.append("Operated by \(op)") }
+        if let p = it.price { parts.append("from $\(Int(p.rounded()))") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
