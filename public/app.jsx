@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.120';
+const APP_VERSION = '2026-10-03.121';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -533,6 +533,36 @@ async function apiCached(path, params, settings, ttlMs) {
     pruneHttpCache(5);
   }
   return v;
+}
+// A fresh lookup that also replaces the phone's saved copy, so a later apiCached can't hand back an older one.
+async function apiFresh(path, params, settings) {
+  const v = await api(path, params);
+  if (v && v.quotaNotice) return v;
+  const clean = Object.entries(params || {}).filter(([, x]) => x !== '' && x != null);
+  try {
+    localStorage.setItem(`${HTTP_CACHE}${path}?${new URLSearchParams(clean)}${settings.hasAdb ? '&adb' : ''}`, JSON.stringify({ t: Date.now(), v }));
+    pruneHttpCache();
+  } catch { pruneHttpCache(5); }
+  return v;
+}
+
+// Home remembers the last live status it saw for each flight (on this phone, a day at most), so opening
+// the site shows it at once instead of the timetable times until the next check comes back.
+const HOME_STATUS = 'wp.homeStatus';
+function loadHomeStatus() {
+  try {
+    const all = JSON.parse(localStorage.getItem(HOME_STATUS) || '{}');
+    const out = {};
+    for (const [k, v] of Object.entries(all)) if (v && v.at && Date.now() - v.at < 24 * 3600e3) out[k] = v;
+    return out;
+  } catch { return {}; }
+}
+function saveHomeStatus(status, keep) {
+  try {
+    const out = {};
+    for (const [k, v] of Object.entries(status)) if (keep.has(k) && v && !v.error && !v.missing) out[k] = v;
+    localStorage.setItem(HOME_STATUS, JSON.stringify(out));
+  } catch {}
 }
 
 /* ---------- small pieces ---------- */
@@ -4349,8 +4379,12 @@ function optionTrouble(o, status, settings) {
 }
 
 function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, onEnableAlerts, onCost, onStatus }) {
-  const [status, setStatus] = useState({});
+  const [status, setStatus] = useState(() => (shareId ? {} : loadHomeStatus()));
   useEffect(() => { if (onStatus) onStatus(status); }, [status]);
+  useEffect(() => {
+    if (shareId || !plans.length) return; // trips not loaded yet: keep what's saved
+    saveHomeStatus(status, new Set(plans.flatMap(p => p.options.flatMap(o => o.segments.map(segKey)))));
+  }, [status, plans]);
   const wxFor = useTripWeather(plans, status, settings);
   const [busy, setBusy] = useState('');
 
@@ -4403,7 +4437,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
     try {
       const d = shareId
         ? await api('/api/flight', { flight: s.flight, date: s.date }, '', 'GET', { 'X-Share-Id': shareId })
-        : fresh ? await api('/api/flight', { flight: s.flight, date: s.date })
+        : fresh ? await apiFresh('/api/flight', { flight: s.flight, date: s.date }, settings)
           : await apiCached('/api/flight', { flight: s.flight, date: s.date }, settings, 5 * 60e3);
       if (d.adbCheck?.found === false) return { missing: true };
       const e = d.legs.find(x => x.dep === s.dep) || d.legs[0];
@@ -4418,6 +4452,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
         arrSched: e.airlineSchedule?.schedArr || t.schedArr?.time,
         arrDelay: t.arrDelay,
         depAbs: e.depAbs, arrAbs: e.arrAbs, duration: e.duration,
+        at: Date.now(),
       };
     } catch (err) {
       return { error: err.message };
@@ -4434,7 +4469,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
       if (seen.has(k)) continue;
       seen.add(k);
       const v = await liveFor(s, fresh);
-      if (!fresh && v.error) continue; // quiet background update: keep what we had
+      if (!fresh && (v.error || v.missing)) continue; // quiet background update: keep what we had
       setStatus(prev => ({ ...prev, [k]: v }));
     }
     if (fresh) setBusy('');

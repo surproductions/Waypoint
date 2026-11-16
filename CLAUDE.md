@@ -163,6 +163,11 @@ iPhone (often saved to the Home Screen).
   open (on open, then every 5 min) through apiCached's 5-minute phone cache; Refresh live status
   fetches every flight in a trip fresh. Tapping a card opens it in the Flights tab (flightRequest,
   same cache), so another flight is one lookup away.
+  Home remembers the last live status per flight on the phone (localStorage wp.homeStatus, segKey → the liveFor
+  result with `at`, kept a day, only flights still on Home; not for family links), so opening the site shows
+  the last delay at once instead of the timetable. Refresh live status uses apiFresh, which also replaces the
+  phone's 5-minute copy so the background check can't bring back an older one; a quiet check that fails or
+  finds nothing keeps what was shown.
   Removing a flight or trip asks first (window.confirm); "Select flights to delete" picks options
   (or whole trips, or Select all) and deletes them after one confirm. Options leave Home by
   themselves 2 hours after their last flight lands (live landing time when known; a flight with
