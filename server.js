@@ -52,7 +52,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.137';
+const VERSION = '2026-10-03.138';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -1526,6 +1526,10 @@ function adbToLive(m, flight) {
 
 // Live status for a flight number on a local date, from the first service that can answer:
 // FlightAware (if its key is set) → AirLabs → AeroDataBox. Returns AirLabs-shaped records (one per leg).
+// Last landing time worked out from a plane's position, per flight (see liveRecords).
+const etaMemo = new Map();
+setInterval(() => { for (const [k, v] of etaMemo) if (Date.now() - v.at > 14 * 3600e3) etaMemo.delete(k); }, 3600e3).unref();
+
 async function liveRecords(flight, date, stats) {
   const onDate = r => r && r.dep_iata && String(r.dep_time || '').slice(0, 10) === date;
   const fa = keys.get('flightaware');
@@ -1728,30 +1732,62 @@ app.get('/api/flight', wrap(async (req, res) => {
 
   // Landing time from where the plane is now. Most flight data just carries the departure delay over to the
   // arrival (left 37 min late → lands 37 min late), but long flights often make time up with tailwinds; the
-  // plane's own screen counts down from its position and speed. So while it's cruising, work it out the same
-  // way: miles left ÷ ground speed, plus about 20 minutes to descend, land and taxi to the gate.
+  // plane's own screen counts down from its position and speed. So work it out the same way: while cruising,
+  // miles left ÷ ground speed, plus about 20 minutes to descend, land and taxi to the gate; once it's coming
+  // down (under 150 nm or below 15,000 ft), the remaining track with a little allowance for the approach
+  // pattern, at least a minute per 1,500 ft still to lose, plus about 8 minutes to land and taxi.
   // FlightAware's estimate already does this, so it's kept.
-  for (const e of entries) {
-    const p = e.position;
-    if (!p || e.liveSource === 'FlightAware' || e.status === 'landed' || e.status === 'cancelled') continue;
-    if (!(p.speedKt > 250) || !(p.altFt > 15000)) continue;
-    const b = places.info(e.arr);
-    if (!b) continue;
+  // Each answer is remembered (etapos:, 14 h), so when the plane later flies out of receiver range over an
+  // ocean, the last position-based landing time is used instead of the timetable plus the departure delay.
+  const nmTo = (p, b) => {
     const toRad = d => (d * Math.PI) / 180;
     const dLat = toRad(b.lat - p.lat), dLon = toRad(b.lon - p.lng);
     const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(p.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon / 2) ** 2;
-    const nm = 3440.065 * 2 * Math.asin(Math.sqrt(h));
-    if (nm < 150) continue; // already coming down: speeds change too much to say
-    const eta = Date.now() + (nm / p.speedKt) * 3600e3 + 20 * 60e3;
-    // Only trust it when it's in a sensible range of what was planned.
-    if (!e.schedArrAbs || eta < e.schedArrAbs - 90 * 60e3 || eta > e.schedArrAbs + 4 * 3600e3) continue;
+    return 3440.065 * 2 * Math.asin(Math.sqrt(h));
+  };
+  const setEta = (e, eta, from) => {
+    const b = places.info(e.arr);
+    const local = b && flightAware.local(new Date(eta).toISOString(), b.tz);
+    if (!local) return false;
     e.arrAbs = eta;
-    const local = flightAware.local(new Date(eta).toISOString(), b.tz);
-    if (local) e.times.estArr = { date: local.slice(0, 10), time: local.slice(11, 16) };
+    e.times.estArr = { date: local.slice(0, 10), time: local.slice(11, 16) };
     e.times.arrDelay = Math.max(0, Math.round((eta - e.schedArrAbs) / 60000));
     if (e.position) e.position.etaMin = Math.round((eta - Date.now()) / 60000);
-    e.etaFrom = 'position';
+    e.etaFrom = from;
+    return true;
+  };
+  const etaKey = e => `etapos:${flight}:${e.dep}:${e.schedDepAbs || date}`;
+  for (const e of entries) {
+    const p = e.position;
+    if (!p || p.onGround || e.liveSource === 'FlightAware' || e.status === 'landed' || e.status === 'cancelled' || !e.schedArrAbs) continue;
+    if (!(p.speedKt > 80) || p.lat == null || p.lng == null) continue;
+    const b = places.info(e.arr);
+    if (!b) continue;
+    const nm = nmTo(p, b);
+    let eta;
+    if (nm >= 150 && p.speedKt > 250 && p.altFt > 15000) {
+      eta = Date.now() + (nm / p.speedKt) * 3600e3 + 20 * 60e3;
+    } else if (nm < 250) {
+      const flyMin = Math.max((nm * 1.25 / Math.max(160, Math.min(p.speedKt, 320))) * 60, (p.altFt || 0) / 1500);
+      eta = Date.now() + (flyMin + 8) * 60e3;
+    } else continue; // climbing or slowed far from the airport: too early to say
+    // Only trust it when it's in a sensible range of what was planned.
+    if (eta < e.schedArrAbs - 120 * 60e3 || eta > e.schedArrAbs + 4 * 3600e3) continue;
+    if (!setEta(e, eta, 'position')) continue;
+    const memo = { eta, at: Date.now() };
+    etaMemo.set(etaKey(e), memo);
+    store.set(etaKey(e), memo, 14 * 3600).catch(() => {});
   }
+  // No position now, but one was seen earlier on this flight: keep that landing time (out over an ocean the
+  // plane usually holds its speed, so it's still a far better guess than the timetable).
+  await Promise.all(entries.map(async e => {
+    if (e.etaFrom || e.liveSource === 'FlightAware' || !e.schedArrAbs) return;
+    if (!['active', 'en-route', 'started'].includes(String(e.status || '').toLowerCase())) return;
+    const k = etaKey(e);
+    const m = etaMemo.get(k) || await store.get(k).catch(() => undefined);
+    if (!m || !(m.eta > Date.now() - 10 * 60e3) || Date.now() - m.at > 12 * 3600e3) return;
+    setEta(e, Math.max(m.eta, Date.now() + 5 * 60e3), 'position');
+  }));
   // No position (over an ocean nobody's receivers reach): use the airline schedule service's own predicted or
   // revised landing time when it has one, rather than the departure delay carried over.
   for (const e of entries) {

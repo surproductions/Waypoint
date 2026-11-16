@@ -202,7 +202,8 @@ iPhone (often saved to the Home Screen).
   same cache), so another flight is one lookup away.
   Home remembers the last live status per flight on the phone (localStorage wp.homeStatus, segKey → the liveFor
   result with `at`, kept a day, only flights still on Home; not for family links), so opening the site shows
-  the last delay at once instead of the timetable. Refresh live status uses apiFresh, which also replaces the
+  the last delay at once instead of the timetable. Coming back to the page (visibilitychange/pageshow/focus, 45 s apart) checks at once instead of waiting for the
+  5-minute timer, and a trip's flights are fetched in parallel. Refresh live status uses apiFresh, which also replaces the
   phone's 5-minute copy so the background check can't bring back an older one; a quiet check that fails or
   finds nothing keeps what was shown.
   Home layout (Nov 2026, the user found it cluttered): each trip's heading is a blue date tile (.trip-date, month
@@ -447,7 +448,9 @@ iPhone (often saved to the Home Screen).
   "Plane position from the OpenSky Network" (liveSource, position.source). While cruising (alt > 15,000 ft, speed > 250 kt, 150+ nm out) and the
   source isn't FlightAware, /api/flight sets the landing time from position: nm left ÷ ground speed + 20 min
   (descent, landing, taxi), accepted if within 90 min early / 4 h late of schedule (etaFrom 'position';
-  times.estArr, arrDelay, arrAbs, position.etaMin). Otherwise providers just carry the departure delay over to
+  times.estArr, arrDelay, arrAbs, position.etaMin). Coming down (under 150 nm or below 15,000 ft, within 250 nm): track × 1.25 at
+  160–320 kt, at least 1 min per 1,500 ft, + 8 min. Each position ETA is remembered (etaMemo + Upstash etapos:<flight>:<dep>:<schedDepAbs>,
+  14 h) and reused when a later look has no position (oceanic), before the schedule/departure fallbacks. Otherwise providers just carry the departure delay over to
   the arrival. Client: live depAbs/arrAbs already include delays (HomeHero, PlanFlightCard add the delay only
   to saved schedule times). With no position (oceanic), an airborne flight takes AeroDataBox's predictedTime, else
   revisedTime, for the arrival when it differs 5+ min (etaFrom 'schedule'). Then, unless FlightAware or position

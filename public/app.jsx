@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.137';
+const APP_VERSION = '2026-10-03.138';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4720,15 +4720,16 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
     if (fresh) setBusy(plan.key);
     const segs = plan.options.flatMap(o => o.segments)
       .filter(s => fresh || isLiveWindow(s));
+    // All flights at once (one after another made the last ones wait for every lookup before them).
     const seen = new Set();
-    for (const s of segs) {
+    await Promise.all(segs.map(async s => {
       const k = segKey(s);
-      if (seen.has(k)) continue;
+      if (seen.has(k)) return;
       seen.add(k);
       const v = await liveFor(s, fresh);
-      if (!fresh && (v.error || v.missing)) continue; // quiet background update: keep what we had
+      if (!fresh && (v.error || v.missing)) return; // quiet background update: keep what we had
       setStatus(prev => ({ ...prev, [k]: v }));
-    }
+    }));
     if (fresh) setBusy('');
   }
 
@@ -4742,10 +4743,23 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
   const liveKey = plans.flatMap(p => p.options.flatMap(o => o.segments)).filter(isLiveWindow).map(segKey).join(',');
   useEffect(() => {
     if (!active || !liveKey || (!settings.hasAirLabs && !settings.hasAdb && !shareId)) return undefined;
-    const run = () => plans.forEach(p => refresh(p, false));
+    let last = 0;
+    const run = () => { last = Date.now(); plans.forEach(p => refresh(p, false)); };
     run();
     const id = setInterval(run, 5 * 60e3);
-    return () => clearInterval(id);
+    // Coming back to the page (switching back to Safari, unlocking the phone, or the Home Screen app
+    // waking up): check straight away rather than waiting for the 5-minute timer, which a phone pauses
+    // while the page is in the background.
+    const back = () => { if (document.visibilityState === 'visible' && Date.now() - last > 45e3) run(); };
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('pageshow', back);
+    window.addEventListener('focus', back);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', back);
+      window.removeEventListener('pageshow', back);
+      window.removeEventListener('focus', back);
+    };
   }, [active, liveKey]);
 
   // Pull down at the top of Home to refresh: fresh live status for the flights around now (the ones
