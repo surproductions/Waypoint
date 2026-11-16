@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.128';
+const APP_VERSION = '2026-10-03.129';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2128,6 +2128,16 @@ function greatCircle([la1, lo1], [la2, lo2], n = 64) {
   }
   return out;
 }
+// A world map shows each place once, so a line that crosses the date line is drawn in two pieces
+// (one to each edge) instead of a streak straight across the whole map.
+const splitAtDateLine = pts => {
+  const parts = [[]];
+  pts.forEach((p, i) => {
+    if (i && Math.abs(p[1] - pts[i - 1][1]) > 180) parts.push([]);
+    parts[parts.length - 1].push(p);
+  });
+  return parts;
+};
 const bearing = ([la1, lo1], [la2, lo2]) => {
   const r = Math.PI / 180;
   const y = Math.sin((lo2 - lo1) * r) * Math.cos(la2 * r);
@@ -2178,21 +2188,30 @@ function FlightMap({ e }) {
       };
       use(0);
 
+      // Across the Pacific the line must not jump to the other side of the map: keep each point's longitude
+      // next to the one before it (so 170, 179, 188… instead of 170, 179, -172), and draw everything else
+      // (airport dots, plane, city names) on that same side.
       const pts = greatCircle([A.lat, A.lon], [B.lat, B.lon]);
+      for (let i = 1; i < pts.length; i++) {
+        while (pts[i][1] - pts[i - 1][1] > 180) pts[i][1] -= 360;
+        while (pts[i][1] - pts[i - 1][1] < -180) pts[i][1] += 360;
+      }
+      const midLon = (pts[0][1] + pts[pts.length - 1][1]) / 2;
+      const near = lon => { let x = lon; while (x - midLon > 180) x -= 360; while (x - midLon < -180) x += 360; return x; };
       const prog = e.position?.percent != null ? Math.min(1, Math.max(0, e.position.percent / 100)) : flightClock(e).progress;
       const k = Math.round(prog * (pts.length - 1));
       // Flown part solid, the rest dashed; a soft glow underneath like Apple's route lines.
       L.polyline(pts, { color: '#ffffff', weight: 7, opacity: 0.18 }).addTo(map);
       if (k > 0) L.polyline(pts.slice(0, k + 1), { color: '#5AB2FF', weight: 3.5, opacity: 1 }).addTo(map);
       if (k < pts.length - 1) L.polyline(pts.slice(k), { color: '#CFE6FF', weight: 3, opacity: 0.95, dashArray: '2 8', lineCap: 'round' }).addTo(map);
-      [A, B].forEach(p => L.circleMarker([p.lat, p.lon], { radius: 7, color: '#ffffff', weight: 3, fillColor: '#2F8CFF', fillOpacity: 1 })
+      [A, B].forEach(p => L.circleMarker([p.lat, near(p.lon)], { radius: 7, color: '#ffffff', weight: 3, fillColor: '#2F8CFF', fillOpacity: 1 })
         .addTo(map).bindTooltip(p.code, { permanent: true, direction: 'top', offset: [0, -9], className: 'map-label' }));
 
       // The plane is always on the route: at the start before departure, moving along it
       // in the air (live position when the airline reports one), at the end once landed.
       // Nudge it a little along the line at either end so it doesn't hide the airport dot.
       const kp = Math.min(pts.length - 4, Math.max(3, k));
-      const pos = live ? [live[0], live[1]] : pts[kp];
+      const pos = live ? [live[0], near(live[1])] : pts[kp];
       const head = live && live[2] != null ? live[2]
         : bearing(pts[kp - 1], pts[kp + 1]);
       L.marker(pos, {
@@ -2213,14 +2232,15 @@ function FlightMap({ e }) {
         const view = map.getBounds();
         // Airport dots and their code boxes above them are taken.
         const used = [A, B].flatMap(p => {
-          const d = map.latLngToContainerPoint([p.lat, p.lon]);
+          const d = map.latLngToContainerPoint([p.lat, near(p.lon)]);
           return [d, { x: d.x, y: d.y - 28 }, { x: d.x - 40, y: d.y - 28 }, { x: d.x - 40, y: d.y }];
         });
         const seen = new Set([A.city, B.city].filter(Boolean));
         let n = 0;
         for (const row of places.airports) {
           if (n >= 7) break;
-          const [, city, , , routes, lat, lon] = row;
+          const [, city, , , routes, lat, lon0] = row;
+          const lon = lon0 == null ? lon0 : near(lon0);
           if (lat == null || !city || seen.has(city) || routes < 40 || !view.contains([lat, lon])) continue;
           const pt = map.latLngToContainerPoint([lat, lon]);
           const size = map.getSize();
@@ -2694,7 +2714,7 @@ function PlacesWorldMap({ visited, home }) {
       // Thin lines from your home airport to each place, like a travel map.
       if (home) {
         visited.filter(v => v.code !== home.code).forEach(v => {
-          L.polyline(greatCircle([home.lat, home.lon], [v.lat, v.lon], 48), { color: '#CFE6FF', weight: 1.5, opacity: 0.55, interactive: false }).addTo(map);
+          L.polyline(splitAtDateLine(greatCircle([home.lat, home.lon], [v.lat, v.lon], 48)), { color: '#CFE6FF', weight: 1.5, opacity: 0.55, interactive: false }).addTo(map);
         });
       }
       // Every place gets a code label; labels that would cover another are hidden until you

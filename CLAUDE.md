@@ -235,7 +235,9 @@ iPhone (often saved to the Home Screen).
   an Apple Maps look without MapKit: NASA GIBS BlueMarble_ShadedRelief_Bathymetry daytime
   imagery (free, no key, native zoom 8) in both themes, falling back after 3 tile errors to
   OpenStreetMap; big-city labels from /api/airports/list (rows carry lat/lon); the plane
-  sits on the route (live position, else by time; nudged off the end dots); credits are
+  sits on the route (live position, else by time; nudged off the end dots); routes across the Pacific keep their
+  longitudes continuous (179, 188… not -172) and dots, plane and city names use near(lon), so the map shows one
+  arc over the ocean; My map splits such lines at the date line (splitAtDateLine); credits are
   behind a small "i" button (keep it; NASA/OSM ask for attribution); no extra
   API calls beyond /api/flight (cached 5 min on the phone).
 - Flight status pills (flightStatus/StatusPill in app.jsx): Cancelled, Diverted, Delayed Nm,
