@@ -143,12 +143,7 @@ struct HomeView: View {
                 }
             }
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
-            .fullScreenCover(isPresented: $showSettings) {
-                NavigationStack {
-                    WebTab(page: "settings", title: "Settings")
-                        .toolbar { Button("Done") { showSettings = false } }
-                }
-            }
+            .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showNotifications) { NotificationSettingsView() }
             .confirmationDialog("Sign out of Waypoint on this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { await app.signOut() } }

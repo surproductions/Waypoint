@@ -563,6 +563,13 @@ iPhone (often saved to the Home Screen).
 - Deleting in the app always asks first (confirmationDialog): Home trips/options (TripSection ⋯ menu or
   long-press a card → removes the option, or the trip, from the synced plans list as raw JSON), My map
   places, bell notifications (one or Clear all), Sign out.
+- Settings in the app is native: SettingsView (sheet from the profile menu's All settings): name (POST
+  /api/auth/name), email, Appearance + Time format, home airport (checked against the airport list), usual airline,
+  employee travel site (UserDefaults wp.homeAirport / wp.homeAirline / wp.loadsUrl; blank = Delta's), Notifications
+  sheet, lookups today (/api/quota) and Claude credits (/api/credits), Your devices (GET/DELETE /api/auth/devices),
+  "More settings" → the website's Settings in a WebTab, Sign out. WebTab injects a document-start script copying
+  theme, clock, homeAirport, homeAirline, loadsUrl from UserDefaults into the site's waypoint.settings.v1; the site
+  posts homeAirline and loadsUrl back with theme/homeAirport/clock.
 - Notifications in the app: NotificationPrompt shows once after sign-in (wp.notifyAsked) before iPhone's
   own question; profile picture → Notifications (NotificationSettingsView): on/off for this iPhone (off =
   DELETE /api/apns/register/<token>, wp.notify), "Send a test notification" (POST /api/apns/test when

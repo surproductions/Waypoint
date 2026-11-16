@@ -266,7 +266,7 @@ struct FlightDetailView: View {
     private func openTravelSite() {
         UIPasteboard.general.string = ref.flight
         note = "Copied \(ref.flight). Search \(leg?.dep ?? "") to \(leg?.arr ?? ""), \(Day.pretty(ref.date)) on your travel site."
-        if let url = URL(string: UserDefaults.standard.string(forKey: "wp.loadsUrl") ?? "https://travelnet.delta.com/user") {
+        if let url = URL(string: (UserDefaults.standard.string(forKey: "wp.loadsUrl")).flatMap { $0.isEmpty ? nil : $0 } ?? "https://travelnet.delta.com/user") {
             UIApplication.shared.open(url)
         }
     }

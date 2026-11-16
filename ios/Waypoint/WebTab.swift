@@ -75,6 +75,9 @@ private struct WebPage: UIViewRepresentable {
         cfg.applicationNameForUserAgent = "WaypointApp/1.0 Mobile/15E148 Safari/604.1"
         cfg.allowsInlineMediaPlayback = true
         cfg.userContentController.add(WeakHandler(context.coordinator), name: "wp")
+        // Settings chosen in the app's own Settings reach the website pages too: before each page loads,
+        // copy them into the site's saved settings (waypoint.settings.v1).
+        cfg.userContentController.addUserScript(WKUserScript(source: Self.settingsScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = WKWebView(frame: .zero, configuration: cfg)
         web.isOpaque = false
         web.backgroundColor = UIColor(named: "LaunchBackground")
@@ -89,6 +92,16 @@ private struct WebPage: UIViewRepresentable {
         context.coordinator.load(page: page)
         context.coordinator.lastReload = reload
         return web
+    }
+
+    static func settingsScript() -> String {
+        let d = UserDefaults.standard
+        var native: [String: String] = [:]
+        for (key, field) in [("wp.theme", "theme"), (Clock.key, "clock"), ("wp.homeAirport", "homeAirport"), ("wp.homeAirline", "homeAirline"), ("wp.loadsUrl", "loadsUrl")] {
+            if let v = d.string(forKey: key) { native[field] = v }
+        }
+        let json = (try? JSONSerialization.data(withJSONObject: native)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        return "try{var k='waypoint.settings.v1',s=JSON.parse(localStorage.getItem(k)||'{}'),n=\(json);for(var x in n){if(n[x]!==''||x==='loadsUrl')s[x]=n[x]}localStorage.setItem(k,JSON.stringify(s))}catch(e){}"
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {
@@ -139,6 +152,8 @@ private struct WebPage: UIViewRepresentable {
             if let c = body["clock"] as? String, ["12", "24"].contains(c), UserDefaults.standard.string(forKey: Clock.key) != c {
                 UserDefaults.standard.set(c, forKey: Clock.key)
             }
+            if let a = body["homeAirline"] as? String, a.count <= 2 { UserDefaults.standard.set(a, forKey: "wp.homeAirline") }
+            if let l = body["loadsUrl"] as? String, l.count < 500 { UserDefaults.standard.set(l, forKey: "wp.loadsUrl") }
             if let h = body["homeAirport"] as? String, h.count == 3 {
                 UserDefaults.standard.set(h, forKey: "wp.homeAirport")
             }

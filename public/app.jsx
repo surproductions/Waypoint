@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.134';
+const APP_VERSION = '2026-10-03.135';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -8175,8 +8175,8 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   // iPhone app: tell it the Appearance and home airport (its own screens follow them), and let its
   // Appearance menu change ours.
   useEffect(() => {
-    try { window.webkit?.messageHandlers?.wp?.postMessage({ theme: stored.theme || 'system', homeAirport: stored.homeAirport || '', avatarColor: avatarColor(stored, account), clock: stored.clock || '12' }); } catch {}
-  }, [stored.theme, stored.homeAirport, stored.avatarColor, stored.clock, account?.id]);
+    try { window.webkit?.messageHandlers?.wp?.postMessage({ theme: stored.theme || 'system', homeAirport: stored.homeAirport || '', homeAirline: stored.homeAirline || '', loadsUrl: stored.loadsUrl || '', avatarColor: avatarColor(stored, account), clock: stored.clock || '12' }); } catch {}
+  }, [stored.theme, stored.homeAirport, stored.homeAirline, stored.loadsUrl, stored.avatarColor, stored.clock, account?.id]);
   useEffect(() => { if (IN_APP) { window.__wpSetTheme = t => update({ theme: t }); window.__wpSetClock = c => update({ clock: c === '24' ? '24' : '12' }); } }, []);
   // Time format is saved on the account (it also decides how notifications are written), so pick up a
   // change made on another device or in the iPhone app.
