@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.136';
+const APP_VERSION = '2026-10-03.137';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1878,23 +1878,48 @@ function Hold({ onHold, className, children }) {
   const h = useLongPress(() => onHold && onHold());
   return <div className={className} {...(onHold ? h : {})}>{children}</div>;
 }
+// Press-and-hold. On a phone it has to tell a hold apart from scrolling: a finger that lands to stop the page
+// gliding, or that drifts a little as the page starts to move, must never open the menu. So a hold only
+// counts when the page hasn't scrolled for a moment before the finger landed, the finger stays within a few
+// pixels, nothing scrolls while it's down, and it lasts 600 ms.
+let lastScrollAt = 0;
+if (typeof document !== 'undefined') {
+  document.addEventListener('scroll', () => { lastScrollAt = Date.now(); }, { capture: true, passive: true });
+}
 function useLongPress(cb) {
   const t = React.useRef(null);
   const fired = React.useRef(false);
+  const at = React.useRef(null);
+  const cancel = () => { clearTimeout(t.current); t.current = null; at.current = null; };
   const start = e => {
     fired.current = false;
+    cancel();
+    if (e.touches && e.touches.length > 1) return;
+    const now = Date.now();
+    if (now - lastScrollAt < 700) return; // this touch is stopping a scroll, not a hold
     const p = e.touches ? e.touches[0] : e;
-    const x = p.clientX, y = p.clientY;
-    clearTimeout(t.current);
-    t.current = setTimeout(() => { fired.current = true; haptic(); cb(); }, 480);
-    t.current.x = x; t.current.y = y;
+    at.current = { x: p.clientX, y: p.clientY, since: now };
+    t.current = setTimeout(() => {
+      const a = at.current;
+      cancel();
+      if (!a || lastScrollAt >= a.since) return; // the page moved while the finger was down
+      fired.current = true; haptic(); cb();
+    }, 600);
   };
-  const cancel = () => clearTimeout(t.current);
   return {
     onTouchStart: start,
-    onTouchMove: e => { const p = e.touches[0]; if (t.current && (Math.abs(p.clientX - t.current.x) > 10 || Math.abs(p.clientY - t.current.y) > 10)) cancel(); },
+    onTouchMove: e => {
+      const p = e.touches[0], a = at.current;
+      if (a && (Math.abs(p.clientX - a.x) > 6 || Math.abs(p.clientY - a.y) > 6)) cancel();
+    },
     onTouchEnd: cancel,
-    onContextMenu: e => { e.preventDefault(); cancel(); fired.current = true; cb(); },
+    onTouchCancel: cancel,
+    onContextMenu: e => {
+      e.preventDefault();
+      // Phones that also send this on a hold: the timer above already decided.
+      if (e.nativeEvent?.pointerType === 'touch' || at.current || fired.current || Date.now() - lastScrollAt < 700) return;
+      cancel(); fired.current = true; cb();
+    },
     // Swallow the tap that ends a long press so it doesn't also open the flight.
     onClickCapture: e => { if (fired.current) { e.stopPropagation(); e.preventDefault(); fired.current = false; } },
   };
@@ -7537,7 +7562,12 @@ const ICON = {
   requests: <path fillRule="evenodd" d="M5.2 3.8h13.6A2.2 2.2 0 0 1 21 6v8.9a2.2 2.2 0 0 1-2.2 2.2h-7.6l-4.6 3.6a.9.9 0 0 1-1.45-.71V17.1h-.03A2.2 2.2 0 0 1 3 14.9V6a2.2 2.2 0 0 1 2.2-2.2ZM8 9.2a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Zm4 0a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Zm4 0a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Z" />,
   settings: <path fillRule="evenodd" d="M10.6 2.5h2.8l.5 2.6a7.4 7.4 0 0 1 1.9 1.1l2.5-.9 1.4 2.4-2 1.7a7.6 7.6 0 0 1 0 2.2l2 1.7-1.4 2.4-2.5-.9a7.4 7.4 0 0 1-1.9 1.1l-.5 2.6h-2.8l-.5-2.6a7.4 7.4 0 0 1-1.9-1.1l-2.5.9-1.4-2.4 2-1.7a7.6 7.6 0 0 1 0-2.2l-2-1.7 1.4-2.4 2.5.9a7.4 7.4 0 0 1 1.9-1.1Zm1.4 6.6a2.9 2.9 0 1 0 0 5.8 2.9 2.9 0 0 0 0-5.8Z" transform="translate(0 1)" />,
   info: <path fillRule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19Zm-1.1 8.3v6.4h2.2v-6.4Zm1.1-4.3a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Z" />,
-  ask: <path fillRule="evenodd" d="M12 3c5 0 9 3.4 9 7.6s-4 7.6-9 7.6c-.9 0-1.8-.1-2.6-.33L5.3 20.2a.8.8 0 0 1-1.2-.82l.62-3.2C3.64 14.9 3 13.3 3 10.6 3 6.4 7 3 12 3Zm-3.6 6.4a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Zm3.6 0a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Zm3.6 0a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Z" />,
+  ask: (
+    <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3.8c4.7 0 8.4 3.1 8.4 7s-3.7 7-8.4 7c-.9 0-1.8-.1-2.6-.35L5.6 19.6c-.4.2-.8-.1-.7-.55l.6-2.9C4.3 14.9 3.6 13 3.6 10.8c0-3.9 3.7-7 8.4-7Z" />
+      <path d="M8.4 10.9h.01M12 10.9h.01M15.6 10.9h.01" strokeWidth="2.4" />
+    </g>
+  ),
   bell: (
     <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d="M6 10a6 6 0 0 1 12 0c0 4.2 1.4 5.8 2.2 6.6.3.3.1.9-.4.9H4.2c-.5 0-.7-.6-.4-.9C4.6 15.8 6 14.2 6 10Z" />

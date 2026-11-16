@@ -98,7 +98,7 @@ iPhone (often saved to the Home Screen).
   slightly when pressed; sheets slide up with a grab handle; menus, toast and the tab bar spring in; the
   status dot of a flight in the air pulses. prefers-reduced-motion turns all of it off.
 - Icons: one solid, rounded style (ICON map + <Icon name>, even-odd cut-outs) for the tab bar
-  (home, routes, flights, map, requests) and header (info, ask, bell, plus). Exception: the bell is a thin outline
+  (home, routes, flights, map, requests) and header (info, ask, bell, plus). Exception: the bell and the Ask Waypoint chat bubble are thin outlines
   (stroke 1.8, like the banking-app reference; the iPhone app uses SF Symbol "bell", regular weight). Inside buttons and text use
   <InlineIcon name> (same icons, currentColor, .inline-icon), never colored emoji (no 🔔 ✈ ⏰ 👍).
 - Boxes: every input/select is 50px tall (styles.css end) so side-by-side boxes line up; labels in
@@ -215,7 +215,8 @@ iPhone (often saved to the Home Screen).
   "Where can I go?" results are kept 30 min on the phone; a saved one says so with "Check again" (apiFresh), and
   a new APP_VERSION drops every saved lookup except /api/flight once (wp.httpVer).
   Each option row is Loads + a ••• button; it and press-and-hold on a card (Hold / useLongPress, right-click
-  on desktop) open optionMenu via askActions: I flew this, Open flight details, Move up / Make first choice /
+  on desktop; a hold needs 600 ms, no scroll in the 700 ms before the finger lands or while it's down (lastScrollAt,
+  a capture scroll listener) and under 6 px of drift, so stopping or starting a scroll never opens it) open optionMenu via askActions: I flew this, Open flight details, Move up / Make first choice /
   Move down, Remove. The trip's chips are Share with family, Cost, More ••• (Update every flight now, Checklist
   and travel companions, Turn on phone alerts, Delete trip). askActions(title, [{label, danger, run}]) is the
   bottom choices sheet (ActionsHost next to ConfirmHost). The blue top shows "Next trip" by date when no flight
