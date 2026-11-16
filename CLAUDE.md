@@ -168,6 +168,15 @@ iPhone (often saved to the Home Screen).
   the last delay at once instead of the timetable. Refresh live status uses apiFresh, which also replaces the
   phone's 5-minute copy so the background check can't bring back an older one; a quiet check that fails or
   finds nothing keeps what was shown.
+  Home layout (Nov 2026, the user found it cluttered): each trip's heading is a blue date tile (.trip-date, month
+  + day) beside the route in large type (.trip-title "LAX → ASE", from the first option's first/last airports;
+  under it Today/Tomorrow/weekday and the backup count). "First choice / Backup N" labels show only when a trip
+  has backups. A card's foot holds only gates and landing weather (its date shows only when it differs from the
+  trip's). Under each option: Loads, I flew this, Edit (reveals Move up/down, Remove). Under each trip one row of
+  small chips: Refresh, Share, Cost, More; More folds out the checklist, companions, Turn on phone alerts,
+  Delete trip and the notes. Keep new trip controls inside More, not as extra rows. Styles: last block of styles.css.
+  "Where can I go?" results are kept 30 min on the phone; a saved one says so with "Check again" (apiFresh), and
+  a new APP_VERSION drops every saved lookup except /api/flight once (wp.httpVer).
   Removing a flight or trip asks first (window.confirm); "Select flights to delete" picks options
   (or whole trips, or Select all) and deletes them after one confirm. Options leave Home by
   themselves 2 hours after their last flight lands (live landing time when known; a flight with

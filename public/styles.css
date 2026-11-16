@@ -1800,3 +1800,39 @@ html:has(.fl-sheet), body:has(.fl-sheet), html:has(.assist), body:has(.assist) {
 .app:has(.hero) > .stage { flex: 1 0 auto; padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 70vh 0 0 var(--paper); }
 .in-app .app:has(.hero) > .stage { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
 @media print { html, body { background: #fff !important; } .app:has(.hero) > .stage { box-shadow: none; padding-bottom: 0; } }
+
+/* ---------- Home, calmer (Nov 2026): the date tile + route are each trip's heading, cards sit close under it,
+   and everything else (trip buttons, checklist, companions, delete, notes) is one small row with a More fold. ---------- */
+.plan-trip { margin: 0 0 22px; }
+.plan-trip + .plan-trip { padding-top: 20px; border-top: 1px solid var(--rule); }
+.trip-head { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; }
+.trip-date {
+  flex: none; width: 50px; height: 54px; border-radius: 14px; background: var(--airway); color: var(--on-airway, #fff);
+  display: grid; align-content: center; justify-items: center; line-height: 1;
+}
+.trip-date small { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; opacity: .9; }
+.trip-date b { font: 800 23px var(--display); margin-top: 3px; font-variant-numeric: tabular-nums; }
+.trip-title { min-width: 0; }
+.trip-title h2 { margin: 0; font: 800 26px/1.1 var(--display); letter-spacing: -.02em; }
+.trip-arrow { margin: 0 .3em; color: var(--airway); font-weight: 600; }
+.trip-title p { margin: 4px 0 0; font-size: 15px; font-weight: 600; color: var(--ink-2); }
+.plan-trip .plan-opts { margin: 0; }
+.plan-trip .plan-opts > li { padding: 0; }
+.plan-trip .plan-opts > li + li { margin-top: 10px; }
+.plan-trip .plan-opt-head { margin: 0 0 6px 2px; gap: 8px; }
+.plan-trip .plan-opt-head b { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }
+.plan-trip .plan-opt-head .plan-letter { width: 22px; height: 22px; font-size: 12px; }
+.plan-trip .plan-card { margin: 0 0 8px; }
+.plan-trip .plan-card-foot { margin-top: 12px; padding-top: 10px; gap: 6px 12px; }
+.plan-date { font-size: 14px; font-weight: 700; color: var(--airway); }
+.plan-trip .plan-wx { display: inline; margin: 0 0 0 auto; font-size: 13px; text-align: right; }
+.plan-trip .plan-actions { margin: 0 0 0 4px; gap: 4px 16px; min-height: 30px; }
+.link.quiet { color: var(--ink-2); text-decoration: none; }
+.link.danger-text { color: var(--danger, #D93A2B); }
+.trip-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.trip-tools .chip { min-height: 36px; padding: 0 14px; font-size: 14px; font-weight: 600; }
+.trip-tools .chip.on { background: var(--airway-soft); color: var(--airway); }
+.trip-more { display: grid; gap: 10px; justify-items: start; margin-top: 10px; padding: 12px 14px; border-radius: 16px; background: var(--field); }
+.trip-more > * { margin: 0; }
+.trip-more .checklist, .trip-more .companions { justify-self: stretch; }
+.trip-more .hint { font-size: 12.5px; }
