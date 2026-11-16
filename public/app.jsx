@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.143';
+const APP_VERSION = '2026-10-03.144';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -8978,15 +8978,47 @@ function LandingSky() {
     </svg>
   );
 }
+// The landing page's look: Auto (follow the phone or computer), Light or Dark. It's the same Appearance setting
+// the app uses (settings.theme), so the choice carries on after signing in.
+function useLandingTheme() {
+  const read = () => { try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}').theme || 'system'; } catch { return 'system'; } };
+  const [theme, setTheme] = useState(read);
+  const [sysDark, setSysDark] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches);
+  useEffect(() => {
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    const on = e => setSysDark(e.matches);
+    mq.addEventListener ? mq.addEventListener('change', on) : mq.addListener(on);
+    return () => (mq.removeEventListener ? mq.removeEventListener('change', on) : mq.removeListener(on));
+  }, []);
+  const pick = t => {
+    setTheme(t);
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ ...JSON.parse(localStorage.getItem(STORE_KEY) || '{}'), theme: t })); } catch {}
+    window.applyTheme?.(t);
+  };
+  return { theme, pick, dark: theme === 'dark' || (theme !== 'light' && sysDark) };
+}
+const LAND_THEMES = [
+  ['system', 'Match this device', <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="4.5" width="17" height="11.5" rx="2" /><path d="M9 20h6M12 16v4" /></svg>],
+  ['light', 'Light', <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6" /></svg>],
+  ['dark', 'Dark', <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 14.2A8 8 0 0 1 9.8 4a8 8 0 1 0 10.2 10.2Z" /></svg>],
+];
 function Landing({ onSignIn }) {
+  const look = useLandingTheme();
   useEffect(() => { window.hideSplash?.(); }, []);
   useReveal();
   const words = ['finds your backups', 'watches your flight', 'shares the loads', 'keeps family posted'];
   return (
-    <div className="landing">
+    <div className={`landing${look.dark ? '' : ' light'}`}>
       <header className="land-nav">
         <a className="land-brand" href="#top" aria-label="Waypoint"><WaypointMark size={30} /><span>WAYPOINT</span></a>
-        <button type="button" className="land-btn small" onClick={onSignIn}>Sign in</button>
+        <div className="land-nav-r">
+          <div className="land-theme" role="group" aria-label="Appearance">
+            {LAND_THEMES.map(([id, label, icon]) => (
+              <button type="button" key={id} aria-pressed={look.theme === id} aria-label={label} title={label} onClick={() => look.pick(id)}>{icon}</button>
+            ))}
+          </div>
+          <button type="button" className="land-btn small" onClick={onSignIn}>Sign in</button>
+        </div>
       </header>
 
       <section className="land-hero" id="top">

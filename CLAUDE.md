@@ -74,7 +74,9 @@ iPhone (often saved to the Home Screen).
 - Landing page (Landing in app.jsx, styles.css "Landing page"; Nov 2026, format like harkcard.com): shown by Root to
   anyone not signed in, before SignIn, except in the iPhone app, when running from the Home Screen (standalone) or on
   an ?invite= link. "Sign in" sets sessionStorage wp.entered → SignIn; SignIn's "What is Waypoint?" link goes back.
-  Always dark navy + Waypoint blue. Hero = LandingSky (SVG arcs, planes via animateMotion, stars) + LandingPhone, a
+  Appearance switch in its top bar (Auto / Light / Dark, useLandingTheme): writes settings.theme (the app's own
+  Appearance setting) and calls applyTheme; .landing.light swaps the --l-* palette, the hero and closing panel stay
+  blue with white text, the phone mock-up stays dark. Hero = LandingSky (SVG arcs, planes via animateMotion, stars) + LandingPhone, a
   looping "film" in a phone frame (LAND_STEPS every 3.2 s: plan → shared loads → gate change → in the air → landed;
   drawn in code, no video file). Then a rotating-words line, three feature sections with mock cards, three points,
   a tile grid, a final call to action and a footer disclaimer. Sections fade in on scroll (useReveal, .rv). Only

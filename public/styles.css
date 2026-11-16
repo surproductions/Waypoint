@@ -2068,9 +2068,12 @@ body > .sheet-wrap { z-index: 1000; }
    1000px+ = hero text beside the phone; 1800px+ = wider container and larger type.
    ===================================================================================== */
 html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
+:root[data-theme="light"]:has(.landing), :root[data-theme="light"]:has(.landing) body { background: #F3F5F8 !important; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]):has(.landing), :root:not([data-theme="dark"]):has(.landing) body { background: #F3F5F8 !important; } }
 .landing {
   --l-bg: #060A16; --l-panel: #0E1730; --l-line: rgba(255, 255, 255, .09); --l-ink: #F3F6FB; --l-ink2: #9FB0CF;
   --l-blue: #4DA3FF; --l-royal: #1F55C4; --l-amber: #F5B942; --l-green: #5FD08F;
+  --l-soft: var(--l-soft); --l-card: var(--l-card); --l-card2: var(--l-card2); --l-float: var(--l-float); --l-art: rgba(31, 85, 196, .5); --l-shadow: rgba(0, 0, 0, .4);
   --l-w: min(1240px, 100% - 40px);
   color: var(--l-ink); background: var(--l-bg); min-height: 100vh; overflow-x: clip;
   font-family: var(--text);
@@ -2109,7 +2112,7 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 .land-hero-in { width: var(--l-w); margin: 0 auto; display: grid; gap: clamp(28px, 5vw, 56px); justify-items: center; text-align: center; }
 .land-copy { display: grid; gap: 16px; justify-items: center; max-width: 640px; animation: rise .7s var(--ease) both; }
 .land-hero h1 { font-size: clamp(40px, 7.4vw, 92px); line-height: 1.02; font-weight: 800; }
-.land-lead { font-size: clamp(17px, 1.6vw, 22px); line-height: 1.5; color: #C9D6EE; }
+.land-lead { font-size: clamp(17px, 1.6vw, 22px); line-height: 1.5; color: var(--l-soft); }
 .land-cta { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 6px; }
 
 /* the phone "film" */
@@ -2168,18 +2171,18 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 .land-feature { width: var(--l-w); margin: 0 auto; padding: clamp(28px, 5vw, 72px) 0; display: grid; gap: 28px; align-items: center; }
 .land-text { display: grid; gap: 14px; }
 .land-text h2 { font-size: clamp(28px, 3.4vw, 48px); line-height: 1.1; }
-.land-text p:not(.land-eyebrow):not(.land-fine) { color: #C9D6EE; font-size: clamp(16px, 1.3vw, 19px); line-height: 1.55; }
-.land-art { border-radius: 28px; padding: clamp(18px, 3vw, 40px); background: radial-gradient(120% 100% at 80% 0%, rgba(31, 85, 196, .5), transparent 60%), var(--l-panel); box-shadow: inset 0 0 0 1px var(--l-line); min-height: 240px; display: grid; align-items: center; }
-.la-card { background: #111A2E; border-radius: 20px; padding: 6px 16px; box-shadow: 0 20px 50px rgba(0, 0, 0, .4); }
+.land-text p:not(.land-eyebrow):not(.land-fine) { color: var(--l-soft); font-size: clamp(16px, 1.3vw, 19px); line-height: 1.55; }
+.land-art { border-radius: 28px; padding: clamp(18px, 3vw, 40px); background: radial-gradient(120% 100% at 80% 0%, var(--l-art), transparent 60%), var(--l-panel); box-shadow: inset 0 0 0 1px var(--l-line); min-height: 240px; display: grid; align-items: center; }
+.la-card { background: var(--l-card); border-radius: 20px; padding: 6px 16px; box-shadow: 0 20px 50px var(--l-shadow); }
 .la-row { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid var(--l-line); opacity: 0; transform: translateX(-14px); transition: opacity .6s var(--ease), transform .6s var(--ease); }
 .la-row:first-child { border-top: 0; }
 .rv.in .la-row, .rv.in .la-alert, .rv.in .land-tile { opacity: 1; transform: none; }
 .la-row b { display: block; } .la-row span { color: var(--l-ink2); font-size: 14px; } .la-row .r { margin-left: auto; text-align: right; } .la-row .r em { display: block; margin: 0; font-size: 14px; }
 .la-stack { display: grid; gap: 10px; }
-.la-alert { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 18px; background: rgba(22, 30, 52, .9); box-shadow: 0 12px 30px rgba(0, 0, 0, .35); opacity: 0; transform: translateY(-12px) scale(.97); transition: opacity .6s var(--ease), transform .6s var(--spring); }
-.la-alert b { display: block; } .la-alert span { color: #C9D6EE; font-size: 14px; } .la-alert small { margin-left: auto; color: var(--l-ink2); }
+.la-alert { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 18px; background: var(--l-float); box-shadow: 0 12px 30px var(--l-shadow); opacity: 0; transform: translateY(-12px) scale(.97); transition: opacity .6s var(--ease), transform .6s var(--spring); }
+.la-alert b { display: block; } .la-alert span { color: var(--l-soft); font-size: 14px; } .la-alert small { margin-left: auto; color: var(--l-ink2); }
 .la-chat { padding: 16px; display: grid; gap: 12px; }
-.la-q { background: #0E1628; border-radius: 16px 16px 16px 4px; padding: 12px 14px; max-width: 86%; } .la-q b { display: block; } .la-q span { color: #C9D6EE; font-size: 14px; }
+.la-q { background: var(--l-card2); border-radius: 16px 16px 16px 4px; padding: 12px 14px; max-width: 86%; } .la-q b { display: block; } .la-q span { color: var(--l-soft); font-size: 14px; }
 .la-a { justify-self: end; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; background: linear-gradient(180deg, #2B66DD, #1F55C4); border-radius: 16px 16px 4px 16px; padding: 12px; max-width: 92%; }
 .la-a span { background: rgba(255, 255, 255, .14); border-radius: 99px; padding: 4px 10px; font-size: 14px; } .la-a em { font-style: normal; font-weight: 700; background: rgba(95, 208, 143, .22); color: #B9F3D2; border-radius: 99px; padding: 4px 10px; font-size: 14px; }
 .la-by { text-align: right; color: var(--l-ink2); font-size: 13px; }
@@ -2231,3 +2234,34 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 .la-row .r b, .la-row b { white-space: nowrap; }
 .la-row > div:nth-child(2) { min-width: 0; } .la-row > div:nth-child(2) b { white-space: normal; }
 .lp-hello { display: none; }
+
+/* ---------- landing: light mode (chosen with the switch in the top bar, or following the phone) ----------
+   The hero and the closing panel stay Waypoint blue with white text, like the app's blue top; everything
+   else turns light. The phone mock-up keeps its own (dark) screen. */
+.land-hero, .land-end { color: #fff; }
+.land-hero .land-lead { color: #D5E1F8; } .land-hero .land-fine { color: #B4C6E8; } .land-hero .land-eyebrow { color: #9CC8FF; }
+.la-a { color: #fff; }
+.landing.light {
+  --l-bg: #F3F5F8; --l-panel: #E6ECF8; --l-line: rgba(16, 28, 60, .1); --l-ink: #0F1A33; --l-ink2: #55627D;
+  --l-blue: #1F55C4; --l-amber: #B26A00; --l-green: #1F8A4C;
+  --l-soft: #3A4763; --l-card: #FFFFFF; --l-card2: #EEF2F9; --l-float: #FFFFFF; --l-art: rgba(31, 85, 196, .22); --l-shadow: rgba(20, 40, 90, .14);
+}
+.landing.light .land-hero { background: linear-gradient(180deg, #17377F 0%, #1F55C4 62%, #2B66DD 100%); border-radius: 0 0 clamp(28px, 4vw, 56px) clamp(28px, 4vw, 56px); margin-top: -64px; padding-top: calc(clamp(28px, 6vw, 80px) + 64px); overflow: hidden; }
+.landing.light .land-hero::before { background: radial-gradient(70% 60% at 72% 30%, rgba(120, 170, 255, .45), transparent 70%); }
+.landing.light .land-nav { background: color-mix(in srgb, #fff 78%, transparent); box-shadow: 0 1px 0 var(--l-line); }
+.landing.light .land-tile, .landing.light .land-art { box-shadow: inset 0 0 0 1px var(--l-line); }
+.landing.light .la-card, .landing.light .la-alert { box-shadow: 0 14px 34px var(--l-shadow); }
+.landing.light .land-btn.ghost { background: rgba(255, 255, 255, .14); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .3); }
+.landing.light .la-a span { background: rgba(255, 255, 255, .18); }
+.landing.light .la-a em { background: rgba(255, 255, 255, .9); color: #1F8A4C; }
+.landing.light .lp-cap { color: #D5E1F8; }
+.landing { transition: background-color .35s, color .35s; }
+/* the Auto / Light / Dark switch */
+.land-nav-r { display: flex; align-items: center; gap: 10px; }
+.land-theme { display: flex; padding: 3px; border-radius: 999px; background: color-mix(in srgb, var(--l-ink) 10%, transparent); }
+.land-theme button { border: 0; background: none; color: var(--l-ink2); width: 34px; height: 34px; border-radius: 999px; display: grid; place-items: center; cursor: pointer; font: 700 12px var(--text); padding: 0; }
+.land-theme button svg { width: 17px; height: 17px; }
+.land-theme button[aria-pressed="true"] { background: var(--l-card); color: var(--l-ink); box-shadow: 0 2px 8px var(--l-shadow); }
+@media (max-width: 430px) { .land-brand span { display: none; } }
+/* The phone mock-up's screen is always dark, so it keeps the dark palette in light mode too. */
+.landing.light .lp-phone { --l-blue: #4DA3FF; --l-amber: #F5B942; --l-green: #5FD08F; }
