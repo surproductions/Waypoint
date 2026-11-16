@@ -93,7 +93,8 @@ iPhone (often saved to the Home Screen).
   outline in either mode (--card-line transparent); typed boxes, chips, quiet buttons and the segmented switch
   are a tint of the card (--field = 6% ink on the card, --field-line a faint edge), 16px radius. Check boxes
   are a round tick inside a pill (.check; blue fill + white tick and a blue pill edge when on).
-- Motion (end of styles.css): --spring / --ease curves; tab panes (.pane) fade up when shown; cards rise one
+- Motion (end of styles.css): --spring / --ease curves; tab panes (.pane) fade up when shown (fill "backwards", never
+  "both": a transform left on .pane traps position:fixed sheets inside the tab — it did with AircraftSheet, ExploreSheet); cards rise one
   after another (animation fill "backwards" so a pressed card can still shrink); buttons and cards shrink
   slightly when pressed; sheets slide up with a grab handle; menus, toast and the tab bar spring in; the
   status dot of a flight in the air pulses. prefers-reduced-motion turns all of it off.
