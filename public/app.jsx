@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.138';
+const APP_VERSION = '2026-10-03.139';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1878,6 +1878,36 @@ function Hold({ onHold, className, children }) {
   const h = useLongPress(() => onHold && onHold());
   return <div className={className} {...(onHold ? h : {})}>{children}</div>;
 }
+// Countdowns ("Lands in 1h 15m", "Leaves in 42m", progress bars, status pills) work from the times already on
+// the phone, so keeping them current costs no lookups. One shared clock redraws every component that shows
+// one: every 15 seconds, and straight away when the page comes back (a phone pauses timers in the background,
+// which used to leave the old countdown up for up to a minute).
+const clockSubs = new Set();
+let clockTimer = null;
+function clockPing() { clockSubs.forEach(f => f(Date.now())); }
+function clockBack() { if (document.visibilityState === 'visible') clockPing(); }
+function useLiveClock() {
+  const [, set] = useState(0);
+  useEffect(() => {
+    clockSubs.add(set);
+    if (!clockTimer) {
+      clockTimer = setInterval(clockPing, 15000);
+      document.addEventListener('visibilitychange', clockBack);
+      window.addEventListener('pageshow', clockBack);
+      window.addEventListener('focus', clockBack);
+    }
+    return () => {
+      clockSubs.delete(set);
+      if (!clockSubs.size) {
+        clearInterval(clockTimer); clockTimer = null;
+        document.removeEventListener('visibilitychange', clockBack);
+        window.removeEventListener('pageshow', clockBack);
+        window.removeEventListener('focus', clockBack);
+      }
+    };
+  }, []);
+}
+
 // Press-and-hold. On a phone it has to tell a hold apart from scrolling: a finger that lands to stop the page
 // gliding, or that drifts a little as the page starts to move, must never open the menu. So a hold only
 // counts when the page hasn't scrolled for a moment before the finger landed, the finger stays within a few
@@ -2164,8 +2194,7 @@ function RouteArc({ progress }) {
 
 function FlightHero({ e, flight, children }) {
   const ap = useAirports([e.dep, e.arr]);
-  const [, tick] = useState(0);
-  useEffect(() => { const id = setInterval(() => tick(n => n + 1), 60000); return () => clearInterval(id); }, []);
+  useLiveClock();
   const t = e.times;
   const depBest = fmtTime(t.actDep || t.estDep);
   const arrBest = fmtTime(t.actArr || t.estArr);
@@ -2211,8 +2240,7 @@ function FlightHero({ e, flight, children }) {
 
 function FlightProgress({ e }) {
   const t = e.times;
-  const [, tick] = useState(0);
-  useEffect(() => { const id = setInterval(() => tick(n => n + 1), 60000); return () => clearInterval(id); }, []);
+  useLiveClock();
   const clock = flightClock(e);
   const pct = e.position?.percent != null ? e.position.percent : clock.progress * 100;
   const day = t.schedDep?.date;
@@ -4371,8 +4399,7 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
 // st is the live status from "Refresh live status" (or undefined before that).
 function PlanFlightCard({ s, st, mark, onOpen, picked, wx, tripDate }) {
   const ap = useAirports([s.dep, s.arr]);
-  const [, tick] = useState(0);
-  useEffect(() => { const id = setInterval(() => tick(n => n + 1), 60000); return () => clearInterval(id); }, []);
+  useLiveClock();
   const live = st && !st.error && !st.missing ? st : null;
   const airline = s.airline || s.flight.slice(0, 2);
   const depSched = (live && live.sched) || s.time;
@@ -7666,8 +7693,7 @@ function transition(update, from, to) {
   t.finished.finally(() => { if (target) target.style.viewTransitionName = ''; document.documentElement.classList.remove('vt'); });
 }
 function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) {
-  const [, tick] = useState(0);
-  useEffect(() => { const id = setInterval(() => tick(n => n + 1), 30000); return () => clearInterval(id); }, []);
+  useLiveClock();
   const now = Date.now();
   const timed = s => {
     const v = status && status[segKey(s)];
