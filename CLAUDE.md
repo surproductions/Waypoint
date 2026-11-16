@@ -103,8 +103,13 @@ iPhone (often saved to the Home Screen).
 - Time format: Settings → Appearance → Time format (settings.clock '12' default | '24'). Data stays "HH:MM";
   tm(v) in app.jsx formats for display ("13:05" → "1:05 PM", keeps a trailing " UTC"), fmt12 = tm. App sets
   window.__wp24 and html.clock-12 while rendering; in 12-hour mode the struck scheduled time sits under the live
-  time (.clock-12 .fl-time s). Wrap any new time you show in tm(). Server-made notification text and the iPhone
-  app's native screens are still 24-hour.
+  time (.clock-12 .fl-time s). Wrap any new time you show in tm(). The choice is saved on the account:
+  lib/prefs.js (Upstash pf:<id> { clock }, GET/PUT /api/prefs); the website PUTs on a tap and adopts the server
+  value on open. Notifications follow it: prefs.apply(uid, payload) rewrites "HH:MM" in title/body (inbox.add,
+  watch pushes in alerts.run, pushAll, fare pushes) and in Live Activity depTime/arrTime/alert (apns); unset = 12.
+  iPhone app: Shared/Clock.swift (Clock.show / Clock.short, UserDefaults wp.clock), profile menu → Time format
+  (PUT /api/prefs, .wpClock → window.__wpSetClock in web pages, RootView .id(clock) redraws), read from
+  /api/prefs at sign-in and from the site's wp message; the watch gets it in WatchLink's context (clockText).
 - Type: the phone's system font (San Francisco on iPhone) for both --text and --display; no web
   fonts. Sizes are calm, Soar-like: primary buttons 17px, secondary 16px, panel titles ~18px.
 - Haptic taps (haptic() in app.jsx): Android only (navigator.vibrate, canVibrate). iPhones can't (the

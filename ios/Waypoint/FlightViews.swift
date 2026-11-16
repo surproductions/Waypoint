@@ -283,13 +283,13 @@ struct FlightDetailView: View {
             }
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(leg.depBest ?? leg.depScheduled ?? "—").font(.title2.weight(.bold))
+                    Text((leg.depBest ?? leg.depScheduled).map { Clock.show($0) } ?? "—").font(.title2.weight(.bold))
                         .foregroundStyle(timeColor(best: leg.depBest, sched: leg.depScheduled, delay: leg.times?.depDelay))
                     Text(untilText(leg.depAbs, prefix: "Departs") ?? "Departed").font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(leg.arrBest ?? leg.arrScheduled ?? "—").font(.title2.weight(.bold))
+                    Text((leg.arrBest ?? leg.arrScheduled).map { Clock.show($0) } ?? "—").font(.title2.weight(.bold))
                         .foregroundStyle(timeColor(best: leg.arrBest, sched: leg.arrScheduled, delay: leg.times?.arrDelay))
                     Text(untilText(leg.arrAbs, prefix: "Arrives") ?? "Arrived").font(.footnote).foregroundStyle(.secondary)
                 }
@@ -375,7 +375,8 @@ struct FlightDetailView: View {
 
     private func inboundText(_ i: Inbound, _ leg: Leg) -> String {
         var s = "\(leg.aircraft?.reg ?? "The plane") is coming in as \(i.flight ?? "another flight") from \(i.from ?? "?"), "
-        s += "expected at \(leg.dep) at \(i.expectedArr ?? "?")"
+        let expected = i.expectedArr.map { Clock.show($0) } ?? "?"
+        s += "expected at \(leg.dep) at \(expected)"
         if let l = i.lateBy, l > 5 { s += " (\(Int(l)) min late)" }
         s += "."
         if let d = i.likelyDelay, d > 0 { s += " That likely delays this flight by about \(Int(d)) minutes." }

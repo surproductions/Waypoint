@@ -307,6 +307,7 @@ final class PhoneLink: NSObject, WCSessionDelegate {
         guard let token = ctx["token"] as? String else { return }
         let server = (ctx["server"] as? String) ?? ""
         let name = (ctx["name"] as? String) ?? ""
+        if let c = ctx["clock"] as? String { UserDefaults.standard.set(c, forKey: "wp.clock") }
         Task { @MainActor in WatchStore.shared.signIn(token: token, server: server, name: name) }
     }
 

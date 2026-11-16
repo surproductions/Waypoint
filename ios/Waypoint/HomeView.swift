@@ -41,6 +41,7 @@ struct HomeView: View {
     @State private var unread = 0
     @State private var weather: [String: TripWx] = [:]
     @AppStorage("wp.theme") private var theme = "system"
+    @AppStorage(Clock.key) private var clock = "12"
     @State private var showNotifications = false
     @State private var confirmSignOut = false
 
@@ -68,6 +69,15 @@ struct HomeView: View {
                 })) {
                     Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
                 } label: { Label("Appearance", systemImage: "circle.lefthalf.filled") }
+                .pickerStyle(.menu)
+                Picker(selection: Binding(get: { clock }, set: { c in
+                    clock = c
+                    NotificationCenter.default.post(name: .wpClock, object: c)
+                    WatchLink.shared.push(signedIn: true, name: app.user?.name)
+                    Task { let _: Empty? = try? await API.shared.send("api/prefs", method: "PUT", body: ["clock": c]) }
+                })) {
+                    Text("12-hour (1:05 PM)").tag("12"); Text("24-hour (13:05)").tag("24")
+                } label: { Label("Time format", systemImage: "clock") }
                 .pickerStyle(.menu)
                 Button { showNotifications = true } label: { Label("Notifications", systemImage: "bell.badge") }
                 Button { showSettings = true } label: { Label("All settings", systemImage: "gearshape") }
@@ -230,7 +240,7 @@ private struct HomeHero: View {
                 Text(s.arr)
             }
             .font(.system(size: 40, weight: .bold))
-            Text([s.flight, day, s.time].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).opacity(0.82)
+            Text([s.flight, day, s.time.map { Clock.show($0) }].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).opacity(0.82)
             Group {
                 if flying, let a = arr, a > now {
                     Label("Lands in \(a, style: .relative)", systemImage: "clock.fill")

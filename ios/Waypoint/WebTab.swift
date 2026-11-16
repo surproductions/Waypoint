@@ -48,7 +48,10 @@ enum WebCookies {
 }
 
 /// The app's Appearance menu tells every open web page (they also follow it on their next load).
-extension Notification.Name { static let wpTheme = Notification.Name("wpTheme") }
+extension Notification.Name {
+    static let wpTheme = Notification.Name("wpTheme")
+    static let wpClock = Notification.Name("wpClock")
+}
 
 /// The web page posts { theme, homeAirport } here (app.jsx); a weak hop avoids a retain cycle.
 private final class WeakHandler: NSObject, WKScriptMessageHandler {
@@ -102,6 +105,7 @@ private struct WebPage: UIViewRepresentable {
         var lastReload = 0
         var query: [String: String] = [:]
         private var themeObserver: NSObjectProtocol?
+        private var clockObserver: NSObjectProtocol?
 
         override init() {
             super.init()
@@ -109,6 +113,12 @@ private struct WebPage: UIViewRepresentable {
                 guard let t = n.object as? String, ["system", "light", "dark"].contains(t) else { return }
                 MainActor.assumeIsolated {
                     self?.web?.evaluateJavaScript("window.__wpSetTheme && window.__wpSetTheme('\(t)')")
+                }
+            }
+            clockObserver = NotificationCenter.default.addObserver(forName: .wpClock, object: nil, queue: .main) { [weak self] n in
+                guard let c = n.object as? String, ["12", "24"].contains(c) else { return }
+                MainActor.assumeIsolated {
+                    self?.web?.evaluateJavaScript("window.__wpSetClock && window.__wpSetClock('\(c)')")
                 }
             }
         }
@@ -125,6 +135,9 @@ private struct WebPage: UIViewRepresentable {
             guard let body = m.body as? [String: Any] else { return }
             if let t = body["theme"] as? String, ["system", "light", "dark"].contains(t) {
                 UserDefaults.standard.set(t, forKey: "wp.theme")
+            }
+            if let c = body["clock"] as? String, ["12", "24"].contains(c), UserDefaults.standard.string(forKey: Clock.key) != c {
+                UserDefaults.standard.set(c, forKey: Clock.key)
             }
             if let h = body["homeAirport"] as? String, h.count == 3 {
                 UserDefaults.standard.set(h, forKey: "wp.homeAirport")

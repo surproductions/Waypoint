@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.126';
+const APP_VERSION = '2026-10-03.127';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -6569,7 +6569,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
         <div className="theme-pick" role="group" aria-labelledby="clock-label">
           {[['12', '12-hour (1:05 PM)'], ['24', '24-hour (13:05)']].map(([v, label]) => (
             <button type="button" key={v} className="chip" aria-pressed={(settings.clock || '12') === v}
-              onClick={() => update({ clock: v })}>{label}</button>
+              onClick={() => { update({ clock: v }); postJSON('/api/prefs', { clock: v }, 'PUT').catch(() => {}); }}>{label}</button>
           ))}
         </div>
         {canVibrate && (
@@ -7871,9 +7871,17 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   // iPhone app: tell it the Appearance and home airport (its own screens follow them), and let its
   // Appearance menu change ours.
   useEffect(() => {
-    try { window.webkit?.messageHandlers?.wp?.postMessage({ theme: stored.theme || 'system', homeAirport: stored.homeAirport || '', avatarColor: avatarColor(stored, account) }); } catch {}
-  }, [stored.theme, stored.homeAirport, stored.avatarColor, account?.id]);
-  useEffect(() => { if (IN_APP) window.__wpSetTheme = t => update({ theme: t }); }, []);
+    try { window.webkit?.messageHandlers?.wp?.postMessage({ theme: stored.theme || 'system', homeAirport: stored.homeAirport || '', avatarColor: avatarColor(stored, account), clock: stored.clock || '12' }); } catch {}
+  }, [stored.theme, stored.homeAirport, stored.avatarColor, stored.clock, account?.id]);
+  useEffect(() => { if (IN_APP) { window.__wpSetTheme = t => update({ theme: t }); window.__wpSetClock = c => update({ clock: c === '24' ? '24' : '12' }); } }, []);
+  // Time format is saved on the account (it also decides how notifications are written), so pick up a
+  // change made on another device or in the iPhone app.
+  useEffect(() => {
+    if (!account?.id) return;
+    fetch('/api/prefs').then(r => (r.ok ? r.json() : null)).then(p => {
+      if (p && ['12', '24'].includes(p.clock)) update({ clock: p.clock });
+    }).catch(() => {});
+  }, [account?.id]);
   const active = TABS.find(t => t.id === tab);
   const [flightRequest, setFlightRequest] = useState(null);
   // Flights open in the full-screen flight view; the Flight tab stays for typed lookups.

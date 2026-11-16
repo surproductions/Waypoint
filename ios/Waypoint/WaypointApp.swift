@@ -63,6 +63,15 @@ final class AppState: ObservableObject {
         webReload += 1
         // Already allowed: register this phone. Not asked yet: MainView shows NotificationPrompt once.
         Task { await Notifications.shared.registerIfAllowed() }
+        // Time format saved on the account (set on the website or another device).
+        Task {
+            struct Prefs: Decodable { let clock: String? }
+            if let p: Prefs = try? await API.shared.get("api/prefs"), let c = p.clock, ["12", "24"].contains(c),
+               UserDefaults.standard.string(forKey: Clock.key) != c {
+                UserDefaults.standard.set(c, forKey: Clock.key)
+                WatchLink.shared.push(signedIn: true, name: u.name)
+            }
+        }
         WatchLink.shared.push(signedIn: true, name: u.name)
     }
 
@@ -96,6 +105,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     // Settings → Appearance (website or the profile menu): system, light or dark for the whole app.
     @AppStorage("wp.theme") private var theme = "system"
+    // Time format: redraw every screen when it changes.
+    @AppStorage(Clock.key) private var clock = "12"
     private var appearance: ColorScheme? { theme == "light" ? .light : theme == "dark" ? .dark : nil }
 
     var body: some View {
@@ -106,7 +117,7 @@ struct RootView: View {
             case .signedOut:
                 SignInView()
             case .signedIn:
-                MainView().preferredColorScheme(appearance)
+                MainView().preferredColorScheme(appearance).id(clock)
             }
         }
         .task { await app.check() }

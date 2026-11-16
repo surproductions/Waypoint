@@ -297,12 +297,12 @@ struct Leg: Decodable, Hashable {
     var activityState: FlightAttributes.ContentState {
         var s = FlightAttributes.ContentState(
             phase: phase == "diverted" ? "cancelled" : phase, statusText: statusText, delayMin: delayMin,
-            depTime: depShown, arrTime: arrShown, depGate: gates?.depGate, arrGate: gates?.arrGate,
+            depTime: Clock.show(depShown), arrTime: Clock.show(arrShown), depGate: gates?.depGate, arrGate: gates?.arrGate,
             baggage: gates?.baggage, depAbs: depAbs ?? 0, arrAbs: arrAbs ?? 0)
         s.depTerminal = gates?.depTerminal
         s.arrTerminal = gates?.arrTerminal
-        s.depSched = depScheduled
-        s.arrSched = arrScheduled
+        s.depSched = depScheduled.map { Clock.show($0) }
+        s.arrSched = arrScheduled.map { Clock.show($0) }
         s.arrDelayMin = times?.arrDelay.map { Int(max(0, $0)) }
         s.aircraft = aircraft?.name ?? aircraft?.type
         s.tail = aircraft?.reg

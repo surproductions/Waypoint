@@ -96,13 +96,13 @@ struct RouteEnd: View {
         VStack(alignment: trailing ? .trailing : .leading, spacing: 2) {
             Text(code).font(.system(size: 34, weight: .bold, design: .rounded))
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(best ?? sched ?? "—")
+                Text((best ?? sched).map { Clock.show($0) } ?? "—")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(timeColor(best: best, sched: sched, delay: delay))
                 if plus > 0 { Text("+\(plus)").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
             }
             if let best, let sched, best != sched {
-                Text(sched).font(.caption).strikethrough().foregroundStyle(.secondary)
+                Text(Clock.show(sched)).font(.caption).strikethrough().foregroundStyle(.secondary)
             }
             if let city, !city.isEmpty {
                 Text(city).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)

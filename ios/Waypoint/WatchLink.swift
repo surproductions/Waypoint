@@ -18,7 +18,8 @@ final class WatchLink: NSObject, WCSessionDelegate {
     /// Call after sign-in, on sign-out and whenever the app comes to the front.
     func push(signedIn: Bool, name: String?) {
         guard WCSession.isSupported() else { return }
-        var ctx: [String: Any] = ["server": Config.server.absoluteString, "at": Date().timeIntervalSince1970, "token": "", "name": name ?? ""]
+        var ctx: [String: Any] = ["server": Config.server.absoluteString, "at": Date().timeIntervalSince1970, "token": "", "name": name ?? "",
+                                  "clock": Clock.is24 ? "24" : "12"]
         if signedIn, let c = HTTPCookieStorage.shared.cookies(for: Config.server)?.first(where: { $0.name == "wp_session" }) {
             ctx["token"] = c.value
         }

@@ -65,9 +65,9 @@ struct FlightLiveActivity: Widget {
 
     private func compactRight(_ s: FlightAttributes.ContentState) -> String {
         if s.isBad { return "Cancelled" }
-        if s.inAir || s.phase == "landed" { return s.arrTime }
+        if s.inAir || s.phase == "landed" { return Clock.short(s.arrTime) }
         if let g = s.depGate { return g }
-        return s.depTime
+        return Clock.short(s.depTime)
     }
 }
 
@@ -154,12 +154,12 @@ private struct SmallView: View {
                 Text(attrs.arr).font(.headline)
             }
             HStack(spacing: 4) {
-                Text(state.depTime).foregroundStyle(state.isLate ? .orange : .primary)
+                Text(Clock.short(state.depTime)).foregroundStyle(state.isLate ? .orange : .primary)
                 Spacer(minLength: 2)
                 if let g = state.depGate, !state.inAir, !state.done { Text("Gate \(g)") }
                 else if let b = state.baggage { Text("Belt \(b)") }
                 Spacer(minLength: 2)
-                Text(state.arrTime).foregroundStyle(state.arrLate ? .orange : .primary)
+                Text(Clock.short(state.arrTime)).foregroundStyle(state.arrLate ? .orange : .primary)
             }
             .font(.caption2.weight(.semibold))
             .lineLimit(1)

@@ -11,6 +11,7 @@ const { buildSchedule, verifyItineraries } = require('./lib/verify');
 const store = require('./lib/store');
 const explore = require('./lib/explore');
 const inbox = require('./lib/inbox');
+const prefs = require('./lib/prefs');
 const apns = require('./lib/apns');
 // Every bell notification also goes to the person's iPhones (the iOS app; needs the APNS_* keys).
 inbox.onAdd((uid, item) => apns.notify(uid, item).catch(() => {}));
@@ -51,7 +52,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.126';
+const VERSION = '2026-10-03.127';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -222,6 +223,17 @@ app.post('/api/auth/name', wrap(async (req, res) => {
   res.json(await accounts.rename(req.auth.user.id, req.body?.name));
 }));
 
+// Preferences the server needs for writing notifications (time format). The website and the iPhone app
+// both read and save it here, so the choice follows the person to every device.
+app.get('/api/prefs', wrap(async (req, res) => {
+  if (!req.auth) throw new HttpError('Please sign in.', 401);
+  res.json(await prefs.get(req.auth.user.id));
+}));
+app.put('/api/prefs', wrap(async (req, res) => {
+  if (!req.auth) throw new HttpError('Please sign in.', 401);
+  try { res.json(await prefs.set(req.auth.user.id, { clock: req.body?.clock })); } catch (e) { throw new HttpError(e.message, e.status || 400); }
+}));
+
 /* ---------- admin: accounts and who may join ---------- */
 app.use('/api/admin', (req, res, next) => (req.auth?.admin ? next() : res.status(403).json({ error: 'Admin sign-in needed.' })));
 app.get('/api/admin/users', wrap(async (req, res) => {
@@ -251,6 +263,7 @@ app.delete('/api/admin/users/:id', wrap(async (req, res) => {
   await sync.purge(String(req.params.id));
   await fareWatch.purge(String(req.params.id));
   await apns.purge(String(req.params.id));
+  await prefs.purge(String(req.params.id));
   res.json({ ok: true });
 }));
 app.get('/api/admin/keys', (req, res) => res.json({ keys: keys.summary(), persistent: keys.persistent(), credits: credits.settings() }));
@@ -1152,7 +1165,7 @@ const member = async req => req.auth.user;
 // Push to people; forget phones whose registration has expired.
 const pushAll = list => Promise.all((list || []).map(async n => {
   if (!n.subscription?.endpoint) return; // the iPhone app: Apple push goes out from the bell instead
-  const r = await alerts.send(n.subscription, n.payload);
+  const r = await alerts.send(n.subscription, await prefs.apply(n.member, n.payload));
   if (r.gone) await requests.dropPush(n.member);
 })).catch(() => {});
 // When a flight's notifications should leave the bell: 2 hours after it lands. Landing comes from the
@@ -1406,7 +1419,7 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
           url: '/?tab=plan', tag: `fare-${w.id}`,
         };
         await inbox.add(uid, payload, 'fare');
-        if (w.sub) await alerts.send(w.sub, payload).catch(() => {});
+        if (w.sub) await alerts.send(w.sub, await prefs.apply(uid, payload)).catch(() => {});
       },
     ).catch(e => ({ error: e.message }));
   }

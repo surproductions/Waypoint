@@ -106,6 +106,15 @@ private struct StatusPill: View {
 }
 
 /// Orange when a live time is later than scheduled, green when on time or early, plain with no live time.
+/// "13:05" → "1:05 PM" unless the person chose 24-hour (the iPhone passes the choice along).
+private func clockText(_ t: String) -> String {
+    if UserDefaults.standard.string(forKey: "wp.clock") == "24" { return t }
+    let p = t.split(separator: ":")
+    guard p.count == 2, p[1].count == 2, let h = Int(p[0]), Int(p[1]) != nil, (0..<24).contains(h) else { return t }
+    let h12 = h % 12 == 0 ? 12 : h % 12
+    return "\(h12):\(String(p[1])) \(h < 12 ? "AM" : "PM")"
+}
+
 private func timeColor(_ best: String?, _ delay: Double?) -> Color {
     guard best != nil else { return .primary }
     return (delay ?? 0) > 0 ? .orange : .green
@@ -130,7 +139,7 @@ private struct FlightRow: View {
             }
             .font(.title3.weight(.bold))
             HStack(spacing: 6) {
-                Text(live?.depBest ?? live?.depSched ?? flight.time ?? "")
+                Text(clockText(live?.depBest ?? live?.depSched ?? flight.time ?? ""))
                     .foregroundStyle(timeColor(live?.depBest, live?.depDelay))
                 if let g = live?.depGate { Text("Gate \(g)").foregroundStyle(.yellow) }
                 Spacer(minLength: 2)
@@ -259,9 +268,9 @@ private struct TimeColumn: View {
     var body: some View {
         VStack(alignment: trailing ? .trailing : .leading, spacing: 1) {
             Text(title).font(.caption2).foregroundStyle(.secondary)
-            Text(best ?? sched ?? "--:--").font(.headline).foregroundStyle(timeColor(best, delay))
+            Text(clockText(best ?? sched ?? "--:--")).font(.headline).foregroundStyle(timeColor(best, delay))
             if let best, let sched, best != sched {
-                Text(sched).font(.caption2).strikethrough().foregroundStyle(.secondary)
+                Text(clockText(sched)).font(.caption2).strikethrough().foregroundStyle(.secondary)
             }
         }
     }

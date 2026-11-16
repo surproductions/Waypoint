@@ -59,7 +59,7 @@ enum TripPDF {
 
     private static func flightRow(_ s: Segment) -> String {
         let airline = s.airline.flatMap(AirlineNames.name) ?? AirlineNames.name(String(s.flight.prefix(2))) ?? ""
-        let times = [s.time, s.arrTime].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " → ")
+        let times = [s.time, s.arrTime].compactMap { $0 }.filter { !$0.isEmpty }.map { Clock.show($0) }.joined(separator: " → ")
         let what = airline.isEmpty ? s.flight : "\(s.flight) · \(airline)"
         return "<tr><td class=d>\(esc(Day.pretty(s.date)))</td><td><b>\(esc(s.dep)) → \(esc(s.arr))</b><br><span class=m>\(esc(what))</span></td><td class=t>\(esc(times))</td></tr>"
     }
