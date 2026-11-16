@@ -1886,3 +1886,22 @@ html.auth-typing .auth-sheet { padding-bottom: calc(100px + 55vh); }
 .pull-hint.busy .pull-spin { animation: wp-spin .8s linear infinite; }
 @keyframes wp-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .pull-hint.busy .pull-spin { animation-duration: 2.4s; } }
+
+/* ---------- motion ---------- */
+/* The card you tap grows into the flight screen (and back on close). */
+.fl-sheet { view-transition-name: wp-card; }
+html.vt .fl-sheet { animation: none; }
+::view-transition-group(wp-card) { animation-duration: .34s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); border-radius: 22px; overflow: hidden; }
+::view-transition-old(wp-card), ::view-transition-new(wp-card) { height: 100%; object-fit: cover; object-position: top; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s; }
+/* Times slide in from below when they change; pills fade to a new color. */
+.tick-in { display: inline-block; animation: wp-tick .45s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes wp-tick { from { transform: translateY(.45em); opacity: 0; } to { transform: none; opacity: 1; } }
+.st-pill, .status-pill, .gate-chip { transition: background-color .4s ease, color .4s ease; }
+/* Cards and buttons give a little when pressed. */
+.plan-card:not(:disabled):active, .quick-act:active, .itin:active { transform: scale(.985); }
+.plan-card { transition: transform .15s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .tick-in { animation: none; }
+  .plan-card:active, .quick-act:active, .itin:active { transform: none; }
+}

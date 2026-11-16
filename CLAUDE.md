@@ -119,6 +119,11 @@ iPhone (often saved to the Home Screen).
   phones only, not in-app) give Safari each bar's real color: top follows at-top, bottom is always the sheet/page
   color. Not yet confirmed on a real iPhone. Sign-in: focusing a box adds html.auth-typing (room under the form)
   and scrolls the box to ~38% of the visible screen (visualViewport), so the keyboard never covers it.
+- Motion (app.jsx transition(update, from, to), styles.css "motion"): View Transitions where supported and not
+  Reduce Motion. The tapped element (lastTap, a capture click listener) gets view-transition-name wp-card and grows
+  into the .fl-sheet (openFlight/closeFlight, shrinks back on close) or into main.stage (Home card → Flights tab).
+  Tab switches cross-fade (.18s). <Tick v> slides a time in when its value changes (Home cards, flight hero);
+  pills fade colors; cards scale slightly when pressed.
 - Type: the phone's system font (San Francisco on iPhone) for both --text and --display; no web
   fonts. Sizes are calm, Soar-like: primary buttons 17px, secondary 16px, panel titles ~18px.
 - Haptic taps (haptic() in app.jsx): Android only (navigator.vibrate, canVibrate). iPhones can't (the

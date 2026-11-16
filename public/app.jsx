@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.130';
+const APP_VERSION = '2026-10-03.131';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1804,6 +1804,14 @@ function fmtClouds(clouds) {
 const fmtTime = p => (p ? p.time : null);
 // Clock style (Settings → Appearance → Time format): "13:05" → "1:05 PM" unless 24-hour is chosen.
 // Times stay "HH:MM" everywhere in the data; this is only for showing them.
+// A time that slides in when it changes (a delay, a new estimate), like a departures board.
+// Nothing moves the first time it's drawn, and nothing moves with Reduce Motion (CSS).
+function Tick({ v, className }) {
+  const prev = React.useRef(v);
+  const changed = prev.current !== v;
+  useEffect(() => { prev.current = v; });
+  return <span key={v} className={`${className || ''}${changed ? ' tick-in' : ''}`}>{v}</span>;
+}
 const tm = v => {
   if (!v || window.__wp24 || typeof v !== 'string') return v;
   return v.replace(/^(\d{1,2}):(\d{2})(?=$|\s)/, (_, h, m) => `${Number(h) % 12 || 12}:${m} ${Number(h) < 12 ? 'AM' : 'PM'}`);
@@ -2023,7 +2031,7 @@ function FlightHero({ e, flight, children }) {
       <div className="fl-route">
         <div>
           <div className="fl-code">{e.dep}</div>
-          <div className="fl-time"><span className={timeTone(depBest, depSched, t.depDelay)}>{tm(depBest || depSched) || '—'}</span>{depBest && depSched && depBest !== depSched && <s>{tm(depSched)}</s>}</div>
+          <div className="fl-time"><Tick className={timeTone(depBest, depSched, t.depDelay)} v={tm(depBest || depSched) || '—'} />{depBest && depSched && depBest !== depSched && <s>{tm(depSched)}</s>}</div>
           <div className="fl-city">{city(e.dep)}</div>
         </div>
         <div className="fl-arc">
@@ -2032,7 +2040,7 @@ function FlightHero({ e, flight, children }) {
         </div>
         <div className="fl-r">
           <div className="fl-code">{e.arr}</div>
-          <div className="fl-time"><span className={timeTone(arrBest, arrSched, t.arrDelay)}>{tm(arrBest || arrSched) || '—'}</span>{plus > 0 && <sup>+{plus}</sup>}{arrBest && arrSched && arrBest !== arrSched && <s>{tm(arrSched)}</s>}</div>
+          <div className="fl-time"><Tick className={timeTone(arrBest, arrSched, t.arrDelay)} v={tm(arrBest || arrSched) || '—'} />{plus > 0 && <sup>+{plus}</sup>}{arrBest && arrSched && arrBest !== arrSched && <s>{tm(arrSched)}</s>}</div>
           <div className="fl-city">{city(e.arr)}</div>
         </div>
       </div>
@@ -4221,7 +4229,7 @@ function PlanFlightCard({ s, st, mark, onOpen, picked, wx, tripDate }) {
   const gate = (v, isGate) => <span className={`gate-chip${isGate ? ' gate' : ''}${v ? '' : ' tbd'}`}>{v || 'TBD'}</span>;
   const timeCell = (best, sched, d, extra) => (
     <div className="fl-time">
-      <span className={timeTone(best, sched, d)}>{tm(best || sched) || '—'}</span>{extra}
+      <Tick className={timeTone(best, sched, d)} v={tm(best || sched) || '—'} />{extra}
       {best && sched && best !== sched && <s>{tm(sched)}</s>}
     </div>
   );
@@ -7440,6 +7448,29 @@ const untilText = ms => {
   if (min < 48 * 60) return `in ${fmtDur(min)}`;
   return `in ${Math.round(min / 1440)} days`;
 };
+// Smooth moves between screens (Safari 18+, Chrome): the tapped card grows into the flight screen and
+// shrinks back into it on close; tabs cross-fade. Older browsers and Reduce Motion just switch.
+let lastTap = null;
+document.addEventListener('click', e => {
+  const el = e.target && e.target.closest && e.target.closest('.plan-card, .itin, .dep-row, .seg-card, .load-card, .panel, li, button');
+  if (el) lastTap = el;
+}, true);
+const motionOK = () => Boolean(document.startViewTransition) && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+// to: what the card grows into when it isn't the flight screen (e.g. the page area for the Flights tab).
+function transition(update, from, to) {
+  if (!motionOK()) { update(); return; }
+  const el = from && from.isConnected ? from : null;
+  if (el) el.style.viewTransitionName = 'wp-card';
+  document.documentElement.classList.add('vt');
+  let target = null;
+  const t = document.startViewTransition(() => {
+    if (el) el.style.viewTransitionName = '';
+    ReactDOM.flushSync(update);
+    target = el && to ? document.querySelector(to) : null;
+    if (target) target.style.viewTransitionName = 'wp-card';
+  });
+  t.finished.finally(() => { if (target) target.style.viewTransitionName = ''; document.documentElement.classList.remove('vt'); });
+}
 function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) {
   const [, tick] = useState(0);
   useEffect(() => { const id = setInterval(() => tick(n => n + 1), 30000); return () => clearInterval(id); }, []);
@@ -7996,7 +8027,22 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const active = TABS.find(t => t.id === tab);
   const [flightRequest, setFlightRequest] = useState(null);
   // Flights open in the full-screen flight view; the Flight tab stays for typed lookups.
-  const openFlight = (flight, date, seg = {}) => setFlightSheet({ ...seg, flight, date });
+  const sheetFrom = React.useRef(null);
+  const openFlight = (flight, date, seg = {}) => {
+    const from = lastTap && lastTap.isConnected && !lastTap.closest('.fl-sheet') ? lastTap : null;
+    sheetFrom.current = from;
+    transition(() => setFlightSheet({ ...seg, flight, date }), from);
+  };
+  const closeFlight = () => {
+    if (!motionOK()) { setFlightSheet(null); return; }
+    const back = sheetFrom.current;
+    document.documentElement.classList.add('vt');
+    const t = document.startViewTransition(() => {
+      ReactDOM.flushSync(() => setFlightSheet(null));
+      if (back && back.isConnected) back.style.viewTransitionName = 'wp-card';
+    });
+    t.finished.finally(() => { if (back) back.style.viewTransitionName = ''; document.documentElement.classList.remove('vt'); });
+  };
   const [requestPrefill, setRequestPrefill] = useState(null);
   const [costRequest, setCostRequest] = useState(null);
   const prefillRequest = p => { setRequestPrefill({ ...p, n: Date.now() }); setTab('requests'); window.scrollTo(0, 0); };
@@ -8033,7 +8079,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         </div>
         {tab === 'plan' ? (
           <HomeHero plans={plans} status={homeStatus} tipsOpen={homeInfo}
-            onOpen={seg => { setFlightRequest({ flight: seg.flight, date: seg.date, n: Date.now() }); setFlightMode('flight'); setTab('flight'); window.scrollTo(0, 0); }}
+            onOpen={seg => transition(() => { setFlightRequest({ flight: seg.flight, date: seg.date, n: Date.now() }); setFlightMode('flight'); setTab('flight'); window.scrollTo(0, 0); }, lastTap, 'main.stage')}
             onAdd={() => setQuickAdd(true)} onRoutes={() => { setTab('routes'); window.scrollTo(0, 0); }}
             onTips={() => setHomeInfo(v => !v)} />
         ) : active && (
@@ -8109,7 +8155,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
               await askForAlerts();
               if (Notification.permission === 'granted') { setNotifyAsked(n => n + 1); setToast('Phone alerts are on for every flight on Home.'); }
             }}
-            onOpenFlight={seg => { setFlightRequest({ flight: seg.flight, date: seg.date, n: Date.now() }); setFlightMode('flight'); setTab('flight'); window.scrollTo(0, 0); }}
+            onOpenFlight={seg => transition(() => { setFlightRequest({ flight: seg.flight, date: seg.date, n: Date.now() }); setFlightMode('flight'); setTab('flight'); window.scrollTo(0, 0); }, lastTap, 'main.stage')}
             onGo={t => { setTab(t); if (t === 'flight') setFlightMode('flight'); window.scrollTo(0, 0); }}
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
@@ -8134,7 +8180,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
           onClose={() => setSheet(null)} />
       )}
       {flightSheet && (
-        <FlightSheet seg={flightSheet} settings={settings} onClose={() => setFlightSheet(null)}
+        <FlightSheet seg={flightSheet} settings={settings} onClose={closeFlight}
           onOpenTravelNet={openTravelNet} onAskLoads={askLoads} onAddPlan={addToPlan} />
       )}
       {toast && <div className="toast" role="status">{toast}</div>}
@@ -8142,7 +8188,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       </LoadsCtx.Provider>
       <nav className="tabbar" aria-label="Sections">
         {TABS.filter(t => !t.hidden).map(t => (
-          <button key={t.id} aria-label={t.label} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
+          <button key={t.id} aria-label={t.label} aria-current={tab === t.id ? 'page' : undefined} onClick={() => (t.id === tab ? setTab(t.id) : transition(() => setTab(t.id)))}>
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{t.icon}</svg>
             <span>{t.label}</span>
           </button>
