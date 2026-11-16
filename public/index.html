@@ -54,7 +54,16 @@
     // under its bottom bar: the top color at the top, the bottom color once scrolled).
     (function () {
       var root = document.documentElement;
-      var set = function () { root.classList.toggle('at-top', (window.scrollY || 0) < 24); };
+      // On screens with the blue area, stay "at the top" until the white sheet has slid up under the clock.
+      // (Switching after 24px turned the strip behind the clock white while blue was still under it.)
+      var set = function () {
+        var top = (window.scrollY || 0) < 24;
+        if (!top) {
+          var hero = document.querySelector('.hero');
+          if (hero) top = hero.getBoundingClientRect().bottom > 80;
+        }
+        root.classList.toggle('at-top', top);
+      };
       set();
       window.addEventListener('scroll', set, { passive: true });
       window.addEventListener('pageshow', set);

@@ -78,8 +78,9 @@ iPhone (often saved to the Home Screen).
   via window.applyTheme in index.html, applied before first paint (later changes fade via html.theming).
 - Safari's bars on iPhone (iOS 26+; measured from the user's screenshots, theme-color is ignored): both the
   strip behind the clock and the bottom bar take the page background (html/body), and Safari darkens it when
-  a fixed full-screen layer covers the page. So html/body are --hero-a only while html.at-top (scrollY < 24,
-  set by a small script in index.html) and the bottom color once scrolled (page color; the white sheet on
+  a fixed full-screen layer covers the page. So html/body are --hero-a only while html.at-top (scrollY < 24, or while the
+  blue .hero is still under the clock: its bottom edge more than 80px down the screen; switching at 24px
+  flashed the strip white over the blue; set by a small script in index.html) and the bottom color once scrolled (page color; the white sheet on
   sign-in); sign-in (.auth) is a normal page, not a fixed layer, starting with --hero-a and fading to navy;
   pages are always a bit taller than the screen (.app min-height 100dvh + 80px, extra padding under the
   sign-in sheet) so at the top the bottom bar floats over content; the hero's highlight stays off the top
