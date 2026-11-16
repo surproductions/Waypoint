@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.142';
+const APP_VERSION = '2026-10-03.143';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -5874,7 +5874,7 @@ const FaceIdGlyph = () => (
   </svg>
 );
 
-function SignIn({ setup, onSignedIn }) {
+function SignIn({ setup, onSignedIn, onAbout }) {
   const [step, setStep] = useState('email');
   const [email, setEmail] = useState(() => { try { return localStorage.getItem('waypoint.email') || ''; } catch { return ''; } });
   const [code, setCode] = useState('');
@@ -6036,6 +6036,7 @@ function SignIn({ setup, onSignedIn }) {
         )}
         {msg && <p className="auth-error" role="alert">{msg}</p>}
         {step === 'email' && <p className="auth-foot">For airline employees and their families. New here? You'll need an invite code from the admin.</p>}
+        {step === 'email' && onAbout && <p className="auth-foot"><button type="button" className="link" onClick={onAbout}>What is Waypoint?</button></p>}
       </div>
     </div>
   );
@@ -8895,8 +8896,218 @@ function scrollTopNow() {
   top(); requestAnimationFrame(top); setTimeout(top, 300);
 }
 
+/* ---------- landing page (before sign-in) ---------- */
+// What people see before signing in: a looping animated "film" of a standby day in a phone frame, then what
+// Waypoint does. Everything is drawn in code (no video file, no images), so it's sharp at any size and loads
+// at once. Only things Waypoint really does are shown. Layout: phone → tablet → desktop → ultra-wide (styles.css
+// "landing"). Reduce Motion shows it still.
+const LAND_STEPS = [
+  { pill: ['Standby', 'amber'], line: 'Leaves in 2h 10m · Plan A of 3', note: ['Plan ready', 'DL2235 first, two backups behind it'], cap: 'Plan your first choice and your backups' },
+  { pill: ['Good chance', 'green'], line: 'Main: 14 open · 6 on the list', note: ['Maya shared loads', 'DL2235: 14 open seats, 6 standby'], cap: 'Colleagues share what they see' },
+  { pill: ['On time', 'green'], line: 'Leaves in 42m · gate B12', note: ['Gate changed', 'DL2235 now leaves from B12'], cap: 'Your phone hears about changes first' },
+  { pill: ['In the air', 'blue'], line: 'Lands 10:02 AM · 10m early', note: ['Wheels up', 'On the way to Los Angeles'], cap: 'Follow it live, gate to gate' },
+  { pill: ['Landed', 'green'], line: 'Landed · bags at belt 7', note: ['Landed in Los Angeles', 'Bags at belt 7'], cap: 'Landed. On to the next one' },
+];
+function useReveal() {
+  // Sections fade up as they scroll into view.
+  useEffect(() => {
+    const els = [...document.querySelectorAll('.landing .rv')];
+    if (!('IntersectionObserver' in window)) { els.forEach(e => e.classList.add('in')); return undefined; }
+    const io = new IntersectionObserver(list => list.forEach(x => { if (x.isIntersecting) { x.target.classList.add('in'); io.unobserve(x.target); } }), { threshold: 0.18 });
+    els.forEach(e => io.observe(e));
+    return () => io.disconnect();
+  }, []);
+}
+function LandingPhone() {
+  const still = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [i, setI] = useState(still ? 3 : 0);
+  useEffect(() => {
+    if (still) return undefined;
+    const id = setInterval(() => { if (document.visibilityState === 'visible') setI(n => (n + 1) % LAND_STEPS.length); }, 3200);
+    return () => clearInterval(id);
+  }, []);
+  const st = LAND_STEPS[i];
+  const flying = i === 3, landed = i === 4;
+  return (
+    <div className="lp-wrap" aria-hidden="true">
+      <div className="lp-phone">
+        <div className="lp-island" />
+        <div className="lp-screen">
+          <div key={`n${i}`} className="lp-note"><span className="lp-note-ic"><WaypointMark size={22} /></span><span><b>{st.note[0]}</b>{st.note[1]}</span></div>
+          <div className="lp-hello">Good morning, Sam</div>
+          <div className="lp-route">ATL <span>✈︎</span> LAX</div>
+          <div className="lp-card">
+            <div className="lp-card-top"><span className="lp-badge">DL</span><b>DL2235</b><span key={`p${i}`} className={`lp-pill ${st.pill[1]}`}>{st.pill[0]}</span></div>
+            <div key={`l${i}`} className="lp-line">{st.line}</div>
+            <div className="lp-ends">
+              <div><b>ATL</b><span>8:05 AM</span></div>
+              <svg viewBox="0 0 120 44" className={`lp-arc${flying ? ' fly' : ''}${landed ? ' done' : ''}`}>
+                <path d="M8 36 Q60 -8 112 36" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                <circle cx="8" cy="36" r="4" /><circle cx="112" cy="36" r="4" />
+                <g className="lp-plane"><path d="M-7 0l5-2 4-6h2l-2 6 5-1 2-2h1.5l-1 3 1 3H14l-2-2-5-1 2 6H7l-4-6-5-2z" transform="scale(.9)" /></g>
+              </svg>
+              <div className="r"><b>LAX</b><span>10:12 AM</span></div>
+            </div>
+          </div>
+          <div className="lp-backups">
+            <div><i>B</i> DL1500 + DL1900 <em>Light</em></div>
+            <div><i>C</i> DL2301 <em className="mod">Moderate</em></div>
+          </div>
+        </div>
+      </div>
+      <div className="lp-cap"><span key={`c${i}`}>{st.cap}</span>
+        <div className="lp-dots">{LAND_STEPS.map((_, k) => <i key={k} className={k === i ? 'on' : ''} />)}</div>
+      </div>
+    </div>
+  );
+}
+function LandingSky() {
+  // Slow route arcs with planes crossing: the moving backdrop behind the hero.
+  const arcs = ['M-40 420 Q420 60 1040 300', 'M120 560 Q620 180 1260 420', 'M-80 240 Q520 -40 1180 160', 'M300 620 Q760 320 1300 560'];
+  return (
+    <svg className="land-sky" viewBox="0 0 1200 640" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      {Array.from({ length: 46 }, (_, k) => <circle key={k} className="land-star" cx={(k * 211) % 1200} cy={(k * 97) % 640} r={k % 5 === 0 ? 1.6 : 1} style={{ animationDelay: `${(k % 7) * 0.6}s` }} />)}
+      {arcs.map((d, k) => (
+        <g key={k}>
+          <path id={`land-arc-${k}`} d={d} className="land-arc" style={{ animationDelay: `${k * 0.5}s` }} />
+          <circle r="3.2" className="land-dot">
+            <animateMotion dur={`${14 + k * 4}s`} begin={`${k * 2.5}s`} repeatCount="indefinite"><mpath href={`#land-arc-${k}`} /></animateMotion>
+          </circle>
+        </g>
+      ))}
+    </svg>
+  );
+}
+function Landing({ onSignIn }) {
+  useEffect(() => { window.hideSplash?.(); }, []);
+  useReveal();
+  const words = ['finds your backups', 'watches your flight', 'shares the loads', 'keeps family posted'];
+  return (
+    <div className="landing">
+      <header className="land-nav">
+        <a className="land-brand" href="#top" aria-label="Waypoint"><WaypointMark size={30} /><span>WAYPOINT</span></a>
+        <button type="button" className="land-btn small" onClick={onSignIn}>Sign in</button>
+      </header>
+
+      <section className="land-hero" id="top">
+        <LandingSky />
+        <div className="land-hero-in">
+          <div className="land-copy">
+            <p className="land-eyebrow">For airline employees · Invitation only</p>
+            <h1>Your seat is out there.</h1>
+            <p className="land-lead">Waypoint plans your standby day: the flight you want, the backups behind it, and live updates from the gate to the belt.</p>
+            <div className="land-cta">
+              <button type="button" className="land-btn" onClick={onSignIn}>Sign in</button>
+              <button type="button" className="land-btn ghost" onClick={onSignIn}>I have an invite code</button>
+            </div>
+            <p className="land-fine">No passwords. Sign in with a code sent to your email, or Face ID.</p>
+          </div>
+          <LandingPhone />
+        </div>
+      </section>
+
+      <section className="land-ticker rv">
+        <h2>The standby planner that <span className="land-words"><span>{[...words, words[0]].map((w, k) => <b key={k}>{w}</b>)}</span></span></h2>
+      </section>
+
+      <section className="land-feature rv">
+        <div className="land-text">
+          <p className="land-eyebrow">Plan A, B and C</p>
+          <h2>Never stand at the gate without a next move.</h2>
+          <p>Search any route, nonstop or with connections, and line up backups for the same day. Each flight gets a standby estimate from the day, the season, the time and the size of the plane.</p>
+          <p className="land-fine">Estimates are a guide, not seat counts. Real loads stay on your airline's employee travel site, one tap away.</p>
+        </div>
+        <div className="land-art">
+          <div className="la-card la-plan">
+            {[['A', 'DL2235', 'ATL → LAX · nonstop', '8:05 AM', 'Moderate', 'mod'], ['B', 'DL1500 + DL1900', 'via MSP · 50m connection', '7:00 AM', 'Light', ''], ['C', 'DL2301', 'ATL → LAX · nonstop', '11:40 AM', 'Light', '']].map(([l, f, sub, t, o, c], k) => (
+              <div className="la-row" key={l} style={{ transitionDelay: `${k * 0.12}s` }}>
+                <i>{l}</i><div><b>{f}</b><span>{sub}</span></div><div className="r"><b>{t}</b><em className={c}>{o}</em></div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="land-feature flip rv">
+        <div className="land-text">
+          <p className="land-eyebrow">Live, gate to gate</p>
+          <h2>Know before the gate agent says it.</h2>
+          <p>Delays, gate changes, the plane coming in to fly your flight, wheels up, the real landing time and which belt your bag is on. Flights on your Home screen update by themselves and your phone gets an alert when something changes.</p>
+        </div>
+        <div className="land-art">
+          <div className="la-stack">
+            {[['Gate changed', 'DL2235 now leaves from B12', 'now'], ['Running late', 'DL1900 leaves 25 min behind schedule', '12m'], ['Tight connection', '35 minutes in MSP: here are your backups', '31m']].map(([t, b, w], k) => (
+              <div className="la-alert" key={t} style={{ transitionDelay: `${k * 0.14}s` }}>
+                <span className="lp-note-ic"><WaypointMark size={22} /></span><div><b>{t}</b><span>{b}</span></div><small>{w}</small>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="land-feature rv">
+        <div className="land-text">
+          <p className="land-eyebrow">Shared loads</p>
+          <h2>Ask the people who can see it.</h2>
+          <p>Can't check a flight yourself? Ask. Another member looks it up on their own travel site and shares the open seats and the standby list. Requests and answers are deleted the day after the flight.</p>
+        </div>
+        <div className="land-art">
+          <div className="la-card la-chat">
+            <div className="la-q"><b>DL88 · HKG → LAX · tomorrow</b><span>Anyone able to check loads?</span></div>
+            <div className="la-a"><span>Delta One <b>3</b></span><span>Premium <b>8</b></span><span>Main <b>41</b></span><span>Standby <b>12</b></span><em>Good chance</em></div>
+            <div className="la-by">Shared by a member · 4 min ago</div>
+          </div>
+        </div>
+      </section>
+
+      <section className="land-points rv">
+        <div><h3>Invitation only</h3><p>A small group of airline employees. New accounts need an invite code.</p></div>
+        <div><h3>No passwords</h3><p>A 6-digit code to your personal email, or Face ID once you're set up.</p></div>
+        <div><h3>Hands off your airline's site</h3><p>Waypoint never logs in to your employee travel site. It only links to it.</p></div>
+      </section>
+
+      <section className="land-grid rv">
+        <h2>And the rest of the trip</h2>
+        <div className="land-tiles">
+          {[['Family link', 'One link shows your flights and live times. No sign-in needed for them.'],
+            ['Hotel and car', 'Search with your dates filled in, then keep the options and what you booked on the trip.'],
+            ['Trip PDF', 'A clean printout of every plan, hotel and booking reference.'],
+            ['Where can I go?', 'Every nonstop from your airport today, best standby chances first.'],
+            ['Cost estimates', 'Taxes and fees on your own airline, ZED fares on others.'],
+            ['My flights', 'A logbook of where you have been: miles, aircraft and a map.'],
+            ['Flight time', 'Wheels up to wheels down, compared with what was planned.'],
+            ['Works offline', 'Your trips and gates stay on your phone with no signal.']].map(([t, b], k) => (
+            <div className="land-tile" key={t} style={{ transitionDelay: `${(k % 4) * 0.07}s` }}><h3>{t}</h3><p>{b}</p></div>
+          ))}
+        </div>
+      </section>
+
+      <section className="land-end rv">
+        <LandingSky />
+        <div>
+          <h2>Got an invite?</h2>
+          <p>Sign in with your personal email and enter your code once.</p>
+          <button type="button" className="land-btn" onClick={onSignIn}>Sign in to Waypoint</button>
+        </div>
+      </section>
+
+      <footer className="land-foot">
+        <span><WaypointMark size={20} /> Waypoint</span>
+        <p>Standby estimates are estimates, not load data. Waypoint is an independent tool and isn't affiliated with any airline.</p>
+      </footer>
+    </div>
+  );
+}
+
 function Root() {
   const [me, setMe] = useState({ status: 'loading' });
+  // The landing page comes first for someone who isn't signed in, except inside the iPhone app, when Waypoint
+  // runs from the Home Screen, or on an invite link (those go straight to sign-in).
+  const landingOk = !IN_APP && !(typeof matchMedia !== 'undefined' && matchMedia('(display-mode: standalone)').matches) && !navigator.standalone;
+  const [entered, setEntered] = useState(() => {
+    try { return Boolean(sessionStorage.getItem('wp.entered')) || new URLSearchParams(location.search).has('invite'); } catch { return false; }
+  });
+  const showLanding = landingOk && !entered;
   const screen = me.user ? (me.user.usesWorkEmail && !me.admin ? 'gate' : 'app') : 'signin';
   useEffect(() => { if (me.status === 'done') scrollTopNow(); }, [screen, me.status]);
   // Offline: open with the last signed-in account this phone saw (saved trips are on the phone).
@@ -8926,7 +9137,9 @@ function Root() {
   if (me.status === 'offline') {
     return <div className="app"><main><div className="empty">Can't reach Waypoint. Check your connection. <button className="link" onClick={check}>Try again</button></div></main></div>;
   }
-  if (!me.user) return <SignIn setup={me.setup} onSignedIn={() => { document.activeElement?.blur?.(); resetRouteSearch(); check(); }} />;
+  if (!me.user && showLanding) return <Landing onSignIn={() => { try { sessionStorage.setItem('wp.entered', '1'); } catch {} setEntered(true); scrollTopNow(); }} />;
+  if (!me.user) return <SignIn setup={me.setup} onAbout={landingOk ? () => { try { sessionStorage.removeItem('wp.entered'); } catch {} setEntered(false); scrollTopNow(); } : null}
+    onSignedIn={() => { document.activeElement?.blur?.(); resetRouteSearch(); check(); }} />;
   if (me.user.usesWorkEmail && !me.admin) return <PersonalEmailGate account={me.user} onDone={check} onSignOut={signOut} />;
   return <App key={me.user.id} account={me.user} admin={me.admin} keys={me.keys} onSignOut={signOut} />;
 }

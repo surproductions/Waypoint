@@ -71,6 +71,14 @@ iPhone (often saved to the Home Screen).
   through letters into BOARD_CITIES; rows go STANDBY amber → BOARDING blue → CLEARED + seat green, one
   step every 1.6 s; live clock). Plain DOM/CSS, pauses when hidden, still with reduced motion.
   Headline "Your seat is out there." (Replaced an earlier globe that looked too much like Soar.)
+- Landing page (Landing in app.jsx, styles.css "Landing page"; Nov 2026, format like harkcard.com): shown by Root to
+  anyone not signed in, before SignIn, except in the iPhone app, when running from the Home Screen (standalone) or on
+  an ?invite= link. "Sign in" sets sessionStorage wp.entered → SignIn; SignIn's "What is Waypoint?" link goes back.
+  Always dark navy + Waypoint blue. Hero = LandingSky (SVG arcs, planes via animateMotion, stars) + LandingPhone, a
+  looping "film" in a phone frame (LAND_STEPS every 3.2 s: plan → shared loads → gate change → in the air → landed;
+  drawn in code, no video file). Then a rotating-words line, three feature sections with mock cards, three points,
+  a tile grid, a final call to action and a footer disclaimer. Sections fade in on scroll (useReveal, .rv). Only
+  show things Waypoint really does; never "TravelNet". Sizes via clamp(); breakpoints 760 / 1000 / 1800px.
 - Look (Nov 2026, based on a banking-app reference the user sent): every screen starts with a blue area
   (.hero, gradient --hero-a → --hero-b, full width, also the theme-color) and the content sits on a rounded
   sheet over it (main.stage). Light mode: #F3F5F8 page, white borderless cards with a soft shadow (--shadow,
