@@ -52,7 +52,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.139';
+const VERSION = '2026-10-03.140';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -1524,6 +1524,38 @@ function adbToLive(m, flight) {
   };
 }
 
+const utcMs = t => (t && Number.isFinite(Date.parse(String(t).replace(' ', 'T') + 'Z')) ? Date.parse(String(t).replace(' ', 'T') + 'Z') : null);
+
+// How long the flight takes: what the timetable planned (gate to gate, plus FlightAware's planned wheels-up to
+// wheels-down when it has one), the latest expectation while it's on its way, and what actually happened once
+// it's down. Built only from data already fetched for /api/flight, so it costs no extra lookups.
+function airTimeFor(e) {
+  const w = e.wheels || {};
+  const span = (a, b) => (Number.isFinite(a) && Number.isFinite(b) && b > a && b - a < 30 * 3600e3 ? Math.round((b - a) / 60000) : null);
+  const at = (ms, code) => (Number.isFinite(ms) ? flightAware.local(new Date(ms).toISOString(), places.info(code)?.tz)?.slice(11, 16) || null : null);
+  const landed = e.status === 'landed' || Number.isFinite(w.actOn) || Number.isFinite(w.gateIn);
+  const up = w.actOff ?? null, down = w.actOn ?? null;
+  const out = w.gateOut ?? null, inn = w.gateIn ?? null;
+  const r = {
+    planned: span(e.schedDepAbs, e.schedArrAbs), // gate to gate, from the timetable
+    plannedAir: span(w.schedOff, w.schedOn), // wheels up → wheels down, when FlightAware plans one
+    plannedFrom: at(e.schedDepAbs, e.dep), plannedTo: at(e.schedArrAbs, e.arr),
+    up: at(up, e.dep), down: at(down, e.arr), out: at(out, e.dep), in: at(inn, e.arr),
+    air: span(up, down), gate: span(out, inn),
+    landed,
+  };
+  if (!landed && e.status !== 'cancelled') {
+    // Expected: latest wheels-up/down estimate if there is one, else gate estimate to the latest landing time.
+    const from = up ?? out ?? w.estOff ?? e.actDepAbs ?? e.depAbs;
+    const to = w.estOn ?? e.arrAbs;
+    r.expected = span(from, to);
+    r.expectedKind = Number.isFinite(up ?? w.estOff) && Number.isFinite(w.estOn) ? 'air' : 'gate';
+    if (Number.isFinite(up) || Number.isFinite(out)) r.sinceMs = up ?? out; // in the air (or rolling) since
+    r.sinceKind = Number.isFinite(up) ? 'air' : 'gate';
+  }
+  return r;
+}
+
 // Live status for a flight number on a local date, from the first service that can answer:
 // FlightAware (if its key is set) → AirLabs → AeroDataBox. Returns AirLabs-shaped records (one per leg).
 // Last landing time worked out from a plane's position, per flight (see liveRecords).
@@ -1633,6 +1665,13 @@ app.get('/api/flight', wrap(async (req, res) => {
       schedDepAbs: lv?.dep_time_utc ? Date.parse(lv.dep_time_utc.replace(' ', 'T') + 'Z') : inst?.depAbs ?? null,
       actDepAbs: lv?.dep_actual_utc ? Date.parse(lv.dep_actual_utc.replace(' ', 'T') + 'Z') : null,
       flightIcao: lv?.flight_icao || null,
+      // Runway times (wheels up / down) and gate times when a service reports them; see airTimeFor().
+      wheels: {
+        schedOff: utcMs(lv?.off_sched_utc), estOff: utcMs(lv?.off_est_utc), actOff: utcMs(lv?.off_act_utc),
+        schedOn: utcMs(lv?.on_sched_utc), estOn: utcMs(lv?.on_est_utc), actOn: utcMs(lv?.on_act_utc),
+        gateOut: utcMs(lv?.out_act_utc) ?? (lv?._source === 'FlightAware' ? null : utcMs(lv?.dep_actual_utc)),
+        gateIn: utcMs(lv?.in_act_utc) ?? (lv?._source === 'FlightAware' ? null : utcMs(lv?.arr_actual_utc)),
+      },
       times: {
         schedDep, schedArr,
         estDep: localPart(lv?.dep_estimated), actDep: localPart(lv?.dep_actual),
@@ -1686,6 +1725,8 @@ app.get('/api/flight', wrap(async (req, res) => {
           e.gates.depTerminal = e.gates.depTerminal || m.depTerminal;
           e.gates.arrGate = e.gates.arrGate || m.arrGate;
           e.gates.baggage = e.gates.baggage || m.baggage;
+          if (e.wheels.actOff == null && Number.isFinite(m.depRunwayUtc)) e.wheels.actOff = m.depRunwayUtc;
+          if (e.wheels.actOn == null && Number.isFinite(m.arrRunwayUtc)) e.wheels.actOn = m.arrRunwayUtc;
         }
       }
       // Where's my plane: the aircraft's previous flight into our departure airport.
@@ -1820,6 +1861,8 @@ app.get('/api/flight', wrap(async (req, res) => {
     e.times.arrDelay = Math.max(0, Math.round((cap - e.schedArrAbs) / 60000));
     e.etaFrom = 'departure';
   }
+
+  for (const e of entries) { e.airTime = airTimeFor(e); delete e.wheels; }
 
   // Weather: one METAR request for every airport, then forecasts per airport.
   const icaos = entries.flatMap(e => [e.depIcao, e.arrIcao]);

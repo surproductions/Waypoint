@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.139';
+const APP_VERSION = '2026-10-03.140';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -3247,6 +3247,51 @@ function PlaneCard({ e }) {
   );
 }
 
+// Flight time: what the timetable planned, what's expected now, and what it actually took, so they can be
+// compared. "In the air" means wheels up to wheels down (runway times); when a service only reports when the
+// plane left and arrived, that's shown instead and labelled so. All from the flight lookup already made.
+function FlightTime({ e }) {
+  useLiveClock();
+  const a = e.airTime;
+  if (!a || (!a.planned && !a.expected && !a.air && !a.gate)) return null;
+  const range = (x, y) => (x && y ? `${tm(x)} → ${tm(y)}` : '');
+  const actual = a.air != null ? { min: a.air, what: 'wheels up to wheels down', from: range(a.up, a.down) }
+    : a.gate != null ? { min: a.gate, what: 'left to arrived', from: range(a.out, a.in) } : null;
+  // Compare like with like: wheels-to-wheels against FlightAware's planned air time when there is one,
+  // otherwise against the timetable (which also counts taxiing, so flights in the air often "beat" it).
+  const base = actual && a.air != null && a.plannedAir ? a.plannedAir : a.planned;
+  const diff = actual && base ? actual.min - base : a.expected != null && a.planned ? a.expected - a.planned : null;
+  const since = a.sinceMs ? Math.max(0, Math.round((Date.now() - a.sinceMs) / 60000)) : null;
+  const row = (label, min, sub, tone) => (
+    <div className="ft-row">
+      <span className="ft-lbl">{label}</span>
+      <span className={`ft-val${tone ? ` ${tone}` : ''}`}>{min != null ? fmtDur(min) : '—'}</span>
+      {sub && <span className="ft-sub">{sub}</span>}
+    </div>
+  );
+  return (
+    <section className="panel ft">
+      <span className="lbl">Flight time</span>
+      {row('Scheduled', a.planned, [range(a.plannedFrom, a.plannedTo), 'gate to gate'].filter(Boolean).join(' · '))}
+      {a.plannedAir != null && row('Planned in the air', a.plannedAir, 'wheels up to wheels down')}
+      {!a.landed && a.expected != null && row('Expected now', a.expected,
+        a.expectedKind === 'air' ? 'wheels up to wheels down, latest estimate' : 'from the latest times', diff != null ? (diff > 0 ? 'late' : 'early') : '')}
+      {actual && row('Actual', actual.min, [actual.from, actual.what].filter(Boolean).join(' · '), diff != null ? (diff > 0 ? 'late' : 'early') : '')}
+      {!a.landed && since != null && (
+        <p className="meta-line">{a.sinceKind === 'air' ? `In the air for ${fmtDur(since)} so far (wheels up ${tm(a.up)})` : `On its way for ${fmtDur(since)} so far (left ${tm(a.out)})`}</p>
+      )}
+      {diff != null && Math.abs(diff) >= 1 && (
+        <p className={`ft-diff ${diff > 0 ? 'late' : 'early'}`}>
+          {actual ? (diff > 0 ? `Took ${fmtDur(diff)} longer` : `${fmtDur(-diff)} quicker`) : (diff > 0 ? `Expected ${fmtDur(diff)} longer` : `Expected ${fmtDur(-diff)} quicker`)}
+          {' than '}{base === a.plannedAir && actual ? 'planned in the air' : 'scheduled'}
+        </p>
+      )}
+      {actual && a.air == null && a.landed && <p className="hint">No runway times for this flight, so this is from when it left to when it arrived.</p>}
+      {actual && a.air != null && base === a.planned && <p className="hint">The schedule counts taxiing too, so time in the air is usually shorter.</p>}
+    </section>
+  );
+}
+
 function LegDetail({ e, checked, flight, actions, settings }) {
   const t = e.times;
   const depBest = t.actDep || t.estDep;
@@ -3272,6 +3317,7 @@ function LegDetail({ e, checked, flight, actions, settings }) {
       </section>
     )}
     <FlightProgress e={e} />
+    <FlightTime e={e} />
     <PlaneCard e={e} />
     <FlightMap e={e} />
     <article className="panel detail">
@@ -6615,9 +6661,37 @@ function creditLine(c) {
   return `${used}${c.left} of ${c.limit} left this month${c.left ? '' : ', so the next plans use the built-in guide'} (more on ${fmtRefill(c.resets)}).`;
 }
 
+// Live counts on the Settings screen: re-read every 20 seconds while it's open and visible, and straight away
+// when the page comes back. These read Waypoint's own counters only; they never use a flight-data lookup.
+function useLiveJSON(url, active, every = 20000) {
+  const [d, setD] = useState(null);
+  const load = React.useCallback(() => fetch(url).then(r => (r.ok ? r.json() : null)).then(v => { if (v) setD(v); }).catch(() => {}), [url]);
+  useEffect(() => {
+    if (!active) return undefined;
+    load();
+    const id = setInterval(() => { if (document.visibilityState === 'visible') load(); }, every);
+    const back = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', back);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', back); };
+  }, [active, load]);
+  return [d, setD, load];
+}
+// "renews in 5h 12m · 4:00 PM" / "renews in 14 days · Dec 1", counting down on the phone's clock.
+function renewsText(ms) {
+  if (!Number.isFinite(ms)) return '';
+  const left = Math.max(0, ms - Date.now());
+  const min = Math.ceil(left / 60000);
+  const span = min < 60 ? `${min}m` : min < 48 * 60 ? `${Math.floor(min / 60)}h ${pad(min % 60)}m` : `${Math.round(min / 1440)} days`;
+  const d = new Date(ms);
+  const when = left < 20 * 3600e3
+    ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: !window.__wp24 })
+    : d.toLocaleDateString([], { weekday: left < 6 * 86400e3 ? 'short' : undefined, month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: !window.__wp24 });
+  return `renews in ${span} (${when})`;
+}
+
 function ClaudeCredits({ active }) {
-  const [c, setC] = useState(null);
-  useEffect(() => { if (active) fetch('/api/credits').then(r => r.json()).then(setC).catch(() => {}); }, [active]);
+  const [c] = useLiveJSON('/api/credits', active, 30000);
+  useLiveClock();
   if (!c || !c.claude) return null;
   const pct = c.unlimited || !c.limit ? 0 : Math.min(100, Math.round(c.used / c.limit * 100));
   return (
@@ -6627,7 +6701,7 @@ function ClaudeCredits({ active }) {
       {c.unlimited ? <p className="meta-line">Admin: no limit set (change it under API keys). Used {c.used} credits in {c.plans} plan{c.plans === 1 ? '' : 's'} this month.</p> : (
         <>
           <div className="credit-bar" aria-hidden="true"><span style={{ width: `${pct}%` }} /></div>
-          <p className="meta-line">{c.admin ? 'Your admin limit: ' : ''}<b>{c.left} of {c.limit}</b> left this month · {c.plans} plan{c.plans === 1 ? '' : 's'} so far · refills {fmtRefill(c.resets)}</p>
+          <p className="meta-line">{c.admin ? 'Your admin limit: ' : ''}<b>{c.left} of {c.limit}</b> left this month · {c.plans} plan{c.plans === 1 ? '' : 's'} so far · {renewsText(Date.parse(c.resets + 'T00:00:00Z'))}</p>
         </>
       )}
     </section>
@@ -6675,11 +6749,10 @@ function AdminCredits() {
 // Flight data limits: the admin sees each service's monthly use and sets the limits
 // (monthly per service, daily live lookups per person); everyone else sees their lookups today.
 function FlightDataLimits({ admin, active, usage }) {
-  const [q, setQ] = useState(null);
+  const [q, setQ] = useLiveJSON('/api/quota', active);
   const [draft, setDraft] = useState({});
   const [msg, setMsg] = useState('');
-  const load = () => fetch('/api/quota').then(r => r.json()).then(d => { setQ(d); setDraft({}); }).catch(() => {});
-  useEffect(() => { if (active) load(); }, [active]);
+  useLiveClock();
   if (!q) return null;
   if (!admin) {
     if (!q.daily) return null;
@@ -6687,8 +6760,8 @@ function FlightDataLimits({ admin, active, usage }) {
       <section className="panel">
         <h2>Flight lookups today</h2>
         <div className="credit-bar" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.round(q.daily.used / Math.max(1, q.daily.limit) * 100))}%` }} /></div>
-        <p className="meta-line"><b>{Math.max(0, q.daily.limit - q.daily.used)} of {q.daily.limit}</b> live lookups left today</p>
-        <p className="hint">Searches, flight status and departure boards that need fresh data use one each. Results someone already looked up recently are free. More tomorrow.</p>
+        <p className="meta-line live-count"><span className="live-dot" aria-hidden="true" /><b>{Math.max(0, q.daily.limit - q.daily.used)} of {q.daily.limit}</b> live lookups left today · {renewsText(q.resets?.day)}</p>
+        <p className="hint">Searches, flight status and departure boards that need fresh data use one each. Results someone already looked up recently are free. This count updates by itself.</p>
       </section>
     );
   }
@@ -6705,6 +6778,7 @@ function FlightDataLimits({ admin, active, usage }) {
   return (
     <section className="panel">
       <h2>Flight data limits</h2>
+      <p className="meta-line live-count"><span className="live-dot" aria-hidden="true" />Live: updates every 20 seconds while this screen is open.{q.daily ? ` Everyone else's daily lookups ${renewsText(q.resets?.day)}.` : ''}</p>
       <p>Live lookups pause when a service reaches its monthly limit, until the 1st; saved results keep working. Your bell gets a note at 70%, 90% and 100%. Set each limit to your plan's size, or 0 for no limit.</p>
       {(q.services || []).map(sv => {
         const pct = sv.limit ? Math.min(100, Math.round(sv.used / sv.limit * 100)) : 0;
@@ -6714,7 +6788,9 @@ function FlightDataLimits({ admin, active, usage }) {
             {sv.limit > 0 && <div className="credit-bar" aria-hidden="true"><span style={{ width: `${pct}%`, background: pct >= 90 ? 'var(--bad)' : pct >= 70 ? 'var(--warn)' : undefined }} /></div>}
             {sv.noKey
               ? <p className="meta-line">No key added yet. Limit when it's added: {sv.limit ? sv.limit.toLocaleString() : 'none'}</p>
-              : <p className="meta-line"><b>{sv.used.toLocaleString()}</b>{sv.limit ? ` of ${sv.limit.toLocaleString()} (${pct}%)` : ' (no limit set)'}{sv.limit && sv.used >= sv.limit ? ': paused' : ''}</p>}
+              : <p className="meta-line live-count"><span className="live-dot" aria-hidden="true" />{sv.limit
+                ? <><b>{Math.max(0, sv.limit - sv.used).toLocaleString()} left</b> of {sv.limit.toLocaleString()} ({sv.used.toLocaleString()} used, {pct}%){sv.used >= sv.limit ? ': paused' : ''} · {renewsText(q.resets?.month)}</>
+                : <><b>{sv.used.toLocaleString()}</b> used (no limit set) · count {renewsText(q.resets?.month)}</>}</p>}
             {sv.id === 'fa' && <p className="hint">FlightAware has no spending limit of its own, so this is the safety limit: Waypoint stops using it here and switches to the other services until the 1st. Keep it under $5 of lookups (its free amount each month): $4.50 ÷ the price of one "flights by ident" lookup on FlightAware's fee list.</p>}
             <div className="key-row">
               <input type="number" inputMode="numeric" min="0" value={val(sv.id)} aria-label={`${sv.name} monthly limit`}
@@ -6740,6 +6816,7 @@ function FlightDataLimits({ admin, active, usage }) {
       <div className="actions"><button type="button" className="secondary" disabled={!changed} onClick={save}>Save limits</button></div>
       {msg && <p className="meta-line">{msg}</p>}
       <p className="hint">
+        These are Waypoint's own counts; they restart on the 1st (UTC). A provider's own plan may renew on a different day (often the day you signed up), so check its dashboard if the two disagree.
         Counted for each key separately: saving a new key in API keys starts its count at 0.{usage?.sharedCache === false ? ' Counts restart when the server restarts.' : ''} AeroDataBox counts some requests
         as more than one unit, so if you're unsure set its limit a bit under your plan's units and check your RapidAPI dashboard.
       </p>

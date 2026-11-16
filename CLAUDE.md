@@ -289,6 +289,12 @@ iPhone (often saved to the Home Screen).
   destinationCity&departureDate=MM/DD/YYYY… (the format Delta's own deals page uses; results have a Seats link
   per flight); other airlines → Google Flights for the route and day. A hint says open seats on a map are
   not loads. Seat counts from maps are never typed into or mixed with the shared loads.
+- Flight time (FlightTime, after Flight info on the flight screen; server airTimeFor() → legs[].airTime, no extra calls):
+  Scheduled (gate to gate, timetable), Planned in the air (FlightAware scheduled_off→on), Expected now (while not
+  landed: latest wheels/gate estimate to the latest landing time), Actual: wheels up → wheels down (FlightAware
+  actual_off/on, else AeroDataBox runwayTime) or left → arrived (gate/actual times) when no runway times; "In the air
+  for Xh so far"; the difference is compared like with like (air vs planned air, else vs the timetable, with a hint
+  that the timetable includes taxiing). The entry's raw `wheels` is dropped from the response after building it.
 - PlaneCard (between Flight info and the map) shows the aircraft prominently: name, type,
   tail, age, engines and the cabin seat counts (replaces the old Aircraft/Cabins sections).
 - Shared loads: FlightLoads (Loads sheet, flight screen) and Routes → Shared loads
@@ -401,6 +407,8 @@ iPhone (often saved to the Home Screen).
   toast, and apiCached doesn't keep them. Counts are per key (store.usageKey); the in-memory count remembers which key (k) so a new key
   starts at 0 at once. "Reset count" per service (POST /api/admin/quota/reset {service}, quota.reset →
   store.resetUsage) sets this month's count for the current key to 0 and allows the 70/90/100% notes again.
+  /api/quota also returns resets { month (1st, UTC), day (next UTC midnight) }; Settings shows live counts (useLiveJSON polls
+  /api/quota every 20 s and /api/credits every 30 s while visible, no flight lookups) with renewsText() countdowns.
   QuotaBanner (top of main) shows "paused" to everyone and the
   admin's 70%+ warning; GET /api/quota, PUT /api/admin/quota; Settings → Flight data limits (admin;
   replaces "Requests this month") or "Flight lookups today" (everyone else).

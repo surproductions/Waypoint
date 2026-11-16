@@ -1966,3 +1966,20 @@ html.vt .fl-sheet { animation: none; }
   position: sticky; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); z-index: 2;
   box-shadow: 0 -10px 24px var(--paper), 0 8px 20px color-mix(in srgb, var(--airway) 25%, transparent);
 }
+
+/* Flight time card: scheduled / expected / actual, compared. */
+.ft .ft-row { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.ft .ft-row:last-of-type { border-bottom: 0; }
+.ft .ft-lbl { font-size: 15px; color: var(--ink-2); }
+.ft .ft-val { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.ft .ft-val.early { color: var(--ok); }
+.ft .ft-val.late { color: var(--bad); }
+.ft .ft-sub { grid-column: 1 / -1; font-size: 13px; color: var(--ink-2); }
+.ft .ft-diff { margin: 8px 0 0; font-weight: 600; }
+.ft .ft-diff.early { color: var(--ok); }
+.ft .ft-diff.late { color: var(--bad); }
+
+/* Live counts (Settings → lookups, limits, Claude credits): a small pulsing dot says the number updates itself. */
+.live-dot { display: inline-block; width: 7px; height: 7px; margin: 0 6px 2px 0; vertical-align: middle; border-radius: 50%; background: var(--ok); animation: live-dot 2s ease-in-out infinite; }
+@keyframes live-dot { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
