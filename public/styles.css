@@ -1905,3 +1905,28 @@ html.vt .fl-sheet { animation: none; }
   .tick-in { animation: none; }
   .plan-card:active, .quick-act:active, .itin:active { transform: none; }
 }
+
+/* ---------- Waypoint's own "Are you sure?" box ---------- */
+.ask-backdrop {
+  position: fixed; inset: 0; z-index: 2147483100; display: flex; align-items: flex-end; justify-content: center;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  background: rgba(6, 10, 22, .42); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  animation: ask-fade .18s ease-out both;
+}
+.ask-box {
+  width: 100%; max-width: 420px; background: var(--sheet); color: var(--ink);
+  border-radius: 26px; padding: 22px 20px 16px; box-shadow: 0 20px 60px rgba(0, 0, 0, .3);
+  animation: ask-up .26s cubic-bezier(.2, .8, .2, 1) both;
+}
+.ask-title { margin: 0; font: 600 18px/1.35 var(--display); }
+.ask-detail { margin: 8px 0 0; color: var(--ink-2); font-size: 15px; line-height: 1.45; }
+.ask-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
+.ask-actions button { min-height: 50px; border-radius: 16px; font: 600 17px var(--text); border: 0; cursor: pointer; }
+.ask-cancel { background: var(--paper); color: var(--ink); }
+.ask-ok { background: var(--airway); color: #fff; }
+.ask-ok.danger { background: var(--bad); }
+.ask-actions button:active { transform: scale(.97); }
+@keyframes ask-fade { from { opacity: 0; } }
+@keyframes ask-up { from { opacity: 0; transform: translateY(24px) scale(.98); } }
+@media (min-width: 700px) { .ask-backdrop { align-items: center; } }
+@media (prefers-reduced-motion: reduce) { .ask-backdrop, .ask-box { animation: none; } }

@@ -124,6 +124,10 @@ iPhone (often saved to the Home Screen).
   into the .fl-sheet (openFlight/closeFlight, shrinks back on close) or into main.stage (Home card → Flights tab).
   Tab switches cross-fade (.18s). <Tick v> slides a time in when its value changes (Home cards, flight hero);
   pills fade colors; cards scale slightly when pressed.
+- Confirmations: never window.confirm. askConfirm(message, { ok, danger }) → Promise<boolean> shows ConfirmHost
+  (mounted next to the app root): a bottom sheet with Cancel and a button named for the action (Delete, Remove,
+  Sign out… guessed from the message by confirmVerb, red when destructive); text after the first "? " is shown as
+  smaller detail; backdrop tap / Escape cancels. Any new "Are you sure?" must use it.
 - Type: the phone's system font (San Francisco on iPhone) for both --text and --display; no web
   fonts. Sizes are calm, Soar-like: primary buttons 17px, secondary 16px, panel titles ~18px.
 - Haptic taps (haptic() in app.jsx): Android only (navigator.vibrate, canVibrate). iPhones can't (the
@@ -431,7 +435,9 @@ iPhone (often saved to the Home Screen).
   times.estArr, arrDelay, arrAbs, position.etaMin). Otherwise providers just carry the departure delay over to
   the arrival. Client: live depAbs/arrAbs already include delays (HomeHero, PlanFlightCard add the delay only
   to saved schedule times). With no position (oceanic), an airborne flight takes AeroDataBox's predictedTime, else
-  revisedTime, for the arrival when it differs 5+ min (etaFrom 'schedule'). Never read Google's pages directly.
+  revisedTime, for the arrival when it differs 5+ min (etaFrom 'schedule'). Then, unless FlightAware or position
+  gave it, an airborne flight's landing is capped at actual take-off + planned flying time (schedArr − schedDep;
+  etaFrom 'departure'): free sources sometimes show oceanic flights much later than their departure delay. Never read Google's pages directly.
 - lib/fares.js: Travelpayouts Aviasales Data API (cached prices, a guide only).
 - lib/liveprice.js: live prices = Google Flights via SerpApi (key 'serpapi' / SERPAPI_KEY; free plan 250
   searches a month). GET /api/live-price?dep&arr&date&flights=DL1,DL2 → { price (this flight, exact or

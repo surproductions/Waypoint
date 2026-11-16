@@ -52,7 +52,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.131';
+const VERSION = '2026-10-03.132';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -1626,6 +1626,8 @@ app.get('/api/flight', wrap(async (req, res) => {
       live: Boolean(lv),
       liveSource: lv ? (lv._source || 'AirLabs') : null,
       schedArrAbs: lv?.arr_time_utc ? Date.parse(lv.arr_time_utc.replace(' ', 'T') + 'Z') : inst?.arrAbs ?? null,
+      schedDepAbs: lv?.dep_time_utc ? Date.parse(lv.dep_time_utc.replace(' ', 'T') + 'Z') : inst?.depAbs ?? null,
+      actDepAbs: lv?.dep_actual_utc ? Date.parse(lv.dep_actual_utc.replace(' ', 'T') + 'Z') : null,
       flightIcao: lv?.flight_icao || null,
       times: {
         schedDep, schedArr,
@@ -1765,6 +1767,22 @@ app.get('/api/flight', wrap(async (req, res) => {
     e.times.estArr = { date: local.slice(0, 10), time: local.slice(11, 16) };
     e.times.arrDelay = Math.max(0, Math.round((t - e.schedArrAbs) / 60000));
     e.etaFrom = 'schedule';
+  }
+  // Over an ocean with no position, some services push the landing time later than the departure delay alone
+  // explains (DL88 left 17 min late and was shown landing 58 min late, while it actually landed early). Without
+  // better information, a flight that's in the air lands no later than its real take-off time plus the planned
+  // flying time, so cap the estimate there.
+  for (const e of entries) {
+    if (e.etaFrom === 'position' || e.liveSource === 'FlightAware' || !e.actDepAbs || !e.schedDepAbs || !e.schedArrAbs) continue;
+    if (!['active', 'en-route', 'started'].includes(String(e.status || '').toLowerCase())) continue;
+    const cap = e.actDepAbs + (e.schedArrAbs - e.schedDepAbs);
+    if (!(e.arrAbs > cap + 10 * 60e3) || cap < Date.now()) continue;
+    const local = flightAware.local(new Date(cap).toISOString(), places.info(e.arr)?.tz);
+    if (!local) continue;
+    e.arrAbs = cap;
+    e.times.estArr = { date: local.slice(0, 10), time: local.slice(11, 16) };
+    e.times.arrDelay = Math.max(0, Math.round((cap - e.schedArrAbs) / 60000));
+    e.etaFrom = 'departure';
   }
 
   // Weather: one METAR request for every airport, then forecasts per airport.

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.131';
+const APP_VERSION = '2026-10-03.132';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1082,7 +1082,7 @@ function AdminCostTables() {
           deltaAirports: Object.fromEntries(lines(txt.deltaAirports).map(([c, v]) => [c.toUpperCase(), v ?? 0])),
           airportFees: Object.fromEntries(lines(txt.airportFees).map(([c, v]) => [c.toUpperCase(), v ?? 0])),
         })}>Save tables</button>
-        <button type="button" className="link" onClick={() => confirm('Put every cost table back to Waypoint’s starting figures?') && save({ reset: true })}>Reset to defaults</button>
+        <button type="button" className="link" onClick={async () => (await askConfirm('Put every cost table back to Waypoint’s starting figures?')) && save({ reset: true })}>Reset to defaults</button>
       </div>
       {msg && <p className="meta-line">{msg}</p>}
     </section>
@@ -1804,6 +1804,54 @@ function fmtClouds(clouds) {
 const fmtTime = p => (p ? p.time : null);
 // Clock style (Settings → Appearance → Time format): "13:05" → "1:05 PM" unless 24-hour is chosen.
 // Times stay "HH:MM" everywhere in the data; this is only for showing them.
+// Waypoint's own "Are you sure?" box, used instead of the browser's (which looks different on every phone and
+// shows the site's address). askConfirm(message, { ok, danger }) → Promise<boolean>. The button says what will
+// happen ("Delete", "Remove", "Sign out"), red when it can't be undone; tapping outside or Cancel says no.
+let confirmHost = null;
+function askConfirm(message, opts = {}) {
+  if (!confirmHost) return Promise.resolve(window.confirm(message));
+  return new Promise(resolve => confirmHost({ message, ...opts, resolve }));
+}
+const confirmVerb = m => {
+  const v = (String(m).match(/^(Delete|Remove|Sign out|Sign \S+ out|Revoke|Clear|Reset|Put every)/) || [])[1] || '';
+  if (/^Sign/.test(v)) return { ok: 'Sign out', danger: true };
+  if (v === 'Put every') return { ok: 'Reset', danger: true };
+  return v ? { ok: v, danger: v !== 'Reset' } : { ok: 'OK', danger: false };
+};
+function ConfirmHost() {
+  const [q, setQ] = useState(null);
+  const okRef = React.useRef(null);
+  useEffect(() => { confirmHost = x => setQ(x); return () => { confirmHost = null; }; }, []);
+  useEffect(() => {
+    if (!q) return undefined;
+    okRef.current?.focus();
+    const key = e => { if (e.key === 'Escape') done(false); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [q]);
+  const done = v => { if (q) q.resolve(v); setQ(null); };
+  if (!q) return null;
+  const guess = confirmVerb(q.message);
+  const ok = q.ok || guess.ok;
+  const danger = q.danger ?? guess.danger;
+  // A question mark ends the question; anything after it is the explanation, shown smaller.
+  const cut = q.message.indexOf('? ');
+  const title = cut > 0 ? q.message.slice(0, cut + 1) : q.message;
+  const detail = cut > 0 ? q.message.slice(cut + 2) : '';
+  return (
+    <div className="ask-backdrop" onClick={() => done(false)}>
+      <div className="ask-box" role="alertdialog" aria-modal="true" aria-labelledby="ask-title" onClick={e => e.stopPropagation()}>
+        <p id="ask-title" className="ask-title">{title}</p>
+        {detail && <p className="ask-detail">{detail}</p>}
+        <div className="ask-actions">
+          <button type="button" className="ask-cancel" onClick={() => done(false)}>Cancel</button>
+          <button type="button" ref={okRef} className={danger ? 'ask-ok danger' : 'ask-ok'} data-haptic onClick={() => done(true)}>{ok}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // A time that slides in when it changes (a delay, a new estimate), like a departures board.
 // Nothing moves the first time it's drawn, and nothing moves with Reduce Motion (CSS).
 function Tick({ v, className }) {
@@ -2502,8 +2550,8 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
     setFlown(list => [...list, f]);
     onToast(`Saved ${f.flight} ${f.dep}→${f.arr} to My flights.`);
   };
-  const remove = f => {
-    if (!window.confirm(`Remove ${f.flight} ${f.dep}→${f.arr} on ${fmtDay(f.date)} from My flights?`)) return;
+  const remove = async f => {
+    if (!await askConfirm(`Remove ${f.flight} ${f.dep}→${f.arr} on ${fmtDay(f.date)} from My flights?`)) return;
     setFlown(list => list.filter(x => flownId(x) !== flownId(f)));
   };
   const find = async e => {
@@ -2925,8 +2973,8 @@ function PlacesTab({ settings, active, onExplore, savedTrips = [], onRemoveTrip,
     setNote(`Added ${p.city} (${code}).`);
     setAdding('');
   };
-  const remove = v => {
-    if (!window.confirm(`Remove ${v.city} (${v.code}) from your map?`)) return;
+  const remove = async v => {
+    if (!await askConfirm(`Remove ${v.city} (${v.code}) from your map?`)) return;
     setVisited(vs => vs.filter(x => x.code !== v.code));
   };
   const countries = [...new Set(visited.map(v => v.country).filter(Boolean))];
@@ -4488,16 +4536,16 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
   }));
   const optId = (p, o) => `${p.key}|${o.segments.map(segKey).join('>')}`;
   const flightsIn = o => o.segments.map(x => x.flight).join(' + ');
-  const removeOption = (pi, oi) => {
+  const removeOption = async (pi, oi) => {
     const o = plans[pi].options[oi];
-    if (!window.confirm(`Remove ${flightsIn(o)} from your trips?`)) return;
+    if (!await askConfirm(`Remove ${flightsIn(o)} from your trips?`)) return;
     setPlans(ps => ps
       .map((p, i) => (i === pi ? { ...p, options: p.options.filter((_, k) => k !== oi) } : p))
       .filter(p => p.options.length));
   };
-  const removePlan = pi => {
+  const removePlan = async pi => {
     const n = plans[pi].options.length;
-    if (!window.confirm(`Delete the whole trip "${plans[pi].title}"${n > 1 ? ` and its ${n} flight options` : ''}?`)) return;
+    if (!await askConfirm(`Delete the whole trip "${plans[pi].title}"${n > 1 ? ` and its ${n} flight options` : ''}?`)) return;
     setPlans(ps => ps.filter((_, i) => i !== pi));
   };
 
@@ -4512,11 +4560,11 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
     return next;
   });
   const stopSelecting = () => { setSelecting(false); setPicked(new Set()); };
-  const deletePicked = () => {
+  const deletePicked = async () => {
     const n = allIds.filter(id => picked.has(id)).length;
     if (!n) return;
     const everything = n === allIds.length;
-    if (!window.confirm(everything ? `Delete all ${n} flight option${n === 1 ? '' : 's'} from your trips? This can't be undone.`
+    if (!await askConfirm(everything ? `Delete all ${n} flight option${n === 1 ? '' : 's'} from your trips? This can't be undone.`
       : `Delete ${n} selected flight option${n === 1 ? '' : 's'}? This can't be undone.`)) return;
     setPlans(ps => ps.map(p => ({ ...p, options: p.options.filter(o => !picked.has(optId(p, o))) })).filter(p => p.options.length));
     stopSelecting();
@@ -4898,7 +4946,7 @@ async function reqApi(settings, method, path, body, extraHeaders = {}) {
 
 // Delete loads you shared (the server only allows your own; the admin can remove any).
 async function deleteAnswer(r, a, toast) {
-  if (!confirm(a.mine ? 'Delete the loads you shared?' : `Delete ${a.byName}'s loads? (admin)`)) return false;
+  if (!await askConfirm(a.mine ? 'Delete the loads you shared?' : `Delete ${a.byName}'s loads? (admin)`)) return false;
   try {
     await postJSON(`/api/requests/${r.id}/answers/${a.id}`, null, 'DELETE');
     await refreshLoads(true);
@@ -4975,7 +5023,7 @@ function RequestCard({ r, settings, onOpenTravelNet, onChanged, onToast }) {
     }
   };
   const removeIt = async () => {
-    if (!confirm(r.mine ? 'Remove your request?' : 'Remove this request? (admin)')) return;
+    if (!await askConfirm(r.mine ? 'Remove your request?' : 'Remove this request? (admin)')) return;
     try { await reqApi(settings, 'DELETE', `/${r.id}`); onChanged(); } catch (e) { onToast(`Couldn't remove: ${e.message}`); }
   };
   return (
@@ -5843,7 +5891,7 @@ function ProfileMenu({ account, admin, settings, update, onSettings, onSignOut, 
             </svg>
             All settings<span className="seg-chev" aria-hidden="true">›</span>
           </button>
-          <button type="button" className="pm-signout" onClick={() => { if (window.confirm('Sign out of Waypoint?')) onSignOut(); }}>
+          <button type="button" className="pm-signout" onClick={async () => { if (await askConfirm('Sign out of Waypoint?', { ok: 'Sign out', danger: true })) onSignOut(); }}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M10 5H5v14h5M15 8l4 4-4 4M19 12H9" />
             </svg>
@@ -5868,7 +5916,7 @@ function PasskeyPanel() {
     setBusy(false);
   };
   const remove = async k => {
-    if (!confirm(`Remove ${bioName()} sign-in for ${k.name}? You can still sign in with an email code.`)) return;
+    if (!await askConfirm(`Remove ${bioName()} sign-in for ${k.name}? You can still sign in with an email code.`)) return;
     try { const d = await postJSON(`/api/auth/passkeys/${encodeURIComponent(k.id)}`, null, 'DELETE'); setList(d.passkeys); } catch (e) { setMsg(e.message); }
   };
   if (!list) return null;
@@ -5945,7 +5993,7 @@ function DeviceList() {
   const [msg, setMsg] = useState('');
   useEffect(() => { fetch('/api/auth/devices').then(r => r.json()).then(d => setList(d.devices || [])).catch(() => setList([])); }, []);
   const remove = async (id, label) => {
-    if (!confirm(id === 'others' ? 'Sign out all your other devices? You stay signed in here.' : `Sign out ${label}?`)) return;
+    if (!await askConfirm(id === 'others' ? 'Sign out all your other devices? You stay signed in here.' : `Sign out ${label}?`)) return;
     try {
       const d = await postJSON(`/api/auth/devices/${encodeURIComponent(id)}`, null, 'DELETE');
       setList(d.devices); setMsg(d.ended ? `Signed out ${d.ended} device${d.ended === 1 ? '' : 's'}.` : 'Nothing to sign out.');
@@ -6013,7 +6061,7 @@ function ListEditor({ label, items, placeholder, onSave }) {
       <div className="chips">
         {items.length === 0 && <span className="meta-line">None</span>}
         {items.map(x => (
-          <button type="button" key={x} className="chip" title="Remove" onClick={() => confirm(`Remove ${x}?`) && onSave(items.filter(y => y !== x))}>{x} ✕</button>
+          <button type="button" key={x} className="chip" title="Remove" onClick={async () => (await askConfirm(`Remove ${x}?`)) && onSave(items.filter(y => y !== x))}>{x} ✕</button>
         ))}
       </div>
       <form className="row" onSubmit={e => { e.preventDefault(); if (v.trim()) { onSave([...items, v.trim().toLowerCase()]); setV(''); } }}>
@@ -6074,7 +6122,7 @@ function AdminKeys({ onSaved }) {
               <button type="button" className="secondary" disabled={!draft[k]} onClick={() => save({ [k]: draft[k] })}>Save</button>
             </div>
             {cur.source === 'app' && (
-              <button type="button" className="link" onClick={() => confirm('Remove the key saved here? The Render key (if any) is used instead.') && save({ [k]: '' })}>
+              <button type="button" className="link" onClick={async () => (await askConfirm('Remove the key saved here? The Render key (if any) is used instead.')) && save({ [k]: '' })}>
                 Remove saved key
               </button>
             )}
@@ -6197,7 +6245,7 @@ function AdminInvites({ active, onChanged }) {
     catch { window.prompt('Copy this invite code:', i.code); }
   };
   const remove = async i => {
-    if (!confirm(`Delete invite ${i.code}? Nobody will be able to use it.`)) return;
+    if (!await askConfirm(`Delete invite ${i.code}? Nobody will be able to use it.`)) return;
     try { const d = await postJSON(`/api/admin/invites/${i.code}`, null, 'DELETE'); setList(d.invites); } catch (err) { setMsg(err.message); }
   };
   if (!list) return null;
@@ -6271,13 +6319,13 @@ function AdminPanel({ active }) {
               <div className="actions">
                 {u.status === 'revoked'
                   ? <button type="button" className="secondary" onClick={() => act(() => postJSON(`/api/admin/users/${u.id}/restore`), `${u.name} can sign in again.`)}>Restore</button>
-                  : <button type="button" className="secondary" onClick={() => confirm(`Revoke ${u.name}? They're signed out everywhere, can't sign back in, and their requests and answers are removed.`)
+                  : <button type="button" className="secondary" onClick={async () => (await askConfirm(`Revoke ${u.name}? They're signed out everywhere, can't sign back in, and their requests and answers are removed.`))
                       && act(() => postJSON(`/api/admin/users/${u.id}/revoke`), `${u.name} was revoked.`)}>Revoke</button>}
                 {u.status !== 'revoked' && u.devices > 0 && (
-                  <button type="button" className="link" onClick={() => confirm(`Sign ${u.name} out on all ${u.devices} device${u.devices === 1 ? '' : 's'}? They can sign back in.`)
+                  <button type="button" className="link" onClick={async () => (await askConfirm(`Sign ${u.name} out on all ${u.devices} device${u.devices === 1 ? '' : 's'}? They can sign back in.`))
                     && act(() => postJSON(`/api/admin/users/${u.id}/signout`), `${u.name} was signed out everywhere.`)}>Sign out everywhere</button>
                 )}
-                <button type="button" className="link" onClick={() => confirm(`Delete ${u.name}'s account? They could sign up again if their email is still eligible.`)
+                <button type="button" className="link" onClick={async () => (await askConfirm(`Delete ${u.name}'s account? They could sign up again if their email is still eligible.`))
                   && act(() => postJSON(`/api/admin/users/${u.id}`, null, 'DELETE'), 'Account deleted.')}>Delete</button>
               </div>
             </li>
@@ -6504,7 +6552,7 @@ function FlightDataLimits({ admin, active, usage }) {
               <input type="number" inputMode="numeric" min="0" value={val(sv.id)} aria-label={`${sv.name} monthly limit`}
                 onChange={e => setDraft({ ...draft, [sv.id]: e.target.value })} />
               <button type="button" className="secondary" disabled={!sv.used} onClick={async () => {
-                if (!window.confirm(`Reset ${sv.name}'s count for this month to 0? Do this when the key's allowance really is fresh (a new key is counted separately anyway). If the real allowance is used up, the service will refuse lookups even after a reset.`)) return;
+                if (!await askConfirm(`Reset ${sv.name}'s count for this month to 0? Do this when the key's allowance really is fresh (a new key is counted separately anyway). If the real allowance is used up, the service will refuse lookups even after a reset.`)) return;
                 setMsg('');
                 try { setQ(await postJSON('/api/admin/quota/reset', { service: sv.id })); setMsg(`${sv.name} count reset to 0.`); } catch (e) { setMsg(e.message); }
               }}>Reset count</button>
@@ -7333,7 +7381,7 @@ function NotificationPanel({ inbox, onClose, onGo }) {
           <div className="notes-actions">
             <button type="button" className="link" disabled={!unread} onClick={() => inbox.read('all')}>Mark all as read</button>
             <button type="button" className="link danger-link"
-              onClick={() => { if (window.confirm(`Clear all ${items.length} notification${items.length === 1 ? '' : 's'}?`)) inbox.remove('all'); }}>
+              onClick={async () => { if (await askConfirm(`Clear all ${items.length} notification${items.length === 1 ? '' : 's'}?`, { ok: 'Clear all', danger: true })) inbox.remove('all'); }}>
               Clear all
             </button>
           </div>
@@ -7694,7 +7742,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     try {
       const d = await api(`/api/companions/trip/${encodeURIComponent(id)}`);
       if (d.from.id === account.id) return;
-      if (!window.confirm(`${d.from.name} shared "${d.plan.title}" with you. Add it to your Home? You'll be able to tell each other when you get on.`)) return;
+      if (!await askConfirm(`${d.from.name} shared "${d.plan.title}" with you. Add it to your Home? You'll be able to tell each other when you get on.`, { ok: 'Add to Home' })) return;
       const who = { id: d.from.id, name: d.from.name };
       setPlans(ps => {
         const have = ps.find(p => p.key === d.plan.key);
@@ -8160,7 +8208,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
         <div className="pane" hidden={tab !== 'map'}><PlacesTab settings={settings} active={tab === 'map'} onExplore={openExplore}
-          savedTrips={savedTrips} onRemoveTrip={id => { if (window.confirm('Delete this saved itinerary?')) setSavedTrips(l => l.filter(x => x.id !== id)); }}
+          savedTrips={savedTrips} onRemoveTrip={async id => { if (await askConfirm('Delete this saved itinerary?', { ok: 'Delete', danger: true })) setSavedTrips(l => l.filter(x => x.id !== id)); }}
           onPlan={() => { setAssistOpen(true); }} /></div>
         <div className="pane" hidden={tab !== 'requests'}>
           <RequestsTab settings={settings} account={account} onRenamed={onRenamed} active={tab === 'requests'} onOpenTravelNet={openTravelNet} onAsk={askLoads}
@@ -8288,4 +8336,4 @@ function Root() {
 }
 
 const shareId = new URLSearchParams(location.search).get('share');
-ReactDOM.createRoot(document.getElementById('root')).render(shareId ? <SharedView id={shareId} /> : <Root />);
+ReactDOM.createRoot(document.getElementById('root')).render(<>{shareId ? <SharedView id={shareId} /> : <Root />}<ConfirmHost /></>);
