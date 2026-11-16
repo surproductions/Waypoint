@@ -392,7 +392,12 @@ iPhone (often saved to the Home Screen).
   aircraftName; times made absolute with each airport's tz) plus GOOGLE_NOTE; quota.clearBlocked() drops the
   "paused" notice when a backup answered. /api/quota adds backups (names still working while something is
   paused); QuotaBanner then says which backup is used. The flight screen says "Live status from FlightAware" /
-  "Plane position from the OpenSky Network" (liveSource, position.source). Never read Google's pages directly.
+  "Plane position from the OpenSky Network" (liveSource, position.source). While cruising (alt > 15,000 ft, speed > 250 kt, 150+ nm out) and the
+  source isn't FlightAware, /api/flight sets the landing time from position: nm left ÷ ground speed + 20 min
+  (descent, landing, taxi), accepted if within 90 min early / 4 h late of schedule (etaFrom 'position';
+  times.estArr, arrDelay, arrAbs, position.etaMin). Otherwise providers just carry the departure delay over to
+  the arrival. Client: live depAbs/arrAbs already include delays (HomeHero, PlanFlightCard add the delay only
+  to saved schedule times). Never read Google's pages directly.
 - lib/fares.js: Travelpayouts Aviasales Data API (cached prices, a guide only).
 - lib/liveprice.js: live prices = Google Flights via SerpApi (key 'serpapi' / SERPAPI_KEY; free plan 250
   searches a month). GET /api/live-price?dep&arr&date&flights=DL1,DL2 → { price (this flight, exact or

@@ -51,7 +51,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.123';
+const VERSION = '2026-10-03.124';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -1608,6 +1608,7 @@ app.get('/api/flight', wrap(async (req, res) => {
       status: lv?.status || null,
       live: Boolean(lv),
       liveSource: lv ? (lv._source || 'AirLabs') : null,
+      schedArrAbs: lv?.arr_time_utc ? Date.parse(lv.arr_time_utc.replace(' ', 'T') + 'Z') : inst?.arrAbs ?? null,
       flightIcao: lv?.flight_icao || null,
       times: {
         schedDep, schedArr,
@@ -1705,6 +1706,33 @@ app.get('/api/flight', wrap(async (req, res) => {
     })));
     if (pos && !pos.onGround) e.position = pos;
   }));
+
+  // Landing time from where the plane is now. Most flight data just carries the departure delay over to the
+  // arrival (left 37 min late → lands 37 min late), but long flights often make time up with tailwinds; the
+  // plane's own screen counts down from its position and speed. So while it's cruising, work it out the same
+  // way: miles left ÷ ground speed, plus about 20 minutes to descend, land and taxi to the gate.
+  // FlightAware's estimate already does this, so it's kept.
+  for (const e of entries) {
+    const p = e.position;
+    if (!p || e.liveSource === 'FlightAware' || e.status === 'landed' || e.status === 'cancelled') continue;
+    if (!(p.speedKt > 250) || !(p.altFt > 15000)) continue;
+    const b = places.info(e.arr);
+    if (!b) continue;
+    const toRad = d => (d * Math.PI) / 180;
+    const dLat = toRad(b.lat - p.lat), dLon = toRad(b.lon - p.lng);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(p.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon / 2) ** 2;
+    const nm = 3440.065 * 2 * Math.asin(Math.sqrt(h));
+    if (nm < 150) continue; // already coming down: speeds change too much to say
+    const eta = Date.now() + (nm / p.speedKt) * 3600e3 + 20 * 60e3;
+    // Only trust it when it's in a sensible range of what was planned.
+    if (!e.schedArrAbs || eta < e.schedArrAbs - 90 * 60e3 || eta > e.schedArrAbs + 4 * 3600e3) continue;
+    e.arrAbs = eta;
+    const local = flightAware.local(new Date(eta).toISOString(), b.tz);
+    if (local) e.times.estArr = { date: local.slice(0, 10), time: local.slice(11, 16) };
+    e.times.arrDelay = Math.max(0, Math.round((eta - e.schedArrAbs) / 60000));
+    if (e.position) e.position.etaMin = Math.round((eta - Date.now()) / 60000);
+    e.etaFrom = 'position';
+  }
 
   // Weather: one METAR request for every airport, then forecasts per airport.
   const icaos = entries.flatMap(e => [e.depIcao, e.arrIcao]);

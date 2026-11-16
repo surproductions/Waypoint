@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.123';
+const APP_VERSION = '2026-10-03.124';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4174,8 +4174,9 @@ function PlanFlightCard({ s, st, mark, onOpen, picked, wx, tripDate }) {
   const now = Date.now();
   const depAbs = (live && live.depAbs) || s.depAbs;
   const arrAbs = (live && live.arrAbs) || s.arrAbs;
-  const dep = depAbs ? depAbs + delay * 60000 : null;
-  const arr = arrAbs ? arrAbs + ((live && live.arrDelay) ?? delay) * 60000 : null;
+  // Live times from the server already include the delay; saved schedule times need it added.
+  const dep = live && live.depAbs ? live.depAbs : depAbs ? depAbs + delay * 60000 : null;
+  const arr = live && live.arrAbs ? live.arrAbs : arrAbs ? arrAbs + ((live && live.arrDelay) ?? delay) * 60000 : null;
   const mins = (live && live.duration) || (depAbs && arrAbs ? Math.round((arrAbs - depAbs) / 60000) : 0);
   const progress = dep && arr && arr > dep ? Math.min(1, Math.max(0, (now - dep) / (arr - dep))) : 0;
   const plus = s.arrDate && s.arrDate !== s.date ? dayDiff(s.date, s.arrDate) : 0;
@@ -7327,8 +7328,9 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
     const v = status && status[segKey(s)];
     const live = v && !v.error && !v.missing ? v : null;
     const delay = (live && live.delay) || 0;
-    const dep = ((live && live.depAbs) || s.depAbs) + delay * 60000;
-    const arr = ((live && live.arrAbs) || s.arrAbs || s.depAbs) + ((live && live.arrDelay) ?? delay) * 60000;
+    // The server's live times already include the delay; only saved schedule times need it added.
+    const dep = (live && live.depAbs) || (s.depAbs + delay * 60000);
+    const arr = (live && live.arrAbs) || ((s.arrAbs || s.depAbs) + ((live && live.arrDelay) ?? delay) * 60000);
     return { s, dep, arr, time: (live && live.est) || s.time, cancelled: /cancel/i.test(String(live && live.status || '')) };
   };
   const next = plans.flatMap(p => (p.options[0] ? p.options[0].segments : []))
