@@ -496,7 +496,12 @@ iPhone (often saved to the Home Screen).
   backup note when source 'google'; ItinRow: flights, Clock times, length, stops/via, Odds for the first flight,
   operated by, price; tap opens the first flight, hold for Add to Home (the whole trip as one option, raw JSON via
   HomeSync.plans) or each flight; success haptic). ⋯ menu opens the website's Routes (Anywhere, Shared loads, Cost)
-  in a WebTab. Requests is still the website.
+  in a WebTab.
+- Requests tab is native: RequestsView (GET /api/requests every minute while open, pull to refresh; All / My
+  requests; RequestCard with seat chips and the chance pill per answer, Share loads → AnswerSheet → POST
+  /api/requests/:id/answers, Flight, delete own request/answer with confirmation; AskSheet finds the flight by number
+  or nonstop route via /api/requests/flights and POSTs the returned flight unchanged (it carries the server's sig);
+  Notify me → POST /api/requests/push {mode, app: true}). AnyJSON/AnyKey keep raw JSON for fields sent back.
 - Map tab is native: MyMapView (MapKit; synced 'visited' list read/written as raw JSON via /api/sync, home
   airport gold dot + geodesic lines, tap a dot, stats, add by code; home airport from wp.homeAirport, else
   the most common first departure on Home). Its ⋯ menu opens the website's Explore / Saved trips (WebTab
