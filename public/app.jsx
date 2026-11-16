@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.135';
+const APP_VERSION = '2026-10-03.136';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -7539,10 +7539,10 @@ const ICON = {
   info: <path fillRule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19Zm-1.1 8.3v6.4h2.2v-6.4Zm1.1-4.3a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Z" />,
   ask: <path fillRule="evenodd" d="M12 3c5 0 9 3.4 9 7.6s-4 7.6-9 7.6c-.9 0-1.8-.1-2.6-.33L5.3 20.2a.8.8 0 0 1-1.2-.82l.62-3.2C3.64 14.9 3 13.3 3 10.6 3 6.4 7 3 12 3Zm-3.6 6.4a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Zm3.6 0a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Zm3.6 0a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Z" />,
   bell: (
-    <>
-      <path d="M12 2.6c.66 0 1.2.54 1.2 1.2v.63a6.3 6.3 0 0 1 5.1 6.2v4.2l1.65 2.3c.45.63 0 1.5-.77 1.5H4.82c-.77 0-1.22-.87-.77-1.5L5.7 14.8v-4.2a6.3 6.3 0 0 1 5.1-6.2v-.62c0-.66.54-1.2 1.2-1.2Z" />
-      <path d="M9.5 19.7h5a2.5 2.5 0 0 1-5 0Z" />
-    </>
+    <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M6 10a6 6 0 0 1 12 0c0 4.2 1.4 5.8 2.2 6.6.3.3.1.9-.4.9H4.2c-.5 0-.7-.6-.4-.9C4.6 15.8 6 14.2 6 10Z" />
+      <path d="M10 20.5a2.2 2.2 0 0 0 4 0" />
+    </g>
   ),
   plus: <path d="M12 4.5v15M4.5 12h15" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />,
   clock: <path fillRule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19Zm-1.1 4.6v5.6l4.3 2.6 1.1-1.85-3.2-1.9V7.1Z" />,

@@ -98,7 +98,8 @@ iPhone (often saved to the Home Screen).
   slightly when pressed; sheets slide up with a grab handle; menus, toast and the tab bar spring in; the
   status dot of a flight in the air pulses. prefers-reduced-motion turns all of it off.
 - Icons: one solid, rounded style (ICON map + <Icon name>, even-odd cut-outs) for the tab bar
-  (home, routes, flights, map, requests) and header (info, ask, bell, plus). Inside buttons and text use
+  (home, routes, flights, map, requests) and header (info, ask, bell, plus). Exception: the bell is a thin outline
+  (stroke 1.8, like the banking-app reference; the iPhone app uses SF Symbol "bell", regular weight). Inside buttons and text use
   <InlineIcon name> (same icons, currentColor, .inline-icon), never colored emoji (no 🔔 ✈ ⏰ 👍).
 - Boxes: every input/select is 50px tall (styles.css end) so side-by-side boxes line up; labels in
   .row/.pair stay on one line; buttons beside a box match it. CodeField keeps the last good code when
@@ -115,9 +116,8 @@ iPhone (often saved to the Home Screen).
   /api/prefs at sign-in and from the site's wp message; the watch gets it in WatchLink's context (clockText).
 - Phone browser bar colors (styles.css "the strip behind the clock" + "part 2", index.html scroll listener):
   html.at-top = what's under the clock is still the blue/dark area (.hero bottom > 80px, or on sign-in the
-  .auth-sheet top > 60px); the page background follows it. Two fixed 6px strips (.edge-top / .edge-bottom, touch
-  phones only, not in-app) give Safari each bar's real color; only .edge-top remains (follows at-top). Not yet confirmed on a real iPhone. The bottom strip was removed (Nov 2026): it made Safari draw a black bar
-  under the page. Sign-in: focusing a box adds html.auth-typing (room under the form)
+  .auth-sheet top > 60px); the page background follows it. There are no fixed edge strips any more (Nov 2026): .edge-bottom made Safari draw a black bar under the page and
+  .edge-top showed as a white line under the clock when scrolled part-way over a blue area; don't add them back. Sign-in: focusing a box adds html.auth-typing (room under the form)
   and scrolls the box to ~38% of the visible screen (visualViewport), so the keyboard never covers it.
 - Saved first: flight lookups (Flights tab, FlightSheet) show the phone's last copy at once via peekCached (up to
   12 h) with SavedNote "Saved N min ago · updating…", then the fresh result; if updating fails the saved copy stays

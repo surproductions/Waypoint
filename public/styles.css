@@ -1841,20 +1841,8 @@ html:has(.fl-sheet), body:has(.fl-sheet), html:has(.assist), body:has(.assist) {
 .fl-time span, .fl-time s, .dep-time, .tl-end b { white-space: nowrap; }
 .clock-12 .fl-time s { display: block; margin-left: 0; margin-top: 2px; }
 
-/* ---------- phone browser bars, part 2 ----------
-   One page background can't be right for both ends when the top of the screen is dark and the bottom is
-   light (sign-in, or Home scrolled part-way): the strip behind the clock or the bottom bar ends up the wrong
-   color. Newer iPhone Safari takes each bar's color from a fixed element touching that edge when there is
-   one, so these two thin strips say what's really there: the top one follows what is under the clock, the
-   bottom one is always the color of the sheet at the bottom. Phones only; the iPhone app draws its own. */
-.edge { display: none; }
-@media (hover: none) and (pointer: coarse) {
-  html:not(.in-app) .edge { display: block; position: fixed; left: 0; right: 0; height: 6px; z-index: 2147483000; pointer-events: none; background: var(--paper); }
-  .edge-top { top: 0; }
-  html.at-top:has(.hero) .edge-top, html.at-top:has(.auth) .edge-top, html:has(#splash) .edge-top { background: var(--hero-a); }
-  html:not(.at-top):has(.auth) .edge-top { background: var(--sheet); }
-  html:has(.fl-sheet) .edge, html:has(.assist) .edge { background: var(--paper); }
-}
+/* (The thin fixed colour strips that used to sit at the top and bottom edges are gone: the top one showed as
+   a white line under the clock when the page was scrolled part-way over a blue area.) */
 /* Sign-in while typing: extra room under the form so the box can sit above the keyboard. */
 html.auth-typing .auth-sheet { padding-bottom: calc(100px + 55vh); }
 

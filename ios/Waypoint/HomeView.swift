@@ -92,8 +92,8 @@ struct HomeView: View {
             Text(HomeHero.greeting(app.user?.name)).font(.headline.weight(.medium)).lineLimit(1)
             Spacer(minLength: 8)
             Button { showBell = true } label: {
-                Image(systemName: "bell.fill")
-                    .font(.system(size: 17, weight: .semibold))
+                Image(systemName: "bell")
+                    .font(.system(size: 19, weight: .regular))
                     .frame(width: 42, height: 42)
                     .background(.white.opacity(0.14), in: .circle)
                     .overlay(alignment: .topTrailing) {
