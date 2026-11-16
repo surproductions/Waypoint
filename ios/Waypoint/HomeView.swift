@@ -395,7 +395,11 @@ private struct TripSection: View {
         busy = true; defer { busy = false }
         do {
             let stays = (try? await HomeSync.stays(plan.key)) ?? []
-            let url = try TripPDF.make(title: "Trip: \(heading)", plan: plan, stays: stays)
+            var cities: [String: String] = [:]
+            for code in Set(plan.options.flatMap { $0.segments.flatMap { [$0.dep, $0.arr] } }) {
+                if let a = await Airports.shared.get(code) { cities[code] = a.city }
+            }
+            let url = try TripPDF.make(title: "Trip: \(heading)", plan: plan, stays: stays, cities: cities)
             error = nil
             sharing = ShareItems(items: [url])
         } catch { self.error = "Couldn't make the PDF: \(error.localizedDescription)" }

@@ -1983,3 +1983,80 @@ html.vt .fl-sheet { animation: none; }
 .live-dot { display: inline-block; width: 7px; height: 7px; margin: 0 6px 2px 0; vertical-align: middle; border-radius: 50%; background: var(--ok); animation: live-dot 2s ease-in-out infinite; }
 @keyframes live-dot { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+
+/* Hotel, car and paid flights on a trip (website sheet). */
+.stays-sheet .segmented { margin: 12px 0; }
+.stay-links { display: flex; gap: 10px; margin: 6px 0 12px; }
+.stay-links a { flex: 1; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.stays-sheet .wide { width: 100%; }
+.stays-h { font-size: 16px; margin: 18px 0 4px; }
+.stay-row { padding: 12px 0; border-top: 1px solid var(--rule); display: grid; gap: 3px; }
+.stay-row.picked .stay-name { color: var(--airway); }
+.stay-price { margin-left: auto; font-size: 17px; }
+.stay-name { font-size: 17px; }
+.stay-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.stay-acts a.chip { text-decoration: none; display: inline-flex; align-items: center; }
+.danger-chip { color: var(--bad); }
+.stay-editor { display: grid; gap: 10px; margin-top: 12px; }
+.stay-editor textarea { width: 100%; border-radius: 16px; padding: 12px 14px; font: inherit; background: var(--field); color: var(--ink); border: 1px solid var(--field-line); }
+
+/* Trip printout: #print-root holds a self-contained page (printTrip in app.jsx); while it prints, nothing else does. */
+#print-root { display: none; }
+@media print {
+  html.printing-trip body > *:not(#print-root) { display: none !important; }
+  html.printing-trip #print-root { display: block; }
+  html.printing-trip, html.printing-trip body { background: #fff !important; padding: 0 !important; }
+  @page { margin: 14mm 12mm; }
+}
+
+/* =====================================================================================
+   iPad and desktop (Nov 2026): use the width instead of a phone-wide column in the middle.
+   760px+ (iPad portrait): a wider single column, sheets become centred dialogs.
+   1000px+ (iPad landscape, laptops): trips, route results and requests in two columns; the flight
+   screen splits into two columns under its header; Settings flows in two columns.
+   ===================================================================================== */
+@media (min-width: 760px) {
+  .app { max-width: 760px; }
+  .hero { padding-left: max(24px, calc(50vw - 360px)); padding-right: max(24px, calc(50vw - 360px)); }
+  .stage { padding-left: max(24px, calc(50vw - 360px)); padding-right: max(24px, calc(50vw - 360px)); }
+  .sheet-wrap { align-items: center; padding: 24px; }
+  .sheet { max-width: 620px; border-radius: 28px; max-height: 86vh; }
+  .sheet-wrap > .sheet::before { display: none; }
+  .fl-sheet-inner { max-width: 760px; padding-left: 24px; padding-right: 24px; }
+  .assist-head, .assist-list, .assist-input { max-width: 760px; }
+}
+@media (min-width: 1000px) {
+  .app { max-width: 1180px; }
+  .hero { padding-left: max(32px, calc(50vw - 560px)); padding-right: max(32px, calc(50vw - 560px)); }
+  .stage { padding-left: max(32px, calc(50vw - 560px)); padding-right: max(32px, calc(50vw - 560px)); padding-top: 26px; }
+  /* Home: trips side by side. */
+  .trips-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 28px; align-items: start; }
+  .trips-grid > .plan-trip { margin-top: 0; }
+  /* Routes results and open requests: two cards a row. */
+  .itin-grid, .req-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; align-items: start; }
+  .itin-grid > *, .req-grid > * { margin: 0 !important; }
+  /* Search and filter forms don't need to stretch across a laptop screen. */
+  .pane > form.panel, .pane > .panel:first-child:is(form) { max-width: 760px; }
+  /* Flight screen: header across the top, then two columns. */
+  .fl-sheet-inner { max-width: 1180px; padding-left: 32px; padding-right: 32px; }
+  .leg-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 20px; align-items: start; }
+  .leg-cols > div > :first-child { margin-top: 0; }
+  /* Settings: panels flow down two columns. */
+  .settings-cols { columns: 2; column-gap: 20px; }
+  .settings-cols > * { break-inside: avoid; display: block; width: 100%; }
+  .settings-cols > .panel { margin-top: 0; margin-bottom: 16px; }
+  /* Bigger type where there's room. */
+  .hero-title h1 { font-size: 36px; }
+  .sec-title { font-size: 20px; }
+}
+@media (min-width: 1000px) and (hover: hover) {
+  /* A mouse: cards lift a little under the pointer. */
+  .plan-card, .itin, .request { transition: transform .2s var(--ease), box-shadow .2s var(--ease); }
+  .plan-card:hover, .itin:hover { transform: translateY(-2px); }
+}
+.stay-links a { min-height: 50px; box-sizing: border-box; }
+body > .sheet-wrap { z-index: 1000; }
+.stay-links { align-items: stretch; }
+.stay-links a { margin: 0 !important; }
+.stay-row .meta-line { margin: 0; }
+.stay-row .request-note { margin: 4px 0 0; }

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.140';
+const APP_VERSION = '2026-10-03.141';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -91,8 +91,8 @@ const syncOut = (k, v) => (k === 'plans' ? v.map(({ watch, ...p }) => p) : v);
 function syncMerge(k, server, local) {
   const id = syncIdOf[k];
   const mine = new Map(local.map(x => [id(x), x]));
-  // A trip's hotel / car / paid-flight list (plans[].stays) is edited in the iPhone app: keep the server's
-  // when this device's copy of the trip doesn't have one.
+  // A trip's hotel / car / paid-flight list (plans[].stays): keep the server's when this device's copy of the
+  // trip doesn't have one (older copies made before the list existed).
   const out = server.map(x => {
     const l = mine.get(id(x));
     if (!l) return x;
@@ -815,12 +815,14 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
         </div>
       ) : (
         <>
+          <div className="itin-grid">
           {list.slice(0, shown).map(it => (
             <ItinCard key={it.id} it={it} onOpenFlight={onOpenFlight} onLoads={onLoads} feed={feed}
               onAddPlan={onAddPlan} added={inPlan ? inPlan(it.legs.map(toSeg)) : false}
               later={laterCount(it)} price={priceFor(it)} risk={risk} odds={oddsFor(it)}
               showDest={query.to !== it.dest ? it.dest : null} settings={settings} />
           ))}
+          </div>
           {shown < list.length && (
             <button className="secondary more" onClick={() => setShown(s => s + PAGE)}>
               Show {Math.min(PAGE, list.length - shown)} more of {list.length - shown}
@@ -3261,6 +3263,7 @@ function FlightTime({ e }) {
   // otherwise against the timetable (which also counts taxiing, so flights in the air often "beat" it).
   const base = actual && a.air != null && a.plannedAir ? a.plannedAir : a.planned;
   const diff = actual && base ? actual.min - base : a.expected != null && a.planned ? a.expected - a.planned : null;
+  const tone = diff == null || Math.abs(diff) < 1 ? '' : diff > 0 ? 'late' : 'early';
   const since = a.sinceMs ? Math.max(0, Math.round((Date.now() - a.sinceMs) / 60000)) : null;
   const row = (label, min, sub, tone) => (
     <div className="ft-row">
@@ -3275,8 +3278,8 @@ function FlightTime({ e }) {
       {row('Scheduled', a.planned, [range(a.plannedFrom, a.plannedTo), 'gate to gate'].filter(Boolean).join(' · '))}
       {a.plannedAir != null && row('Planned in the air', a.plannedAir, 'wheels up to wheels down')}
       {!a.landed && a.expected != null && row('Expected now', a.expected,
-        a.expectedKind === 'air' ? 'wheels up to wheels down, latest estimate' : 'from the latest times', diff != null ? (diff > 0 ? 'late' : 'early') : '')}
-      {actual && row('Actual', actual.min, [actual.from, actual.what].filter(Boolean).join(' · '), diff != null ? (diff > 0 ? 'late' : 'early') : '')}
+        a.expectedKind === 'air' ? 'wheels up to wheels down, latest estimate' : 'from the latest times', tone)}
+      {actual && row('Actual', actual.min, [actual.from, actual.what].filter(Boolean).join(' · '), tone)}
       {!a.landed && since != null && (
         <p className="meta-line">{a.sinceKind === 'air' ? `In the air for ${fmtDur(since)} so far (wheels up ${tm(a.up)})` : `On its way for ${fmtDur(since)} so far (left ${tm(a.out)})`}</p>
       )}
@@ -3302,6 +3305,7 @@ function LegDetail({ e, checked, flight, actions, settings }) {
   return (
     <>
     <FlightHero e={e} flight={flight || ''}>{actions}</FlightHero>
+    <div className="leg-cols"><div className="leg-a">
     {flight && (
       <section className="panel">
         <FlightLoads seg={{
@@ -3318,6 +3322,7 @@ function LegDetail({ e, checked, flight, actions, settings }) {
     )}
     <FlightProgress e={e} />
     <FlightTime e={e} />
+    </div><div className="leg-b">
     <PlaneCard e={e} />
     <FlightMap e={e} />
     <article className="panel detail">
@@ -3373,6 +3378,7 @@ function LegDetail({ e, checked, flight, actions, settings }) {
         </div>
       </section>
     </article>
+    </div></div>
     </>
   );
 }
@@ -4716,6 +4722,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
   }, [status, plans]);
   const wxFor = useTripWeather(plans, status, settings);
   const [busy, setBusy] = useState('');
+  const [staysFor, setStaysFor] = useState(''); // trip whose hotel/car sheet is open
 
   const move = (pi, oi, d) => setPlans(ps => ps.map((p, i) => {
     if (i !== pi) return p;
@@ -5002,6 +5009,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
           )}
         </div>
       )}
+      <div className="trips-grid">
       {plans.map((p, pi) => { const w = tripWhen(p); const backups = p.options.length - 1; return (
         <section className="plan-trip" key={p.key}>
           <div className="trip-head">
@@ -5106,16 +5114,23 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
               {busy === p.key && !readOnly && <span className="meta-line">Updating…</span>}
               {!readOnly && <button type="button" className="chip" onClick={() => onShare(p)}>{p.share ? 'Copy family link' : 'Share with family'}</button>}
               {!readOnly && onCost && <button type="button" className="chip" onClick={() => onCost(p)}>Cost</button>}
+              {!readOnly && <button type="button" className="chip" onClick={() => setStaysFor(p.key)}>
+                Hotel &amp; car{(p.stays || []).length ? ` · ${p.stays.length}` : ''}</button>}
               {!readOnly && (
                 <button type="button" className={`chip${more === p.key ? ' on' : ''}`} aria-label={`More for the ${w ? `${w.dep} to ${w.arr}` : ''} trip`}
                   onClick={() => askActions(p.title, [
                     { label: 'Update every flight now', run: () => refresh(p) },
                     { label: more === p.key ? 'Hide checklist and companions' : 'Checklist and travel companions', run: () => setMore(more === p.key ? '' : p.key) },
+                    { label: 'Save as PDF', run: () => printTrip(p, status) },
                     !p.watch && onEnableAlerts && { label: 'Turn on phone alerts', run: onEnableAlerts },
                     { label: 'Delete trip', danger: true, run: () => removePlan(pi) },
                   ])}>More •••</button>
               )}
             </div>
+          )}
+          {staysFor === p.key && (
+            <TripStaysSheet plan={p} onClose={() => setStaysFor('')}
+              onChange={np => setPlans(ps => ps.map(x => (x.key === p.key ? np : x)))} />
           )}
           {!readOnly && !selecting && more === p.key && (
             <div className="trip-more">
@@ -5131,6 +5146,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
           )}
         </section>
       ); })}
+      </div>
       {check}
     </>
   );
@@ -5435,9 +5451,11 @@ function RequestsTab({ settings, account, onRenamed, active, onOpenTravelNet, on
       {!d.persistent && <div className="notice">The shared cache is off, so requests disappear when the server sleeps.</div>}
       <h2 className="req-head">Open requests{d.requests.length ? ` (${d.requests.length})` : ''}</h2>
       {d.requests.length === 0 && <div className="empty">No open requests. Ask above, or from any flight's Loads screen.</div>}
+      <div className="req-grid">
       {d.requests.map(r => (
         <RequestCard key={r.id} r={r} settings={settings} onOpenTravelNet={onOpenTravelNet} onChanged={load} onToast={onToast} />
       ))}
+      </div>
       <p className="hint">Everyone signed in to Waypoint can see requests and answers. They're deleted the day after the flight.</p>
     </>
   );
@@ -6562,6 +6580,323 @@ function AdminPanel({ active }) {
   );
 }
 
+/* ---------- hotel, rental car and paid flights on a trip (website) ---------- */
+// The same list the iPhone app keeps on the trip (plans[].stays, synced): search Expedia or Google with the
+// trip's place and dates filled in, then save the options you're weighing (name, link, total, dates, notes).
+// Nothing is read from those sites: the website can't look inside another site's page, so the details are
+// typed or pasted (a pasted Expedia hotel link fills in the hotel's name from the link itself).
+const isoAdd = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
+const usDate = iso => (iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}` : '');
+function tripEnds(plan) {
+  const segs = plan.options[0]?.segments || [];
+  const first = segs[0], last = segs[segs.length - 1];
+  return first && last ? { dep: first.dep, arr: last.arr, date: first.date, arrDate: last.arrDate || last.date } : null;
+}
+function staySearchLinks(kind, ends, from, to, city) {
+  if (!ends) return [];
+  const q = (o) => new URLSearchParams(o).toString();
+  if (kind === 'hotel') return [
+    ['Search Expedia', `https://www.expedia.com/Hotel-Search?${q({ destination: city ? `${city} (${ends.arr})` : ends.arr, startDate: from, endDate: to, adults: '1' })}`],
+    ['Google Hotels', `https://www.google.com/travel/search?${q({ q: `hotels in ${city || ends.arr}`, checkin: from, checkout: to })}`],
+  ];
+  if (kind === 'car') return [
+    ['Search Expedia', `https://www.expedia.com/carsearch?${q({ locn: ends.arr, loc2: ends.arr, date1: usDate(from), date2: usDate(to), time1: '1000AM', time2: '1000AM' })}`],
+    ['Kayak cars', `https://www.kayak.com/cars/${ends.arr}/${from}/${to}`],
+  ];
+  return [
+    ['Search Expedia', `https://www.expedia.com/Flights-Search?${q({ trip: 'oneway', leg1: `from:${ends.dep},to:${ends.arr},departure:${usDate(from)}TANYT`, passengers: 'adults:1', mode: 'search' })}`],
+    ['Google Flights', `https://www.google.com/travel/flights?${q({ q: `Flights from ${ends.dep} to ${ends.arr} on ${from} one way` })}`],
+  ];
+}
+// "https://www.expedia.com/Paris-Hotels-Hotel-Le-Six.h1234.Hotel-Information" → "Hotel Le Six"
+function nameFromLink(link) {
+  try {
+    const u = new URL(link);
+    const m = u.pathname.match(/\/(?:[^/]*?-Hotels-)?([^/]+?)\.h\d+\.Hotel-Information/i);
+    if (m) return decodeURIComponent(m[1]).replace(/-/g, ' ').trim();
+  } catch {}
+  return '';
+}
+const STAY_STATUS = { idea: 'Idea', chosen: 'Chosen', booked: 'Booked' };
+
+function TripStaysSheet({ plan, onChange, onClose }) {
+  const ends = tripEnds(plan);
+  const stays = plan.stays || [];
+  const ap = useAirports(ends ? [ends.arr] : []);
+  const city = ends ? ap[ends.arr]?.city || '' : '';
+  const [kind, setKind] = useState('hotel');
+  const start = ends ? (kind === 'flight' ? ends.date : ends.arrDate) : todayISO();
+  const [from, setFrom] = useState(start);
+  const [to, setTo] = useState(isoAdd(start, 3));
+  useEffect(() => { setFrom(start); setTo(kind === 'flight' ? start : isoAdd(start, 3)); }, [kind]);
+  const [edit, setEdit] = useState(null); // the option being added or changed
+  const save = list => onChange({ ...plan, stays: list });
+  const blank = () => ({ id: (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()), kind, name: '', link: '', price: null, note: '',
+    from, to: kind === 'flight' ? from : to, status: 'idea', ref: '', cancelBy: '', address: '', added: Date.now() });
+  const put = st => { save(stays.some(x => x.id === st.id) ? stays.map(x => (x.id === st.id ? st : x)) : [...stays, st]); setEdit(null); };
+  const remove = async st => {
+    if (!await askConfirm(`Delete ${st.name || 'this option'}? ${st.status === 'booked' ? 'This only removes it from Waypoint. To cancel the booking itself, cancel it on the booking site first.' : 'It is removed from this trip.'}`, { ok: 'Delete', danger: true })) return;
+    save(stays.filter(x => x.id !== st.id));
+  };
+  // The one hotel (or car) linked to the trip: choosing one puts the others of that kind back to ideas.
+  const choose = st => save(stays.map(x => (x.id === st.id ? { ...x, status: x.status === 'booked' ? 'booked' : 'chosen' }
+    : x.kind === st.kind && x.status === 'chosen' ? { ...x, status: 'idea' } : x)));
+  const rank = x => (x.status === 'booked' ? 0 : x.status === 'chosen' ? 1 : 2);
+  const shown = [...stays].sort((a, b) => rank(a) - rank(b) || (a.price ?? 1e9) - (b.price ?? 1e9));
+  const cheapest = shown.filter(x => x.status === 'idea' && x.price != null).sort((a, b) => a.price - b.price)[0]?.id;
+  const nights = (a, b) => Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 86400e3));
+  // Drawn on the page itself (a portal), so the tab's slide-in animation can't trap it inside the tab.
+  return ReactDOM.createPortal(
+    <div className="sheet-wrap" role="dialog" aria-modal="true" aria-label="Hotel, car and flights" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="sheet stays-sheet">
+        <div className="sheet-head">
+          <h2>Hotel, car and flights</h2>
+          <button type="button" className="link" onClick={onClose}>Done</button>
+        </div>
+        {edit ? <StayEditor st={edit} onSave={put} onCancel={() => setEdit(null)} /> : (
+          <>
+            <div className="segmented" role="tablist">
+              {[['hotel', 'Hotel'], ['car', 'Rental car'], ['flight', 'Paid flight']].map(([k, l]) => (
+                <button key={k} role="tab" aria-selected={kind === k} onClick={() => setKind(k)}>{l}</button>
+              ))}
+            </div>
+            <div className="pair">
+              <label className="field"><span>{kind === 'hotel' ? 'Check in' : kind === 'car' ? 'Pick up' : 'Date'}</span>
+                <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
+              {kind !== 'flight' && <label className="field"><span>{kind === 'hotel' ? 'Check out' : 'Drop off'}</span>
+                <input type="date" value={to} min={from} onChange={e => setTo(e.target.value)} /></label>}
+            </div>
+            <p className="meta-line">{kind === 'flight' ? `${ends?.dep || ''} → ${ends?.arr || ''}, a paid ticket in case standby doesn't work out.`
+              : `${city || ends?.arr || ''}${kind === 'hotel' && nights(from, to) ? ` · ${nights(from, to)} night${nights(from, to) === 1 ? '' : 's'}` : ''}`}</p>
+            <div className="stay-links">
+              {staySearchLinks(kind, ends, from, to, city).map(([l, href], i) => (
+                <a key={l} className={i ? 'secondary' : 'primary'} href={href} target="_blank" rel="noopener">{l}</a>
+              ))}
+            </div>
+            <button type="button" className="secondary wide" onClick={() => setEdit(blank())}><InlineIcon name="plus" /> Save an option</button>
+            <p className="hint">Found one you like? Copy its link and total price, then Save an option. The website can't read other sites' pages, so type or paste the details; the iPhone app can save them from the page itself.</p>
+            {shown.length > 0 && <h3 className="stays-h">Saved on this trip</h3>}
+            {shown.map(st => (
+              <div key={st.id} className={`stay-row${st.status !== 'idea' ? ' picked' : ''}`}>
+                <div className="stay-head">
+                  <span className="lbl">{STAY_KIND[st.kind]}</span>
+                  {st.status !== 'idea' && <span className={st.status === 'booked' ? 'tag ok' : 'tag'}>{STAY_STATUS[st.status]}</span>}
+                  {st.id === cheapest && <span className="tag">Cheapest</span>}
+                  {st.price != null && <b className="stay-price">${Math.round(st.price).toLocaleString()}</b>}
+                </div>
+                <b className="stay-name">{st.name || STAY_KIND[st.kind]}</b>
+                <div className="meta-line">{st.kind === 'flight' || st.from === st.to ? fmtDay(st.from) : `${fmtDay(st.from)} – ${fmtDay(st.to)}`}
+                  {st.kind === 'hotel' && nights(st.from, st.to) ? ` · ${nights(st.from, st.to)} night${nights(st.from, st.to) === 1 ? '' : 's'}` : ''}</div>
+                {st.address && <div className="meta-line">{st.address}</div>}
+                {st.ref && <div className="meta-line">Reference <b>{st.ref}</b></div>}
+                {st.cancelBy && <div className="meta-line">Free cancellation until {fmtDay(st.cancelBy)}</div>}
+                {st.note && <p className="request-note">{st.note}</p>}
+                <div className="stay-acts">
+                  {st.link && <a className="chip" href={st.link} target="_blank" rel="noopener">Open</a>}
+                  {st.status === 'idea' && <button type="button" className="chip" onClick={() => choose(st)}>Choose</button>}
+                  {st.status !== 'booked' && <button type="button" className="chip" onClick={() => setEdit({ ...st, status: 'booked' })}>Booked it</button>}
+                  <button type="button" className="chip" onClick={() => setEdit(st)}>Edit</button>
+                  <button type="button" className="chip danger-chip" onClick={() => remove(st)}>Delete</button>
+                </div>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function StayEditor({ st, onSave, onCancel }) {
+  const [v, setV] = useState({ ...st, price: st.price == null ? '' : String(st.price) });
+  const set = patch => setV(x => ({ ...x, ...patch }));
+  const submit = e => {
+    e.preventDefault();
+    const price = Number(String(v.price).replace(/[^0-9.]/g, ''));
+    onSave({ ...v, name: v.name.trim(), link: /^https:\/\//i.test(v.link.trim()) ? v.link.trim() : '', price: v.price !== '' && Number.isFinite(price) ? price : null,
+      to: v.kind === 'flight' ? v.from : v.to });
+  };
+  const k = v.kind;
+  return (
+    <form className="stay-editor" onSubmit={submit}>
+      <label className="field"><span>Link (paste from the booking site)</span>
+        <input type="url" inputMode="url" value={v.link} placeholder="https://…" onChange={e => {
+          const link = e.target.value;
+          set({ link, ...(!v.name && nameFromLink(link) ? { name: nameFromLink(link) } : {}) });
+        }} /></label>
+      <label className="field"><span>Name</span>
+        <input value={v.name} placeholder={k === 'hotel' ? 'Hotel name' : k === 'car' ? 'Hertz · Toyota Corolla or similar' : 'DL 1234 · ATL → LHR'} onChange={e => set({ name: e.target.value })} /></label>
+      <div className="pair">
+        <label className="field"><span>Total price (USD)</span>
+          <input inputMode="decimal" value={v.price} placeholder="$" onChange={e => set({ price: e.target.value })} /></label>
+        <label className="field"><span>Status</span>
+          <select value={v.status} onChange={e => set({ status: e.target.value })}>
+            <option value="idea">Idea</option><option value="chosen">Chosen</option><option value="booked">Booked</option>
+          </select></label>
+      </div>
+      <div className="pair">
+        <label className="field"><span>{k === 'hotel' ? 'Check in' : k === 'car' ? 'Pick up' : 'Date'}</span>
+          <input type="date" value={v.from} onChange={e => set({ from: e.target.value })} /></label>
+        {k !== 'flight' && <label className="field"><span>{k === 'hotel' ? 'Check out' : 'Drop off'}</span>
+          <input type="date" value={v.to} min={v.from} onChange={e => set({ to: e.target.value })} /></label>}
+      </div>
+      {k !== 'flight' && <label className="field"><span>{k === 'hotel' ? 'Address' : 'Pick-up desk'}</span>
+        <input value={v.address} onChange={e => set({ address: e.target.value })} /></label>}
+      {v.status === 'booked' && (
+        <div className="pair">
+          <label className="field"><span>Booking reference</span><input value={v.ref} onChange={e => set({ ref: e.target.value })} /></label>
+          <label className="field"><span>Free cancellation until</span><input type="date" value={v.cancelBy} onChange={e => set({ cancelBy: e.target.value })} /></label>
+        </div>
+      )}
+      <label className="field"><span>Notes</span>
+        <textarea rows="3" value={v.note} placeholder={k === 'hotel' ? 'Room, breakfast, refund rules…' : k === 'car' ? 'Car size, mileage, insurance…' : 'Fare class, bags, times…'} onChange={e => set({ note: e.target.value })} /></label>
+      <div className="actions">
+        <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
+        <button type="submit" className="primary">Save</button>
+      </div>
+    </form>
+  );
+}
+
+/* ---------- trip printout (Save as PDF) ---------- */
+// A clean, self-contained printout of a trip: built as its own small page inside #print-root, and only that
+// is printed (everything else on screen is hidden for the print), so it looks the same from Home, a family
+// link, an iPhone or a desktop. Uses only what's already on the phone: the trip, its hotel/car/flights,
+// the checklist and the last live status Home saw.
+const escHtml = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function printTrip(plan, status = {}) {
+  const segsAll = plan.options.flatMap(o => o.segments);
+  const codes = [...new Set(segsAll.flatMap(x => [x.dep, x.arr]))];
+  const missing = codes.filter(c => !(c in airportCache));
+  if (missing.length) {
+    try { Object.assign(airportCache, await fetch(`/api/airport?codes=${missing.join(',')}`).then(r => r.json())); } catch {}
+  }
+  const ap = c => airportCache[c] || {};
+  const city = c => ap(c).city || '';
+  const place = c => (city(c) ? `${city(c)} (${c})` : c);
+  const e = escHtml;
+  const first = plan.options[0]?.segments || [];
+  const a = first[0], z = first[first.length - 1];
+  const dur = (x, y) => (x && y && y > x ? fmtDur(Math.round((y - x) / 60000)) : '');
+  const money = n => `$${Math.round(n).toLocaleString()}`;
+  const nights = (f, t) => Math.max(0, Math.round((Date.parse(t) - Date.parse(f)) / 86400e3));
+  const legRow = (x, i, segs) => {
+    const st = status[segKey(x)];
+    const live = st && !st.error && !st.missing ? st : null;
+    const depLive = live?.est && live.est !== x.time ? live.est : null;
+    const arrLive = live?.arrEst && live.arrEst !== x.arrTime ? live.arrEst : null;
+    const where = (t, g) => [t && `Terminal ${t}`, g && `Gate ${g}`].filter(Boolean).join(' · ');
+    const next = segs[i + 1];
+    const conn = next && x.arrAbs && next.depAbs ? Math.round((next.depAbs - x.arrAbs) / 60000) : null;
+    return `
+      <tr class="pt-leg">
+        <td class="pt-when">${e(fmtDay(x.date))}</td>
+        <td class="pt-flt"><b>${e(x.flight)}</b><span>${e(airlineName(x.airline || x.flight.slice(0, 2)))}${x.aircraft ? ` · ${e(x.aircraft)}` : ''}</span></td>
+        <td class="pt-end"><b>${e(tm(depLive || x.time) || '—')}</b>${depLive ? `<s>${e(tm(x.time))}</s>` : ''}<span><b>${e(x.dep)}</b> ${e(city(x.dep))}</span>${live && where(live.terminal, live.gate) ? `<span>${e(where(live.terminal, live.gate))}</span>` : ''}</td>
+        <td class="pt-arrow">→<span>${e(dur(x.depAbs, x.arrAbs))}</span></td>
+        <td class="pt-end"><b>${e(tm(arrLive || x.arrTime) || '—')}</b>${arrLive ? `<s>${e(tm(x.arrTime))}</s>` : ''}${x.arrDate && x.arrDate !== x.date ? '<em>+1 day</em>' : ''}<span><b>${e(x.arr)}</b> ${e(city(x.arr))}</span>${live && where(live.arrTerminal, live.arrGate) ? `<span>${e(where(live.arrTerminal, live.arrGate))}</span>` : ''}</td>
+      </tr>
+      ${conn != null ? `<tr class="pt-conn"><td></td><td colspan="4">Connection in ${e(place(x.arr))}: <b>${e(fmtDur(Math.max(0, conn)))}</b>${conn < 45 ? ' · tight' : ''}</td></tr>` : ''}`;
+  };
+  const option = (o, i) => `
+    <section class="pt-opt${i === 0 ? ' pt-main' : ''}">
+      <h3>${plan.options.length > 1 ? `Plan ${String.fromCharCode(65 + i)} · ${i === 0 ? 'first choice' : 'backup'}` : 'Flights'}
+        <small>${e(o.segments[0]?.dep)} → ${e(o.segments[o.segments.length - 1]?.arr)}${o.segments.length > 1 ? ` · ${o.segments.length - 1} stop${o.segments.length > 2 ? 's' : ''}` : ' · nonstop'}${o.segments[0]?.depAbs && o.segments[o.segments.length - 1]?.arrAbs ? ` · ${e(dur(o.segments[0].depAbs, o.segments[o.segments.length - 1].arrAbs))} in all` : ''}</small></h3>
+      <table>${o.segments.map((x, k) => legRow(x, k, o.segments)).join('')}</table>
+    </section>`;
+  const stays = plan.stays || [];
+  const picked = stays.filter(x => x.status !== 'idea').sort((p, q) => String(p.from).localeCompare(String(q.from)));
+  const ideas = stays.filter(x => x.status === 'idea').sort((p, q) => (p.price ?? 1e9) - (q.price ?? 1e9));
+  const stayCard = x => `
+    <div class="pt-stay">
+      <div class="pt-k">${e(STAY_KIND[x.kind] || '')}${x.status !== 'idea' ? ` <span class="pt-tag pt-${x.status}">${e(STAY_STATUS[x.status])}</span>` : ''}${x.price != null ? `<span class="pt-price">${e(money(x.price))}</span>` : ''}</div>
+      <div class="pt-n">${e(x.name || STAY_KIND[x.kind])}</div>
+      <div>${x.kind === 'flight' || x.from === x.to ? e(fmtDay(x.from)) : `${x.kind === 'hotel' ? 'Check in' : 'Pick up'} ${e(fmtDay(x.from))} · ${x.kind === 'hotel' ? 'Check out' : 'Drop off'} ${e(fmtDay(x.to))}${x.kind === 'hotel' && nights(x.from, x.to) ? ` · ${nights(x.from, x.to)} night${nights(x.from, x.to) === 1 ? '' : 's'}` : ''}`}</div>
+      ${x.address ? `<div>${e(x.address)}</div>` : ''}
+      ${x.ref ? `<div>Booking reference: <b>${e(x.ref)}</b></div>` : ''}
+      ${x.cancelBy ? `<div>Free cancellation until ${e(fmtDay(x.cancelBy))}</div>` : ''}
+      ${x.note ? `<div class="pt-m">${e(x.note)}</div>` : ''}
+      ${/^https:\/\//.test(x.link || '') ? `<div class="pt-l">${e(x.link)}</div>` : ''}
+    </div>`;
+  const done = plan.checklist?.done || {};
+  const abroad = a && z && ap(a.dep).country && ap(z.arr).country && ap(a.dep).country !== ap(z.arr).country;
+  const checks = [...CHECK_DEFAULTS.filter(i => !i.abroad || abroad), ...(plan.checklist?.custom || [])];
+  const total = picked.reduce((n, x) => n + (x.price || 0), 0);
+  const chosen = k => picked.find(x => x.kind === k);
+  const html = `
+  <style>
+    #print-root { font: 11pt/1.4 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; color: #111; }
+    #print-root .pt-top { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #1F55C4; padding-bottom: 10px; margin-bottom: 14px; }
+    #print-root * { box-sizing: border-box; }
+    #print-root h1, #print-root h2, #print-root h3 { font-family: inherit; text-decoration: none; border: 0; background: none; color: inherit; }
+    #print-root h1 { font-size: 26pt; margin: 0; letter-spacing: -.02em; }
+    #print-root h2, #print-root h3 { break-after: avoid; page-break-after: avoid; }
+    #print-root .pt-sub { color: #555; margin-top: 2px; }
+    #print-root .pt-brand { text-align: right; color: #1F55C4; font-weight: 700; font-size: 13pt; }
+    #print-root .pt-brand span { display: block; color: #777; font-weight: 400; font-size: 8.5pt; }
+    #print-root .pt-sum { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0 0 16px; }
+    #print-root .pt-sum div { background: #F1F4FA; border-radius: 8px; padding: 8px 10px; }
+    #print-root .pt-sum b { display: block; font-size: 12pt; }
+    #print-root .pt-sum span { color: #555; font-size: 8.5pt; text-transform: uppercase; letter-spacing: .04em; }
+    #print-root h2 { font-size: 14pt; margin: 18px 0 6px; padding-bottom: 3px; border-bottom: 1px solid #ccc !important; }
+    #print-root h3 { font-size: 10.5pt; color: #1F55C4; text-transform: uppercase; letter-spacing: .03em; margin: 12px 0 4px; }
+    #print-root h3 small { text-transform: none; letter-spacing: 0; color: #555; font-weight: 400; margin-left: 6px; }
+    #print-root table { width: 100%; border-collapse: collapse; }
+    #print-root .pt-opt { break-inside: avoid; }
+    #print-root .pt-opt.pt-main table { background: #F7F9FD; }
+    #print-root td { padding: 7px 6px; vertical-align: top; border-bottom: 1px solid #e6e6e6; }
+    #print-root td span, #print-root td em { display: block; color: #555; font-size: 9pt; font-style: normal; }
+    #print-root td.pt-when { width: 78px; color: #555; }
+    #print-root td.pt-flt { width: 150px; }
+    #print-root td.pt-end b:first-child { font-size: 13pt; }
+    #print-root td.pt-end s { color: #888; margin-left: 5px; font-size: 9pt; }
+    #print-root td.pt-arrow { width: 70px; text-align: center; color: #1F55C4; font-size: 13pt; }
+    #print-root tr.pt-conn td { border-bottom: 1px solid #e6e6e6; color: #555; font-size: 9pt; padding-top: 3px; padding-bottom: 3px; }
+    #print-root .pt-stays { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    #print-root .pt-stay { border: 1px solid #ddd; border-radius: 8px; padding: 8px 10px; break-inside: avoid; }
+    #print-root .pt-stay .pt-k { font-size: 8.5pt; color: #666; text-transform: uppercase; font-weight: 700; display: flex; gap: 6px; align-items: center; }
+    #print-root .pt-stay .pt-price { margin-left: auto; color: #111; font-size: 11pt; text-transform: none; }
+    #print-root .pt-stay .pt-n { font-size: 12pt; font-weight: 700; margin: 2px 0; }
+    #print-root .pt-tag { background: #E7EFFF; color: #1F55C4; border-radius: 4px; padding: 0 5px; }
+    #print-root .pt-tag.pt-booked { background: #E3F6E8; color: #1A7F37; }
+    #print-root .pt-m { color: #555; font-size: 9.5pt; margin-top: 3px; }
+    #print-root .pt-l { color: #1F55C4; font-size: 8pt; word-break: break-all; margin-top: 3px; }
+    #print-root ul.pt-check { columns: 2; padding: 0; list-style: none; margin: 0; }
+    #print-root ul.pt-check li { break-inside: avoid; padding: 2px 0; }
+    #print-root .pt-foot { margin-top: 18px; padding-top: 8px; border-top: 1px solid #ccc; color: #666; font-size: 8.5pt; }
+  </style>
+  <div class="pt-top">
+    <div>
+      <h1>${e(a?.dep || '')} → ${e(z?.arr || '')}</h1>
+      <div class="pt-sub">${e(city(a?.dep) || a?.dep)} to ${e(city(z?.arr) || z?.arr)} · ${e(a ? fmtDay(a.date) : '')}${z?.arrDate && z.arrDate !== a?.date ? ` – ${e(fmtDay(z.arrDate))}` : ''}</div>
+    </div>
+    <div class="pt-brand">Waypoint<span>Standby trip plan · ${e(new Date().toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: !window.__wp24 }))}</span></div>
+  </div>
+  <div class="pt-sum">
+    <div><span>First choice</span><b>${e(first.map(x => x.flight).join(' + ') || '—')}</b>${a ? `${e(tm(a.time) || '')} from ${e(a.dep)}` : ''}</div>
+    <div><span>Backups</span><b>${plan.options.length - 1 || 'None'}</b>${plan.options.length === 2 ? 'other way to get there' : plan.options.length > 2 ? 'other ways to get there' : 'add some on Home'}</div>
+    <div><span>Stay</span><b>${e(chosen('hotel')?.name || '—')}</b>${chosen('car') ? e(chosen('car').name) : 'No car chosen'}</div>
+    <div><span>Booked / chosen</span><b>${total ? e(money(total)) : '—'}</b>${picked.length} item${picked.length === 1 ? '' : 's'}</div>
+  </div>
+  <h2>Flights</h2>
+  ${plan.options.map(option).join('')}
+  ${picked.length ? `<h2>Hotel, car and paid flights</h2><div class="pt-stays">${picked.map(stayCard).join('')}</div>` : ''}
+  ${ideas.length ? `<h2>Other options compared</h2><div class="pt-stays">${ideas.map(stayCard).join('')}</div>` : ''}
+  ${checks.length ? `<h2>Checklist</h2><ul class="pt-check">${checks.map(i => `<li>${done[i.id] ? '☑' : '☐'} ${e(i.text)}</li>`).join('')}</ul>` : ''}
+  ${plan.notes ? `<h2>Notes</h2><p>${e(plan.notes)}</p>` : ''}
+  <div class="pt-foot">Times are local to each airport. Standby travel can change at short notice: check live status and your employee travel site before you go. Live times and gates are as last seen by Waypoint when this was made.</div>`;
+  let root = document.getElementById('print-root');
+  if (!root) { root = document.createElement('div'); root.id = 'print-root'; document.body.appendChild(root); }
+  root.innerHTML = html;
+  document.documentElement.classList.add('printing-trip');
+  const done2 = () => { document.documentElement.classList.remove('printing-trip'); root.innerHTML = ''; window.removeEventListener('afterprint', done2); };
+  window.addEventListener('afterprint', done2);
+  const title = document.title;
+  document.title = `Waypoint ${a?.dep || ''}-${z?.arr || ''} ${a?.date || ''}`.trim(); // the PDF's file name
+  setTimeout(() => { window.print(); document.title = title; }, 60);
+}
+
 /* ---------- family view of a shared plan ---------- */
 // Hotel, rental car and paid flights saved on the trip in the iPhone app: booked and chosen ones first,
 // other options people were comparing after.
@@ -6622,7 +6957,7 @@ function SharedView({ id }) {
           <>
             <p className="meta-line">Updated {new Date(state.data.updated).toLocaleString()}. Plan A is the first choice; B and C are backups.</p>
             <div className="actions no-print">
-              <button type="button" className="secondary" onClick={() => window.print()}>Save as PDF</button>
+              <button type="button" className="secondary" onClick={() => printTrip({ ...state.data.plan, key: id })}>Save as PDF</button>
             </div>
             <p className="hint no-print">Save as PDF opens the print screen: choose Save to Files (iPhone: pinch out on the preview, then Share → Save to Files) to keep a copy offline.</p>
             <PlanTab settings={{ minConnect: 45 }} plans={plans} setPlans={() => {}} marks={{}} onLoads={() => {}} readOnly shareId={id} />
@@ -6965,7 +7300,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
   }
 
   return (
-    <>
+    <div className="settings-cols">
       <AccountPanel account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} settings={settings} update={update} />
 
       <section className="panel">
@@ -7123,7 +7458,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
         App version {APP_VERSION}, server version {serverVersion || 'checking…'}
         {serverVersion && serverVersion !== APP_VERSION && ' (reload the page to update)'}
       </p>
-    </>
+    </div>
   );
 }
 

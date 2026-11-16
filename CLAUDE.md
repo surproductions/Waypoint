@@ -567,6 +567,20 @@ iPhone (often saved to the Home Screen).
   cancel on Expedia" (expedia.com/trips). Options list cheapest first; Choose = the one hotel / car linked
   to the trip's flights. Saved on the trip as plans[].stays [{id, kind, name, link, price, note, from, to,
   status, ref, cancelBy, address, added}] (kind hotel|car|flight) in the synced Home list (HomeSync keeps other fields). Delete asks first.
+- Website Hotel & car (Nov 2026): Home trip chip "Hotel & car · N" → TripStaysSheet (a portal on document.body, since
+  .pane's transform animation traps fixed layers): Hotel / Rental car / Paid flight, dates from the trip (arrival + 3
+  nights), search links (staySearchLinks: Expedia Hotel-Search / carsearch / Flights-Search, Google Hotels, Kayak cars,
+  Google Flights), "Save an option" → StayEditor (link, name, total, status, dates, address, reference, free-cancel
+  date, notes; a pasted Expedia hotel link fills the name via nameFromLink, nothing is fetched). Same plans[].stays
+  fields as the app, so both edit one list; Choose keeps one chosen per kind; delete asks first.
+- Trip printout (website): printTrip(plan, status) builds a self-contained page in #print-root (classes prefixed pt-
+  so app styles can't leak in) and prints only that (html.printing-trip): header + 4-box summary, each plan's flights
+  with cities, live times/gates Home last saw, connections, stays (booked/chosen, then other options), checklist,
+  footer. Home trip More → Save as PDF, and the family link's Save as PDF. The app's TripPDF uses the same layout with
+  tables (UIMarkupTextPrintFormatter), city names looked up before calling make(cities:).
+- Wide screens (end of styles.css): 760px+ wider single column, sheets as centred dialogs; 1000px+ .trips-grid,
+  .itin-grid, .req-grid two columns, LegDetail's .leg-cols (leg-a: loads, price, info, flight time; leg-b: plane,
+  map, details) side by side, .settings-cols in two CSS columns, search forms capped at 760px.
 - Family sharing (TripShare.swift + TripSection ⋯ menu): "Share with family" = HomeSync.shareTrip → POST /api/share
   with the raw plan (reuses plans[].share {id, editKey}, saved back on the trip) → share sheet with /?share=<id>;
   saveStays re-posts a shared trip so the link stays current. /api/share keeps only safe stay fields (kind, name,
