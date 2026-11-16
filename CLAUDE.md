@@ -275,6 +275,8 @@ iPhone (often saved to the Home Screen).
   arc over the ocean; My map splits such lines at the date line (splitAtDateLine); credits are
   behind a small "i" button (keep it; NASA/OSM ask for attribution); no extra
   API calls beyond /api/flight (cached 5 min on the phone).
+- Countdowns, progress and pills redraw from the phone's clock via useLiveClock() (one shared 15 s timer + an immediate
+  redraw on visibilitychange/pageshow/focus; no API calls). Use it in any new component that shows a countdown.
 - Flight status pills (flightStatus/StatusPill in app.jsx): Cancelled, Diverted, Delayed Nm,
   On time (live, within 3h), Scheduled, Departed (first 15 min), In the air, Landed, Arrived
   (10+ min after landing); shown top right on the flight card, Flight info, Plan cards and
