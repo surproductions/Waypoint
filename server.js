@@ -52,7 +52,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.145';
+const VERSION = '2026-10-03.146';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });

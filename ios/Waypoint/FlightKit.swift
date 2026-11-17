@@ -108,6 +108,10 @@ struct FlightStatus: Equatable {
             if let a = arrAbs, now - a > 10 * 60e3 { return .init(label: "Arrived", tone: .ok) }
             return .init(label: "Landed", tone: .ok)
         }
+        if s == "active" || s == "en-route" || s == "started", let a = arrAbs, now > a + 45 * 60e3 {
+            // An old "in the air" report long past its landing time: it has landed by now.
+            return .init(label: "Arrived", tone: .muted)
+        }
         if s == "active" || s == "en-route" || s == "started" {
             if let d = depAbs, now - d < 15 * 60e3 { return .init(label: "Departed", tone: .info) }
             if ad >= 15 { return .init(label: "In the air · \(ad)m late", tone: .warn) }

@@ -155,6 +155,9 @@ struct WStatus {
             if let a = arrAbs, now - a > 10 * 60e3 { return WStatus(label: "Arrived", color: .green) }
             return WStatus(label: "Landed", color: .green)
         }
+        if s == "active" || s == "en-route" || s == "started", let a = arrAbs, now > a + 45 * 60e3 {
+            return WStatus(label: "Arrived", color: .gray) // an old "in the air" report long past landing
+        }
         if s == "active" || s == "en-route" || s == "started" {
             if ad >= 15 { return WStatus(label: "In the air, \(ad)m late", color: .orange) }
             return WStatus(label: "In the air", color: .cyan)

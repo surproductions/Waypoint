@@ -167,7 +167,7 @@ private struct FlightDetailView: View {
     private var arrDate: Date? { (live?.arrAbs ?? flight.arrAbs).map { Date(timeIntervalSince1970: $0 / 1000 + (live?.arrDelay ?? live?.depDelay ?? 0) * 60) } }
     private var flying: Bool {
         let s = (live?.status ?? "").lowercased()
-        if s == "active" || s == "en-route" || s == "started" { return true }
+        if s == "active" || s == "en-route" || s == "started" { return (arrDate.map { Date() < $0.addingTimeInterval(45 * 60) }) ?? true }
         if s == "landed" || s.hasPrefix("cancel") { return false }
         guard let d = depDate, let a = arrDate else { return false }
         return Date() > d && Date() < a

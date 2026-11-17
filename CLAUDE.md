@@ -237,6 +237,9 @@ iPhone (often saved to the Home Screen).
   and travel companions, Turn on phone alerts, Delete trip). askActions(title, [{label, danger, run}]) is the
   bottom choices sheet (ActionsHost next to ConfirmHost). The blue top shows "Next trip" by date when no flight
   has saved times.
+  A saved "in the air" report long past its landing time is stale (the check that would say "landed" never came, e.g.
+  while lookups were paused): flightStatus shows Arrived 45 min after arrAbs and landedAt treats it as landed 3 h
+  after, so the card still leaves Home (same rule in the app's FlightStatus.of and the watch).
   Removing a flight or trip asks first (askConfirm); "Select flights to delete" picks options
   (or whole trips, or Select all) and deletes them after one confirm. Options leave Home by
   themselves 2 hours after their last flight lands (live landing time when known; a flight with

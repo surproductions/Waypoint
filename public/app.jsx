@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.145';
+const APP_VERSION = '2026-10-03.146';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2133,6 +2133,10 @@ function flightStatus({ status, depAbs, arrAbs, depDelay, arrDelay, live, schedA
   if (s === 'landed') {
     return arrAbs && now - arrAbs > 10 * 60e3 ? { label: 'Arrived', tone: 'ok' } : { label: 'Landed', tone: 'ok' };
   }
+  // An "in the air" report that's long past its landing time is out of date (the last check happened mid-flight,
+  // e.g. when lookups were paused): by now it has landed.
+  const stale = (s === 'active' || s === 'en-route' || s === 'started') && arrAbs && now > arrAbs + 45 * 60e3;
+  if (stale) return { label: 'Arrived', tone: 'muted' };
   if (s === 'active' || s === 'en-route' || s === 'started') {
     if (depAbs && now - depAbs < 15 * 60e3) return { label: 'Departed', tone: 'info' };
     // Once it's flying, what matters is the landing: say late or early by the arrival, not the departure.
@@ -4881,7 +4885,13 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
   const landedAt = s => {
     const v = status[segKey(s)];
     const live = v && !v.error && !v.missing ? v : null;
-    if (live && ['active', 'en-route', 'started'].includes(String(live.status || '').toLowerCase())) return Infinity;
+    // Still flying by its last report: wait, unless that report is long past its own landing time (the update
+    // that would have said "landed" never came, e.g. while lookups were paused).
+    if (live && ['active', 'en-route', 'started'].includes(String(live.status || '').toLowerCase())) {
+      const due = live.arrAbs || s.arrAbs;
+      if (!due || Date.now() < due + 3 * 3600e3) return Infinity;
+      return due;
+    }
     if (live && live.arrAbs) return Math.max(live.arrAbs, s.arrAbs || 0);
     if (s.arrAbs) return s.arrAbs + ((live && live.arrDelay) || 0) * 60000;
     // Older saved flights without times: the end of the day after the flight.
