@@ -50,23 +50,6 @@
       });
     };
     try { window.applyTheme((JSON.parse(localStorage.getItem('waypoint.settings.v1') || '{}').theme) || 'system'); } catch (e) {}
-    // "At the top of the page" (styles.css uses it to pick the color Safari shows behind the clock and
-    // under its bottom bar: the top color at the top, the bottom color once scrolled).
-    (function () {
-      var root = document.documentElement;
-      // Only when the page is right at the top. iPhone Safari paints the band under its bottom bar with the page
-      // background as soon as the bar shrinks on scroll, so staying "at the top" while the blue area was still
-      // under the clock flashed a blue band at the bottom; once scrolling starts the page content shows behind
-      // the clock anyway.
-      var set = function () {
-        var top = (window.scrollY || 0) <= 2;
-        root.classList.toggle('at-top', top);
-      };
-      set();
-      window.addEventListener('scroll', set, { passive: true });
-      window.addEventListener('pageshow', set);
-      window.addEventListener('resize', set);
-    })();
     // Sign-in boxes: when the keyboard opens, make room and slide the box you're typing in to the middle of
     // what's left of the screen, so it's never hidden behind the keyboard.
     (function () {

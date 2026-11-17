@@ -1781,9 +1781,12 @@ input[type="checkbox"]:focus { box-shadow: none; }
    bottom color once scrolled; sign-in is a normal page, not a fixed layer; and these pages are always a
    little taller than the screen, so at the top Safari's bottom bar floats over the content instead of
    showing a solid bar in the top color. */
-html.at-top:has(.hero), html.at-top:has(.hero) body, html.at-top:has(.auth), html.at-top:has(.auth) body,
+/* Nov 2026: the page background no longer changes with scrolling. The blue area already draws itself under the
+   clock (body padding is 0 on these pages) and .hero::before keeps the pull-down bounce blue, so the background
+   only ever shows under Safari's bottom bar, where it must match the page. Flipping it to blue at the top made a
+   blue band flash at the bottom, and restyling the whole page on every flip made scrolling stutter. */
 html:has(#splash), html:has(#splash) body { background-color: var(--hero-a); }
-html:not(.at-top):has(.auth), html:not(.at-top):has(.auth) body { background-color: var(--sheet); }
+html:has(.auth), html:has(.auth) body { background-color: var(--sheet); }
 body:has(.auth) { padding-top: 0; }
 .auth {
   position: relative; inset: auto; z-index: auto; overflow: visible; min-height: 100vh; min-height: 100dvh;

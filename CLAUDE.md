@@ -93,16 +93,15 @@ iPhone (often saved to the Home Screen).
   blue focus ring. Colors are CSS variables in styles.css; the newest look is the last block of the file.
   Settings → Appearance (system/light/dark, default system) sets data-theme on <html>
   via window.applyTheme in index.html, applied before first paint (later changes fade via html.theming).
-- Safari's bars on iPhone (iOS 26+; measured from the user's screenshots, theme-color is ignored): both the
-  strip behind the clock and the bottom bar take the page background (html/body), and Safari darkens it when
-  a fixed full-screen layer covers the page. So html/body are --hero-a only while html.at-top (scrollY < 24, or while the
-  blue .hero is still under the clock: its bottom edge more than 80px down the screen; switching at 24px
-  flashed the strip white over the blue; set by a small script in index.html) and the bottom color once scrolled (page color; the white sheet on
-  sign-in); sign-in (.auth) is a normal page, not a fixed layer, starting with --hero-a and fading to navy;
-  pages are always a bit taller than the screen (.app min-height 100dvh + 80px, extra padding under the
-  sign-in sheet) so at the top the bottom bar floats over content; the hero's highlight stays off the top
-  edge; .stage and .auth-sheet carry a box-shadow below for the bounce. Full-screen views (.fl-sheet,
-  .assist) are still fixed layers, so Safari may darken the bars there. End of styles.css.
+- Safari's bars on iPhone (iOS 26+): the page background (html/body) never changes with scrolling (Nov 2026, after a
+  screen recording): it is the page colour (--paper; --sheet on sign-in; blue only behind the splash). The blue .hero
+  draws itself under the clock (body:has(.hero) padding-top 0, hero pads the safe area) and .hero::before keeps the
+  pull-down bounce blue, so the background only shows under Safari's bottom bar, where it must match the page.
+  The old html.at-top switch (scroll listener + :has() colour rules) flashed a blue band at the bottom whenever a page
+  was at the top and made scrolling stutter (every flip restyled the page): don't bring it back, and don't add fixed
+  edge strips (.edge-bottom drew a black bar, .edge-top a white line). Pages are a bit taller than the screen (.app
+  min-height 100dvh + 80px); .stage and .auth-sheet carry a box-shadow below for the bounce. Full-screen views
+  (.fl-sheet, .assist) are fixed layers, so Safari may darken the bars there.
 - Boxes are soft, not outlined (second pass, the user found dark boxes with borders "boxed"): cards have no
   outline in either mode (--card-line transparent); typed boxes, chips, quiet buttons and the segmented switch
   are a tint of the card (--field = 6% ink on the card, --field-line a faint edge), 16px radius. Check boxes
@@ -129,12 +128,7 @@ iPhone (often saved to the Home Screen).
   iPhone app: Shared/Clock.swift (Clock.show / Clock.short, UserDefaults wp.clock), profile menu → Time format
   (PUT /api/prefs, .wpClock → window.__wpSetClock in web pages, RootView .id(clock) redraws), read from
   /api/prefs at sign-in and from the site's wp message; the watch gets it in WatchLink's context (clockText).
-- Phone browser bar colors (styles.css "the strip behind the clock" + "part 2", index.html scroll listener):
-  html.at-top = the page is right at the top (scrollY <= 2; Nov 2026: the older "blue still under the clock" rule kept
-  it on while scrolling and Safari's shrunken bottom bar flashed a blue band); the page background follows it. There are no fixed edge strips any more (Nov 2026): .edge-bottom made Safari draw a black bar under the page and
-  .edge-top showed as a white line under the clock when scrolled part-way over a blue area; don't add them back. Scrolled to
-  within 40px of the end of the page, at-top is always off: on short pages (Flights, sign-in) the hero rule kept it on and
-  Safari's bottom bar showed a blue band under the tab bar. Sign-in: focusing a box adds html.auth-typing (room under the form)
+- Sign-in: focusing a box adds html.auth-typing (room under the form)
   and scrolls the box to ~38% of the visible screen (visualViewport), so the keyboard never covers it.
 - Saved first: flight lookups (Flights tab, FlightSheet) show the phone's last copy at once via peekCached (up to
   12 h) with SavedNote "Saved N min ago · updating…", then the fresh result; if updating fails the saved copy stays
