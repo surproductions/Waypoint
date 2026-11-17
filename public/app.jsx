@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.144';
+const APP_VERSION = '2026-10-03.145';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -5705,12 +5705,25 @@ if (!window.__wpFetch) {
   };
 }
 
+// The Waypoint mark, drawn with exactly the shapes of the app icon (public/icon.svg): ring, four-point star,
+// dark centre. WaypointMark is the mark alone (for dark or blue backgrounds); AppIcon is the whole icon with its
+// navy rounded square, as it looks on a phone's Home Screen and in notifications.
+const MARK_SHAPES = (
+  <>
+    <circle cx="256" cy="256" r="176" fill="none" stroke="#CFE3FF" strokeOpacity=".28" strokeWidth="12" />
+    <path d="M256 86 L290 222 L426 256 L290 290 L256 426 L222 290 L86 256 L222 222 Z" fill="#4DA3FF" />
+    <circle cx="256" cy="256" r="28" fill="#0A1328" />
+  </>
+);
 function WaypointMark({ size = 56 }) {
+  return <svg viewBox="68 68 376 376" width={size} height={size} aria-hidden="true">{MARK_SHAPES}</svg>;
+}
+function AppIcon({ size = 30 }) {
   return (
-    <svg viewBox="0 0 64 64" width={size} height={size} aria-hidden="true">
-      <circle cx="32" cy="32" r="28" fill="none" stroke="#CFE3FF" strokeOpacity=".28" strokeWidth="2" />
-      <path d="M32 5 L37.5 26.5 L59 32 L37.5 37.5 L32 59 L26.5 37.5 L5 32 L26.5 26.5 Z" fill="#4DA3FF" />
-      <circle cx="32" cy="32" r="4.5" fill="#0A1328" />
+    <svg className="app-icon" viewBox="0 0 512 512" width={size} height={size} aria-hidden="true" style={{ borderRadius: '23%' }}>
+      <defs><radialGradient id="app-icon-bg" cx="50%" cy="32%" r="80%"><stop offset="0" stopColor="#17305E" /><stop offset=".55" stopColor="#0A1328" /><stop offset="1" stopColor="#060A16" /></radialGradient></defs>
+      <rect width="512" height="512" fill="url(#app-icon-bg)" />
+      {MARK_SHAPES}
     </svg>
   );
 }
@@ -8927,13 +8940,38 @@ function LandingPhone() {
     return () => clearInterval(id);
   }, []);
   const st = LAND_STEPS[i];
-  const flying = i === 3, landed = i === 4;
+  // The plane rides the arc only while the flight is in the air: its place and heading are worked out here
+  // along the curve (kept clear of the two end dots) and set straight on the SVG, which every browser draws
+  // the same way. Before take-off and after landing there's no plane on the arc.
+  const planeRef = React.useRef(null);
+  useEffect(() => {
+    const g = planeRef.current;
+    if (!g) return undefined;
+    const put = t => {
+      const u = 1 - t;
+      const x = u * u * 8 + 2 * u * t * 60 + t * t * 112, y = u * u * 36 + 2 * u * t * -8 + t * t * 36;
+      const dx = 2 * u * 52 + 2 * t * 52, dy = 2 * u * -44 + 2 * t * 44;
+      g.setAttribute('transform', `translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${(Math.atan2(dy, dx) * 180 / Math.PI + 90).toFixed(1)}) scale(.62)`);
+    };
+    if (i !== 3) { g.style.opacity = 0; return undefined; }
+    g.style.opacity = 1;
+    if (still) { put(0.5); return undefined; }
+    let raf, t0;
+    const step = now => {
+      t0 = t0 || now;
+      const k = Math.min(1, (now - t0) / 3000);
+      put(0.16 + 0.68 * (k * k * (3 - 2 * k))); // ease in and out, from just past ATL to just short of LAX
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [i]);
   return (
     <div className="lp-wrap" aria-hidden="true">
       <div className="lp-phone">
         <div className="lp-island" />
         <div className="lp-screen">
-          <div key={`n${i}`} className="lp-note"><span className="lp-note-ic"><WaypointMark size={22} /></span><span><b>{st.note[0]}</b>{st.note[1]}</span></div>
+          <div key={`n${i}`} className="lp-note"><AppIcon size={30} /><span><b>{st.note[0]}</b>{st.note[1]}</span></div>
           <div className="lp-hello">Good morning, Sam</div>
           <div className="lp-route">ATL <span>✈︎</span> LAX</div>
           <div className="lp-card">
@@ -8941,10 +8979,12 @@ function LandingPhone() {
             <div key={`l${i}`} className="lp-line">{st.line}</div>
             <div className="lp-ends">
               <div><b>ATL</b><span>8:05 AM</span></div>
-              <svg viewBox="0 0 120 44" className={`lp-arc${flying ? ' fly' : ''}${landed ? ' done' : ''}`}>
+              <svg viewBox="0 0 120 44" className="lp-arc">
                 <path d="M8 36 Q60 -8 112 36" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
                 <circle cx="8" cy="36" r="4" /><circle cx="112" cy="36" r="4" />
-                <g className="lp-plane"><path d="M-7 0l5-2 4-6h2l-2 6 5-1 2-2h1.5l-1 3 1 3H14l-2-2-5-1 2 6H7l-4-6-5-2z" transform="scale(.9)" /></g>
+                <g ref={planeRef} className="lp-plane" style={{ opacity: 0 }}>
+                  <path d="M0-9c1.2 0 2 1 2 2.2v5l9 5.2v2.6L2 3.4v5.2l3 2.1v2.1L0 11.6l-5 1.2v-2.1l3-2.1V3.4L-11 6v-2.6l9-5.2v-5C-2-8-1.2-9 0-9Z" />
+                </g>
               </svg>
               <div className="r"><b>LAX</b><span>10:12 AM</span></div>
             </div>
@@ -9010,7 +9050,7 @@ function Landing({ onSignIn }) {
   return (
     <div className={`landing${look.dark ? '' : ' light'}`}>
       <header className="land-nav">
-        <a className="land-brand" href="#top" aria-label="Waypoint"><WaypointMark size={30} /><span>WAYPOINT</span></a>
+        <a className="land-brand" href="#top" aria-label="Waypoint"><AppIcon size={34} /><span>WAYPOINT</span></a>
         <div className="land-nav-r">
           <div className="land-theme" role="group" aria-label="Appearance">
             {LAND_THEMES.map(([id, label, icon]) => (
@@ -9070,7 +9110,7 @@ function Landing({ onSignIn }) {
           <div className="la-stack">
             {[['Gate changed', 'DL2235 now leaves from B12', 'now'], ['Running late', 'DL1900 leaves 25 min behind schedule', '12m'], ['Tight connection', '35 minutes in MSP: here are your backups', '31m']].map(([t, b, w], k) => (
               <div className="la-alert" key={t} style={{ transitionDelay: `${k * 0.14}s` }}>
-                <span className="lp-note-ic"><WaypointMark size={22} /></span><div><b>{t}</b><span>{b}</span></div><small>{w}</small>
+                <AppIcon size={30} /><div><b>{t}</b><span>{b}</span></div><small>{w}</small>
               </div>
             ))}
           </div>
@@ -9124,7 +9164,7 @@ function Landing({ onSignIn }) {
       </section>
 
       <footer className="land-foot">
-        <span><WaypointMark size={20} /> Waypoint</span>
+        <span><AppIcon size={22} /> Waypoint</span>
         <p>Standby estimates are estimates, not load data. Waypoint is an independent tool and isn't affiliated with any airline.</p>
       </footer>
     </div>

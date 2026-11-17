@@ -74,6 +74,10 @@ iPhone (often saved to the Home Screen).
 - Landing page (Landing in app.jsx, styles.css "Landing page"; Nov 2026, format like harkcard.com): shown by Root to
   anyone not signed in, before SignIn, except in the iPhone app, when running from the Home Screen (standalone) or on
   an ?invite= link. "Sign in" sets sessionStorage wp.entered → SignIn; SignIn's "What is Waypoint?" link goes back.
+  Logo: WaypointMark (mark alone) and AppIcon (mark on its navy rounded square) both use MARK_SHAPES, the exact
+  shapes of public/icon.svg; so does the splash in index.html. Keep them in step if the icon changes. The phone's
+  arc plane is placed by script along the curve (t 0.16–0.84, only while "In the air"); CSS offset-path glitched on
+  iPhone Safari and parked the plane on the end dot.
   Appearance switch in its top bar (Auto / Light / Dark, useLandingTheme): writes settings.theme (the app's own
   Appearance setting) and calls applyTheme; .landing.light swaps the --l-* palette, the hero and closing panel stay
   blue with white text, the phone mock-up stays dark. Hero = LandingSky (SVG arcs, planes via animateMotion, stars) + LandingPhone, a

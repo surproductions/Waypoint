@@ -2265,3 +2265,7 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 @media (max-width: 430px) { .land-brand span { display: none; } }
 /* The phone mock-up's screen is always dark, so it keeps the dark palette in light mode too. */
 .landing.light .lp-phone { --l-blue: #4DA3FF; --l-amber: #F5B942; --l-green: #5FD08F; }
+/* landing: the plane on the phone's arc is placed by script (LandingPhone); the real app icon in notifications. */
+.lp-plane { offset-path: none; fill: #fff; stroke: #111A2E; stroke-width: 2.2; paint-order: stroke; transition: opacity .35s; animation: none !important; }
+.lp-note .app-icon, .la-alert .app-icon { flex: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, .12); }
+.land-brand .app-icon { box-shadow: 0 0 0 1px rgba(255, 255, 255, .14); }
