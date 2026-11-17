@@ -1789,18 +1789,21 @@ html:has(#splash), html:has(#splash) body { background-color: var(--hero-a); }
 html:has(.auth), html:has(.auth) body { background-color: var(--sheet); }
 body:has(.auth) { padding-top: 0; }
 .auth {
-  position: relative; inset: auto; z-index: auto; overflow: visible; min-height: 100vh; min-height: 100dvh;
+  position: relative; inset: auto; z-index: auto; overflow: visible; min-height: 100vh; min-height: 100svh;
   background: linear-gradient(180deg, var(--hero-a) 0, #0C1634 230px, #060B1A 520px, #03060F 100%);
 }
 .auth::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 70vh; background: var(--hero-a); }
-.auth-sheet { padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 -12px 40px rgba(0, 0, 0, .25), 0 70vh 0 0 var(--sheet); }
+.auth-sheet { padding-bottom: calc(40px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 -12px 40px rgba(0, 0, 0, .25), 0 70vh 0 0 var(--sheet); }
 .hero {
   background:
     radial-gradient(60% 46% at 92% 58%, rgba(255, 255, 255, .10), transparent 70%),
     linear-gradient(180deg, var(--hero-a) 0, var(--hero-a) 12%, var(--hero-b) 100%);
 }
 html:has(.fl-sheet), body:has(.fl-sheet), html:has(.assist), body:has(.assist) { background-color: var(--paper); }
-.app:has(.hero) { display: flex; flex-direction: column; min-height: calc(100vh + 80px); min-height: calc(100dvh + 80px); padding-bottom: 0; }
+/* Pages fill the screen exactly (no extra 80px: that was for the old background switch and made short pages hit
+   their end and bounce back on every flick). svh, not dvh: dvh changes while Safari's bar shrinks and grows, so
+   the page height changed mid-scroll and the scroll jumped. */
+.app:has(.hero) { display: flex; flex-direction: column; min-height: 100vh; min-height: 100svh; padding-bottom: 0; }
 .app:has(.hero) > .stage { flex: 1 0 auto; padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 70vh 0 0 var(--paper); }
 .in-app .app:has(.hero) > .stage { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
 @media print { html, body { background: #fff !important; } .app:has(.hero) > .stage { box-shadow: none; padding-bottom: 0; } }

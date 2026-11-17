@@ -99,8 +99,9 @@ iPhone (often saved to the Home Screen).
   pull-down bounce blue, so the background only shows under Safari's bottom bar, where it must match the page.
   The old html.at-top switch (scroll listener + :has() colour rules) flashed a blue band at the bottom whenever a page
   was at the top and made scrolling stutter (every flip restyled the page): don't bring it back, and don't add fixed
-  edge strips (.edge-bottom drew a black bar, .edge-top a white line). Pages are a bit taller than the screen (.app
-  min-height 100dvh + 80px); .stage and .auth-sheet carry a box-shadow below for the bounce. Full-screen views
+  edge strips (.edge-bottom drew a black bar, .edge-top a white line). Pages fill the screen exactly (.app
+  min-height 100svh, never dvh and no extra height: dvh changes as Safari's bar moves and made scrolling jump, and the
+  old extra 80px made short pages bounce back on every flick); .stage and .auth-sheet carry a box-shadow below for the bounce. Full-screen views
   (.fl-sheet, .assist) are fixed layers, so Safari may darken the bars there.
 - Boxes are soft, not outlined (second pass, the user found dark boxes with borders "boxed"): cards have no
   outline in either mode (--card-line transparent); typed boxes, chips, quiet buttons and the segmented switch
