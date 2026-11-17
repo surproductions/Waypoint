@@ -132,7 +132,9 @@ iPhone (often saved to the Home Screen).
 - Phone browser bar colors (styles.css "the strip behind the clock" + "part 2", index.html scroll listener):
   html.at-top = what's under the clock is still the blue/dark area (.hero bottom > 80px, or on sign-in the
   .auth-sheet top > 60px); the page background follows it. There are no fixed edge strips any more (Nov 2026): .edge-bottom made Safari draw a black bar under the page and
-  .edge-top showed as a white line under the clock when scrolled part-way over a blue area; don't add them back. Sign-in: focusing a box adds html.auth-typing (room under the form)
+  .edge-top showed as a white line under the clock when scrolled part-way over a blue area; don't add them back. Scrolled to
+  within 40px of the end of the page, at-top is always off: on short pages (Flights, sign-in) the hero rule kept it on and
+  Safari's bottom bar showed a blue band under the tab bar. Sign-in: focusing a box adds html.auth-typing (room under the form)
   and scrolls the box to ~38% of the visible screen (visualViewport), so the keyboard never covers it.
 - Saved first: flight lookups (Flights tab, FlightSheet) show the phone's last copy at once via peekCached (up to
   12 h) with SavedNote "Saved N min ago · updating…", then the fresh result; if updating fails the saved copy stays

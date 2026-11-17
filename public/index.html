@@ -64,12 +64,17 @@
           // Sign-in: the dark board stays under the clock until the white sheet has slid up to it.
           var sheet = document.querySelector('.auth-sheet');
           if (sheet) top = sheet.getBoundingClientRect().top > 60;
+          // Scrolled to the end of a short page: Safari's bottom bar now sits past the content and shows the
+          // page background, so it must be the bottom color (it showed a blue band under the tab bar).
+          var doc = document.documentElement;
+          if (top && (window.scrollY || 0) + window.innerHeight >= doc.scrollHeight - 40) top = false;
         }
         root.classList.toggle('at-top', top);
       };
       set();
       window.addEventListener('scroll', set, { passive: true });
       window.addEventListener('pageshow', set);
+      window.addEventListener('resize', set);
     })();
     // Sign-in boxes: when the keyboard opens, make room and slide the box you're typing in to the middle of
     // what's left of the screen, so it's never hidden behind the keyboard.
