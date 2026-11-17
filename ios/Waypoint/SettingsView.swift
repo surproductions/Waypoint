@@ -18,6 +18,8 @@ struct SettingsView: View {
     @State private var devices: [Device] = []
     @State private var usage: String?
     @State private var credits: String?
+    @State private var dayReset: Date?
+    @State private var monthReset: Date?
     @State private var message: String?
     @State private var showNotifications = false
     @State private var confirmSignOut = false
@@ -86,9 +88,21 @@ struct SettingsView: View {
                 }
 
                 if usage != nil || credits != nil {
-                    Section("This month") {
-                        if let usage { LabeledContent("Flight lookups today", value: usage) }
-                        if let credits { LabeledContent("Claude trip planner credits", value: credits) }
+                    Section {
+                        if let usage {
+                            VStack(alignment: .leading, spacing: 3) {
+                                LabeledContent("Flight lookups today", value: usage)
+                                if let dayReset { renews(dayReset) }
+                            }
+                        }
+                        if let credits {
+                            VStack(alignment: .leading, spacing: 3) {
+                                LabeledContent("Claude trip planner credits", value: credits)
+                                if let monthReset, credits != "No limit" { renews(monthReset) }
+                            }
+                        }
+                    } header: { Text("Live counts") } footer: {
+                        Text("These update by themselves while this screen is open. Checking them never uses a lookup.")
                     }
                 }
 
@@ -124,6 +138,13 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task { await load() }
+            .task {
+                // Live counts: read again every 20 seconds while Settings is open.
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(20))
+                    await loadCounts()
+                }
+            }
             .sheet(isPresented: $showNotifications) { NotificationSettingsView() }
             .confirmationDialog("Sign out of Waypoint on this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { dismiss(); await app.signOut() } }
@@ -148,14 +169,34 @@ struct SettingsView: View {
         airportDraft = homeAirport
         if !homeAirport.isEmpty { airportCity = await Airports.shared.get(homeAirport).map { "\($0.city) · \($0.name)" } }
         if let r: DevicesReply = try? await API.shared.get("api/auth/devices") { devices = r.devices }
-        struct Quota: Decodable { struct Daily: Decodable { let limit: Int; let used: Int }; let daily: Daily? }
-        if let q: Quota = try? await API.shared.get("api/quota"), let d = q.daily {
-            usage = "\(max(0, d.limit - d.used)) of \(d.limit) left"
+        await loadCounts()
+    }
+
+    /// Lookups left today and Claude credits left, with when each renews (the server's own counters).
+    private func loadCounts() async {
+        struct Quota: Decodable {
+            struct Daily: Decodable { let limit: Int; let used: Int }
+            struct Resets: Decodable { let month: Double?; let day: Double? }
+            let daily: Daily?; let resets: Resets?
+        }
+        if let q: Quota = try? await API.shared.get("api/quota") {
+            if let d = q.daily { usage = "\(max(0, d.limit - d.used)) of \(d.limit) left" }
+            dayReset = q.resets?.day.map { Date(timeIntervalSince1970: $0 / 1000) }
+            monthReset = q.resets?.month.map { Date(timeIntervalSince1970: $0 / 1000) }
         }
         struct Credits: Decodable { let limit: Int?; let left: Int?; let unlimited: Bool? }
         if let c: Credits = try? await API.shared.get("api/credits") {
             credits = c.unlimited == true ? "No limit" : c.left.map { l in "\(l) of \(c.limit ?? l) left" }
         }
+    }
+
+    /// "Renews in 5 hr, 12 min · 4:00 PM", counting down by itself.
+    private func renews(_ at: Date) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(Theme.ok).frame(width: 6, height: 6)
+            Text("Renews in \(at, style: .relative) · \(at.timeIntervalSinceNow < 20 * 3600 ? at.formatted(date: .omitted, time: .shortened) : at.formatted(date: .abbreviated, time: .omitted))")
+        }
+        .font(.caption).foregroundStyle(.secondary)
     }
 
     private func rename() async {

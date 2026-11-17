@@ -17,6 +17,7 @@ struct SignInView: View {
     @State private var busy = false
     @State private var message: String?
     @State private var taps: [Date] = []
+    @State private var showAbout = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -110,6 +111,11 @@ struct SignInView: View {
                 Text("For airline employees and their families. New here? You'll need an invite code from the admin.")
                     .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).multilineTextAlignment(.center)
                     .padding(.top, 6)
+            }
+            if step == .email {
+                Button("What is Waypoint?") { showAbout = true }
+                    .font(.footnote.weight(.semibold)).frame(maxWidth: .infinity)
+                    .sheet(isPresented: $showAbout) { AboutWaypoint() }
             }
         }
         .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 34)
@@ -379,5 +385,61 @@ private struct FlipIn: ViewModifier {
     let angle: Double
     func body(content: Content) -> some View {
         content.rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0)).opacity(angle > 0 ? 0.4 : 1)
+    }
+}
+
+/// "What is Waypoint?": the website's landing page, in short, for someone who hasn't signed in yet.
+struct AboutWaypoint: View {
+    @Environment(\.dismiss) private var dismiss
+    private let features: [(String, String, String)] = [
+        ("list.number", "Plan A, B and C", "Search any route and line up backups for the same day. Each flight gets a standby estimate from the day, season, time and plane size."),
+        ("bell.badge", "Live, gate to gate", "Delays, gate changes, wheels up, the real landing time and your bag belt, with alerts on your iPhone and the Lock Screen."),
+        ("person.2", "Shared loads", "Ask, and another member shares the open seats and standby list they see. Deleted the day after the flight."),
+        ("person.3", "Family link", "One link shows your flights and live times, with no sign-in for them."),
+        ("bed.double", "Hotel and car", "Search with your dates filled in and keep what you booked on the trip, then save it all as a PDF."),
+        ("airplane.circle", "My flights", "A logbook of where you've been: miles, aircraft and a map."),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    VStack(spacing: 12) {
+                        WaypointMark(size: 64)
+                        Text("Your seat is out there.").font(.system(size: 30, weight: .heavy)).multilineTextAlignment(.center)
+                        Text("Waypoint plans your standby day: the flight you want, the backups behind it, and live updates from the gate to the belt.")
+                            .font(.callout).multilineTextAlignment(.center).opacity(0.85)
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 30).padding(.horizontal, 20)
+                    .background(LinearGradient(colors: [Theme.heroA, Theme.heroB], startPoint: .top, endPoint: .bottom), in: .rect(cornerRadius: 26))
+
+                    ForEach(features, id: \.1) { f in
+                        HStack(alignment: .top, spacing: 14) {
+                            Image(systemName: f.0).font(.title3).foregroundStyle(Color.accentColor).frame(width: 30)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(f.1).font(.headline)
+                                Text(f.2).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Invitation only: new accounts need an invite code.", systemImage: "envelope")
+                        Label("No passwords: a 6-digit code to your personal email.", systemImage: "key")
+                        Label("Waypoint never logs in to your employee travel site. It only links to it.", systemImage: "hand.raised")
+                    }
+                    .font(.subheadline)
+
+                    Text("Standby estimates are estimates, not load data. Waypoint is an independent tool and isn't affiliated with any airline.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(20)
+            }
+            .navigationTitle("What is Waypoint?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
     }
 }

@@ -448,12 +448,13 @@ struct PlanFlightCard: View {
     @State private var leg: Leg?
     @State private var depCity: String?
     @State private var arrCity: String?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let depAbs = leg?.depAbs ?? seg.depAbs
         let arrAbs = leg?.arrAbs ?? seg.arrAbs
         let status = leg?.status2 ?? FlightStatus.of(status: nil, depAbs: depAbs, arrAbs: arrAbs, depDelay: nil, arrDelay: nil, live: false)
-        TimelineView(.periodic(from: .now, by: 60)) { _ in
+        TimelineView(.periodic(from: .now, by: 15)) { _ in
             FlightCard(
                 flight: seg.flight, airline: seg.airlineCode, dep: seg.dep, arr: seg.arr,
                 depCity: depCity, arrCity: arrCity,
@@ -491,6 +492,12 @@ struct PlanFlightCard: View {
                 try? await Task.sleep(for: .seconds(300))
                 if let l = try? await FlightCache.shared.leg(seg.ref) { leg = l }
             }
+        }
+        // Coming back to the app: check straight away instead of waiting out the 5-minute timer, which
+        // iPhone pauses in the background (the 5-minute cache still keeps it to one lookup).
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, seg.inLiveWindow else { return }
+            Task { if let l = try? await FlightCache.shared.leg(seg.ref) { leg = l } }
         }
     }
 

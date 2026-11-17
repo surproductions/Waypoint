@@ -138,6 +138,7 @@ struct FlightDetailView: View {
                     if let note { Text(note).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
                     SharedLoadsPanel(ref: ref, leg: leg)
                     info(leg)
+                    flightTime(leg)
                     plane(leg)
                     odds(leg)
                     if let i = leg.inbound { inbound(i, leg) }
@@ -300,6 +301,71 @@ struct FlightDetailView: View {
             }
             Text("Times are local to each airport.\(leg.live ? "" : " Live times, gates and status appear close to departure.")")
                 .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Flight time: scheduled, expected now and actual (wheels up to wheels down when a service reports
+    /// runway times, else left to arrived), compared. Same data and rules as the website's Flight time card.
+    @ViewBuilder
+    private func flightTime(_ leg: Leg) -> some View {
+        if let a = leg.airTime, a.planned != nil || a.expected != nil || a.air != nil || a.gate != nil {
+            let range: (String?, String?) -> String = { x, y in
+                guard let x, let y else { return "" }
+                return "\(Clock.show(x)) → \(Clock.show(y))"
+            }
+            let actualMin = a.air ?? a.gate
+            let actualIsAir = a.air != nil
+            let base = (actualMin != nil && actualIsAir && a.plannedAir != nil) ? a.plannedAir : a.planned
+            let diff: Double? = {
+                if let m = actualMin, let b = base { return m - b }
+                if let e = a.expected, let p = a.planned { return e - p }
+                return nil
+            }()
+            let tone: Color = (diff == nil || abs(diff ?? 0) < 1) ? .primary : ((diff ?? 0) > 0 ? Theme.bad : Theme.ok)
+            Panel(title: "Flight time") {
+                timeRow("Scheduled", a.planned, [range(a.plannedFrom, a.plannedTo), "gate to gate"].filter { !$0.isEmpty }.joined(separator: " · "), .primary)
+                if let pa = a.plannedAir { Divider(); timeRow("Planned in the air", pa, "wheels up to wheels down", .primary) }
+                if !a.landed, let e = a.expected {
+                    Divider()
+                    timeRow("Expected now", e, a.expectedKind == "air" ? "wheels up to wheels down, latest estimate" : "from the latest times", tone)
+                }
+                if let m = actualMin {
+                    Divider()
+                    timeRow("Actual", m, [actualIsAir ? range(a.up, a.down) : range(a.out, a.into), actualIsAir ? "wheels up to wheels down" : "left to arrived"]
+                        .filter { !$0.isEmpty }.joined(separator: " · "), tone)
+                }
+                if !a.landed, let since = a.sinceMs {
+                    TimelineView(.periodic(from: .now, by: 30)) { _ in
+                        let mins = max(0, (Date().timeIntervalSince1970 * 1000 - since) / 60000)
+                        Text(a.sinceKind == "air" ? "In the air for \(fmtDuration(mins)) so far\(a.up.map { " (wheels up \(Clock.show($0)))" } ?? "")"
+                             : "On its way for \(fmtDuration(mins)) so far\(a.out.map { " (left \(Clock.show($0)))" } ?? "")")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                if let d = diff, abs(d) >= 1 {
+                    let against = (actualMin != nil && base == a.plannedAir && a.plannedAir != nil) ? "planned in the air" : "scheduled"
+                    let lead = actualMin != nil ? (d > 0 ? "Took \(fmtDuration(d)) longer" : "\(fmtDuration(-d)) quicker")
+                        : (d > 0 ? "Expected \(fmtDuration(d)) longer" : "Expected \(fmtDuration(-d)) quicker")
+                    Text("\(lead) than \(against)").font(.subheadline.weight(.semibold)).foregroundStyle(d > 0 ? Theme.bad : Theme.ok)
+                }
+                if actualMin != nil, !actualIsAir, a.landed {
+                    Text("No runway times for this flight, so this is from when it left to when it arrived.").font(.footnote).foregroundStyle(.secondary)
+                }
+                if actualMin != nil, actualIsAir, a.plannedAir == nil {
+                    Text("The schedule counts taxiing too, so time in the air is usually shorter.").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func timeRow(_ label: String, _ mins: Double?, _ sub: String, _ tone: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(label).font(.subheadline).foregroundStyle(.secondary)
+                Spacer()
+                Text(mins.map { fmtDuration($0) } ?? "—").font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(tone)
+            }
+            if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(.secondary) }
         }
     }
 

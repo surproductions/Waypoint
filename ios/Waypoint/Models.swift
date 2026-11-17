@@ -194,6 +194,27 @@ struct Leg: Decodable, Hashable {
         }
     }
 
+    /// How long the flight takes: planned, expected now and actual (the server's airTime; see the website's FlightTime).
+    struct AirTime: Decodable, Hashable {
+        let planned, plannedAir, air, gate, expected, sinceMs: Double?
+        let plannedFrom, plannedTo, up, down, out, into, expectedKind, sinceKind: String?
+        let landed: Bool
+        enum CodingKeys: String, CodingKey {
+            case planned, plannedAir, air, gate, expected, sinceMs, plannedFrom, plannedTo, up, down, out, expectedKind, sinceKind, landed
+            case into = "in"
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            planned = c.num(.planned); plannedAir = c.num(.plannedAir); air = c.num(.air); gate = c.num(.gate)
+            expected = c.num(.expected); sinceMs = c.num(.sinceMs)
+            plannedFrom = c.str(.plannedFrom); plannedTo = c.str(.plannedTo)
+            up = c.str(.up); down = c.str(.down); out = c.str(.out); into = c.str(.into)
+            expectedKind = c.str(.expectedKind); sinceKind = c.str(.sinceKind)
+            landed = c.bool(.landed)
+        }
+    }
+
+    let airTime: AirTime?
     let airline: String
     let dep: String
     let arr: String
@@ -215,7 +236,7 @@ struct Leg: Decodable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case airline, dep, arr, depAbs, arrAbs, duration, status, live, times, gates, position, aircraft
-        case cabin, weather, inbound, airlineSchedule, airportNames, codeshareOf
+        case cabin, weather, inbound, airlineSchedule, airportNames, codeshareOf, airTime
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -235,6 +256,7 @@ struct Leg: Decodable, Hashable {
         airlineSchedule = try? c.decodeIfPresent(AirlineSchedule.self, forKey: .airlineSchedule)
         airportNames = try? c.decodeIfPresent(AirportNames.self, forKey: .airportNames)
         codeshareOf = c.str(.codeshareOf)
+        airTime = try? c.decodeIfPresent(AirTime.self, forKey: .airTime)
     }
 
     // Best known local times ("HH:mm"), and the scheduled ones to strike through when they differ.

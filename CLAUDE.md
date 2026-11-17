@@ -526,6 +526,12 @@ iPhone (often saved to the Home Screen).
   the status bar and its (transparent) top bar, with a white title, and .in-app .hero starts flat at --hero-a,
   so the top is one color; Settings opens as a full-screen cover (a sheet showed a third, dimmed blue above). My map and the
   flight detail screen keep their own layouts; the system Liquid Glass tab bar stays.
+- App parity with the website (Nov 2026): WaypointMark draws the app icon's exact shapes; FlightDetailView has the
+  Flight time panel (Leg.airTime, same rules as the website's FlightTime); PlanFlightCard re-checks live status when
+  the app comes back to the front (scenePhase) and redraws every 15 s; SettingsView's "Live counts" re-read
+  /api/quota and /api/credits every 20 s with "Renews in…" countdowns; SignInView has "What is Waypoint?" →
+  AboutWaypoint (the landing page in short). Not in the app: the landing page itself (the app opens on sign-in) and
+  the iPad/desktop layouts (website only).
 - Live Activity content (ios/Shared/FlightAttributes.swift ContentState; the app fills it in Leg.activityState,
   the server in liveActivityState, same key names): status, live + crossed-out scheduled times, delay,
   terminals, gates, bag belt, aircraft, tail, height and speed in the air (rounded to 1,000 ft / 10 mph so
