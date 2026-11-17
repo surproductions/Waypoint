@@ -130,8 +130,8 @@ iPhone (often saved to the Home Screen).
   (PUT /api/prefs, .wpClock → window.__wpSetClock in web pages, RootView .id(clock) redraws), read from
   /api/prefs at sign-in and from the site's wp message; the watch gets it in WatchLink's context (clockText).
 - Phone browser bar colors (styles.css "the strip behind the clock" + "part 2", index.html scroll listener):
-  html.at-top = what's under the clock is still the blue/dark area (.hero bottom > 80px, or on sign-in the
-  .auth-sheet top > 60px); the page background follows it. There are no fixed edge strips any more (Nov 2026): .edge-bottom made Safari draw a black bar under the page and
+  html.at-top = the page is right at the top (scrollY <= 2; Nov 2026: the older "blue still under the clock" rule kept
+  it on while scrolling and Safari's shrunken bottom bar flashed a blue band); the page background follows it. There are no fixed edge strips any more (Nov 2026): .edge-bottom made Safari draw a black bar under the page and
   .edge-top showed as a white line under the clock when scrolled part-way over a blue area; don't add them back. Scrolled to
   within 40px of the end of the page, at-top is always off: on short pages (Flights, sign-in) the hero rule kept it on and
   Safari's bottom bar showed a blue band under the tab bar. Sign-in: focusing a box adds html.auth-typing (room under the form)

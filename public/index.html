@@ -54,21 +54,12 @@
     // under its bottom bar: the top color at the top, the bottom color once scrolled).
     (function () {
       var root = document.documentElement;
-      // On screens with the blue area, stay "at the top" until the white sheet has slid up under the clock.
-      // (Switching after 24px turned the strip behind the clock white while blue was still under it.)
+      // Only when the page is right at the top. iPhone Safari paints the band under its bottom bar with the page
+      // background as soon as the bar shrinks on scroll, so staying "at the top" while the blue area was still
+      // under the clock flashed a blue band at the bottom; once scrolling starts the page content shows behind
+      // the clock anyway.
       var set = function () {
-        var top = (window.scrollY || 0) < 24;
-        if (!top) {
-          var hero = document.querySelector('.hero');
-          if (hero) top = hero.getBoundingClientRect().bottom > 80;
-          // Sign-in: the dark board stays under the clock until the white sheet has slid up to it.
-          var sheet = document.querySelector('.auth-sheet');
-          if (sheet) top = sheet.getBoundingClientRect().top > 60;
-          // Scrolled to the end of a short page: Safari's bottom bar now sits past the content and shows the
-          // page background, so it must be the bottom color (it showed a blue band under the tab bar).
-          var doc = document.documentElement;
-          if (top && (window.scrollY || 0) + window.innerHeight >= doc.scrollHeight - 40) top = false;
-        }
+        var top = (window.scrollY || 0) <= 2;
         root.classList.toggle('at-top', top);
       };
       set();
