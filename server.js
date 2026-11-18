@@ -247,8 +247,9 @@ const meOf = req => {
 app.get('/api/beta', wrap(async (req, res) => {
   const me = meOf(req);
   const s = await beta.settings();
-  const sv = await beta.surveyState(me.id);
-  res.json({ on: s.on, survey: { open: s.survey, answered: sv.answered }, questions: beta.QUESTIONS, kinds: beta.KINDS });
+  // The survey's answers are only read while it's open (one shared read less on every open otherwise).
+  const answered = s.survey ? (await beta.surveyState(me.id)).answered : false;
+  res.json({ on: s.on, survey: { open: s.survey, answered }, questions: beta.QUESTIONS, kinds: beta.KINDS });
 }));
 app.post('/api/feedback', wrap(async (req, res) => {
   const me = meOf(req);
