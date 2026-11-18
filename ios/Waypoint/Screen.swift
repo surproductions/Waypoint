@@ -101,6 +101,7 @@ enum Haptic {
 /// website's Ask Waypoint (the same rule-based helper and trip planner) in a sheet.
 struct AskButton: View {
     var onBlue = true
+    @EnvironmentObject private var app: AppState
     @State private var open = false
 
     var body: some View {
@@ -117,6 +118,18 @@ struct AskButton: View {
             NavigationStack {
                 WebTab(page: "plan", title: "Ask Waypoint", query: ["ask": "1"])
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = false }.foregroundStyle(.white) } }
+            }
+            .presentationDragIndicator(.visible)
+        }
+        // The chat's own ✕, or a flight / screen tapped in it: close the sheet and open the app's native screen.
+        .onReceive(NotificationCenter.default.publisher(for: .wpCloseAsk)) { n in
+            guard open else { return }
+            open = false
+            if let link = n.userInfo?["open"] as? String, !link.isEmpty {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(450))
+                    app.open(link)
+                }
             }
         }
     }

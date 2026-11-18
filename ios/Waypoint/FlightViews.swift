@@ -10,7 +10,7 @@ struct FlightsView: View {
     @State private var number = ""
     @State private var date = Date()
     @AppStorage("wp.recentFlights") private var recentRaw = ""
-    @State private var webMode: String?
+    @State private var mode = "flight"
 
     private var recent: [String] { recentRaw.split(separator: ",").map(String.init) }
 
@@ -28,9 +28,28 @@ struct FlightsView: View {
                 .padding(.top, 8)
             } content: {
                 VStack(alignment: .leading, spacing: 18) {
-                    // Same switch as the website: the boards and My flights open the website's own views.
+                    // Same switch as the website; every view opens right here, under it.
                     ModeSwitch(items: [("flight", "Flight"), ("dep", "Departures"), ("arr", "Arrivals"), ("log", "My flights")],
-                               selected: "flight") { m in if m != "flight" { webMode = m } }
+                               selected: mode) { m in withAnimation(.snappy) { mode = m } }
+                    switch mode {
+                    case "dep": BoardView(arriving: false) { path.append($0) }.id("dep")
+                    case "arr": BoardView(arriving: true) { path.append($0) }.id("arr")
+                    case "log": MyFlightsView { path.append($0) }
+                    default: lookupPanel
+                    }
+                }
+            }
+            .keyboardDone(mode == "flight" ? "Find flight" : nil) { lookUp() }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
+            .onChange(of: app.openFlight) { _, ref in
+                if let ref { mode = "flight"; path = [ref]; app.openFlight = nil }
+            }
+            .onAppear { if let ref = app.openFlight { path = [ref]; app.openFlight = nil } }
+        }
+    }
+
+    @ViewBuilder private var lookupPanel: some View {
                     Panel(title: "Look up a flight") {
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 4) {
@@ -76,20 +95,6 @@ struct FlightsView: View {
                             .buttonStyle(PressStyle(scale: 0.97))
                         }
                     }
-                }
-            }
-            .keyboardDone("Find flight") { lookUp() }
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
-            .navigationDestination(isPresented: Binding(get: { webMode != nil }, set: { if !$0 { webMode = nil } })) {
-                WebTab(page: "flight", title: ["dep": "Departures", "arr": "Arrivals", "log": "My flights"][webMode ?? ""] ?? "Flights",
-                       query: ["fmode": webMode ?? "flight"])
-            }
-            .onChange(of: app.openFlight) { _, ref in
-                if let ref { path = [ref]; app.openFlight = nil }
-            }
-            .onAppear { if let ref = app.openFlight { path = [ref]; app.openFlight = nil } }
-        }
     }
 
     private var cleaned: String { (airline + number).uppercased().filter { $0.isLetter || $0.isNumber } }

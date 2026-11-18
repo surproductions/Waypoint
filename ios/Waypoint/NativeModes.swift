@@ -1,0 +1,1131 @@
+import SwiftUI
+import CoreLocation
+
+/// The website's extra Flights and Routes views, built natively so they open in place under the switch
+/// (no separate web window): Departures / Arrivals boards, My flights, Where can I go? (Anywhere),
+/// Shared loads and Cost. Same server calls and rules as the website.
+
+// MARK: - small shared bits
+
+private func fieldLabel(_ s: String) -> some View {
+    Text(s).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+}
+
+/// A 3-letter code box (airports) or 2-letter box (airlines), upper case, letters only.
+private struct CodeBox: View {
+    let title: String
+    @Binding var text: String
+    var placeholder = "ATL"
+    var length = 3
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            fieldLabel(title)
+            TextField(placeholder, text: $text)
+                .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                .font(.title3.weight(.semibold))
+                .onChange(of: text) { _, v in
+                    let c = String(v.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(length))
+                    if c != v { text = c }
+                }
+                .fieldBox()
+        }
+    }
+}
+
+private struct PrimaryButton: View {
+    let title: String
+    var busy = false
+    var disabled = false
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Group { if busy { ProgressView() } else { Text(title).font(.headline) } }
+                .frame(maxWidth: .infinity).frame(height: 30)
+        }
+        .buttonStyle(.glassProminent)
+        .disabled(busy || disabled)
+    }
+}
+
+private struct Chip: View {
+    let title: String
+    let on: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 14).frame(height: 36)
+                .foregroundStyle(on ? Color.white : Color.primary)
+                .background(on ? Color.accentColor : Color.secondary.opacity(0.1), in: .capsule)
+        }
+        .buttonStyle(PressStyle(scale: 0.95))
+    }
+}
+
+private func rowCard<V: View>(@ViewBuilder _ v: () -> V) -> some View {
+    v().padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: .rect(cornerRadius: 20))
+        .shadow(color: Theme.shadow, radius: 10, y: 4)
+}
+
+private let hhmm: DateFormatter = {
+    let f = DateFormatter(); f.dateFormat = "HH:mm"; f.locale = Locale(identifier: "en_US_POSIX"); return f
+}()
+
+private func fmtMin(_ m: Double?) -> String {
+    guard let m, m > 0 else { return "" }
+    let h = Int(m) / 60, r = Int(m) % 60
+    return h > 0 ? "\(h)h \(String(format: "%02d", r))m" : "\(r)m"
+}
+
+func milesBetween(_ a: Airport, _ b: Airport) -> Int {
+    let r = { (d: Double) in d * .pi / 180 }
+    let la1 = a.coordinate.latitude, la2 = b.coordinate.latitude
+    let h = pow(sin(r(la2 - la1) / 2), 2) + cos(r(la1)) * cos(r(la2)) * pow(sin(r(b.coordinate.longitude - a.coordinate.longitude) / 2), 2)
+    return Int((2 * 3958.8 * asin(sqrt(h))).rounded())
+}
+
+private func countryName(_ cc: String) -> String {
+    Locale.current.localizedString(forRegionCode: cc) ?? cc
+}
+
+// MARK: - Departures / Arrivals board (GET /api/departures | /api/arrivals)
+
+struct BoardLive: Decodable, Hashable {
+    let status, gate, estimated, actual, baggage: String?
+    let delayed: Double?
+    enum CodingKeys: String, CodingKey { case status, gate, estimated, actual, baggage, delayed }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        status = c.str(.status); gate = c.str(.gate); estimated = c.str(.estimated)
+        actual = c.str(.actual); baggage = c.str(.baggage); delayed = c.num(.delayed)
+    }
+}
+
+struct BoardFlight: Decodable, Hashable {
+    let flight, airline, dep, arr, depTime, arrTime: String
+    let depDate, arrDate, aircraft, depTerminal, arrTerminal, codeshareOf: String?
+    let depAbs, arrAbs, duration, arrDays, depDays: Double?
+    let arrUtc: Bool
+    let live: BoardLive?
+    enum CodingKeys: String, CodingKey {
+        case flight, airline, dep, arr, depTime, arrTime, depDate, arrDate, aircraft, depTerminal, arrTerminal, codeshareOf
+        case depAbs, arrAbs, duration, arrDays, depDays, arrUtc, live
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard let f = c.str(.flight) else { throw DecodingError.dataCorruptedError(forKey: .flight, in: c, debugDescription: "flight") }
+        flight = f
+        airline = c.str(.airline) ?? String(f.prefix(2))
+        dep = c.str(.dep) ?? ""; arr = c.str(.arr) ?? ""
+        depTime = c.str(.depTime) ?? ""; arrTime = c.str(.arrTime) ?? ""
+        depDate = c.str(.depDate); arrDate = c.str(.arrDate); aircraft = c.str(.aircraft)
+        depTerminal = c.str(.depTerminal); arrTerminal = c.str(.arrTerminal); codeshareOf = c.str(.codeshareOf)
+        depAbs = c.num(.depAbs); arrAbs = c.num(.arrAbs); duration = c.num(.duration)
+        arrDays = c.num(.arrDays); depDays = c.num(.depDays)
+        arrUtc = c.bool(.arrUtc)
+        live = try? c.decodeIfPresent(BoardLive.self, forKey: .live)
+    }
+}
+
+private struct BoardReply: Decodable {
+    let flights: [BoardFlight]
+    let provider: String?
+    let live, truncated, freeCap: Bool
+    let quotaNotice: String?
+    enum CodingKeys: String, CodingKey { case flights, provider, live, truncated, freeCap, quotaNotice }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        flights = ((try? c.decode([Lossy<BoardFlight>].self, forKey: .flights)) ?? []).compactMap(\.value)
+        provider = c.str(.provider); quotaNotice = c.str(.quotaNotice)
+        live = c.bool(.live); truncated = c.bool(.truncated); freeCap = c.bool(.freeCap)
+    }
+}
+
+/// Same rules as the website's boardStatus.
+private func boardStatus(_ f: BoardFlight, arriving: Bool) -> FlightStatus {
+    let lv = f.live
+    let s = (lv?.status ?? "").lowercased()
+    let d = Int(lv?.delayed ?? 0)
+    let late: FlightStatus.Tone = d >= 60 ? .bad : d >= 15 ? .warn : .ok
+    if s.hasPrefix("cancel") { return .init(label: "Cancelled", tone: .bad) }
+    if s == "diverted" { return .init(label: "Diverted", tone: .bad) }
+    if let a = lv?.actual {
+        let word = arriving ? "Landed" : "Departed"
+        return d >= 15 ? .init(label: "\(word) \(Clock.show(a)) · \(d)m late", tone: late) : .init(label: "\(word) \(Clock.show(a))", tone: .ok)
+    }
+    if s == "landed" { return .init(label: "Landed", tone: .ok) }
+    if s == "active" { return d >= 15 ? .init(label: "In the air · \(d)m late", tone: late) : .init(label: "In the air", tone: .info) }
+    let sched = arriving ? f.arrTime : f.depTime
+    if let e = lv?.estimated, let m1 = minutes(e), let m2 = minutes(sched) {
+        var diff = m1 - m2
+        if diff < -720 { diff += 1440 }
+        if diff > 720 { diff -= 1440 }
+        if diff >= 15 { return .init(label: "Delayed \(diff)m", tone: diff >= 60 ? .bad : .warn) }
+        if diff <= -5 { return .init(label: "Early \(-diff)m", tone: .ok) }
+    }
+    if d >= 15 { return .init(label: "Delayed \(d)m", tone: late) }
+    if let abs = arriving ? f.arrAbs : f.depAbs, abs - Date().timeIntervalSince1970 * 1000 < 3 * 3600e3 {
+        return .init(label: "On time", tone: .ok)
+    }
+    return .init(label: "Scheduled", tone: .muted)
+}
+
+struct BoardView: View {
+    let arriving: Bool
+    let open: (FlightRef) -> Void
+    @AppStorage("wp.homeAirport") private var homeCode = ""
+    @AppStorage("wp.homeAirline") private var homeAirline = ""
+    @State private var airport = ""
+    @State private var airline = ""
+    @State private var date = Date()
+    @State private var window = 0
+    @State private var useAfter = false
+    @State private var after = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var useBefore = false
+    @State private var before = Calendar.current.date(bySettingHour: 18, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var filter = ""
+    @State private var reply: BoardReply?
+    @State private var asked: (airport: String, airline: String, date: String)?
+    @State private var busy = false
+    @State private var error: String?
+    @State private var showEarlier = false
+
+    private static let windows: [(String, String, String)] = [
+        ("All day", "", ""), ("Morning", "05:00", "11:59"), ("Afternoon", "12:00", "16:59"),
+        ("Evening", "17:00", "20:59"), ("Night", "21:00", "04:59"),
+    ]
+    private var word: String { arriving ? "arrival" : "departure" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Panel(title: arriving ? "Arrivals" : "Departures") {
+                HStack(spacing: 10) {
+                    CodeBox(title: "Airport", text: $airport)
+                    CodeBox(title: "Airline (blank = all)", text: $airline, placeholder: "DL", length: 2)
+                }
+                DatePicker("Date", selection: $date, displayedComponents: .date)
+                fieldLabel(arriving ? "Arrival time" : "Departure time")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Self.windows.indices, id: \.self) { i in
+                            Chip(title: Self.windows[i].0, on: window == i && !useAfter && !useBefore) {
+                                window = i; useAfter = false; useBefore = false
+                            }
+                        }
+                    }
+                }
+                Toggle(arriving ? "Arriving after" : "Leaving after", isOn: $useAfter.animation(.snappy))
+                if useAfter { DatePicker("Time", selection: $after, displayedComponents: .hourAndMinute) }
+                Toggle(arriving ? "Arriving before" : "Leaving before", isOn: $useBefore.animation(.snappy))
+                if useBefore { DatePicker("Time", selection: $before, displayedComponents: .hourAndMinute) }
+                Text("Times are local to the airport.").font(.footnote).foregroundStyle(.secondary)
+                PrimaryButton(title: arriving ? "Show arrivals" : "Show departures", busy: busy, disabled: airport.count != 3) {
+                    Task { await load() }
+                }
+            }
+            if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad).padding(.horizontal, 4) }
+            if let r = reply, let q = asked { results(r, q) }
+        }
+        .onAppear {
+            if airport.isEmpty { airport = homeCode.isEmpty ? "ATL" : homeCode }
+            if airline.isEmpty && reply == nil { airline = homeAirline.isEmpty ? "DL" : homeAirline }
+        }
+    }
+
+    private var range: (String, String) {
+        if useAfter || useBefore {
+            return (useAfter ? hhmm.string(from: after) : "", useBefore ? hhmm.string(from: before) : "")
+        }
+        return (Self.windows[window].1, Self.windows[window].2)
+    }
+
+    private func load() async {
+        hideKeyboard()
+        busy = true; error = nil
+        defer { busy = false }
+        Usage.track(arriving ? "board:arr" : "board:dep")
+        let (a, b) = range
+        let iso = Day.iso.string(from: date)
+        var q = ["airport": airport, "airline": airline, "date": iso]
+        if !a.isEmpty { q["after"] = a }
+        if !b.isEmpty { q["before"] = b }
+        do {
+            let r: BoardReply = try await API.shared.get(arriving ? "api/arrivals" : "api/departures", q)
+            withAnimation(.snappy) { reply = r; asked = (airport, airline, iso); showEarlier = false }
+            if let n = r.quotaNotice { error = n }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func timeOf(_ f: BoardFlight) -> String { arriving ? f.arrTime : f.depTime }
+    private func otherOf(_ f: BoardFlight) -> String { arriving ? f.dep : f.arr }
+    private func dayOf(_ f: BoardFlight, _ d: String) -> String { (arriving ? f.arrDate : f.depDate) ?? d }
+    private func isPast(_ f: BoardFlight) -> Bool {
+        guard let abs = arriving ? f.arrAbs : f.depAbs else { return false }
+        let t = abs + (f.live?.delayed ?? 0) * 60000
+        return t < Date().timeIntervalSince1970 * 1000 - 15 * 60e3
+    }
+
+    private func rows(_ r: BoardReply, _ day: String) -> [BoardFlight] {
+        let f = filter.trimmingCharacters(in: .whitespaces).uppercased().replacingOccurrences(of: " ", with: "")
+        var seen = Set<String>()
+        return r.flights
+            .filter { dayOf($0, day) >= day }
+            .filter { seen.insert("\($0.flight)|\(dayOf($0, day))|\(timeOf($0))").inserted }
+            .filter { !timeOf($0).isEmpty && (f.isEmpty || otherOf($0).contains(f) || $0.flight.contains(f)) }
+            .sorted { (dayOf($0, day) + timeOf($0), $0.flight) < (dayOf($1, day) + timeOf($1), $1.flight) }
+    }
+
+    @ViewBuilder private func results(_ r: BoardReply, _ q: (airport: String, airline: String, date: String)) -> some View {
+        let all = rows(r, q.date)
+        let past = all.filter(isPast).count
+        let hide = !showEarlier && past > 0 && past < all.count
+        let shown = hide ? all.filter { !isPast($0) } : all
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(q.airline.isEmpty ? "All airlines" : q.airline) \(arriving ? "into" : "from") \(q.airport)").font(.title3.weight(.bold))
+            Text("\(Day.pretty(q.date)) · \(r.flights.count) scheduled \(word)\(r.flights.count == 1 ? "" : "s")\(r.live ? ", with live status for today" : "")")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 4)
+        if r.freeCap || r.truncated {
+            Text("The free flight data only returned part of this airport's list, so some \(word)s are missing.")
+                .font(.footnote).foregroundStyle(Theme.warn).padding(.horizontal, 4)
+        }
+        if !r.flights.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                fieldLabel("Filter by \(arriving ? "origin" : "destination") or flight")
+                TextField("e.g. LAX or DL1234", text: $filter)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled().fieldBox()
+                Text("Showing \(shown.count) of \(r.flights.count).").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        if past > 0 && past < all.count {
+            Button { withAnimation(.snappy) { showEarlier.toggle() } } label: {
+                HStack {
+                    Text(showEarlier ? "Hide the \(past) flight\(past == 1 ? "" : "s") that already \(arriving ? "landed" : "left")"
+                         : "Show \(past) earlier flight\(past == 1 ? "" : "s") (already \(arriving ? "landed" : "left"))")
+                    Spacer()
+                    Image(systemName: showEarlier ? "chevron.up" : "chevron.down")
+                }
+                .font(.subheadline.weight(.semibold)).padding(.horizontal, 14).frame(height: 44)
+                .background(Color.secondary.opacity(0.1), in: .capsule)
+            }
+            .buttonStyle(.plain)
+        }
+        if r.flights.isEmpty {
+            Text("No \(q.airline.isEmpty ? "" : q.airline + " ")\(word)s \(arriving ? "into" : "from") \(q.airport) are scheduled on \(Day.pretty(q.date)). Check the airport code, or leave the airline blank to see every carrier.")
+                .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
+        } else if shown.isEmpty {
+            Text("No \(word)s match these filters.").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
+        }
+        let groups = Dictionary(grouping: shown) { "\(dayOf($0, q.date))|\(timeOf($0).prefix(2))" }
+        ForEach(groups.keys.sorted(), id: \.self) { k in
+            let parts = k.split(separator: "|").map(String.init)
+            Text((parts[0] != q.date ? Day.pretty(parts[0]) + " " : "") + Clock.show("\(parts[1]):00"))
+                .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4).padding(.top, 6)
+            ForEach(groups[k] ?? [], id: \.self) { f in
+                Button {
+                    let d = arriving ? (f.depDate ?? q.date) : q.date
+                    open(FlightRef(flight: f.flight, date: d, dep: arriving ? f.dep : q.airport))
+                } label: { row(f, q) }
+                .buttonStyle(PressStyle(scale: 0.98))
+            }
+        }
+        if !r.flights.isEmpty {
+            Text("Standby estimates are guesses from the day, time and plane size, not real loads.")
+                .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
+        }
+    }
+
+    private func row(_ f: BoardFlight, _ q: (airport: String, airline: String, date: String)) -> some View {
+        let sched = timeOf(f)
+        let best = f.live?.actual ?? f.live?.estimated
+        let tone = timeColor(best: best, sched: sched, delay: f.live?.delayed)
+        let gate = f.live?.gate
+        let term = arriving ? f.arrTerminal : f.depTerminal
+        let today = q.date == Day.today && !isPast(f) && !(f.live?.status ?? "").lowercased().hasPrefix("cancel")
+        let odds = Odds.estimate(date: arriving ? (f.depDate ?? q.date) : q.date, time: f.depTime, aircraft: f.aircraft)
+        return rowCard {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let best, best != sched {
+                        Text(Clock.show(best)).font(.headline).foregroundStyle(tone)
+                        Text(Clock.show(sched)).font(.caption).strikethrough().foregroundStyle(.secondary)
+                    } else {
+                        Text(Clock.show(sched)).font(.headline).foregroundStyle(best == nil ? Color.primary : tone)
+                    }
+                }
+                .frame(width: 74, alignment: .leading)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        AirlineLogo(code: f.airline, size: 22)
+                        if arriving { Text("from").font(.caption).foregroundStyle(.secondary) }
+                        Text(otherOf(f)).font(.headline)
+                    }
+                    Text([f.flight, f.aircraft, f.codeshareOf.map { "operated as \($0)" }].compactMap { $0 }.joined(separator: ", "))
+                        .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    if f.live != nil { Pill(status: boardStatus(f, arriving: arriving), small: true) }
+                    HStack(spacing: 6) {
+                        if let term { tag("Term", term) }
+                        if let gate { tag("Gate", gate) } else if today { tag("Gate", "TBD") }
+                        if arriving, let b = f.live?.baggage { tag("Bags", b) }
+                        if let odds {
+                            Text(odds.level.rawValue).font(.caption2.weight(.bold))
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(odds.color.opacity(0.16), in: .capsule).foregroundStyle(odds.color)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 2) {
+                    if arriving {
+                        Text(f.depTime.isEmpty ? "—" : "left \(Clock.show(f.depTime))").font(.subheadline)
+                    } else {
+                        Text(Clock.show(f.arrTime) + (f.arrUtc ? " UTC" : "") + ((f.arrDays ?? 0) > 0 ? " +\(Int(f.arrDays ?? 0))" : ""))
+                            .font(.subheadline)
+                    }
+                    Text(fmtMin(f.duration)).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .foregroundStyle(.primary)
+    }
+
+    private func tag(_ k: String, _ v: String) -> some View {
+        HStack(spacing: 3) {
+            Text(k).font(.caption2).foregroundStyle(.secondary)
+            Text(v).font(.caption.weight(.bold)).foregroundStyle(v == "TBD" ? Color.secondary : Color.primary)
+        }
+        .padding(.horizontal, 7).padding(.vertical, 3)
+        .background(Color.secondary.opacity(0.12), in: .rect(cornerRadius: 7))
+    }
+}
+
+// MARK: - My flights (the synced 'flown' list, same entries as the website's logbook)
+
+struct MyFlightsView: View {
+    let open: (FlightRef) -> Void
+    @AppStorage("wp.homeAirline") private var homeAirline = ""
+    @State private var flown: [[String: Any]] = []
+    @State private var loaded = false
+    @State private var aps: [String: Airport] = [:]
+    @State private var view = "flights"
+    @State private var adding = false
+    @State private var airline = ""
+    @State private var number = ""
+    @State private var date = Date()
+    @State private var busy = false
+    @State private var note: String?
+    @State private var removing: [String: Any]?
+
+    private func s(_ d: [String: Any], _ k: String) -> String { (d[k] as? String) ?? "" }
+    private func id(_ d: [String: Any]) -> String { "\(s(d, "flight"))|\(s(d, "date"))|\(s(d, "dep"))" }
+    private var sorted: [[String: Any]] { flown.sorted { s($0, "date") + s($0, "time") > s($1, "date") + s($1, "time") } }
+    private func plane(_ d: [String: Any]) -> String? {
+        let a = d["aircraft"] as? [String: Any]
+        let n = (a?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (a?["type"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return n
+    }
+    private func miles(_ d: [String: Any]) -> Int {
+        guard let a = aps[s(d, "dep")], let b = aps[s(d, "arr")] else { return 0 }
+        return milesBetween(a, b)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            let countries = Set(flown.flatMap { [s($0, "dep"), s($0, "arr")] }.compactMap { aps[$0]?.country }.filter { !$0.isEmpty })
+            let total = flown.reduce(0) { $0 + miles($1) }
+            HStack(spacing: 10) {
+                stat("\(flown.count)", "flight\(flown.count == 1 ? "" : "s")")
+                stat("\(countries.count)", "countries")
+                stat(total > 0 ? total.formatted() : "—", "miles flown")
+            }
+            if adding { addPanel } else {
+                Button { adding = true } label: {
+                    Label("Add a flight you took", systemImage: "plus").font(.headline)
+                        .frame(maxWidth: .infinity).frame(height: 30)
+                }
+                .buttonStyle(.glass)
+            }
+            if let note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4) }
+            if loaded && flown.isEmpty {
+                Text("No flights yet. Save one with \"I flew this\" on a flight, or add it here.")
+                    .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
+            }
+            if !flown.isEmpty {
+                ModeSwitch(items: [("flights", "Flights"), ("places", "Places"), ("aircraft", "Aircraft")], selected: view) { v in
+                    withAnimation(.snappy) { view = v }
+                }
+                switch view {
+                case "places": places
+                case "aircraft": aircraft
+                default: ForEach(sorted.map { id($0) }, id: \.self) { k in if let d = flown.first(where: { id($0) == k }) { flightRow(d) } }
+                }
+            }
+        }
+        .task { await load() }
+        .confirmationDialog(removing.map { "Remove \(s($0, "flight")) \(s($0, "dep")) → \(s($0, "arr")) on \(Day.pretty(s($0, "date"))) from My flights?" } ?? "",
+                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+            Button("Remove", role: .destructive) {
+                if let r = removing { let k = id(r); flown.removeAll { id($0) == k }; Haptic.removed(); Task { await save() } }
+                removing = nil
+            }
+        }
+    }
+
+    private func stat(_ v: String, _ l: String) -> some View {
+        VStack(spacing: 2) {
+            Text(v).font(.title2.weight(.bold))
+            Text(l).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 14)
+        .background(Theme.card, in: .rect(cornerRadius: 18))
+        .shadow(color: Theme.shadow, radius: 10, y: 4)
+    }
+
+    private func flightRow(_ d: [String: Any]) -> some View {
+        rowCard {
+            HStack(spacing: 12) {
+                AirlineLogo(code: s(d, "airline").isEmpty ? String(s(d, "flight").prefix(2)) : s(d, "airline"), size: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(s(d, "flight")).font(.headline)
+                        Text("\(s(d, "dep")) → \(s(d, "arr"))").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Text([Day.pretty(s(d, "date")), s(d, "time").isEmpty ? nil : Clock.show(s(d, "time")), plane(d),
+                          ((d["aircraft"] as? [String: Any])?["reg"] as? String).flatMap { $0.isEmpty ? nil : $0 }]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer()
+                Menu {
+                    Button { open(FlightRef(flight: s(d, "flight"), date: s(d, "date"), dep: s(d, "dep"))) } label: {
+                        Label("Open flight details", systemImage: "airplane")
+                    }
+                    Button(role: .destructive) { removing = d } label: { Label("Remove", systemImage: "trash") }
+                } label: {
+                    Image(systemName: "ellipsis").font(.headline).frame(width: 36, height: 36)
+                        .background(Color.secondary.opacity(0.1), in: .circle)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var places: some View {
+        let byCountry = Dictionary(grouping: Set(flown.flatMap { [s($0, "dep"), s($0, "arr")] }).compactMap { aps[$0] }) { $0.country }
+        ForEach(byCountry.keys.sorted { (byCountry[$0]?.count ?? 0, $1) > (byCountry[$1]?.count ?? 0, $0) }, id: \.self) { cc in
+            rowCard {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(countryName(cc)).font(.headline)
+                    Text((byCountry[cc] ?? []).map { "\($0.city) (\($0.code))" }.sorted().joined(separator: " · "))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var aircraft: some View {
+        let groups = Dictionary(grouping: sorted) { plane($0) ?? "Aircraft not listed" }
+        ForEach(groups.keys.sorted { ((groups[$0]?.count ?? 0), $1) > ((groups[$1]?.count ?? 0), $0) }, id: \.self) { k in
+            rowCard {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(k).font(.headline)
+                        Spacer()
+                        Text("\(groups[k]?.count ?? 0)×").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    let tails = Set((groups[k] ?? []).compactMap { ($0["aircraft"] as? [String: Any])?["reg"] as? String }.filter { !$0.isEmpty })
+                    if !tails.isEmpty {
+                        Text("Tail numbers: " + tails.sorted().joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var addPanel: some View {
+        Panel(title: "Add a flight you took") {
+            HStack(spacing: 10) {
+                CodeBox(title: "Airline", text: $airline, placeholder: "DL", length: 2).frame(width: 100)
+                VStack(alignment: .leading, spacing: 4) {
+                    fieldLabel("Flight number")
+                    TextField("1234", text: $number).keyboardType(.numberPad).font(.title3.weight(.semibold)).fieldBox()
+                }
+            }
+            DatePicker("Date", selection: $date, in: ...Date().addingTimeInterval(86400), displayedComponents: .date)
+            PrimaryButton(title: "Find and save", busy: busy, disabled: airline.count != 2 || number.isEmpty) { Task { await add() } }
+            Button("Close") { adding = false }.font(.subheadline)
+        }
+        .onAppear { if airline.isEmpty { airline = homeAirline.isEmpty ? "DL" : homeAirline } }
+    }
+
+    // MARK: data
+
+    private func load() async {
+        if let raw = try? await API.shared.json("api/sync", ["have": ""]) as? [String: Any],
+           let v = ((raw["lists"] as? [String: Any])?["flown"] as? [String: Any])?["v"] as? [[String: Any]] {
+            flown = v
+        }
+        loaded = true
+        await loadAirports()
+    }
+
+    private func loadAirports() async {
+        var map: [String: Airport] = [:]
+        for code in Set(flown.flatMap { [s($0, "dep"), s($0, "arr")] }) where !code.isEmpty {
+            if let a = await Airports.shared.get(code) { map[code] = a }
+        }
+        aps = map
+    }
+
+    private func save() async {
+        do { let _: Empty = try await API.shared.send("api/sync/flown", method: "PUT", body: ["v": flown]) }
+        catch { note = error.localizedDescription }
+    }
+
+    /// Same entry as the website's flownFromLeg (aircraft and tail kept).
+    private func add() async {
+        hideKeyboard()
+        busy = true; note = nil
+        defer { busy = false }
+        let flight = (airline + number).uppercased()
+        let iso = Day.iso.string(from: date)
+        do {
+            guard let e = try await FlightCache.shared.reply(FlightRef(flight: flight, date: iso)).allLegs.first else {
+                note = "Couldn't find \(flight) on \(Day.pretty(iso))."; return
+            }
+            let ac = e.aircraft
+            var entry: [String: Any] = [
+                "flight": flight, "airline": e.airline.isEmpty ? String(flight.prefix(2)) : e.airline,
+                "date": e.times?.schedDep?.date ?? iso, "dep": e.dep, "arr": e.arr,
+                "time": e.airlineSchedule?.schedDep ?? e.times?.schedDep?.time ?? "",
+                "arrTime": e.airlineSchedule?.schedArr ?? e.times?.schedArr?.time ?? "",
+                "aircraft": ["type": ac?.type ?? "", "name": ac?.name ?? "", "reg": ac?.reg ?? "", "engine": ac?.engine ?? ""],
+                "added": Date().timeIntervalSince1970 * 1000,
+            ]
+            if let d = e.duration { entry["duration"] = d }
+            if flown.contains(where: { id($0) == id(entry) }) { note = "\(flight) on \(Day.pretty(iso)) is already in My flights."; return }
+            flown.append(entry)
+            await save()
+            await loadAirports()
+            Usage.track("log:add")
+            Haptic.success()
+            note = "Saved \(flight) \(e.dep) → \(e.arr) to My flights."
+            number = ""; adding = false
+        } catch { note = error.localizedDescription }
+    }
+}
+
+// MARK: - Where can I go? (GET /api/anywhere)
+
+private struct AnywhereReply: Decodable {
+    struct Best: Decodable { let flight: String?; let depTime: String?; let level: String? }
+    struct Dest: Decodable, Hashable {
+        let code, city, country, first, last: String
+        let count: Int
+        let bestFlight, bestTime, level: String?
+        enum CodingKeys: String, CodingKey { case code, city, country, first, last, count, best }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            code = c.str(.code) ?? ""; city = c.str(.city) ?? code; country = c.str(.country) ?? ""
+            first = c.str(.first) ?? ""; last = c.str(.last) ?? ""; count = Int(c.num(.count) ?? 1)
+            let b = try? c.decodeIfPresent(Best.self, forKey: .best)
+            bestFlight = b?.flight; bestTime = b?.depTime; level = b?.level
+        }
+    }
+    struct Source: Decodable { let kind: String?; let name: String?; let until: String? }
+    let from, date: String
+    let total: Int
+    let truncated: Bool
+    let destinations: [Dest]
+    let source: Source?
+    enum CodingKeys: String, CodingKey { case from, date, total, truncated, destinations, source }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        from = c.str(.from) ?? ""; date = c.str(.date) ?? ""; total = Int(c.num(.total) ?? 0); truncated = c.bool(.truncated)
+        destinations = ((try? c.decode([Lossy<Dest>].self, forKey: .destinations)) ?? []).compactMap(\.value)
+        source = try? c.decodeIfPresent(Source.self, forKey: .source)
+    }
+}
+
+struct AnywhereView: View {
+    /// Tapping a destination fills Routes and searches (from, to, date).
+    let pick: (String, String, Date) -> Void
+    @AppStorage("wp.homeAirport") private var homeCode = ""
+    @State private var from = ""
+    @State private var airline = ""
+    @State private var date = Date()
+    @State private var reply: AnywhereReply?
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Panel(title: "Where can I go?") {
+                Text("Every nonstop from your airport that day, the best standby chances first.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    CodeBox(title: "From", text: $from)
+                    CodeBox(title: "Airline (blank = any)", text: $airline, placeholder: "DL", length: 2)
+                }
+                DatePicker("Day", selection: $date, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
+                PrimaryButton(title: "Show destinations", busy: busy, disabled: from.count != 3) { Task { await load() } }
+            }
+            if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad).padding(.horizontal, 4) }
+            if let d = reply {
+                Text("\(d.total) nonstop destination\(d.total == 1 ? "" : "s") from \(d.from) on \(Day.pretty(d.date))\(d.truncated ? " (the free flight data shows only part of a big airport)" : ""). Tap one to see its flights.")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
+                if d.source?.kind == "site", let n = d.source?.name {
+                    Text("From the \(n) website\(d.source?.until.map { ", which only lists flights until \($0)" } ?? "").")
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
+                }
+                if d.source?.kind == "weekly" {
+                    Text("From the weekly route list, so a flight that changed for this day may be missing or off by a few minutes.")
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
+                }
+                ForEach(d.destinations, id: \.self) { x in
+                    Button { pick(d.from, x.code, Day.iso.date(from: d.date) ?? date) } label: { row(x) }
+                        .buttonStyle(PressStyle(scale: 0.98))
+                }
+                Text("Standby estimates are guesses from the day, time, plane size and number of flights, not real loads. Check your employee travel site before you go.")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
+            }
+        }
+        .onAppear { if from.isEmpty { from = homeCode } }
+    }
+
+    private func row(_ x: AnywhereReply.Dest) -> some View {
+        let lvl = (x.level ?? "").capitalized
+        let color: Color = lvl == "Light" ? Theme.ok : lvl == "Heavy" ? Theme.bad : Theme.warn
+        return rowCard {
+            HStack(spacing: 12) {
+                Text(x.code).font(.headline.monospaced()).frame(width: 52, height: 44)
+                    .background(Color.accentColor.opacity(0.12), in: .rect(cornerRadius: 12)).foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(x.city + (x.country.isEmpty || x.country == "US" ? "" : " · \(x.country)")).font(.headline)
+                    Text("\(x.count) flight\(x.count == 1 ? "" : "s") · \(Clock.show(x.first))\(x.count > 1 ? "–\(Clock.show(x.last))" : "")\(x.bestFlight.map { " · best: \($0) at \(Clock.show(x.bestTime ?? ""))" } ?? "")")
+                        .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                if !lvl.isEmpty {
+                    Text(lvl).font(.caption.weight(.bold)).padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(color.opacity(0.16), in: .capsule).foregroundStyle(color)
+                }
+            }
+        }
+        .foregroundStyle(.primary)
+    }
+
+    private func load() async {
+        hideKeyboard()
+        busy = true; error = nil
+        defer { busy = false }
+        Usage.track("routes:anywhere")
+        do {
+            let r: AnywhereReply = try await API.shared.get("api/anywhere", ["from": from, "date": Day.iso.string(from: date), "airline": airline])
+            withAnimation(.snappy) { reply = r }
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+// MARK: - Shared loads (the Requests feed: what people saw on their employee travel site)
+
+struct SharedLoadsView: View {
+    let open: (FlightRef) -> Void
+    @AppStorage("wp.homeAirport") private var homeCode = ""
+    @State private var from = ""
+    @State private var anyDay = true
+    @State private var day = Date()
+    @State private var waiting = false
+    @State private var list: [LoadRequest] = []
+    @State private var loaded = false
+
+    private func spare(_ r: LoadRequest) -> Int? {
+        guard let a = r.answers.last else { return nil }
+        let seats = [a.first, a.comfort, a.main].compactMap { $0 }
+        return seats.isEmpty ? nil : seats.reduce(0, +) - (a.standby ?? 0)
+    }
+
+    private var shown: [LoadRequest] {
+        let iso = Day.iso.string(from: day)
+        return list
+            .filter { from.count != 3 || $0.dep == from }
+            .filter { anyDay || $0.date == iso }
+            .filter { waiting || !$0.answers.isEmpty }
+            .sorted { (spare($0) ?? -999, $1.date) > (spare($1) ?? -999, $0.date) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Panel(title: "Shared loads") {
+                Text("Loads people saw on their employee travel site and shared here, best chance first. They're deleted the day after the flight.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                CodeBox(title: "From (blank = anywhere)", text: $from)
+                Toggle("Any day", isOn: $anyDay.animation(.snappy))
+                if !anyDay { DatePicker("Day", selection: $day, displayedComponents: .date) }
+                Toggle("Show flights still waiting for loads", isOn: $waiting)
+            }
+            if loaded && shown.isEmpty {
+                Text(list.isEmpty ? "Nobody has shared loads yet." : "No shared loads match. Try another airport or any day.")
+                    .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
+            }
+            ForEach(shown, id: \.self) { r in
+                Button { open(FlightRef(flight: r.flight, date: r.date, dep: r.dep.isEmpty ? nil : r.dep)) } label: { row(r) }
+                    .buttonStyle(PressStyle(scale: 0.98))
+            }
+        }
+        .task { await load(fresh: false) }
+        .refreshable { await load(fresh: true) }
+        .onAppear { if from.isEmpty { from = homeCode } }
+    }
+
+    private func load(fresh: Bool) async {
+        Usage.track("routes:loads")
+        list = await LoadsFeed.shared.list(fresh: fresh)
+        loaded = true
+    }
+
+    private func row(_ r: LoadRequest) -> some View {
+        let a = r.answers.last
+        return rowCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    AirlineLogo(code: String(r.flight.prefix(2)), size: 26)
+                    Text(r.flight).font(.headline)
+                    Text("\(r.dep) · \(Day.pretty(r.date))").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    if let ch = a?.chance {
+                        Text(ch.label).font(.caption.weight(.bold)).padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(ch.color.opacity(0.16), in: .capsule).foregroundStyle(ch.color)
+                    }
+                }
+                if let a {
+                    HStack(spacing: 6) {
+                        if let v = a.first { seat("First", v) }
+                        if let v = a.comfort { seat("Comfort", v) }
+                        if let v = a.main { seat("Main", v) }
+                        if let v = a.standby { seat("Standby", v) }
+                    }
+                    if let ch = a.chance { Text(ch.detail).font(.footnote).foregroundStyle(.secondary) }
+                    Text("Shared by \(a.byName ?? "someone")\(a.at.map { " · " + Date(timeIntervalSince1970: $0 / 1000).formatted(.relative(presentation: .named)) } ?? "")")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Waiting for loads · asked by \(r.byName)").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .foregroundStyle(.primary)
+    }
+
+    private func seat(_ k: String, _ v: Int) -> some View {
+        VStack(spacing: 1) {
+            Text("\(v)").font(.subheadline.weight(.bold))
+            Text(k).font(.caption2).foregroundStyle(.secondary)
+        }
+        .frame(minWidth: 56).padding(.vertical, 5)
+        .background(Color.secondary.opacity(0.1), in: .rect(cornerRadius: 10))
+    }
+}
+
+// MARK: - Cost estimate (same rules and tables as the website's estimateCost, GET /api/cost-tables)
+
+private func jnum(_ v: Any?) -> Double { (v as? NSNumber)?.doubleValue ?? Double((v as? String) ?? "") ?? 0 }
+private func jdict(_ v: Any?) -> [String: Any] { (v as? [String: Any]) ?? [:] }
+private func strs(_ v: Any?) -> [String] { (v as? [String]) ?? [] }
+private func usd(_ n: Double) -> String {
+    let r = (n * 100).rounded() / 100
+    let s = String(format: "%.2f", r)
+    return "$" + (s.hasSuffix(".00") ? String(s.dropLast(3)) : s)
+}
+
+struct CostView: View {
+    struct LegIn: Identifiable { let id = UUID(); var from = ""; var to = ""; var airline = ""; var level = "" }
+    struct Line {
+        let from, to: String
+        let mi: Int
+        let zone: Int?
+        let level: String?
+        let fare: Double
+        let items: [(String, Double, String?)]
+        var taxes: Double { items.reduce(0.0) { $0 + $1.1 } }
+        var total: Double { fare + taxes }
+        let free: Bool
+    }
+
+    @AppStorage("wp.homeAirport") private var homeCode = ""
+    @State private var t: [String: Any]?
+    @State private var mode = "delta"
+    @State private var trip = "round"
+    @State private var cabin = "economy"
+    @State private var legs: [LegIn] = [LegIn()]
+    @State private var aps: [String: Airport] = [:]
+    @State private var quote = ""
+    @State private var quoteNote: String?
+    @State private var saving = false
+
+    private static let zoneTop: [Double] = [450, 750, 1600, 3200, 4080, 5000, 6100, 7100, .infinity]
+    private static let levelName = ["L": "Low", "M": "Medium", "H": "High"]
+    private static let usLike: Set<String> = ["US", "PR", "VI", "GU", "AS", "MP"]
+
+    private var all: [LegIn] {
+        trip == "round" ? legs + legs.reversed().map { LegIn(from: $0.to, to: $0.from, airline: $0.airline, level: $0.level) } : legs
+    }
+    private var ready: Bool { !all.isEmpty && all.allSatisfy { $0.from.count == 3 && $0.to.count == 3 && $0.from != $0.to } }
+    private var codesKey: String { legs.map { "\($0.from)-\($0.to)" }.joined(separator: ",") }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Panel(title: "Cost estimate") {
+                Text(mode == "delta" ? "Delta non-rev: you pay taxes only on the flights coming back into the US." : "ZED on another airline: a fare for each flight plus its taxes.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Chip(title: "Delta non-rev", on: mode == "delta") { mode = "delta" }
+                    Chip(title: "ZED (other airline)", on: mode == "zed") { mode = "zed" }
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Chip(title: "One way", on: trip == "oneway") { trip = "oneway" }
+                        Chip(title: "Round trip", on: trip == "round") { trip = "round" }
+                        Chip(title: "Multi-city", on: trip == "multi") { trip = "multi" }
+                        Chip(title: "Economy", on: cabin == "economy") { cabin = "economy" }
+                        Chip(title: "Business", on: cabin == "business") { cabin = "business" }
+                    }
+                }
+                ForEach($legs) { $l in
+                    let i = legs.firstIndex { $0.id == l.id } ?? 0
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            fieldLabel(trip == "multi" ? "Flight \(i + 1)" : i == 0 ? (trip == "round" ? "Going" : "Flight") : "Connection \(i)")
+                            Spacer()
+                            if legs.count > 1 { Button("Remove") { legs.removeAll { $0.id == l.id } }.font(.footnote) }
+                        }
+                        HStack(spacing: 8) {
+                            CodeBox(title: "From", text: $l.from)
+                            Image(systemName: "arrow.right").foregroundStyle(.secondary).padding(.top, 18)
+                            CodeBox(title: "To", text: $l.to, placeholder: "LHR")
+                        }
+                        if mode == "zed" {
+                            HStack(spacing: 8) {
+                                CodeBox(title: "Airline", text: $l.airline, placeholder: "EY", length: 2).frame(width: 100)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    fieldLabel("ZED level")
+                                    HStack(spacing: 4) {
+                                        ForEach(["L", "M", "H"], id: \.self) { v in
+                                            Chip(title: Self.levelName[v] ?? v, on: level(of: l) == v) { l.level = v }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+                Button("+ \(trip == "multi" ? "Add a flight" : "Add a connection")") {
+                    legs.append(LegIn(from: legs.last?.to ?? ""))
+                }
+                .font(.subheadline.weight(.semibold))
+                if trip == "round" { Text("The return is the same flights in reverse.").font(.footnote).foregroundStyle(.secondary) }
+            }
+            if t == nil {
+                HStack(spacing: 10) { ProgressView(); Text("Loading cost tables…").foregroundStyle(.secondary) }.padding(.horizontal, 4)
+            } else if ready, let t {
+                result(estimate(t))
+            }
+        }
+        .task { Usage.track("routes:cost"); await loadTables(); if legs.count == 1 && legs[0].from.isEmpty { legs[0].from = homeCode } }
+        .task(id: codesKey) { await loadAirports() }
+    }
+
+    private func level(of l: LegIn) -> String {
+        if !l.level.isEmpty { return l.level }
+        if let t, let v = jdict(t["levels"])[l.airline] as? String { return v }
+        return (jdict(t?["zed"])["defaultLevel"] as? String) ?? "L"
+    }
+
+    @ViewBuilder private func result(_ est: (lines: [Line], fares: Double, taxes: Double, total: Double)) -> some View {
+        Panel {
+            HStack {
+                Text("Estimated total").font(.headline)
+                Spacer()
+                Text(usd(est.total)).font(.title.weight(.bold))
+            }
+            if mode == "zed" { Text("ZED fares \(usd(est.fares)) + taxes and fees \(usd(est.taxes))").font(.footnote).foregroundStyle(.secondary) }
+            ForEach(est.lines.indices, id: \.self) { i in
+                let l = est.lines[i]
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("\(l.from) → \(l.to)").font(.headline)
+                        Text((l.mi > 0 ? "\(l.mi.formatted()) mi" : "") + (mode == "zed" && l.zone != nil ? " · Zone \(l.zone!) · ZED \(Self.levelName[l.level ?? "L"] ?? "")" : ""))
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Text(l.free ? "No charge" : usd(l.total)).font(.headline)
+                    }
+                    if mode == "zed" { costItem("ZED fare\(cabin == "business" ? " (business)" : "")", l.fare, nil) }
+                    ForEach(l.items.indices, id: \.self) { j in costItem(l.items[j].0, l.items[j].1, l.items[j].2) }
+                    if l.free { Text("Delta non-rev: no taxes on this flight.").font(.footnote).foregroundStyle(.secondary) }
+                }
+            }
+            if mode == "delta", est.lines.count == 1, !est.lines[0].items.isEmpty { realQuote(est.lines[0]) }
+            if mode == "zed", (jdict(t?["zed"])["sample"] as? Bool) == true {
+                Text("ZED fares are estimated from real myIDTravel prices (Low fares match well; Medium and High are rougher). Each airline charges in its own currency, so the dollar amount can differ a little.")
+                    .font(.footnote).foregroundStyle(Theme.warn)
+            }
+            Text("An estimate in US dollars from Waypoint's cost tables (updated \((t?["updated"] as? String) ?? "")). The real amount is on your employee travel site when you list or pay. Airlines can add their own service charges.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func costItem(_ k: String, _ v: Double, _ note: String?) -> some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(k).font(.subheadline)
+                if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            Text(usd(v)).font(.subheadline)
+        }
+    }
+
+    /// "Know the real price?": one Delta flight into the US, typed by hand from the fare quote.
+    private func realQuote(_ l: Line) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            Text("Know the real price?").font(.headline)
+            Text("Type the total your employee travel site showed for \(l.from) → \(l.to). It improves this estimate for everyone.")
+                .font(.footnote).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                TextField("Total in $", text: $quote).keyboardType(.decimalPad).fieldBox()
+                Button {
+                    Task { await saveQuote(l) }
+                } label: { Text(saving ? "Saving…" : "Save").font(.headline).frame(height: 30) }
+                .buttonStyle(.glassProminent).disabled(saving || Double(quote) == nil)
+            }
+            if let quoteNote { Text(quoteNote).font(.footnote).foregroundStyle(.secondary) }
+        }
+    }
+
+    private func saveQuote(_ l: Line) async {
+        saving = true
+        defer { saving = false }
+        do {
+            var req = URLRequest(url: API.shared.url("api/cost-quote"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: ["from": l.from, "to": l.to, "total": Double(quote) ?? 0])
+            let (data, resp) = try await API.shared.session.data(for: req)
+            let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if (resp as? HTTPURLResponse)?.statusCode ?? 0 >= 300 {
+                quoteNote = (obj?["error"] as? String) ?? "Couldn't save that price. Try again."; return
+            }
+            if let obj { t = obj }
+            quote = ""
+            quoteNote = "Saved. Thanks, estimates from \(l.from) now use your price."
+            Haptic.success()
+        } catch { quoteNote = "Couldn't reach Waypoint. Try again." }
+    }
+
+    private func loadTables() async {
+        if t == nil { t = try? await API.shared.json("api/cost-tables") as? [String: Any] }
+    }
+
+    private func loadAirports() async {
+        var map = aps
+        for code in Set(all.flatMap { [$0.from, $0.to] }) where code.count == 3 && map[code] == nil {
+            if let a = await Airports.shared.get(code) { map[code] = a }
+        }
+        aps = map
+    }
+
+    private func estimate(_ t: [String: Any]) -> (lines: [Line], fares: Double, taxes: Double, total: Double) {
+        let prem = cabin == "business" ? 1 : 0
+        let us = jdict(t["us"]), zed = jdict(t["zed"]), zoneT = jdict(t["zone"])
+        let cc = { (code: String) in aps[code]?.country ?? "" }
+        let isUS = { (code: String) in Self.usLike.contains(cc(code)) }
+        let miles = { (a: String, b: String) -> Int in
+            guard let x = aps[a], let y = aps[b] else { return 0 }
+            return milesBetween(x, y)
+        }
+        func leaveFees(_ from: String, _ mi: Int, _ to: String) -> [(String, Double, String?)] {
+            let c = cc(from)
+            var items: [(String, Double, String?)] = []
+            let row = (jdict(t["countries"])[c] as? [Any]) ?? (t["other"] as? [Any]) ?? []
+            let v = row.count > prem ? jnum(row[prem]) : 0
+            if v != 0 { items.append(("Taxes and fees for leaving \(c.isEmpty ? from : countryName(c))", v, nil)) }
+            if c == "GB" {
+                let band = isUS(to) ? 1 : mi <= 2000 ? 0 : mi <= 5500 ? 1 : 2
+                let arr = (jdict(t["apd"])[prem == 1 ? "prem" : "econ"] as? [Any]) ?? []
+                if arr.count > band { items.append(("UK Air Passenger Duty", jnum(arr[band]), nil)) }
+            }
+            return items
+        }
+        func nearBorder(_ from: String) -> Bool {
+            guard !zoneT.isEmpty, !strs(zoneT["except"]).contains(from) else { return false }
+            return strs(zoneT["countries"]).contains(cc(from)) || strs(zoneT["airports"]).contains(from)
+        }
+        func arrivalUS(_ from: String) -> [(String, Double, String?)] {
+            var out: [(String, Double, String?)] = []
+            if !nearBorder(from) { out.append(("US arrival tax", jnum(us["arrival"]), nil)) }
+            out.append(("US customs fee", jnum(us["customs"]), nil))
+            out.append(("US immigration fee", jnum(us["immigration"]), nil))
+            out.append(("US agriculture (APHIS) fee", jnum(us["aphis"]), nil))
+            return out
+        }
+        var sept11Used = 0
+        let list = all
+        var lines: [Line] = []
+        for (i, leg) in list.enumerated() {
+            let fromUS = isUS(leg.from), toUS = isUS(leg.to)
+            let mi = miles(leg.from, leg.to)
+            let zone: Int? = mi > 0 ? (Self.zoneTop.firstIndex { Double(mi) <= $0 } ?? 8) + 1 : nil
+            var items: [(String, Double, String?)] = []
+            var fare = 0.0
+            var lvl: String?
+            func sept11() { if sept11Used < 2 { items.append(("September 11 security fee", jnum(us["sept11"]), nil)); sept11Used += 1 } }
+            if mode == "delta" {
+                if !fromUS && toUS {
+                    let known = jdict(t["deltaAirports"])[leg.from]
+                    let researched = jdict(t["airportFees"])[leg.from] as? [Any]
+                    if let known, !(known is NSNull), prem == 0 {
+                        if jnum(known) != 0 { items.append(("Taxes and fees for leaving \(leg.from) (from a real quote)", jnum(known), nil)) }
+                    } else if let r = researched, !r.isEmpty, prem == 0 {
+                        items.append(("Taxes and fees for leaving \(leg.from) (researched estimate)", jnum(r[0]), r.count > 1 ? r[1] as? String : nil))
+                    } else if (jdict(t["delta"])["leaveFees"] as? Bool) == true {
+                        items += leaveFees(leg.from, mi, leg.to).map { ("\($0.0) (rough guess)", $0.1, $0.2) }
+                    }
+                    items += arrivalUS(leg.from)
+                    if i + 1 < list.count, isUS(list[i + 1].from), isUS(list[i + 1].to) { sept11() }
+                }
+            } else {
+                let l = level(of: leg)
+                lvl = l
+                if let z = zone, let zones = zed["zones"] as? [[Any]], zones.count >= z {
+                    let row = zones[z - 1]
+                    let k = ["L": 0, "M": 1, "H": 2][l] ?? 0
+                    fare = (row.count > k ? jnum(row[k]) : 0) * (prem == 1 ? jnum(zed["businessFactor"]) : 1)
+                }
+                let fee = jnum(zed["fee"])
+                if fee != 0 { items.append(("myIDTravel booking fee", fee, nil)) }
+                let pct = jnum(us["excisePct"])
+                if fromUS && toUS {
+                    items += [("US ticket tax (\(pct.formatted())%)", fare * pct / 100, nil), ("US flight segment fee", jnum(us["segment"]), nil)]
+                    sept11()
+                } else if fromUS {
+                    items.append(("US departure tax", jnum(us["departure"]), nil)); sept11()
+                } else if toUS {
+                    items += leaveFees(leg.from, mi, leg.to) + arrivalUS(leg.from)
+                    if nearBorder(leg.from) && fare > 0 {
+                        items += [("US ticket tax (\(pct.formatted())%)", fare * pct / 100, nil), ("US flight segment fee", jnum(us["segment"]), nil)]
+                    }
+                } else {
+                    items += leaveFees(leg.from, mi, leg.to)
+                }
+            }
+            lines.append(Line(from: leg.from, to: leg.to, mi: mi, zone: zone, level: lvl, fare: fare, items: items,
+                              free: mode == "delta" && items.isEmpty))
+        }
+        let fares = lines.reduce(0.0) { $0 + $1.fare }, taxes = lines.reduce(0.0) { $0 + $1.taxes }
+        return (lines, fares, taxes, fares + taxes)
+    }
+}

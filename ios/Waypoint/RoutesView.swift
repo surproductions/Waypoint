@@ -2,9 +2,10 @@ import SwiftUI
 
 /// Routes tab, native: from / to / date / stops → the same /api/search as the website (AirLabs routes checked
 /// against the airline's dated schedule, or Google Flights when AirLabs is used up). Tap a result for the
-/// flight; swipe or long-press to add the whole trip to Home. The website's extra Routes views (Anywhere,
-/// Shared loads, Cost) are one tap away in the ⋯ menu.
+/// flight; long-press to add the whole trip to Home. The switch on top opens the other Routes views (Anywhere,
+/// Cost, Shared loads) right here, natively (NativeModes.swift).
 struct RoutesView: View {
+    @EnvironmentObject private var app: AppState
     @AppStorage("wp.homeAirport") private var homeCode = ""
     @AppStorage("wp.routes.to") private var lastTo = ""
     @State private var from = ""
@@ -17,7 +18,7 @@ struct RoutesView: View {
     @State private var error: String?
     @State private var note: String?
     @State private var added = 0
-    @State private var webMode: String?
+    @State private var mode = "routes"
     // The website's extra search options.
     @State private var roundTrip = false
     @State private var returnDate = Date().addingTimeInterval(86400)
@@ -43,29 +44,47 @@ struct RoutesView: View {
                 .padding(.top, 8)
             } content: {
                 VStack(alignment: .leading, spacing: 16) {
-                    // Same switch as the website: the other three open the website's own views.
+                    // Same switch as the website; every view opens right here, under it.
                     ModeSwitch(items: [("routes", "Routes"), ("anywhere", "Anywhere"), ("cost", "Cost"), ("loads", "Shared loads")],
-                               selected: "routes") { m in if m != "routes" { webMode = m } }
-                    form
-                    if let note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4) }
-                    if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad).padding(.horizontal, 4) }
-                    results
-                    backResults
+                               selected: mode) { m in withAnimation(.snappy) { mode = m } }
+                    switch mode {
+                    case "anywhere":
+                        AnywhereView { f, t, d in
+                            from = f; to = t; date = d; stops = 0; roundTrip = false
+                            withAnimation(.snappy) { mode = "routes" }
+                            Task { await search() }
+                        }
+                    case "cost": CostView()
+                    case "loads": SharedLoadsView { path.append($0) }
+                    default:
+                        form
+                        if let note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4) }
+                        if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad).padding(.horizontal, 4) }
+                        results
+                        backResults
+                    }
                 }
             }
-            .keyboardDone("Search") { Task { await search() } }
+            .keyboardDone(mode == "routes" ? "Search" : nil) { Task { await search() } }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
-            .navigationDestination(isPresented: Binding(get: { webMode != nil }, set: { if !$0 { webMode = nil } })) {
-                WebTab(page: "routes", title: ["anywhere": "Where can I go?", "cost": "Cost", "loads": "Shared loads"][webMode ?? ""] ?? "Routes",
-                       query: ["rmode": webMode ?? "routes"])
-            }
             .sensoryFeedback(.success, trigger: added)
             .onAppear {
                 if from.isEmpty { from = homeCode }
                 if to.isEmpty { to = lastTo }
+                takeRoute(app.openRoute)
             }
+            .onChange(of: app.openRoute) { _, r in takeRoute(r) }
         }
+    }
+
+    /// A route handed over by Ask Waypoint ("Find flights"): fill it in and search.
+    private func takeRoute(_ r: [String: String]?) {
+        guard let r, let t = r["to"] else { return }
+        app.openRoute = nil
+        if let f = r["from"], f.count == 3 { from = f } else if from.isEmpty { from = homeCode }
+        to = t; date = Date(); stops = 0; roundTrip = false; mode = "routes"; path = []
+        Task { await search() }
     }
 
     // MARK: form

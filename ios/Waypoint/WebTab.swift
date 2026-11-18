@@ -51,6 +51,8 @@ enum WebCookies {
 extension Notification.Name {
     static let wpTheme = Notification.Name("wpTheme")
     static let wpClock = Notification.Name("wpClock")
+    /// Ask Waypoint (in its sheet) was closed, or wants a screen opened: userInfo["open"] = link or "".
+    static let wpCloseAsk = Notification.Name("wpCloseAsk")
 }
 
 /// The web page posts { theme, homeAirport } here (app.jsx); a weak hop avoids a retain cycle.
@@ -146,6 +148,10 @@ private struct WebPage: UIViewRepresentable {
         // The site's Appearance and home airport, so the app's own screens match.
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
             guard let body = m.body as? [String: Any] else { return }
+            if body["closeAsk"] as? Bool == true {
+                NotificationCenter.default.post(name: .wpCloseAsk, object: nil, userInfo: ["open": body["open"] as? String ?? ""])
+                return
+            }
             if let t = body["theme"] as? String, ["system", "light", "dark"].contains(t) {
                 UserDefaults.standard.set(t, forKey: "wp.theme")
             }

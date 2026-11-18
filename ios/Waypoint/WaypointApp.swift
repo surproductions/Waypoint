@@ -44,6 +44,8 @@ final class AppState: ObservableObject {
     @Published var phase: Phase = .loading
     @Published var tab: AppTab = .home
     @Published var openFlight: FlightRef?
+    /// Routes to search (from Ask Waypoint's "Find flights"): from, to.
+    @Published var openRoute: [String: String]?
     @Published var webReload = 0
     /// Feedback, the survey or the beta welcome, shown over Home (from the BETA label or a notification's link).
     @Published var betaSheet: BetaSheet?
@@ -106,6 +108,7 @@ final class AppState: ObservableObject {
             tab = .requests
         } else if q["tab"] == "routes" {
             tab = .routes
+            if let t = q["to"], t.count == 3 { openRoute = ["from": q["from"] ?? "", "to": t] }
         } else if q["tab"] == "map" {
             tab = .map
         } else if q["tab"] == "flight" {

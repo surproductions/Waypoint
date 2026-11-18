@@ -682,9 +682,17 @@ iPhone (often saved to the Home Screen).
   for Appearance / Time format, fieldBox() inputs, CardRow rows); Home's profile picture opens ProfileSheet (not a
   system Menu). AskButton (chat bubble, Screen.swift) sits in every tab's blue top like the website and opens the
   website's Ask Waypoint in a sheet (WebTab ?ask=1). Routes and Flights start with the website's switches
-  (ModeSwitch: Routes / Anywhere / Cost / Shared loads → WebTab ?rmode=; Flight / Departures / Arrivals / My flights →
-  ?fmode=); native Routes also has Round trip, Leaving after (after=HH:MM), Arriving by (arriveBy=). The website's goUrl
-  handles ask=1, fmode= and rmode= (event wp-rmode).
+  (ModeSwitch: Routes / Anywhere / Cost / Shared loads; Flight / Departures / Arrivals / My flights). Every mode is
+  native and opens in place under the switch, no pushed web page (NativeModes.swift: BoardView = /api/departures|arrivals
+  with time chips, after/before, filter, "Show N earlier", boardStatus pills, gates, standby tag; MyFlightsView = the
+  synced 'flown' list as raw JSON, stats, Flights / Places / Aircraft, add by flight lookup (flownFromLeg fields), remove
+  asks first; AnywhereView = /api/anywhere, a tap fills Routes and searches; SharedLoadsView = LoadsFeed, From / day /
+  waiting filters, best chance first; CostView = a port of estimateCost on /api/cost-tables + "Know the real price?" →
+  /api/cost-quote). Keep them in step with the website's versions. Native Routes also has Round trip, Leaving after
+  (after=HH:MM), Arriving by (arriveBy=). The website's goUrl still handles ask=1, fmode= and rmode= (event wp-rmode).
+  Ask Waypoint stays the website's chat in a sheet, but inside it (ASK_SHEET, askInApp in app.jsx) the ✕, "open this
+  flight", screen links, Help and "Find flights" post { closeAsk, open } to the app (wpCloseAsk): the sheet closes and
+  AppState.open shows the native screen (routes with from/to → AppState.openRoute, RoutesView searches).
 - Notifications in the app: NotificationPrompt shows once after sign-in (wp.notifyAsked) before iPhone's
   own question; profile picture → Notifications (NotificationSettingsView): on/off for this iPhone (off =
   DELETE /api/apns/register/<token>, wp.notify), "Send a test notification" (POST /api/apns/test when

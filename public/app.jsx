@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.156';
+const APP_VERSION = '2026-10-03.157';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -7353,6 +7353,13 @@ const A2HS_KEY = 'wp.a2hs';
 // Inside the iPhone app (ios/: a WKWebView that adds "WaypointApp/" to its user agent) the native app
 // has its own tab bar, maps, alerts and Live Activities, so the web tab bar and Home Screen guide hide.
 const IN_APP = typeof navigator !== 'undefined' && /WaypointApp\//.test(navigator.userAgent);
+// Ask Waypoint opened from the iPhone app (?ask=1 in its chat sheet): closing it, or going to a screen or flight,
+// closes the app's sheet and opens the app's own native screen instead of the website's.
+const ASK_SHEET = IN_APP && typeof location !== 'undefined' && new URLSearchParams(location.search).has('ask');
+function askInApp(url) {
+  if (!ASK_SHEET) return false;
+  try { window.webkit?.messageHandlers?.wp?.postMessage({ closeAsk: true, open: url || '' }); return true; } catch { return false; }
+}
 if (IN_APP) {
   document.documentElement.classList.add('in-app');
   try {
@@ -9845,13 +9852,15 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       {notesOpen && <NotificationPanel inbox={notes} onClose={() => setNotesOpen(false)}
         onGo={url => { setNotesOpen(false); goUrl(url); }} />}
       {assistOpen && (
-        <Assistant settings={settings} chat={assistChat} setChat={setAssistChat} onClose={() => setAssistOpen(false)}
-          onGo={t => { setAssistOpen(false); if (t === 'flight') setFlightMode('flight'); setTab(t); window.scrollTo(0, 0); }}
-          onOpenFlight={seg => openFlight(seg.flight, seg.date, seg)} onAddPlan={addToPlan} inPlan={inPlan}
+        <Assistant settings={settings} chat={assistChat} setChat={setAssistChat}
+          onClose={() => { if (askInApp(null)) return; setAssistOpen(false); }}
+          onGo={t => { if (askInApp(`/?tab=${t}`)) return; setAssistOpen(false); if (t === 'flight') setFlightMode('flight'); setTab(t); window.scrollTo(0, 0); }}
+          onOpenFlight={seg => { if (askInApp(`/?flight=${encodeURIComponent(seg.flight)}&date=${seg.date}`)) return; openFlight(seg.flight, seg.date, seg); }}
+          onAddPlan={addToPlan} inPlan={inPlan}
           onAsk={seg => askLoads(seg).then(() => refreshLoads(true))}
           savedTrips={savedTrips} onSaveTrip={saveTrip}
-          onFindFlights={code => { setAssistOpen(false); openExplore({ from: settings.homeAirport, to: code, date: todayISO() }); }}
-          onHelp={q => { setAssistOpen(false); openHelp({ q }); }} />
+          onFindFlights={code => { if (askInApp(`/?tab=routes&from=${settings.homeAirport || ''}&to=${code}`)) return; setAssistOpen(false); openExplore({ from: settings.homeAirport, to: code, date: todayISO() }); }}
+          onHelp={q => { if (askInApp('/?tab=help')) return; setAssistOpen(false); openHelp({ q }); }} />
       )}
       {quickAdd && (
         <QuickAdd settings={settings} onAdd={addToPlan} inPlan={inPlan} onClose={() => setQuickAdd(false)}
