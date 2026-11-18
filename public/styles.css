@@ -2525,3 +2525,6 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 .auth-help { margin-top: 12px; text-align: left; }
 .auth-help .ph-q > button { font-size: 16px; }
 .auth-help .ph-contact { padding: 16px; }
+/* Inside the iPhone app the native screen already has the profile picture, greeting, Ask and bell. */
+.in-app .hero-bar { display: none; }
+.in-app .hero:not(.hero-home) { padding-bottom: 36px; }
