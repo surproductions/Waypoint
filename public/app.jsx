@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.152';
+const APP_VERSION = '2026-10-03.153';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -5727,8 +5727,13 @@ function LoadsBoard({ settings, onPrefillRequest }) {
               <option value="soon">Leaving soonest</option>
               <option value="recent">Newest loads</option>
             </select></label>
-          <label className="check"><input type="checkbox" checked={f.waiting} onChange={e => up({ waiting: e.target.checked })} />
-            Include flights waiting for loads</label>
+          {/* Same shape as Sort by (small label, then a 50px box), so the two line up. */}
+          <div className="field">
+            <span id="lb-waiting">Waiting for loads</span>
+            <label className="check box-check"><input type="checkbox" checked={f.waiting} aria-describedby="lb-waiting"
+              aria-label="Include flights waiting for loads" onChange={e => up({ waiting: e.target.checked })} />
+              Show them</label>
+          </div>
         </div>
       </section>
       {feed == null && <Loading text="Loading shared loads…" />}

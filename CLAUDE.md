@@ -320,6 +320,8 @@ iPhone (often saved to the Home Screen).
   (LoadsBoard: filters, best-chance sort) read the Requests feed via useLoadsFeed (one
   fetch a minute at most). POST /api/requests/loads shares loads without a request.
   Chance colors come from open seats minus the standby list (green ≥5, yellow 0–4, red <0).
+  LoadsBoard's "Waiting for loads" choice (f.waiting) is shaped like Sort by beside it (small label, then a 50px
+  box, .check.box-check "Show them"), so the two boxes line up instead of a two-line check pill.
 - lib/engine.js: routes (AirLabs weekly patterns), codeshare dedupe onto the
   operating flight (regional carriers shown under their mainline brand via
   REGIONAL_BRANDS), connection search up to 3 stops with Pareto pruning.

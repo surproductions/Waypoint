@@ -2418,3 +2418,7 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 .one-line-meter > * { flex: none; }
 .chip.more-chip { color: var(--airway); font-weight: 600; background: var(--airway-soft); border-color: transparent; }
 .place-chip { white-space: nowrap; }
+/* A check box beside a 50px box (Shared loads → "Waiting for loads"): the same height, one line. */
+.check.box-check { width: 100%; height: 50px; margin-top: 0; padding: 0 14px 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.field > span + .check.box-check { margin-top: 0; }
+.row div.field > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
