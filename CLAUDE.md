@@ -695,6 +695,26 @@ iPhone (often saved to the Home Screen).
   Ask Waypoint stays the website's chat in a sheet, but inside it (ASK_SHEET, askInApp in app.jsx) the ✕, "open this
   flight", screen links, Help and "Find flights" post { closeAsk, open } to the app (wpCloseAsk): the sheet closes and
   AppState.open shows the native screen (routes with from/to → AppState.openRoute, RoutesView searches).
+- App parity, round 2 (Nov 2026, HomeExtras.swift; the user asked that nothing on the website be missing from the app):
+  Home: under each option Loads + OptionMenu (I flew this → Flown.add into the synced 'flown' list, Estimate check marks
+  Got on / Didn't get on in UserDefaults wp.marks only, Open flight details, Make first choice / Move up / Move down,
+  Remove), PlanBBox (optionTrouble on the first choice: cancelled, 30+ late, missed connection → "Find other flights"),
+  the trip menu adds Estimate cost (AppState.costRequest → Routes Cost prefilled), "Checklist, companions and alerts"
+  (TripMoreSheet: CHECK_DEFAULTS + own items in plans[].checklist with Calendar links to /api/ics, companions via
+  /api/companions/send|notify into plans[].companions, the alerts switch), Update every flight now; "Select" next to
+  Your trips (SelectDeleteSheet: options or whole trips, Select all, one confirmation); EstimateCheck summary; ?trip=<id>
+  → SharedTripSheet (GET /api/companions/trip/:id, Add to my Home). Phone alerts: TripAlerts.sync keeps one /api/watch
+  per Home trip with { app: true } and no browser subscription (wp.appWatches key → {id, sig}; wp.autoAlerts, only when
+  notifications are allowed); alerts.run sends those through the bell (inbox → Apple push) and skips web push; a `told`
+  set stops a second bell note when the website and the app watch the same trip. Flight screen: FlightExtras = I flew
+  this, Alert me (one-flight app watch, wp.flightAlerts), Remind me (/api/ics 3 h before), Check live price +
+  "Alert me if it drops" (/api/farewatch). Settings: phone alerts switch, Price watches (PriceWatchesView), Connections
+  (SearchSettingsPanel, wp.s.* → SearchPrefs.params on every /api/search: saver, minConnect, maxLayover, connect,
+  maxAgeDays, hideDeparted, verify, maxHours, breadth) and Hotel nights (wp.s.nights, Hotel & car dates). Departures:
+  By time / By destination. My flights: Year (in review + share text) and add by hand (From/To, aircraft, tail). Map ⋯:
+  native ExploreNativeView (/api/explore, sheet with Find flights → Routes, I've been here → 'visited') and
+  SavedTripsView (synced 'itineraries'); no WebTab left there. Still web inside the app: Ask Waypoint (sheet) and
+  Settings → More settings (Face ID/passkeys can't work in the app, admin tools).
 - Notifications in the app: NotificationPrompt shows once after sign-in (wp.notifyAsked) before iPhone's
   own question; profile picture → Notifications (NotificationSettingsView): on/off for this iPhone (off =
   DELETE /api/apns/register/<token>, wp.notify), "Send a test notification" (POST /api/apns/test when

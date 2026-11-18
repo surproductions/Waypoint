@@ -1,0 +1,924 @@
+import SwiftUI
+import UIKit
+import UserNotifications
+
+/// The website's remaining Home, flight and Map tools, native: option actions (I flew this, Got on, Move up,
+/// Make first choice), checklist, travel companions, Plan B, cost estimate, phone alerts for trips on Home,
+/// "Alert me" / "Remind me" / live price on a flight, a trip a companion sent, Explore and Saved trips.
+
+// MARK: - Editing the synced lists (raw JSON, so fields the app doesn't know survive)
+
+enum SyncEdit {
+    static func list(_ name: String) async throws -> [[String: Any]] {
+        let raw = try await API.shared.json("api/sync", ["have": ""]) as? [String: Any]
+        return (((raw?["lists"] as? [String: Any])?[name] as? [String: Any])?["v"] as? [[String: Any]]) ?? []
+    }
+    static func save(_ name: String, _ v: [[String: Any]]) async throws {
+        let _: Empty = try await API.shared.send("api/sync/\(name)", method: "PUT", body: ["v": v])
+    }
+    /// Change one trip on Home. Return false from `change` to delete the trip.
+    static func trip(_ key: String, _ change: (inout [String: Any]) -> Bool) async throws {
+        var plans = try await list("plans")
+        guard let i = plans.firstIndex(where: { ($0["key"] as? String) == key }) else {
+            throw APIError(message: "This trip isn't on Home anymore.")
+        }
+        var p = plans[i]
+        if change(&p) { plans[i] = p } else { plans.remove(at: i) }
+        try await save("plans", plans)
+    }
+    static func rawTrip(_ key: String) async -> [String: Any]? {
+        try? await list("plans").first { ($0["key"] as? String) == key }
+    }
+}
+
+/// My flights entries, the same fields as the website's flownFromLeg / flownFromSeg.
+enum Flown {
+    static func entry(_ seg: Segment, leg: Leg?) -> [String: Any] {
+        let ac = leg?.aircraft
+        var e: [String: Any] = [
+            "flight": seg.flight, "airline": seg.airlineCode, "date": seg.date, "dep": seg.dep, "arr": seg.arr,
+            "time": leg?.airlineSchedule?.schedDep ?? seg.time ?? "", "arrTime": leg?.airlineSchedule?.schedArr ?? seg.arrTime ?? "",
+            "aircraft": ["type": ac?.type ?? "", "name": ac?.name ?? "", "reg": ac?.reg ?? "", "engine": ac?.engine ?? ""],
+            "added": Date().timeIntervalSince1970 * 1000,
+        ]
+        if let d = leg?.duration { e["duration"] = d }
+        else if let a = seg.depAbs, let b = seg.arrAbs { e["duration"] = ((b - a) / 60000).rounded() }
+        return e
+    }
+    private static func id(_ d: [String: Any]) -> String { "\(d["flight"] as? String ?? "")|\(d["date"] as? String ?? "")|\(d["dep"] as? String ?? "")" }
+    /// Adds the flights not saved yet; returns how many were new.
+    @discardableResult static func add(_ segs: [Segment]) async throws -> Int {
+        var list = try await SyncEdit.list("flown")
+        var added = 0
+        for s in segs {
+            let leg = try? await FlightCache.shared.leg(s.ref)
+            let e = entry(s, leg: leg)
+            if list.contains(where: { id($0) == id(e) }) { continue }
+            list.append(e); added += 1
+        }
+        if added > 0 { try await SyncEdit.save("flown", list); Usage.track("log:add") }
+        return added
+    }
+    static func has(_ segs: [Segment]) async -> Bool {
+        guard let list = try? await SyncEdit.list("flown") else { return false }
+        return segs.allSatisfy { s in list.contains { id($0) == "\(s.flight)|\(s.date)|\(s.dep)" } }
+    }
+}
+
+/// Estimate check: "Got on" / "Didn't get on", kept on this iPhone only (never sent), like the website's marks.
+enum Marks {
+    static let key = "wp.marks"
+    static func all() -> [String: String] {
+        (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
+    }
+    static func get(_ s: Segment) -> String? { all()["\(s.flight)|\(s.date)"] }
+    static func set(_ s: Segment, _ v: String?) {
+        var m = all()
+        m["\(s.flight)|\(s.date)"] = v
+        UserDefaults.standard.set(m, forKey: key)
+    }
+}
+
+// MARK: - Phone alerts for trips on Home (the website's autoAlerts, sent as Apple pushes through the bell)
+
+enum TripAlerts {
+    private static let key = "wp.appWatches" // trip key → { id, sig }
+    static var on: Bool { UserDefaults.standard.object(forKey: "wp.autoAlerts") as? Bool ?? true }
+
+    private static func stored() -> [String: [String: String]] {
+        (UserDefaults.standard.dictionary(forKey: key) as? [String: [String: String]]) ?? [:]
+    }
+
+    /// One watch per trip, kept in step with Home; watches for trips that left Home are deleted.
+    static func sync(_ plans: [Plan]) async {
+        var map = stored()
+        let allowed = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized
+        let wanted = on && allowed && UserDefaults.standard.object(forKey: "wp.notify") as? Bool != false
+        let keep = Set(wanted ? plans.map(\.key) : [])
+        for (k, v) in map where !keep.contains(k) {
+            if let id = v["id"] { let _: Empty? = try? await API.shared.send("api/watch/\(id)", method: "DELETE") }
+            map[k] = nil
+        }
+        if wanted, let raw = try? await SyncEdit.list("plans") {
+            for p in raw {
+                guard let k = p["key"] as? String, keep.contains(k) else { continue }
+                let options = (p["options"] as? [[String: Any]]) ?? []
+                let sig = options.map { (($0["segments"] as? [[String: Any]]) ?? []).map { "\($0["flight"] ?? "")@\($0["date"] ?? "")" }.joined(separator: ">") }.joined(separator: "|")
+                if map[k]?["sig"] == sig { continue }
+                let plan: [String: Any] = ["title": p["title"] ?? k, "options": options.map { ["segments": $0["segments"] ?? []] }]
+                var body: [String: Any] = ["app": true, "plan": plan]
+                if let id = map[k]?["id"] { body["id"] = id }
+                struct R: Decodable { let id: String }
+                if let r: R = try? await API.shared.send("api/watch", body: body) { map[k] = ["id": r.id, "sig": sig] }
+            }
+        }
+        UserDefaults.standard.set(map, forKey: key)
+    }
+}
+
+// MARK: - One option's actions (the website's ••• menu and press-and-hold)
+
+struct OptionMenu: View {
+    let plan: Plan
+    let index: Int
+    let changed: () async -> Void
+    let onRemove: () -> Void
+    let onOpen: (FlightRef) -> Void
+    @State private var note: String?
+
+    private var option: TripOption { plan.options[index] }
+
+    var body: some View {
+        Menu {
+            Button { Task { await flew() } } label: { Label("I flew this", systemImage: "checkmark.seal") }
+            Menu {
+                ForEach(option.segments, id: \.self) { s in
+                    Button { Marks.set(s, Marks.get(s) == "on" ? nil : "on") } label: {
+                        Label("Got on \(s.flight)", systemImage: Marks.get(s) == "on" ? "checkmark.circle.fill" : "circle")
+                    }
+                    Button { Marks.set(s, Marks.get(s) == "off" ? nil : "off") } label: {
+                        Label("Didn't get on \(s.flight)", systemImage: Marks.get(s) == "off" ? "xmark.circle.fill" : "circle")
+                    }
+                }
+            } label: { Label("Estimate check (only on this iPhone)", systemImage: "chart.bar") }
+            if let s = option.segments.first {
+                Button { onOpen(s.ref) } label: { Label("Open flight details", systemImage: "airplane") }
+            }
+            if plan.options.count > 1 {
+                Divider()
+                if index > 0 {
+                    Button { Task { await move(to: 0) } } label: { Label("Make first choice", systemImage: "star") }
+                    Button { Task { await move(to: index - 1) } } label: { Label("Move up", systemImage: "arrow.up") }
+                }
+                if index < plan.options.count - 1 {
+                    Button { Task { await move(to: index + 1) } } label: { Label("Move down", systemImage: "arrow.down") }
+                }
+            }
+            Divider()
+            Button(role: .destructive, action: onRemove) { Label("Remove", systemImage: "trash") }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "ellipsis")
+                Text(note ?? "More").lineLimit(1)
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 14).frame(height: 36)
+            .background(Color.secondary.opacity(0.1), in: .capsule)
+        }
+        .foregroundStyle(.primary)
+    }
+
+    private var flights: [String] { option.segments.map(\.flight) }
+
+    private func flew() async {
+        do {
+            let n = try await Flown.add(option.segments)
+            note = n > 0 ? "Saved to My flights" : "Already in My flights"
+            Haptic.success()
+        } catch { note = "Couldn't save" }
+    }
+
+    private func move(to j: Int) async {
+        do {
+            try await SyncEdit.trip(plan.key) { p in
+                var o = (p["options"] as? [[String: Any]]) ?? []
+                guard let i = o.firstIndex(where: { (($0["segments"] as? [[String: Any]]) ?? []).map { $0["flight"] as? String ?? "" } == flights }),
+                      o.indices.contains(j) else { return true }
+                let item = o.remove(at: i)
+                o.insert(item, at: j)
+                p["options"] = o
+                return true
+            }
+            await changed()
+        } catch { note = "Couldn't move" }
+    }
+}
+
+// MARK: - Plan B (the website's optionTrouble on the first choice)
+
+struct PlanBBox: View {
+    let plan: Plan
+    @EnvironmentObject private var app: AppState
+    @State private var why: String?
+    @State private var at: String?
+
+    var body: some View {
+        Group {
+            if let why {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Plan B: \(why)", systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.warn)
+                    Text(plan.options.count > 1 ? "Your backups are below. Check their loads before you switch." : "Look for other flights to \(last ?? "your destination").")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if let last {
+                        Button { app.openRoute = ["from": at ?? plan.options.first?.segments.first?.dep ?? "", "to": last]; app.tab = .routes } label: {
+                            Label("Find other flights \(at ?? plan.options.first?.segments.first?.dep ?? "") → \(last)", systemImage: "magnifyingglass")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .buttonStyle(.glass)
+                    }
+                }
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.warn.opacity(0.12), in: .rect(cornerRadius: 18))
+            }
+        }
+        .task { await check() }
+    }
+
+    private var last: String? { plan.options.first?.segments.last?.arr }
+
+    private func check() async {
+        guard let segs = plan.options.first?.segments, segs.contains(where: \.inLiveWindow) else { return }
+        for (k, s) in segs.enumerated() where s.inLiveWindow {
+            guard let leg = try? await FlightCache.shared.leg(s.ref) else { continue }
+            let st = (leg.status ?? "").lowercased()
+            if st.hasPrefix("cancel") { why = "\(s.flight) is cancelled"; at = s.dep; return }
+            let flying = ["active", "en-route", "started", "landed", "arrived"].contains(st)
+            if k + 1 < segs.count, let nd = segs[k + 1].depAbs, let lands = leg.arrAbs, (nd - lands) / 60000 < 0 {
+                why = "the connection in \(s.arr) will likely be missed"; at = s.arr; return
+            }
+            let late = Int((flying ? leg.times?.arrDelay : leg.times?.depDelay) ?? 0)
+            if late >= 30 { why = flying ? "\(s.flight) is landing \(late) min late" : "\(s.flight) is \(late) min late"; at = s.dep; return }
+        }
+    }
+}
+
+// MARK: - Checklist, companions, alerts and more (the website's More ••• fold-out)
+
+struct TripMoreSheet: View {
+    let plan: Plan
+    let changed: () async -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var done: [String: Bool] = [:]
+    @State private var custom: [[String: Any]] = []
+    @State private var companions: [[String: Any]] = []
+    @State private var newItem = ""
+    @State private var email = ""
+    @State private var msg: String?
+    @State private var busy = false
+    @State private var abroad = false
+    @State private var tellWhat: String?
+    @State private var tellFlight = ""
+    @AppStorage("wp.autoAlerts") private var autoAlerts = true
+
+    private static let defaults: [(id: String, text: String, hours: Double, abroad: Bool)] = [
+        ("list", "List for the flight on your employee travel site", 24, false),
+        ("checkin", "Check in", 24, false),
+        ("dress", "Check the dress code and pack light (carry-on only is easier on standby)", 18, false),
+        ("docs", "Passport and any visa or entry forms", 48, true),
+        ("loads", "Check loads again and pick your backups", 4, false),
+        ("leave", "Leave for the airport", 2.5, false),
+    ]
+
+    private var first: Segment? { plan.options.first?.segments.first }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Panel(title: "Checklist") {
+                        let items = Self.defaults.filter { !$0.abroad || abroad }.map { (id: $0.id, text: $0.text, hours: Optional($0.hours), custom: false) }
+                            + custom.map { (id: $0["id"] as? String ?? "", text: $0["text"] as? String ?? "", hours: Optional<Double>.none, custom: true) }
+                        Text("\(items.filter { done[$0.id] == true }.count) of \(items.count) done").font(.footnote).foregroundStyle(.secondary)
+                        ForEach(items, id: \.id) { i in
+                            HStack(alignment: .top, spacing: 10) {
+                                Button { done[i.id] = !(done[i.id] ?? false); Task { await saveChecklist() } } label: {
+                                    Image(systemName: done[i.id] == true ? "checkmark.circle.fill" : "circle")
+                                        .font(.title3).foregroundStyle(done[i.id] == true ? Color.accentColor : .secondary)
+                                }
+                                .buttonStyle(.plain)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(i.text).strikethrough(done[i.id] == true).foregroundStyle(done[i.id] == true ? .secondary : .primary)
+                                    HStack(spacing: 12) {
+                                        if let h = i.hours, let d = first?.depAbs {
+                                            let when = Date(timeIntervalSince1970: d / 1000 - h * 3600)
+                                            Text(when.formatted(.dateTime.weekday(.abbreviated).hour().minute())).font(.caption).foregroundStyle(.secondary)
+                                            if when > Date(), let url = reminderURL(hours: h, what: i.text) {
+                                                Button { UIApplication.shared.open(url) } label: { Label("Calendar", systemImage: "calendar.badge.plus") }.font(.caption)
+                                            }
+                                        }
+                                        if i.custom {
+                                            Button("Remove") { custom.removeAll { ($0["id"] as? String) == i.id }; Task { await saveChecklist() } }.font(.caption)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            TextField("Add your own", text: $newItem).fieldBox()
+                            Button("Add") {
+                                let t = newItem.trimmingCharacters(in: .whitespaces)
+                                guard !t.isEmpty else { return }
+                                custom.append(["id": "c" + String(Int(Date().timeIntervalSince1970 * 1000), radix: 36), "text": String(t.prefix(80)), "custom": true])
+                                newItem = ""
+                                Task { await saveChecklist() }
+                            }
+                            .buttonStyle(.glass)
+                        }
+                    }
+
+                    Panel(title: "Travel companions") {
+                        if !companions.isEmpty {
+                            Text("Traveling with " + companions.compactMap { $0["name"] as? String }.joined(separator: ", ")).font(.subheadline)
+                            HStack(spacing: 8) {
+                                Button("I got on") { tellFlight = first?.flight ?? ""; tellWhat = "on" }.buttonStyle(.glassProminent)
+                                Button("Didn't get on") { tellFlight = first?.flight ?? ""; tellWhat = "missed" }.buttonStyle(.glass)
+                            }
+                        }
+                        Text(companions.isEmpty ? "Send this trip to someone you're traveling with. It lands in their notifications and one tap adds it to their Home." : "Add another companion")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            TextField("Their Waypoint email", text: $email)
+                                .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox()
+                            Button(busy ? "Sending…" : "Send") { Task { await sendCompanion() } }
+                                .buttonStyle(.glassProminent).disabled(busy || !email.contains("@"))
+                        }
+                    }
+
+                    Panel(title: "Phone alerts") {
+                        Toggle("Alerts for every flight on Home", isOn: $autoAlerts)
+                            .onChange(of: autoAlerts) { _, _ in Task { await changed() } }
+                        Text("Delays, gate changes, cancellations and tight connections, as notifications on this iPhone. Turn notifications on in your profile → Notifications.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let msg { Text(msg).font(.footnote).foregroundStyle(.secondary) }
+                }
+                .padding(16)
+            }
+            .screen()
+            .navigationTitle("Trip tools")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .alert(tellWhat == "on" ? "Which flight did you get on?" : "Which flight didn't you get on?",
+                   isPresented: Binding(get: { tellWhat != nil }, set: { if !$0 { tellWhat = nil } })) {
+                TextField("Flight", text: $tellFlight).textInputAutocapitalization(.characters)
+                Button("Tell them") { let w = tellWhat ?? "on"; Task { await tell(w) } }
+                Button("Cancel", role: .cancel) {}
+            }
+            .task { await load() }
+        }
+    }
+
+    private func reminderURL(hours: Double, what: String) -> URL? {
+        guard let s = first, let d = s.depAbs else { return nil }
+        let start = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: d / 1000 - hours * 3600))
+        let title = "\(what): \(s.flight) \(s.dep)-\(s.arr) \(s.time.map { Clock.show($0) } ?? "")"
+        let notes = "\(s.flight) departs \(s.dep) \(Day.pretty(s.date)) \(s.time.map { Clock.show($0) } ?? "") for \(s.arr). Open Waypoint or your employee travel site."
+        return API.shared.url("api/ics", ["start": start, "title": title, "notes": notes, "minutes": "15"])
+    }
+
+    private func load() async {
+        if let p = await SyncEdit.rawTrip(plan.key) {
+            let c = p["checklist"] as? [String: Any]
+            done = (c?["done"] as? [String: Bool]) ?? [:]
+            custom = (c?["custom"] as? [[String: Any]]) ?? []
+            companions = (p["companions"] as? [[String: Any]]) ?? []
+        }
+        if let a = first?.dep, let b = plan.options.first?.segments.last?.arr,
+           let x = await Airports.shared.get(a), let y = await Airports.shared.get(b) {
+            abroad = !x.country.isEmpty && !y.country.isEmpty && x.country != y.country
+        }
+    }
+
+    private func saveChecklist() async {
+        let d = done, c = custom
+        do { try await SyncEdit.trip(plan.key) { p in p["checklist"] = ["done": d, "custom": c]; return true } }
+        catch { msg = error.localizedDescription }
+    }
+
+    private func sendCompanion() async {
+        busy = true; msg = nil
+        defer { busy = false }
+        struct To: Decodable { let id: String; let name: String }
+        struct R: Decodable { let to: To }
+        guard let raw = await SyncEdit.rawTrip(plan.key) else { msg = "This trip isn't on Home anymore."; return }
+        do {
+            let r: R = try await API.shared.send("api/companions/send", body: ["email": email.trimmingCharacters(in: .whitespaces), "plan": raw])
+            let entry: [String: Any] = ["id": r.to.id, "name": r.to.name]
+            companions = companions.filter { ($0["id"] as? String) != r.to.id } + [entry]
+            let list = companions
+            try await SyncEdit.trip(plan.key) { p in p["companions"] = list; return true }
+            msg = "Sent to \(r.to.name). It's in their notifications."
+            email = ""
+            Haptic.success()
+        } catch { msg = error.localizedDescription }
+    }
+
+    private func tell(_ what: String) async {
+        struct R: Decodable { let sent: Int }
+        do {
+            let r: R = try await API.shared.send("api/companions/notify", body: [
+                "to": companions.compactMap { $0["id"] as? String }, "what": what, "flight": tellFlight.uppercased().trimmingCharacters(in: .whitespaces),
+            ])
+            msg = "Told \(r.sent) companion\(r.sent == 1 ? "" : "s")."
+        } catch { msg = error.localizedDescription }
+    }
+}
+
+// MARK: - Select flights to delete (several options or whole trips at once, one confirmation)
+
+struct SelectDeleteSheet: View {
+    let plans: [Plan]
+    let changed: () async -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var picked: Set<String> = [] // "key" (whole trip) or "key#index"
+    @State private var confirm = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(plans) { p in
+                    Section {
+                        row("Whole trip", p.key)
+                        ForEach(Array(p.options.enumerated()), id: \.offset) { i, o in
+                            row(o.segments.map(\.flight).joined(separator: " + ") + (p.options.count > 1 ? (i == 0 ? " · first choice" : " · backup") : ""), "\(p.key)#\(i)")
+                                .disabled(picked.contains(p.key))
+                        }
+                    } header: { Text(p.title ?? p.key) }
+                }
+                if let error { Text(error).foregroundStyle(Theme.bad) }
+            }
+            .navigationTitle("Select flights to delete")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(picked.count == plans.count ? "None" : "Select all") {
+                        picked = picked.count == plans.count ? [] : Set(plans.map(\.key))
+                    }
+                }
+                ToolbarItem(placement: .bottomBar) {
+                    Button("Delete \(picked.count)", role: .destructive) { confirm = true }.disabled(picked.isEmpty)
+                }
+            }
+            .confirmationDialog("Delete what you picked from Home?", isPresented: $confirm, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) { Task { await delete() } }
+            }
+        }
+    }
+
+    private func row(_ title: String, _ id: String) -> some View {
+        Button {
+            if picked.contains(id) { picked.remove(id) } else { picked.insert(id) }
+        } label: {
+            HStack {
+                Image(systemName: picked.contains(id) ? "checkmark.circle.fill" : "circle").foregroundStyle(Color.accentColor)
+                Text(title).foregroundStyle(.primary)
+            }
+        }
+    }
+
+    private func delete() async {
+        do {
+            var raw = try await SyncEdit.list("plans")
+            for p in plans {
+                guard let i = raw.firstIndex(where: { ($0["key"] as? String) == p.key }) else { continue }
+                if picked.contains(p.key) { raw.remove(at: i); continue }
+                let drop = p.options.indices.filter { picked.contains("\(p.key)#\($0)") }.map { p.options[$0].segments.map(\.flight) }
+                guard !drop.isEmpty else { continue }
+                var o = (raw[i]["options"] as? [[String: Any]]) ?? []
+                o.removeAll { opt in drop.contains((opt["segments"] as? [[String: Any]] ?? []).map { $0["flight"] as? String ?? "" }) }
+                if o.isEmpty { raw.remove(at: i) } else { raw[i]["options"] = o }
+            }
+            try await SyncEdit.save("plans", raw)
+            Haptic.removed()
+            await changed()
+            dismiss()
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+// MARK: - Estimate check summary (Home, only when you've marked flights; never leaves the iPhone)
+
+struct EstimateCheck: View {
+    @State private var marks: [String: String] = [:]
+    var body: some View {
+        Group {
+            if !marks.isEmpty {
+                let on = marks.values.filter { $0 == "on" }.count
+                Panel(title: "Estimate check") {
+                    Text("You got on \(on) of \(marks.count) flight\(marks.count == 1 ? "" : "s") you marked. Mark more with ••• → Estimate check under a flight. Kept only on this iPhone.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .onAppear { marks = Marks.all() }
+    }
+}
+
+// MARK: - A trip a companion sent (?trip=<id>)
+
+struct SharedTripSheet: View {
+    let id: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var from: String?
+    @State private var plan: [String: Any]?
+    @State private var error: String?
+    @State private var added = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let error { Text(error).foregroundStyle(Theme.bad) }
+                    if plan == nil && error == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
+                    if let plan {
+                        Text("\(from ?? "Someone") shared a trip with you").font(.title3.weight(.bold))
+                        Text(plan["title"] as? String ?? "A trip").font(.headline)
+                        ForEach(Array(((plan["options"] as? [[String: Any]]) ?? []).enumerated()), id: \.offset) { i, o in
+                            Panel(title: i == 0 ? "First choice" : "Backup \(i)") {
+                                ForEach(Array(((o["segments"] as? [[String: Any]]) ?? []).enumerated()), id: \.offset) { _, s in
+                                    Text("\(s["flight"] as? String ?? "") · \(s["dep"] as? String ?? "") → \(s["arr"] as? String ?? "") · \(Day.pretty(s["date"] as? String ?? ""))\((s["time"] as? String).map { " · " + Clock.show($0) } ?? "")")
+                                }
+                            }
+                        }
+                        Button { Task { await add() } } label: {
+                            Text(added ? "Added to Home" : "Add to my Home").font(.headline).frame(maxWidth: .infinity).frame(height: 30)
+                        }
+                        .buttonStyle(.glassProminent).disabled(added)
+                    }
+                }
+                .padding(16)
+            }
+            .screen()
+            .navigationTitle("Shared trip")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        do {
+            let raw = try await API.shared.json("api/companions/trip/\(id)") as? [String: Any]
+            from = (raw?["from"] as? [String: Any])?["name"] as? String
+            plan = raw?["plan"] as? [String: Any]
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func add() async {
+        guard var p = plan else { return }
+        do {
+            var plans = try await SyncEdit.list("plans")
+            let key = p["key"] as? String ?? UUID().uuidString
+            p["key"] = key
+            if !plans.contains(where: { ($0["key"] as? String) == key }) { plans.append(p) }
+            try await SyncEdit.save("plans", plans)
+            added = true
+            Haptic.success()
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+// MARK: - Flight screen extras: I flew this, Alert me, Remind me, live price + price watch
+
+struct FlightExtras: View {
+    let ref: FlightRef
+    let leg: Leg
+    @State private var note: String?
+    @State private var flown = false
+    @State private var alertOn = false
+    @State private var price: [String: Any]?
+    @State private var priceBusy = false
+    @State private var priceError: String?
+    @State private var watching = false
+    private static let alertsKey = "wp.flightAlerts" // flight|date → watch id
+
+    private var seg: [String: Any] {
+        var s: [String: Any] = ["flight": ref.flight, "airline": leg.airline, "dep": leg.dep, "arr": leg.arr, "date": ref.date]
+        if let t = leg.depScheduled { s["time"] = t }
+        if let v = leg.depAbs { s["depAbs"] = v }
+        if let v = leg.arrAbs { s["arrAbs"] = v }
+        return s
+    }
+    private var future: Bool { leg.depAbs.map { $0 > Date().timeIntervalSince1970 * 1000 } ?? true }
+    private var k: String { "\(ref.flight)|\(ref.date)" }
+
+    var body: some View {
+        Panel {
+            HStack(spacing: 8) {
+                small(flown ? "Flown" : "I flew this", flown ? "checkmark.seal.fill" : "checkmark.seal") { Task { await flew() } }
+                if future {
+                    small(alertOn ? "Alerts on" : "Alert me", alertOn ? "bell.fill" : "bell") { Task { await toggleAlert() } }
+                    small("Remind me", "calendar.badge.plus") { remind() }
+                }
+            }
+            if future {
+                if let p = price { priceView(p) } else {
+                    Button { Task { await checkPrice() } } label: {
+                        Label(priceBusy ? "Checking…" : "Check live price", systemImage: "dollarsign.circle")
+                            .frame(maxWidth: .infinity).frame(height: 28)
+                    }
+                    .buttonStyle(.glass).disabled(priceBusy)
+                }
+                if let priceError { Text(priceError).font(.footnote).foregroundStyle(.secondary) }
+            }
+            if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
+        }
+        .task {
+            let s = Segment.make(seg)
+            if let s { flown = await Flown.has([s]) }
+            alertOn = (UserDefaults.standard.dictionary(forKey: Self.alertsKey) as? [String: String])?[k] != nil
+        }
+    }
+
+    private func small(_ t: String, _ icon: String, _ a: @escaping () -> Void) -> some View {
+        Button(action: a) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 18, weight: .semibold))
+                Text(t).font(.caption.weight(.semibold)).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity).frame(height: 58)
+            .background(Color.secondary.opacity(0.1), in: .rect(cornerRadius: 16))
+        }
+        .buttonStyle(PressStyle(scale: 0.95)).foregroundStyle(Color.accentColor)
+    }
+
+    private func flew() async {
+        guard let s = Segment.make(seg) else { return }
+        do { let n = try await Flown.add([s]); flown = true; note = n > 0 ? "Saved to My flights." : "Already in My flights."; Haptic.success() }
+        catch { note = error.localizedDescription }
+    }
+
+    private func toggleAlert() async {
+        var map = (UserDefaults.standard.dictionary(forKey: Self.alertsKey) as? [String: String]) ?? [:]
+        if let id = map[k] {
+            let _: Empty? = try? await API.shared.send("api/watch/\(id)", method: "DELETE")
+            map[k] = nil; alertOn = false; note = "Alerts for \(ref.flight) are off."
+        } else {
+            let ok = await Notifications.shared.status() == .authorized
+            if !ok { note = "Turn on notifications first: profile picture → Notifications."; return }
+            struct R: Decodable { let id: String }
+            do {
+                let r: R = try await API.shared.send("api/watch", body: ["app": true, "plan": ["title": "\(ref.flight) \(leg.dep)→\(leg.arr)", "options": [["segments": [seg]]]]])
+                map[k] = r.id; alertOn = true
+                note = "You'll get a notification about delays, gate changes and cancellations for \(ref.flight)."
+                Haptic.success()
+            } catch { note = error.localizedDescription }
+        }
+        UserDefaults.standard.set(map, forKey: Self.alertsKey)
+    }
+
+    private func remind() {
+        guard let d = leg.depAbs else { note = "No departure time yet."; return }
+        let start = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: d / 1000 - 3 * 3600))
+        let t = leg.depScheduled.map { Clock.show($0) } ?? ""
+        let url = API.shared.url("api/ics", ["start": start, "title": "Leave for the airport: \(ref.flight) \(leg.dep)-\(leg.arr) \(t)",
+                                             "notes": "\(ref.flight) departs \(leg.dep) \(Day.pretty(ref.date)) \(t) for \(leg.arr).", "minutes": "15"])
+        UIApplication.shared.open(url)
+    }
+
+    private func checkPrice() async {
+        priceBusy = true; priceError = nil
+        defer { priceBusy = false }
+        do {
+            var req = URLRequest(url: API.shared.url("api/live-price", ["dep": leg.dep, "arr": leg.arr, "date": ref.date, "flights": ref.flight]))
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            let (data, resp) = try await API.shared.session.data(for: req)
+            let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if (resp as? HTTPURLResponse)?.statusCode ?? 0 >= 300 { priceError = obj?["error"] as? String ?? "Couldn't get a price."; return }
+            price = obj
+            Usage.track("price:live")
+        } catch { priceError = "Couldn't reach Waypoint." }
+    }
+
+    @ViewBuilder private func priceView(_ p: [String: Any]) -> some View {
+        let mine = (p["price"] as? NSNumber)?.doubleValue
+        let cheap = (p["cheapest"] as? NSNumber)?.doubleValue
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(mine.map { "$\(Int($0))" } ?? "No price for this flight").font(.title3.weight(.bold))
+                Spacer()
+                if let lvl = (p["insights"] as? [String: Any])?["level"] as? String {
+                    Text("Prices are \(lvl)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+            }
+            if let cheap { Text("Cheapest that day: $\(Int(cheap))").font(.footnote).foregroundStyle(.secondary) }
+            Text("A paid ticket price from Google Flights, not a standby fare.").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                if let l = p["link"] as? String, let u = URL(string: l) {
+                    Button("Open Google Flights") { UIApplication.shared.open(u) }.buttonStyle(.glass)
+                }
+                Button(watching ? "Watching the price" : "Alert me if it drops") { Task { await watchPrice(mine ?? cheap) } }
+                    .buttonStyle(.glass).disabled(watching)
+            }
+        }
+    }
+
+    private func watchPrice(_ last: Double?) async {
+        do {
+            var body: [String: Any] = ["dep": leg.dep, "arr": leg.arr, "date": ref.date, "flights": ref.flight]
+            if let last { body["last"] = last }
+            let _: Empty = try await API.shared.send("api/farewatch", body: body)
+            watching = true
+            note = "We'll tell you if the price drops $10 or more (Settings → Price watches)."
+        } catch { note = error.localizedDescription }
+    }
+}
+
+extension Segment {
+    /// A segment from raw JSON (Home's list, a flight screen).
+    static func make(_ d: [String: Any]) -> Segment? {
+        guard let data = try? JSONSerialization.data(withJSONObject: d) else { return nil }
+        return try? JSONDecoder().decode(Segment.self, from: data)
+    }
+}
+
+// MARK: - Price watches (Settings)
+
+struct PriceWatchesView: View {
+    @State private var list: [[String: Any]] = []
+    @State private var loaded = false
+    var body: some View {
+        List {
+            if loaded && list.isEmpty {
+                Text("No price watches. On a flight, tap Check live price, then Alert me if it drops.").foregroundStyle(.secondary)
+            }
+            ForEach(Array(list.enumerated()), id: \.offset) { _, w in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(w["dep"] as? String ?? "") → \(w["arr"] as? String ?? "") · \(Day.pretty(w["date"] as? String ?? ""))").font(.headline)
+                    Text([((w["flights"] as? [String]) ?? []).joined(separator: ", "), (w["last"] as? NSNumber).map { "last $\($0.intValue)" }]
+                        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .swipeActions {
+                    Button("Delete", role: .destructive) { Task { await remove(w["id"] as? String ?? "") } }
+                }
+            }
+        }
+        .navigationTitle("Price watches")
+        .task { await load() }
+    }
+    private func load() async {
+        if let raw = try? await API.shared.json("api/farewatch") as? [String: Any] { list = (raw["watches"] as? [[String: Any]]) ?? [] }
+        loaded = true
+    }
+    private func remove(_ id: String) async {
+        var req = URLRequest(url: API.shared.url("api/farewatch/\(id)"))
+        req.httpMethod = "DELETE"
+        if case let (data, _)? = try? await API.shared.session.data(for: req),
+           let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { list = (raw["watches"] as? [[String: Any]]) ?? [] }
+    }
+}
+
+// MARK: - Map → Explore (GET /api/explore) and Saved trips (the synced 'itineraries' list)
+
+struct ExploreNativeView: View {
+    @EnvironmentObject private var app: AppState
+    @AppStorage("wp.homeAirport") private var homeCode = ""
+    @State private var data: [String: Any]?
+    @State private var tab = "trending"
+    @State private var open: [String: Any]?
+    @State private var note: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ModeSwitch(items: [("trending", "Trending cities"), ("countries", "Trending countries"), ("top", "Top cities of 2025")], selected: tab) { tab = $0 }
+                if data == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
+                let block = (data?[tab] as? [String: Any]) ?? [:]
+                let list = (block["list"] as? [[String: Any]]) ?? []
+                if let src = block["source"] as? String { Text(src).font(.footnote).foregroundStyle(.secondary) }
+                ForEach(Array(list.enumerated()), id: \.offset) { i, p in
+                    Button { open = p } label: { card(p, i + 1) }.buttonStyle(PressStyle(scale: 0.98))
+                }
+                if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
+                Text("Nobody publishes current visitor numbers, so trending measures travel interest (most-read travel guides). Photos and text from Wikipedia (CC BY-SA).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(16)
+        }
+        .screen()
+        .navigationTitle("Explore")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { data = try? await API.shared.json("api/explore") as? [String: Any]; Usage.track("map:explore") }
+        .sheet(isPresented: Binding(get: { open != nil }, set: { if !$0 { open = nil } })) {
+            if let p = open { sheet(p).presentationDetents([.medium, .large]) }
+        }
+    }
+
+    private func card(_ p: [String: Any], _ n: Int) -> some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: (p["thumb"] as? String).flatMap { URL(string: $0) }) { img in img.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.15) }
+                .frame(width: 72, height: 72).clipShape(.rect(cornerRadius: 14))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(n). \(p["name"] as? String ?? p["city"] as? String ?? "")").font(.headline)
+                Text([p["country"] as? String, p["code"] as? String].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(p["description"] as? String ?? "").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: .rect(cornerRadius: 20)).shadow(color: Theme.shadow, radius: 10, y: 4)
+        .foregroundStyle(.primary)
+    }
+
+    private func sheet(_ p: [String: Any]) -> some View {
+        let code = p["code"] as? String ?? ""
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                AsyncImage(url: (p["image"] as? String).flatMap { URL(string: $0) }) { img in img.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.15) }
+                    .frame(height: 200).frame(maxWidth: .infinity).clipShape(.rect(cornerRadius: 18))
+                Text(p["name"] as? String ?? "").font(.title2.weight(.bold))
+                Text(p["extract"] as? String ?? "").font(.subheadline)
+                if !code.isEmpty && code != homeCode {
+                    Button {
+                        open = nil
+                        app.openRoute = ["from": homeCode, "to": code]; app.tab = .routes
+                    } label: { Label("Find flights \(homeCode.isEmpty ? "" : homeCode + " ")→ \(code)", systemImage: "airplane").frame(maxWidth: .infinity).frame(height: 28) }
+                    .buttonStyle(.glassProminent)
+                }
+                if !code.isEmpty {
+                    Button { Task { await been(p) } } label: { Label("I've been here", systemImage: "mappin.and.ellipse").frame(maxWidth: .infinity).frame(height: 28) }
+                        .buttonStyle(.glass)
+                }
+                if let w = (p["wikipedia"] as? String).flatMap { URL(string: $0) } {
+                    Button("Read more on Wikipedia") { UIApplication.shared.open(w) }.font(.footnote)
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    private func been(_ p: [String: Any]) async {
+        guard let code = p["code"] as? String, let a = await Airports.shared.get(code) else { return }
+        do {
+            var v = try await SyncEdit.list("visited")
+            if !v.contains(where: { ($0["code"] as? String) == code }) {
+                v.append(["code": code, "city": a.city, "name": a.name, "country": a.country,
+                          "lat": a.coordinate.latitude, "lon": a.coordinate.longitude, "added": Date().timeIntervalSince1970 * 1000])
+                try await SyncEdit.save("visited", v)
+            }
+            open = nil
+            note = "Added \(a.city) to your map."
+            Haptic.success()
+        } catch { note = error.localizedDescription }
+    }
+}
+
+struct SavedTripsView: View {
+    @EnvironmentObject private var app: AppState
+    @AppStorage("wp.homeAirport") private var homeCode = ""
+    @State private var list: [[String: Any]] = []
+    @State private var loaded = false
+    @State private var openId: String?
+    @State private var deleting: [String: Any]?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if loaded && list.isEmpty {
+                    Text("No saved trips yet. Ask Waypoint to \"plan a trip\" and save the itineraries you like.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                ForEach(Array(list.enumerated()), id: \.offset) { _, t in idea(t) }
+            }
+            .padding(16)
+        }
+        .screen()
+        .navigationTitle("Saved trips")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { list = (try? await SyncEdit.list("itineraries")) ?? []; loaded = true }
+        .confirmationDialog("Delete this saved trip?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                let id = deleting?["id"] as? String
+                list.removeAll { ($0["id"] as? String) == id }
+                let l = list
+                Task { try? await SyncEdit.save("itineraries", l) }
+                Haptic.removed()
+            }
+        }
+    }
+
+    private func idea(_ t: [String: Any]) -> some View {
+        let id = t["id"] as? String ?? ""
+        let airport = t["airport"] as? String ?? ""
+        let isOpen = openId == id
+        return Panel {
+            Text(t["city"] as? String ?? "").font(.title3.weight(.bold))
+            Text([t["airport"], t["cost"], t["weather"]].compactMap { $0 as? String }.filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.footnote).foregroundStyle(.secondary)
+            if let why = t["why"] as? String { Text(why).font(.subheadline) }
+            if isOpen {
+                ForEach(Array(((t["days"] as? [[String: Any]]) ?? []).enumerated()), id: \.offset) { _, d in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Day \((d["day"] as? NSNumber)?.intValue ?? 0): \(d["title"] as? String ?? "")").font(.subheadline.weight(.semibold))
+                        Text(d["plan"] as? String ?? "").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                if let tip = t["standbyTip"] as? String { Label(tip, systemImage: "airplane").font(.footnote) }
+            }
+            HStack(spacing: 14) {
+                Button(isOpen ? "Hide the plan" : "Day-by-day plan") { withAnimation(.snappy) { openId = isOpen ? nil : id } }
+                if !airport.isEmpty && airport != homeCode {
+                    Button("Flights \(homeCode) → \(airport)") { app.openRoute = ["from": homeCode, "to": airport]; app.tab = .routes }
+                }
+                Spacer()
+                Button("Delete", role: .destructive) { deleting = t }
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+    }
+}

@@ -59,10 +59,10 @@ struct MyMapView: View {
                 ToolbarItem(placement: .topBarTrailing) { AskButton(onBlue: false) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        NavigationLink { WebTab(page: "map", title: "Explore", query: ["mapview": "explore"]) } label: {
+                        NavigationLink { ExploreNativeView() } label: {
                             Label("Explore trending places", systemImage: "sparkles")
                         }
-                        NavigationLink { WebTab(page: "map", title: "Saved trips", query: ["mapview": "trips"]) } label: {
+                        NavigationLink { SavedTripsView() } label: {
                             Label("Saved trips", systemImage: "bookmark")
                         }
                     } label: { Image(systemName: "ellipsis") }

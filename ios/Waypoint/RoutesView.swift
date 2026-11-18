@@ -25,6 +25,7 @@ struct RoutesView: View {
     @State private var note: String?
     @State private var added = 0
     @State private var mode = "routes"
+    @State private var costLegs: [[String: String]]?
     // The website's extra search options.
     @State private var roundTrip = false
     @State private var returnDate = Date().addingTimeInterval(86400)
@@ -60,7 +61,7 @@ struct RoutesView: View {
                             withAnimation(.snappy) { mode = "routes" }
                             Task { await search() }
                         }
-                    case "cost": CostView()
+                    case "cost": CostView(request: costLegs)
                     case "loads": SharedLoadsView { path.append($0) }
                     default:
                         form
@@ -82,7 +83,16 @@ struct RoutesView: View {
                 takeRoute(app.openRoute)
             }
             .onChange(of: app.openRoute) { _, r in takeRoute(r) }
+            .onChange(of: app.costRequest) { _, r in takeCost(r) }
+            .task { takeCost(app.costRequest) }
         }
+    }
+
+    private func takeCost(_ r: [[String: String]]?) {
+        guard let r, !r.isEmpty else { return }
+        app.costRequest = nil
+        costLegs = r; path = []
+        withAnimation(.snappy) { mode = "cost" }
     }
 
     /// A route handed over by Ask Waypoint ("Find flights"): fill it in and search.
@@ -146,7 +156,8 @@ struct RoutesView: View {
                         }
                     }
                 }
-                Text("3+ searches up to 3 connections.").font(.footnote).foregroundStyle(.secondary)
+                Text("\(SearchPrefs.saver ? "Saving requests: searches stop at 1 stop. " : "")3+ searches up to 3 connections, \(SearchPrefs.int("maxHours", 48)) hours max. \(SearchPrefs.connect == "airline" ? "Connections stay on one airline." : SearchPrefs.connect == "alliance" ? "Connections stay within one alliance and its partners." : "Connections can mix any airlines.") Change this in Settings → Connections.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -305,11 +316,12 @@ struct RoutesView: View {
         defer { busy = false }
         lastTo = t
         let iso = Day.iso.string(from: date)
-        let maxStops = String(stops.max() ?? 0)
-        var common = ["maxStops": maxStops, "verify": "1"]
+        let maxStops = String(SearchPrefs.saver ? min(stops.max() ?? 0, 1) : (stops.max() ?? 0))
+        var common = SearchPrefs.params
+        common["maxStops"] = maxStops
         if airline.count == 2 { common["airline"] = airline }
         var q = common.merging(["from": f, "to": t, "date": iso]) { a, _ in a }
-        if Calendar.current.isDateInToday(date) { q["hideDeparted"] = "1" }
+        if !Calendar.current.isDateInToday(date) { q["hideDeparted"] = "0" }
         let hm = DateFormatter(); hm.dateFormat = "HH:mm"; hm.locale = Locale(identifier: "en_US_POSIX")
         if useAfter { q["after"] = hm.string(from: after) }
         if useArrive { q["arriveBy"] = "\(Day.iso.string(from: arriveBy))T\(hm.string(from: arriveBy))" }

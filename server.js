@@ -55,7 +55,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.158';
+const VERSION = '2026-10-03.159';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -1225,9 +1225,11 @@ app.get('/api/push/key', wrap(async (req, res) => {
 }));
 
 app.post('/api/watch', wrap(async (req, res) => {
-  const { id, subscription, plan } = req.body || {};
-  if (!subscription?.endpoint || !plan?.options) throw new HttpError('Missing subscription or plan.');
-  res.json({ id: await alerts.upsert({ id, subscription, plan, user: req.auth?.user?.id }) });
+  const { id, subscription, plan, app: fromApp } = req.body || {};
+  // The iPhone app has no browser subscription: its alerts go to the bell, which sends an Apple push.
+  const uid = req.auth?.user?.id;
+  if (!plan?.options || (!subscription?.endpoint && !(fromApp && uid))) throw new HttpError('Missing subscription or plan.');
+  res.json({ id: await alerts.upsert({ id, subscription: subscription?.endpoint ? subscription : null, plan, user: uid }) });
 }));
 
 app.delete('/api/watch/:id', wrap(async (req, res) => {

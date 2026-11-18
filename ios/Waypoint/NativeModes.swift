@@ -191,6 +191,7 @@ struct BoardView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var showEarlier = false
+    @State private var byDest = false
 
     private static let windows: [(String, String, String)] = [
         ("All day", "", ""), ("Morning", "05:00", "11:59"), ("Afternoon", "12:00", "16:59"),
@@ -319,7 +320,41 @@ struct BoardView: View {
         } else if shown.isEmpty {
             Text("No \(word)s match these filters.").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
         }
-        let groups = Dictionary(grouping: shown) { "\(dayOf($0, q.date))|\(timeOf($0).prefix(2))" }
+        if !arriving && !r.flights.isEmpty {
+            ModeSwitch(items: [("time", "By time"), ("dest", "By destination")], selected: byDest ? "dest" : "time") { byDest = $0 == "dest" }
+        }
+        if byDest && !arriving {
+            let dests = Dictionary(grouping: all) { $0.arr }
+            ForEach(dests.keys.sorted { (dests[$0]?.count ?? 0, $1) > (dests[$1]?.count ?? 0, $0) }, id: \.self) { code in
+                let list = (dests[code] ?? []).sorted { $0.depTime < $1.depTime }
+                rowCard {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(code).font(.headline)
+                            Spacer()
+                            Text("\(list.count) flight\(list.count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(list, id: \.self) { f in
+                                    Button { open(FlightRef(flight: f.flight, date: q.date, dep: q.airport)) } label: {
+                                        VStack(spacing: 1) {
+                                            Text(Clock.show(f.depTime)).font(.subheadline.weight(.bold))
+                                            Text(f.flight).font(.caption2).foregroundStyle(.secondary)
+                                        }
+                                        .padding(.horizontal, 10).padding(.vertical, 6)
+                                        .background(Color.secondary.opacity(isPast(f) ? 0.05 : 0.12), in: .rect(cornerRadius: 10))
+                                        .opacity(isPast(f) ? 0.5 : 1)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let groups = Dictionary(grouping: byDest && !arriving ? [] : shown) { "\(dayOf($0, q.date))|\(timeOf($0).prefix(2))" }
         ForEach(groups.keys.sorted(), id: \.self) { k in
             let parts = k.split(separator: "|").map(String.init)
             Text((parts[0] != q.date ? Day.pretty(parts[0]) + " " : "") + Clock.show("\(parts[1]):00"))
@@ -454,12 +489,13 @@ struct MyFlightsView: View {
                     .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
             }
             if !flown.isEmpty {
-                ModeSwitch(items: [("flights", "Flights"), ("places", "Places"), ("aircraft", "Aircraft")], selected: view) { v in
+                ModeSwitch(items: [("flights", "Flights"), ("places", "Places"), ("aircraft", "Aircraft"), ("year", "Year")], selected: view) { v in
                     withAnimation(.snappy) { view = v }
                 }
                 switch view {
                 case "places": places
                 case "aircraft": aircraft
+                case "year": yearView
                 default: ForEach(sorted.map { id($0) }, id: \.self) { k in if let d = flown.first(where: { id($0) == k }) { flightRow(d) } }
                 }
             }
@@ -544,6 +580,53 @@ struct MyFlightsView: View {
         }
     }
 
+    @State private var year = Calendar.current.component(.year, from: Date())
+
+    /// The website's Year in review: miles, hours, airports, countries, longest, busiest month, favorite plane.
+    @ViewBuilder private var yearView: some View {
+        let years = Array(Set(flown.compactMap { Int(s($0, "date").prefix(4)) })).sorted(by: >)
+        let list = flown.filter { s($0, "date").hasPrefix(String(year)) }
+        let miles = list.reduce(0) { $0 + self.miles($1) }
+        let hours = list.reduce(0.0) { $0 + ((($1["duration"] as? NSNumber)?.doubleValue) ?? Double(self.miles($1)) / 8 + 30) / 60 }
+        let airports = Set(list.flatMap { [s($0, "dep"), s($0, "arr")] })
+        let countries = Set(airports.compactMap { aps[$0]?.country }.filter { !$0.isEmpty })
+        let longest = list.max { self.miles($0) < self.miles($1) }
+        let months = Dictionary(grouping: list) { String(s($0, "date").dropFirst(5).prefix(2)) }
+        let busiest = months.max { $0.value.count < $1.value.count }
+        let planes = Dictionary(grouping: list.compactMap { plane($0) }) { $0 }
+        let fav = planes.max { $0.value.count < $1.value.count }
+        if years.count > 1 {
+            Picker("Year", selection: $year) { ForEach(years, id: \.self) { Text(String($0)).tag($0) } }.pickerStyle(.segmented)
+        }
+        Panel(title: "\(year) in review") {
+            if list.isEmpty { Text("No flights saved for \(String(year)).").foregroundStyle(.secondary) } else {
+                HStack(spacing: 10) {
+                    stat("\(list.count)", "flights"); stat(miles.formatted(), "miles")
+                }
+                HStack(spacing: 10) {
+                    stat("\(Int(hours.rounded()))", "hours in the air"); stat("\(airports.count)", "airports"); stat("\(countries.count)", "countries")
+                }
+                if let l = longest, self.miles(l) > 0 {
+                    Text("Longest: \(s(l, "flight")) \(s(l, "dep")) → \(s(l, "arr")), \(self.miles(l).formatted()) miles").font(.subheadline)
+                }
+                if let b = busiest, let m = Int(b.key), (1...12).contains(m) {
+                    Text("Busiest month: \(Calendar.current.monthSymbols[m - 1]) (\(b.value.count) flights)").font(.subheadline)
+                }
+                if let f = fav { Text("Favorite plane: \(f.key) (\(f.value.count)×)").font(.subheadline) }
+                ShareLink(item: "My \(String(year)) with Waypoint: \(list.count) flights, \(miles.formatted()) miles, \(airports.count) airports, \(countries.count) countries.") {
+                    Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity).frame(height: 28)
+                }
+                .buttonStyle(.glass)
+            }
+        }
+    }
+
+    @State private var manual = false
+    @State private var mFrom = ""
+    @State private var mTo = ""
+    @State private var mPlane = ""
+    @State private var mTail = ""
+
     private var addPanel: some View {
         Panel(title: "Add a flight you took") {
             HStack(spacing: 10) {
@@ -555,9 +638,38 @@ struct MyFlightsView: View {
             }
             DatePicker("Date", selection: $date, in: ...Date().addingTimeInterval(86400), displayedComponents: .date)
             PrimaryButton(title: "Find and save", busy: busy, disabled: airline.count != 2 || number.isEmpty) { Task { await add() } }
+            Button(manual ? "Hide" : "Can't find it? Add it by hand") { withAnimation(.snappy) { manual.toggle() } }.font(.subheadline)
+            if manual {
+                HStack(spacing: 8) {
+                    CodeBox(title: "From", text: $mFrom)
+                    CodeBox(title: "To", text: $mTo, placeholder: "LAX")
+                }
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) { fieldLabel("Aircraft (optional)"); TextField("A321", text: $mPlane).fieldBox() }
+                    VStack(alignment: .leading, spacing: 4) {
+                        fieldLabel("Tail (optional)")
+                        TextField("N123DN", text: $mTail).textInputAutocapitalization(.characters).autocorrectionDisabled().fieldBox()
+                    }
+                }
+                PrimaryButton(title: "Save", disabled: mFrom.count != 3 || mTo.count != 3 || number.isEmpty) { Task { await addManual() } }
+            }
             Button("Close") { adding = false }.font(.subheadline)
         }
         .onAppear { if airline.isEmpty { airline = homeAirline.isEmpty ? "DL" : homeAirline } }
+    }
+
+    private func addManual() async {
+        let flight = (airline + number).uppercased()
+        let iso = Day.iso.string(from: date)
+        let entry: [String: Any] = ["flight": flight, "airline": airline.uppercased(), "date": iso, "dep": mFrom, "arr": mTo,
+                                    "time": "", "arrTime": "", "aircraft": ["type": mPlane, "name": "", "reg": mTail.uppercased()],
+                                    "added": Date().timeIntervalSince1970 * 1000]
+        if flown.contains(where: { id($0) == id(entry) }) { note = "\(flight) on \(Day.pretty(iso)) is already in My flights."; return }
+        flown.append(entry)
+        await save(); await loadAirports()
+        Usage.track("log:add"); Haptic.success()
+        note = "Saved \(flight) \(mFrom) → \(mTo) to My flights."
+        number = ""; mFrom = ""; mTo = ""; mPlane = ""; mTail = ""; manual = false; adding = false
     }
 
     // MARK: data
@@ -853,6 +965,7 @@ struct CostView: View {
         let free: Bool
     }
 
+    var request: [[String: String]]? = nil
     @AppStorage("wp.homeAirport") private var homeCode = ""
     @State private var t: [String: Any]?
     @State private var mode = "delta"
@@ -935,6 +1048,12 @@ struct CostView: View {
         }
         .task { Usage.track("routes:cost"); await loadTables(); if legs.count == 1 && legs[0].from.isEmpty { legs[0].from = homeCode } }
         .task(id: codesKey) { await loadAirports() }
+        .task(id: request?.description ?? "") {
+            guard let r = request, !r.isEmpty else { return }
+            legs = r.map { LegIn(from: $0["from"] ?? "", to: $0["to"] ?? "", airline: $0["airline"] ?? "") }
+            trip = r.count > 1 ? "multi" : "oneway"
+            mode = r.allSatisfy { ($0["airline"] ?? "DL").isEmpty || $0["airline"] == "DL" } ? "delta" : "zed"
+        }
     }
 
     private func level(of l: LegIn) -> String {
@@ -1127,5 +1246,64 @@ struct CostView: View {
         }
         let fares = lines.reduce(0.0) { $0 + $1.fare }, taxes = lines.reduce(0.0) { $0 + $1.taxes }
         return (lines, fares, taxes, fares + taxes)
+    }
+}
+
+// MARK: - Route search settings (the website's Settings → Connections, kept on this iPhone)
+
+enum SearchPrefs {
+    private static let d = UserDefaults.standard
+    static func int(_ k: String, _ def: Int) -> Int { d.object(forKey: "wp.s." + k) as? Int ?? def }
+    static func bool(_ k: String, _ def: Bool) -> Bool { d.object(forKey: "wp.s." + k) as? Bool ?? def }
+    static var connect: String { d.string(forKey: "wp.s.connect") ?? "any" }
+    /// Sent with every /api/search, like the website's `common` parameters.
+    static var params: [String: String] {
+        let saver = bool("saver", false)
+        return [
+            "maxHours": String(int("maxHours", 48)), "minConnect": String(int("minConnect", 45)),
+            "maxLayover": String(int("maxLayover", 12)), "breadth": String(int("breadth", 12)),
+            "connect": connect, "hideDeparted": bool("hideDeparted", true) ? "1" : "0",
+            "maxAgeDays": String(int("maxAgeDays", 60)),
+            "verify": bool("verify", true) && !saver ? "1" : "0",
+        ]
+    }
+    static var saver: Bool { bool("saver", false) }
+}
+
+struct SearchSettingsPanel: View {
+    @AppStorage("wp.s.saver") private var saver = false
+    @AppStorage("wp.s.minConnect") private var minConnect = 45
+    @AppStorage("wp.s.maxLayover") private var maxLayover = 12
+    @AppStorage("wp.s.connect") private var connect = "any"
+    @AppStorage("wp.s.maxAgeDays") private var maxAgeDays = 60
+    @AppStorage("wp.s.hideDeparted") private var hideDeparted = true
+    @AppStorage("wp.s.verify") private var verify = true
+    @AppStorage("wp.s.maxHours") private var maxHours = 48
+    @AppStorage("wp.s.breadth") private var breadth = 12
+    @AppStorage("wp.s.nights") private var nights = 3
+
+    var body: some View {
+        Panel(title: "Connections") {
+            Text("Used by route searches.").font(.footnote).foregroundStyle(.secondary)
+            Toggle("Save requests: limit searches to 1 stop and skip schedule checks", isOn: $saver)
+            Stepper("Minimum connection: \(minConnect) min", value: $minConnect, in: 15...360, step: 5)
+            Stepper("Maximum layover: \(maxLayover) h", value: $maxLayover, in: 1...36)
+            Picker("Connecting between airlines", selection: $connect) {
+                Text("Same airline only").tag("airline")
+                Text("Same alliance and partners").tag("alliance")
+                Text("Any airlines").tag("any")
+            }
+            Text("Same airline counts regional partners, like Delta Connection on Delta.").font(.caption).foregroundStyle(.secondary)
+            Stepper("Hide schedules not updated in \(maxAgeDays) days", value: $maxAgeDays, in: 0...3650, step: 10)
+            Text("Schedules that haven't been refreshed recently are often flights the airline has retimed or dropped. 0 shows everything.")
+                .font(.caption).foregroundStyle(.secondary)
+            Toggle("Hide flights that have already left when searching today", isOn: $hideDeparted)
+            Toggle("Check route results against the airline's schedule", isOn: $verify)
+            Stepper("Max total trip: \(maxHours) h", value: $maxHours, in: 1...48)
+            Stepper("Connecting airports to check: \(breadth)", value: $breadth, in: 2...40)
+            Text("For 2+ stops. Higher finds more options but uses more flight-data requests.").font(.caption).foregroundStyle(.secondary)
+            Divider()
+            Stepper("Hotel nights to check: \(nights)", value: $nights, in: 1...14)
+        }
     }
 }

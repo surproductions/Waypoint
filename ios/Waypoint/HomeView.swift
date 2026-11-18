@@ -50,6 +50,8 @@ struct HomeView: View {
     @State private var showNotifications = false
     @State private var confirmSignOut = false
     @State private var showProfile = false
+    @State private var path: [FlightRef] = []
+    @State private var selecting = false
     @ObservedObject private var beta = Beta.shared
     @AppStorage(Beta.welcomeKey) private var welcomeSeen = false
     @AppStorage(Beta.surveyLaterKey) private var surveyLater: Double = 0
@@ -124,7 +126,7 @@ struct HomeView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             HeroScreen {
                 VStack(spacing: 0) {
                     topRow
@@ -144,11 +146,16 @@ struct HomeView: View {
                     } else if upcoming.isEmpty {
                         EmptyHome().riseIn()
                     } else {
-                        Text("Your trips").font(.title3.weight(.bold))
+                        HStack {
+                            Text("Your trips").font(.title3.weight(.bold))
+                            Spacer()
+                            Button("Select") { selecting = true }.font(.subheadline.weight(.semibold))
+                        }
                     }
                     ForEach(Array(upcoming.enumerated()), id: \.element.id) { i, plan in
-                        TripSection(plan: plan, weather: weather) { await load() }.riseIn(min(i, 5))
+                        TripSection(plan: plan, weather: weather, open: { path.append($0) }) { await load() }.riseIn(min(i, 5))
                     }
+                    if loaded { EstimateCheck() }
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -185,6 +192,8 @@ struct HomeView: View {
                 if !Task.isCancelled, app.betaSheet == nil, app.helpOpen == nil, !app.showSettings, !showBell, !showNotifications { app.betaSheet = .welcome }
             }
             .sheet(isPresented: $showNotifications) { NotificationSettingsView() }
+            .sheet(isPresented: $selecting) { SelectDeleteSheet(plans: upcoming) { await load() } }
+            .sheet(item: $app.tripInvite) { t in SharedTripSheet(id: t.id).onDisappear { Task { await load() } } }
             .confirmationDialog("Sign out of Waypoint on this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { await app.signOut() } }
                 Button("Cancel", role: .cancel) {}
@@ -206,6 +215,7 @@ struct HomeView: View {
             plans = r.plans
             error = nil
             await loadWeather()
+            Task { await TripAlerts.sync(upcoming) }
         } catch {
             self.error = error.localizedDescription
         }
@@ -357,7 +367,10 @@ struct Avatar: View {
 private struct TripSection: View {
     let plan: Plan
     let weather: [String: TripWx]
+    let open: (FlightRef) -> Void
     let changed: () async -> Void
+    @EnvironmentObject private var app: AppState
+    @State private var tools = false
     @State private var pending: Pending?
     @State private var error: String?
     @State private var sharing: ShareItems?
@@ -379,6 +392,9 @@ private struct TripSection: View {
                 Menu {
                     Button { Task { await shareLink() } } label: { Label("Share with family", systemImage: "person.2.fill") }
                     Button { Task { await sharePDF() } } label: { Label("Save as PDF", systemImage: "doc.richtext") }
+                    Button { estimateCost() } label: { Label("Estimate cost", systemImage: "dollarsign.circle") }
+                    Button { tools = true } label: { Label("Checklist, companions and alerts", systemImage: "checklist") }
+                    Button { Task { await refreshAll() } } label: { Label("Update every flight now", systemImage: "arrow.clockwise") }
                     Divider()
                     ForEach(Array(plan.options.enumerated()), id: \.offset) { i, o in
                         Button(role: .destructive) {
@@ -398,6 +414,7 @@ private struct TripSection: View {
                 .disabled(busy)
             }
             if let error { Text(error).font(.footnote).foregroundStyle(Theme.bad) }
+            PlanBBox(plan: plan)
             ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
                 if plan.options.count > 1 {
                     Text("PLAN \(String(UnicodeScalar(UInt8(65 + min(i, 25)))))\(i == 0 ? " · FIRST CHOICE" : " · BACKUP")")
@@ -409,10 +426,25 @@ private struct TripSection: View {
                     NavigationLink(value: seg.ref) { PlanFlightCard(seg: seg, weather: weatherFor(seg)) }
                         .buttonStyle(.plain)
                         .contextMenu {
+                            Button { Task { _ = try? await Flown.add(option.segments); Haptic.success() } } label: { Label("I flew this", systemImage: "checkmark.seal") }
+                            Button { open(seg.ref) } label: { Label("Open flight details", systemImage: "airplane") }
                             Button(role: .destructive) {
                                 pending = Pending(title: "Remove \(label(option)) from Home?", option: i)
                             } label: { Label("Remove from Home", systemImage: "trash") }
                         }
+                }
+                HStack(spacing: 8) {
+                    if let s = option.segments.first {
+                        Button { open(s.ref) } label: {
+                            Label("Loads", systemImage: "person.3.fill").font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14).frame(height: 36)
+                                .background(Color.accentColor.opacity(0.12), in: .capsule)
+                        }
+                        .buttonStyle(PressStyle(scale: 0.95))
+                    }
+                    OptionMenu(plan: plan, index: i, changed: changed,
+                               onRemove: { pending = Pending(title: "Remove \(label(option)) from Home?", option: i) }, onOpen: open)
+                    Spacer()
                 }
             }
             TripStays(plan: plan)
@@ -423,6 +455,21 @@ private struct TripSection: View {
             Button("Cancel", role: .cancel) {}
         }
         .sheet(item: $sharing) { s in ActivityView(items: s.items).presentationDetents([.medium, .large]) }
+        .sheet(isPresented: $tools) { TripMoreSheet(plan: plan, changed: changed) }
+    }
+
+    /// Routes → Cost, filled with this trip's first choice (the website's Cost chip).
+    private func estimateCost() {
+        let legs = (plan.options.first?.segments ?? []).map { ["from": $0.dep, "to": $0.arr, "airline": $0.airlineCode] }
+        app.costRequest = legs
+        app.tab = .routes
+    }
+
+    /// Fresh live status for every flight in the trip (the website's "Update every flight now").
+    private func refreshAll() async {
+        busy = true; defer { busy = false }
+        for s in plan.options.flatMap(\.segments) where s.inLiveWindow { _ = try? await FlightCache.shared.reply(s.ref, fresh: true) }
+        await changed()
     }
 
     /// The family link (same as the website's): anyone with it sees the flights, hotel and car, read-only.

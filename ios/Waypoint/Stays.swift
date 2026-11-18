@@ -274,7 +274,7 @@ struct StaysSheet: View {
         // Dates from the trip: arrive on the last flight's day, 3 nights by default (a paid flight: the
         // trip's own day).
         if let a = arrival, let d = Day.iso.date(from: a.date) {
-            from = d; to = d.addingTimeInterval(3 * 86400)
+            from = d; to = d.addingTimeInterval(Double(UserDefaults.standard.object(forKey: "wp.s.nights") as? Int ?? 3) * 86400)
         }
         if let a = arrival { city = (await Airports.shared.get(a.arr))?.city ?? a.arr }
     }

@@ -5,6 +5,7 @@ import SwiftUI
 /// stay on the website's Settings page, one tap away. Choices made here are also handed to the website pages
 /// inside the app (WebTab copies them into the site's saved settings before each page loads).
 struct SettingsView: View {
+    @AppStorage("wp.autoAlerts") private var autoAlerts = true
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
     @AppStorage("wp.theme") private var theme = "system"
@@ -64,7 +65,16 @@ struct SettingsView: View {
                     help
                     Panel(title: "Notifications") {
                         CardRow(icon: "bell.badge", title: "Notifications on this iPhone") { showNotifications = true }
+                        Divider()
+                        Toggle("Alerts for every flight on Home (delays, gate changes, cancellations)", isOn: $autoAlerts)
+                        Text("For a flight that isn't on Home, open it and tap Alert me.").font(.caption).foregroundStyle(.secondary)
+                        Divider()
+                        NavigationLink { PriceWatchesView() } label: {
+                            CardRow(icon: "dollarsign.circle", title: "Price watches") {}.allowsHitTesting(false)
+                        }
+                        .buttonStyle(.plain)
                     }
+                    SearchSettingsPanel()
                     if usage != nil || credits != nil { counts }
                     devicesPanel
                     Panel {

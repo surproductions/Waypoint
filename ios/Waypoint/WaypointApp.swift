@@ -46,6 +46,10 @@ final class AppState: ObservableObject {
     @Published var openFlight: FlightRef?
     /// Routes to search (from Ask Waypoint's "Find flights"): from, to.
     @Published var openRoute: [String: String]?
+    /// Routes → Cost filled with a trip's flights (Home's "Estimate cost"): [{from, to, airline}].
+    @Published var costRequest: [[String: String]]?
+    /// A trip a travel companion sent (?trip=<id>).
+    @Published var tripInvite: TripInvite?
     @Published var webReload = 0
     /// Feedback, the survey or the beta welcome, shown over Home (from the BETA label or a notification's link).
     @Published var betaSheet: BetaSheet?
@@ -100,6 +104,8 @@ final class AppState: ObservableObject {
         if let f = q["flight"], let d = q["date"] {
             tab = .flights
             openFlight = FlightRef(flight: f, date: d)
+        } else if let t = q["trip"], !t.isEmpty {
+            tab = .home; present { $0.tripInvite = TripInvite(id: t) }
         } else if q["survey"] != nil {
             tab = .home; present { $0.betaSheet = .survey }
         } else if q["feedback"] != nil {
@@ -200,3 +206,5 @@ enum Theme {
         }
     }
 }
+
+struct TripInvite: Identifiable, Equatable { let id: String }
