@@ -11,7 +11,13 @@ struct RoutesView: View {
     @State private var from = ""
     @State private var to = ""
     @State private var date = Date()
-    @State private var stops = 0
+    @State private var stops: Set<Int> = [0] // like the website's stop chips: 0, 1, 2, 3 (= 3+)
+    @AppStorage("wp.homeAirline") private var homeAirline = ""
+    @State private var airline = ""
+    @State private var sort = "depart"
+    @State private var nearbyOn = false
+    @State private var destFilter = ""
+    @State private var outs: [Itin] = [] // the outbound results, with nearby airports' ones added
     @State private var path: [FlightRef] = []
     @State private var reply: SearchReply?
     @State private var busy = false
@@ -50,7 +56,7 @@ struct RoutesView: View {
                     switch mode {
                     case "anywhere":
                         AnywhereView { f, t, d in
-                            from = f; to = t; date = d; stops = 0; roundTrip = false
+                            from = f; to = t; date = d; stops = [0]; roundTrip = false
                             withAnimation(.snappy) { mode = "routes" }
                             Task { await search() }
                         }
@@ -72,6 +78,7 @@ struct RoutesView: View {
             .onAppear {
                 if from.isEmpty { from = homeCode }
                 if to.isEmpty { to = lastTo }
+                if airline.isEmpty && reply == nil { airline = homeAirline }
                 takeRoute(app.openRoute)
             }
             .onChange(of: app.openRoute) { _, r in takeRoute(r) }
@@ -83,7 +90,7 @@ struct RoutesView: View {
         guard let r, let t = r["to"] else { return }
         app.openRoute = nil
         if let f = r["from"], f.count == 3 { from = f } else if from.isEmpty { from = homeCode }
-        to = t; date = Date(); stops = 0; roundTrip = false; mode = "routes"; path = []
+        to = t; date = Date(); stops = [0]; roundTrip = false; mode = "routes"; path = []
         Task { await search() }
     }
 
@@ -106,17 +113,74 @@ struct RoutesView: View {
                 .padding(.top, 18)
                 codeBox("To", text: $to, field: .to)
             }
-            DatePicker("Date", selection: $date, displayedComponents: .date)
-            Picker("Stops", selection: $stops) {
-                Text("Nonstop").tag(0); Text("1 stop").tag(1); Text("2 stops").tag(2)
-            }
-            .pickerStyle(.segmented)
             Toggle("Round trip", isOn: $roundTrip.animation(.snappy))
+            Toggle("Also try airports near \(to.count == 3 ? to : "the destination")", isOn: $nearbyOn)
+            DatePicker("Departing", selection: $date, displayedComponents: .date)
             if roundTrip { DatePicker("Coming back", selection: $returnDate, in: date..., displayedComponents: .date) }
             Toggle("Leaving after", isOn: $useAfter.animation(.snappy))
             if useAfter { DatePicker("Time", selection: $after, displayedComponents: .hourAndMinute) }
             Toggle("Arriving by", isOn: $useArrive.animation(.snappy))
             if useArrive { DatePicker("Date and time", selection: $arriveBy, in: date...) }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Stops").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach([0, 1, 2, 3], id: \.self) { v in
+                            let on = stops.contains(v)
+                            let l = ["Nonstop", "1 stop", "2 stops", "3+ stops"][v]
+                            Button {
+                                if on { if stops.count > 1 { stops.remove(v) } } else { stops.insert(v) }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Text(l)
+                                    if let n = stopCounts?[v] {
+                                        Text("\(n)").font(.caption.weight(.bold)).opacity(0.8)
+                                    }
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14).frame(height: 36)
+                                .foregroundStyle(on ? Color.white : Color.primary)
+                                .background(on ? Color.accentColor : Color.secondary.opacity(0.1), in: .capsule)
+                            }
+                            .buttonStyle(PressStyle(scale: 0.95))
+                        }
+                    }
+                }
+                Text("3+ searches up to 3 connections.").font(.footnote).foregroundStyle(.secondary)
+            }
+            HStack(alignment: .bottom, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Airline (blank = any)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    TextField("DL", text: $airline)
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                        .font(.title3.weight(.semibold))
+                        .onChange(of: airline) { _, v in
+                            let c = String(v.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(2))
+                            if c != v { airline = c }
+                        }
+                        .padding(.horizontal, 14).frame(height: 50)
+                        .background(Theme.background, in: .rect(cornerRadius: 14))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Sort by").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Menu {
+                        Picker("Sort by", selection: $sort) {
+                            Text("Earliest departure").tag("depart")
+                            Text("Shortest trip").tag("duration")
+                            Text("Fewest stops").tag("stops")
+                        }
+                    } label: {
+                        HStack {
+                            Text(["depart": "Earliest", "duration": "Shortest", "stops": "Fewest stops"][sort] ?? "Earliest")
+                            Spacer()
+                            Image(systemName: "chevron.up.chevron.down").font(.caption)
+                        }
+                        .font(.body.weight(.semibold)).foregroundStyle(.primary)
+                        .padding(.horizontal, 14).frame(height: 50)
+                        .background(Theme.background, in: .rect(cornerRadius: 14))
+                    }
+                }
+            }
             Button { Task { await search() } } label: {
                 Group { if busy { ProgressView() } else { Text("Search routes").font(.headline) } }
                     .frame(maxWidth: .infinity).frame(height: 30)
@@ -151,16 +215,33 @@ struct RoutesView: View {
 
     @ViewBuilder private var results: some View {
         if let r = reply {
+            let list = shown(outs, dest: destFilter)
             if r.source == "google", let w = r.warnings.first {
                 Text(w).font(.footnote).foregroundStyle(Theme.warn).padding(.horizontal, 4)
             }
-            if r.itineraries.isEmpty {
-                Text("No flights found for that day with \(stops == 0 ? "no stops" : "up to \(stops) stop\(stops == 1 ? "" : "s")"). Try allowing a stop, or another day.")
+            let dests = Array(Set(outs.compactMap(\.dest))).sorted()
+            if dests.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach([""] + dests, id: \.self) { c in
+                            Button { destFilter = c } label: {
+                                Text(c.isEmpty ? "All" : c).font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 14).frame(height: 36)
+                                    .foregroundStyle(destFilter == c ? Color.white : Color.primary)
+                                    .background(destFilter == c ? Color.accentColor : Color.secondary.opacity(0.1), in: .capsule)
+                            }
+                            .buttonStyle(PressStyle(scale: 0.95))
+                        }
+                    }
+                }
+            }
+            if list.isEmpty {
+                Text("No flights found for that day with these stops. Try allowing more stops, another airline, or another day.")
                     .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
             } else {
-                Text("\(r.itineraries.count) WAY\(r.itineraries.count == 1 ? "" : "S") · TAP FOR DETAILS, HOLD TO ADD TO HOME")
+                Text("\(list.count) WAY\(list.count == 1 ? "" : "S") · TAP FOR DETAILS, HOLD TO ADD TO HOME")
                     .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4)
-                ForEach(r.itineraries) { it in
+                ForEach(list) { it in
                     Button { open(it) } label: { ItinRow(it: it) }
                         .buttonStyle(PressStyle(scale: 0.98))
                         .contextMenu {
@@ -181,7 +262,7 @@ struct RoutesView: View {
         if let b = back {
             Text(b.itineraries.isEmpty ? "NO FLIGHTS BACK THAT DAY" : "THE WAY BACK · \(b.itineraries.count)")
                 .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4).padding(.top, 8)
-            ForEach(b.itineraries) { it in
+            ForEach(shown(b.itineraries, dest: "")) { it in
                 Button { open(it) } label: { ItinRow(it: it) }
                     .buttonStyle(PressStyle(scale: 0.98))
                     .contextMenu {
@@ -189,6 +270,23 @@ struct RoutesView: View {
                     }
             }
         }
+    }
+
+    /// The chosen stops, destination and sort (the website's ResultList).
+    private func shown(_ list: [Itin], dest: String) -> [Itin] {
+        let f = list.filter { stops.contains(min($0.stops, 3)) && (dest.isEmpty || $0.dest == dest) }
+        switch sort {
+        case "stops": return f.sorted { ($0.stops, $0.totalMin) < ($1.stops, $1.totalMin) }
+        case "duration": return f.sorted { $0.totalMin < $1.totalMin }
+        default: return f.sorted { ($0.legs.first?.depAbs ?? 0) < ($1.legs.first?.depAbs ?? 0) }
+        }
+    }
+
+    private var stopCounts: [Int: Int]? {
+        guard reply != nil else { return nil }
+        var c = [0: 0, 1: 0, 2: 0, 3: 0]
+        for it in outs where destFilter.isEmpty || it.dest == destFilter { c[min(it.stops, 3), default: 0] += 1 }
+        return c
     }
 
     private func open(_ it: Itin) {
@@ -207,18 +305,31 @@ struct RoutesView: View {
         defer { busy = false }
         lastTo = t
         let iso = Day.iso.string(from: date)
-        var q = ["from": f, "to": t, "date": iso, "maxStops": String(stops)]
+        let maxStops = String(stops.max() ?? 0)
+        var common = ["maxStops": maxStops, "verify": "1"]
+        if airline.count == 2 { common["airline"] = airline }
+        var q = common.merging(["from": f, "to": t, "date": iso]) { a, _ in a }
         if Calendar.current.isDateInToday(date) { q["hideDeparted"] = "1" }
         let hm = DateFormatter(); hm.dateFormat = "HH:mm"; hm.locale = Locale(identifier: "en_US_POSIX")
         if useAfter { q["after"] = hm.string(from: after) }
         if useArrive { q["arriveBy"] = "\(Day.iso.string(from: arriveBy))T\(hm.string(from: arriveBy))" }
         do {
             let r: SearchReply = try await API.shared.get("api/search", q)
-            withAnimation(.snappy) { reply = r }
+            var all = r.itineraries.map { $0.tagged(t) }
+            // "Also try airports near …": up to 2 nearby airports, searched the same way.
+            if nearbyOn {
+                struct Near: Decodable { struct A: Decodable { let code: String }; let nearby: [A]? }
+                let nb: Near? = try? await API.shared.get("api/nearby", ["code": t, "miles": "150"])
+                for a in (nb?.nearby ?? []).map(\.code).filter({ $0 != f && $0 != t }).prefix(2) {
+                    var qa = q; qa["to"] = a
+                    if let ra: SearchReply = try? await API.shared.get("api/search", qa) { all += ra.itineraries.map { $0.tagged(a) } }
+                }
+            }
+            withAnimation(.snappy) { reply = r; outs = all; destFilter = "" }
             if let n = r.quotaNotice { note = n }
             back = nil
             if roundTrip {
-                let b: SearchReply = try await API.shared.get("api/search", ["from": t, "to": f, "date": Day.iso.string(from: returnDate), "maxStops": String(stops)])
+                let b: SearchReply = try await API.shared.get("api/search", common.merging(["from": t, "to": f, "date": Day.iso.string(from: returnDate)]) { a, _ in a })
                 withAnimation(.snappy) { back = b }
             }
         } catch { self.error = error.localizedDescription }
@@ -281,6 +392,8 @@ struct Itin: Decodable, Identifiable {
     let totalMin: Int
     let legs: [ItinLeg]
     let price: Double?
+    var dest: String? = nil // which To airport it was searched for (nearby airports)
+    func tagged(_ d: String) -> Itin { var c = self; c.dest = d; return c }
     enum CodingKeys: String, CodingKey { case id, stops, totalMin, legs, price }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

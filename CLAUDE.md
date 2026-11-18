@@ -688,8 +688,10 @@ iPhone (often saved to the Home Screen).
   synced 'flown' list as raw JSON, stats, Flights / Places / Aircraft, add by flight lookup (flownFromLeg fields), remove
   asks first; AnywhereView = /api/anywhere, a tap fills Routes and searches; SharedLoadsView = LoadsFeed, From / day /
   waiting filters, best chance first; CostView = a port of estimateCost on /api/cost-tables + "Know the real price?" →
-  /api/cost-quote). Keep them in step with the website's versions. Native Routes also has Round trip, Leaving after
-  (after=HH:MM), Arriving by (arriveBy=). The website's goUrl still handles ask=1, fmode= and rmode= (event wp-rmode).
+  /api/cost-quote). Keep them in step with the website's versions. Native Routes has every option of the website's form: Round trip, Also try airports near
+  (/api/nearby, 2 extra searches, destination chips), Departing, Leaving after (after=HH:MM), Arriving by (arriveBy=), Stops
+  chips 0/1/2/3+ (multi-pick with counts, maxStops = highest), Airline (default wp.homeAirline), Sort by (earliest,
+  shortest, fewest stops); verify=1. The website's goUrl still handles ask=1, fmode= and rmode= (event wp-rmode).
   Ask Waypoint stays the website's chat in a sheet, but inside it (ASK_SHEET, askInApp in app.jsx) the ✕, "open this
   flight", screen links, Help and "Find flights" post { closeAsk, open } to the app (wpCloseAsk): the sheet closes and
   AppState.open shows the native screen (routes with from/to → AppState.openRoute, RoutesView searches).
