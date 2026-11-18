@@ -30,9 +30,13 @@ struct RequestsView: View {
     var body: some View {
         NavigationStack(path: $path) {
             HeroScreen {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Requests").font(.system(size: 32, weight: .bold))
-                    Text("Ask for loads and share what you see").font(.subheadline).opacity(0.75)
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Requests").font(.system(size: 32, weight: .bold))
+                        Text("Ask for loads and share what you see").font(.subheadline).opacity(0.75)
+                    }
+                    Spacer()
+                    AskButton()
                 }
                 .padding(.top, 8)
             } content: {

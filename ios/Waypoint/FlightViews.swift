@@ -10,19 +10,27 @@ struct FlightsView: View {
     @State private var number = ""
     @State private var date = Date()
     @AppStorage("wp.recentFlights") private var recentRaw = ""
+    @State private var webMode: String?
 
     private var recent: [String] { recentRaw.split(separator: ",").map(String.init) }
 
     var body: some View {
         NavigationStack(path: $path) {
             HeroScreen {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Flights").font(.system(size: 32, weight: .bold))
-                    Text("Look up any flight by its number").font(.subheadline).opacity(0.75)
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Flights").font(.system(size: 32, weight: .bold))
+                        Text("Flights, departures and arrivals").font(.subheadline).opacity(0.75)
+                    }
+                    Spacer()
+                    AskButton()
                 }
                 .padding(.top, 8)
             } content: {
                 VStack(alignment: .leading, spacing: 18) {
+                    // Same switch as the website: the boards and My flights open the website's own views.
+                    ModeSwitch(items: [("flight", "Flight"), ("dep", "Departures"), ("arr", "Arrivals"), ("log", "My flights")],
+                               selected: "flight") { m in if m != "flight" { webMode = m } }
                     Panel(title: "Look up a flight") {
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 4) {
@@ -73,6 +81,10 @@ struct FlightsView: View {
             .keyboardDone("Find flight") { lookUp() }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
+            .navigationDestination(isPresented: Binding(get: { webMode != nil }, set: { if !$0 { webMode = nil } })) {
+                WebTab(page: "flight", title: ["dep": "Departures", "arr": "Arrivals", "log": "My flights"][webMode ?? ""] ?? "Flights",
+                       query: ["fmode": webMode ?? "flight"])
+            }
             .onChange(of: app.openFlight) { _, ref in
                 if let ref { path = [ref]; app.openFlight = nil }
             }

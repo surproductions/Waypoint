@@ -56,6 +56,7 @@ struct MyMapView: View {
             .keyboardDone()
             .navigationTitle("My map")
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { AskButton(onBlue: false) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         NavigationLink { WebTab(page: "map", title: "Explore", query: ["mapview": "explore"]) } label: {

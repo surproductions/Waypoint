@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.154';
+const APP_VERSION = '2026-10-03.155';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -1190,6 +1190,12 @@ function AnywhereView({ settings, onPick }) {
 
 function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan, onPrefillRequest, costRequest }) {
   const [mode, setMode] = usePersisted('r.mode', 'routes');
+  // A link (the iPhone app's Routes switch) can pick Anywhere, Cost or Shared loads.
+  useEffect(() => {
+    const h = e => setMode(e.detail);
+    window.addEventListener('wp-rmode', h);
+    return () => window.removeEventListener('wp-rmode', h);
+  }, []);
   const [from, setFrom] = usePersisted('r.from', settings.homeAirport || '');
   const [to, setTo] = usePersisted('r.to', '');
   const [depart, setDepart] = usePersisted('r.depart', todayISO());
@@ -9301,6 +9307,9 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const goUrl = url => {
     let qs;
     try { qs = new URL(url || '/', location.origin).searchParams; } catch { return; }
+    if (qs.get('ask')) { setAssistOpen(true); return; }
+    if (['dep', 'arr', 'log', 'flight'].includes(qs.get('fmode'))) { setFlightMode(qs.get('fmode')); setTab('flight'); return; }
+    if (['routes', 'anywhere', 'cost', 'loads'].includes(qs.get('rmode'))) { try { localStorage.setItem(STATE_KEY + 'r.mode', JSON.stringify(qs.get('rmode'))); } catch {} window.dispatchEvent(new CustomEvent('wp-rmode', { detail: qs.get('rmode') })); setTab('routes'); return; }
     if (qs.get('survey')) { setSurveyOpen(true); return; }
     if (qs.get('feedback')) { setFeedbackOpen(true); return; }
     if (qs.get('tab') === 'requests') { setTab('requests'); setRequestsKey(Date.now()); }
@@ -9417,7 +9426,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     if (qs.get('trip')) { openSharedTrip(qs.get('trip')); history.replaceState(null, '', '/'); }
     // The iPhone app opens each of its web tabs straight on that page; notices the admin sends open a screen
     // (or the survey, or Send feedback) the same way.
-    if (['routes', 'map', 'settings', 'plan', 'flight', 'help'].includes(qs.get('tab')) || qs.get('survey') || qs.get('feedback') || qs.get('support')) {
+    if (['routes', 'map', 'settings', 'plan', 'flight', 'help'].includes(qs.get('tab')) || qs.get('survey') || qs.get('feedback') || qs.get('support') || qs.get('ask') || qs.get('fmode') || qs.get('rmode')) {
       goUrl(location.href);
       history.replaceState(null, '', '/');
     }

@@ -30,135 +30,57 @@ struct SettingsView: View {
     @State private var confirmOthers = false
     @State private var signingOut: Device?
 
+    private var isAdmin: Bool { app.user?.id == "admin" }
+
+    private func setTheme(_ t: String) { theme = t; NotificationCenter.default.post(name: .wpTheme, object: t) }
+    private func setClock(_ c: String) {
+        clock = c
+        NotificationCenter.default.post(name: .wpClock, object: c)
+        WatchLink.shared.push(signedIn: true, name: app.user?.name)
+        Task { let _: Empty? = try? await API.shared.send("api/prefs", method: "PUT", body: ["clock": c]) }
+    }
+
+    /// Waypoint's own look (like the website's Settings): the blue top, then rounded cards.
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Your account") {
-                    HStack {
-                        TextField("Your name", text: $name).submitLabel(.done).onSubmit { Task { await rename() } }
-                        if name.trimmingCharacters(in: .whitespaces) != (app.user?.name ?? "") && !name.isEmpty {
-                            Button("Save") { Task { await rename() } }.buttonStyle(.borderless)
+            HeroScreen {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Settings").font(.system(size: 32, weight: .bold))
+                        Text("Account and preferences").font(.subheadline).opacity(0.75)
+                    }
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Text("Done").font(.headline).foregroundStyle(.white)
+                            .padding(.horizontal, 16).frame(height: 38).background(.white.opacity(0.16), in: .capsule)
+                    }
+                }
+                .padding(.top, 8)
+            } content: {
+                VStack(alignment: .leading, spacing: 16) {
+                    account
+                    appearance
+                    travel
+                    help
+                    Panel(title: "Notifications") {
+                        CardRow(icon: "bell.badge", title: "Notifications on this iPhone") { showNotifications = true }
+                    }
+                    if usage != nil || credits != nil { counts }
+                    devicesPanel
+                    Panel {
+                        NavigationLink { WebTab(page: "settings", title: "More settings") } label: {
+                            CardRow(icon: "slider.horizontal.3", title: "More settings", value: "Face ID, connections, admin") {}
+                                .allowsHitTesting(false)
                         }
+                        .buttonStyle(.plain)
+                        Divider()
+                        CardRow(icon: "rectangle.portrait.and.arrow.right", title: "Sign out", tint: Theme.bad, chevron: false) { confirmSignOut = true }
                     }
-                    if let e = app.user?.email { LabeledContent("Email", value: e) }
+                    if let message { Text(message).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4) }
                 }
-
-                Section("Appearance") {
-                    Picker("Look", selection: Binding(get: { theme }, set: { t in
-                        theme = t
-                        NotificationCenter.default.post(name: .wpTheme, object: t)
-                    })) {
-                        Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
-                    }
-                    Picker("Time format", selection: Binding(get: { clock }, set: { c in
-                        clock = c
-                        NotificationCenter.default.post(name: .wpClock, object: c)
-                        WatchLink.shared.push(signedIn: true, name: app.user?.name)
-                        Task { let _: Empty? = try? await API.shared.send("api/prefs", method: "PUT", body: ["clock": c]) }
-                    })) {
-                        Text("12-hour (1:05 PM)").tag("12"); Text("24-hour (13:05)").tag("24")
-                    }
-                }
-
-                Section {
-                    HStack {
-                        Text("Home airport")
-                        Spacer()
-                        TextField("ATL", text: $airportDraft)
-                            .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                            .multilineTextAlignment(.trailing).frame(width: 80)
-                            .onChange(of: airportDraft) { _, v in
-                                let c = String(v.uppercased().filter(\.isLetter).prefix(3))
-                                if c != v { airportDraft = c }
-                                if c.count == 3 { Task { await setAirport(c) } }
-                            }
-                    }
-                    if let airportCity { Text(airportCity).font(.footnote).foregroundStyle(.secondary) }
-                    HStack {
-                        Text("Usual airline")
-                        Spacer()
-                        TextField("DL", text: Binding(get: { homeAirline }, set: { homeAirline = String($0.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(2)) }))
-                            .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                            .multilineTextAlignment(.trailing).frame(width: 80)
-                    }
-                    TextField("Employee travel site (blank = Delta's)", text: $loadsUrl)
-                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                } header: { Text("Travel") } footer: {
-                    Text("Searches start from your home airport. The employee travel site is where \"Check loads\" takes you.")
-                }
-
-                Section("Notifications") {
-                    Button { showNotifications = true } label: { Label("Notifications on this iPhone", systemImage: "bell.badge") }
-                }
-
-                Section {
-                    Button { showHelp = .home } label: { Label("Help: how everything works", systemImage: "questionmark.circle") }
-                    Button { showHelp = .compose } label: { Label("Contact support", systemImage: "envelope") }
-                    if app.user?.id == "admin" {
-                        NavigationLink { WebTab(page: "settings", title: "Support messages", query: ["support": "all"]) } label: {
-                            Label("Support messages (admin)", systemImage: "tray.full")
-                        }
-                    }
-                    Button { showFeedback = true } label: { Label("Send feedback", systemImage: "text.bubble") }
-                    if beta.surveyOpen {
-                        Button { showSurvey = true } label: {
-                            Label(beta.answered ? "Change your survey answers" : "Take the survey", systemImage: "checklist")
-                        }
-                    }
-                } header: { Text("Help and feedback") } footer: {
-                    Text("Search how anything in Waypoint works. Can't find it? Contact support, and the admin answers in the app.")
-                }
-
-                if usage != nil || credits != nil {
-                    Section {
-                        if let usage {
-                            VStack(alignment: .leading, spacing: 3) {
-                                LabeledContent("Flight lookups today", value: usage)
-                                if let dayReset { renews(dayReset) }
-                            }
-                        }
-                        if let credits {
-                            VStack(alignment: .leading, spacing: 3) {
-                                LabeledContent("Claude trip planner credits", value: credits)
-                                if let monthReset, credits != "No limit" { renews(monthReset) }
-                            }
-                        }
-                    } header: { Text("Live counts") } footer: {
-                        Text("These update by themselves while this screen is open. Checking them never uses a lookup.")
-                    }
-                }
-
-                Section {
-                    ForEach(devices) { d in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(d.name).font(.body)
-                                Text(d.current ? "This iPhone" : d.since).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if !d.current {
-                                Button("Sign out") { signingOut = d }.buttonStyle(.borderless).foregroundStyle(Theme.bad)
-                            }
-                        }
-                    }
-                    if devices.contains(where: { !$0.current }) {
-                        Button("Sign out all other devices", role: .destructive) { confirmOthers = true }
-                    }
-                } header: { Text("Your devices") }
-
-                Section {
-                    NavigationLink { WebTab(page: "settings", title: "More settings") } label: {
-                        Label("More settings (Face ID, cost tables, admin)", systemImage: "slider.horizontal.3")
-                    }
-                    Button("Sign out", role: .destructive) { confirmSignOut = true }
-                }
-
-                if let message { Section { Text(message).font(.footnote).foregroundStyle(.secondary) } }
             }
             .keyboardDone()
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar(.hidden, for: .navigationBar)
             .task { await load() }
             .task {
                 // Live counts: read again every 20 seconds while Settings is open.
@@ -183,6 +105,129 @@ struct SettingsView: View {
                                 titleVisibility: .visible, presenting: signingOut) { d in
                 Button("Sign out", role: .destructive) { Task { await signOutDevice(d.id) } }
                 Button("Cancel", role: .cancel) {}
+            }
+        }
+    }
+
+    private func label(_ t: String) -> some View {
+        Text(t).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+    }
+
+    private var account: some View {
+        Panel(title: "Your account") {
+            HStack(spacing: 12) {
+                Avatar(user: app.user, size: 48)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(app.user?.name ?? "").font(.headline)
+                    Text(isAdmin ? "Admin" : app.user?.email ?? "").font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            if !isAdmin {
+                label("Your name")
+                HStack(spacing: 8) {
+                    TextField("Your name", text: $name).submitLabel(.done).onSubmit { Task { await rename() } }.fieldBox()
+                    if name.trimmingCharacters(in: .whitespaces) != (app.user?.name ?? "") && !name.isEmpty {
+                        Button("Save") { Task { await rename() } }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                    }
+                }
+            }
+        }
+    }
+
+    private var appearance: some View {
+        Panel(title: "Appearance") {
+            Text("System follows your iPhone's light or dark setting.").font(.subheadline).foregroundStyle(.secondary)
+            ModeSwitch(items: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selected: theme) { setTheme($0) }
+            label("Time format")
+            ModeSwitch(items: [("12", "12-hour (1:05 PM)"), ("24", "24-hour (13:05)")], selected: clock) { setClock($0) }
+        }
+    }
+
+    private var travel: some View {
+        Panel(title: "Travel") {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    label("Home airport")
+                    TextField("ATL", text: $airportDraft)
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                        .font(.title3.weight(.semibold)).fieldBox()
+                        .onChange(of: airportDraft) { _, v in
+                            let c = String(v.uppercased().filter(\.isLetter).prefix(3))
+                            if c != v { airportDraft = c }
+                            if c.count == 3 { Task { await setAirport(c) } }
+                        }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    label("Usual airline")
+                    TextField("DL", text: Binding(get: { homeAirline }, set: { homeAirline = String($0.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(2)) }))
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                        .font(.title3.weight(.semibold)).fieldBox()
+                }
+            }
+            if let airportCity { Text(airportCity).font(.footnote).foregroundStyle(.secondary) }
+            label("Employee travel site")
+            TextField("Blank = Delta's", text: $loadsUrl)
+                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox()
+            Text("Searches start from your home airport. The employee travel site is where \"Check loads\" takes you.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var help: some View {
+        Panel(title: "Help and feedback") {
+            CardRow(icon: "questionmark.circle", title: "Help: how everything works") { showHelp = .home }
+            Divider()
+            CardRow(icon: "envelope", title: "Contact support") { showHelp = .compose }
+            Divider()
+            CardRow(icon: "text.bubble", title: "Send feedback") { showFeedback = true }
+            if beta.surveyOpen {
+                Divider()
+                CardRow(icon: "checklist", title: beta.answered ? "Change your survey answers" : "Take the survey") { showSurvey = true }
+            }
+            if isAdmin {
+                Divider()
+                NavigationLink { WebTab(page: "settings", title: "Support messages", query: ["support": "all"]) } label: {
+                    CardRow(icon: "tray.full", title: "Support messages (admin)") {}.allowsHitTesting(false)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var counts: some View {
+        Panel(title: "Live counts") {
+            if let usage {
+                HStack { Text("Flight lookups today"); Spacer(); Text(usage).foregroundStyle(.secondary) }
+                if let dayReset { renews(dayReset) }
+            }
+            if let credits {
+                if usage != nil { Divider() }
+                HStack { Text("Trip planner credits"); Spacer(); Text(credits).foregroundStyle(.secondary) }
+                if let monthReset, credits != "No limit" { renews(monthReset) }
+            }
+            Text("These update by themselves while this screen is open. Checking them never uses a lookup.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var devicesPanel: some View {
+        Panel(title: "Your devices") {
+            ForEach(devices) { d in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(d.name)
+                        Text(d.current ? "This iPhone" : d.since).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !d.current {
+                        Button("Sign out") { signingOut = d }.font(.subheadline.weight(.semibold)).foregroundStyle(Theme.bad)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            if devices.contains(where: { !$0.current }) {
+                Button("Sign out all other devices") { confirmOthers = true }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.bad)
             }
         }
     }
@@ -273,3 +318,60 @@ struct Device: Decodable, Identifiable {
         return "Signed in " + Date(timeIntervalSince1970: at / 1000).formatted(date: .abbreviated, time: .omitted)
     }
 }
+
+/// The profile picture's sheet on Home (like the website's profile menu): who you are, appearance, time format,
+/// and the way into notifications, help, feedback, all settings and signing out.
+struct ProfileSheet: View {
+    let onNotifications: () -> Void
+    let onSignOut: () -> Void
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("wp.theme") private var theme = "system"
+    @AppStorage(Clock.key) private var clock = "12"
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    Avatar(user: app.user, size: 52)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(app.user?.name ?? "").font(.headline)
+                        Text(app.user?.id == "admin" ? "Admin" : app.user?.email ?? "").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                Text("APPEARANCE").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                ModeSwitch(items: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selected: theme) { t in
+                    theme = t; NotificationCenter.default.post(name: .wpTheme, object: t)
+                }
+                Text("TIME FORMAT").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                ModeSwitch(items: [("12", "12-hour"), ("24", "24-hour")], selected: clock) { c in
+                    clock = c
+                    NotificationCenter.default.post(name: .wpClock, object: c)
+                    WatchLink.shared.push(signedIn: true, name: app.user?.name)
+                    Task { let _: Empty? = try? await API.shared.send("api/prefs", method: "PUT", body: ["clock": c]) }
+                }
+                Panel {
+                    CardRow(icon: "bell.badge", title: "Notifications", action: onNotifications)
+                    Divider()
+                    CardRow(icon: "gearshape", title: "All settings") { later { app.showSettings = true } }
+                    Divider()
+                    CardRow(icon: "questionmark.circle", title: "Help & support") { later { app.helpOpen = .home } }
+                    Divider()
+                    CardRow(icon: "text.bubble", title: "Send feedback") { later { app.betaSheet = .feedback } }
+                    Divider()
+                    CardRow(icon: "rectangle.portrait.and.arrow.right", title: "Sign out", tint: Theme.bad, chevron: false, action: onSignOut)
+                }
+            }
+            .padding(20)
+        }
+        .background(Theme.background)
+    }
+
+    /// Close this sheet first, then open the next one (two sheets can't open at the same moment).
+    private func later(_ open: @escaping () -> Void) {
+        dismiss()
+        Task { try? await Task.sleep(for: .milliseconds(600)); open() }
+    }
+}
+

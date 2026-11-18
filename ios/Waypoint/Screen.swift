@@ -96,3 +96,88 @@ enum Haptic {
     @MainActor static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
     @MainActor static func removed() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
 }
+
+/// Ask Waypoint, in the same spot as on the website (the chat bubble at the top of each screen). It opens the
+/// website's Ask Waypoint (the same rule-based helper and trip planner) in a sheet.
+struct AskButton: View {
+    var onBlue = true
+    @State private var open = false
+
+    var body: some View {
+        Button { open = true } label: {
+            Image(systemName: "ellipsis.bubble")
+                .font(.system(size: 18, weight: .regular))
+                .foregroundStyle(onBlue ? Color.white : Color.accentColor)
+                .frame(width: 42, height: 42)
+                .background(onBlue ? Color.white.opacity(0.14) : Color.accentColor.opacity(0.12), in: .circle)
+        }
+        .buttonStyle(PressStyle(scale: 0.9))
+        .accessibilityLabel("Ask Waypoint")
+        .sheet(isPresented: $open) {
+            NavigationStack {
+                WebTab(page: "plan", title: "Ask Waypoint", query: ["ask": "1"])
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = false }.foregroundStyle(.white) } }
+            }
+        }
+    }
+}
+
+/// A row of pill choices, like the website's segmented switches (Flight / Departures / Arrivals / My flights …).
+struct ModeSwitch: View {
+    let items: [(id: String, label: String)]
+    let selected: String
+    let pick: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(items, id: \.id) { item in
+                    Button { pick(item.id) } label: {
+                        Text(item.label).font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14).frame(height: 36)
+                            .foregroundStyle(item.id == selected ? Color.white : Color.primary)
+                            .background(item.id == selected ? Color.accentColor : Color.clear, in: .capsule)
+                    }
+                    .buttonStyle(PressStyle(scale: 0.95))
+                }
+            }
+            .padding(4)
+            .background(Theme.card, in: .capsule)
+            .shadow(color: Theme.shadow, radius: 10, y: 4)
+        }
+    }
+}
+
+/// A tappable row inside a card (Settings, the profile sheet): icon, title, optional value, chevron.
+struct CardRow: View {
+    let icon: String
+    let title: String
+    var value: String? = nil
+    var tint: Color = .accentColor
+    var chevron = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(tint)
+                    .frame(width: 32, height: 32).background(tint.opacity(0.12), in: .rect(cornerRadius: 10))
+                Text(title).foregroundStyle(tint == Theme.bad ? Theme.bad : Color.primary)
+                Spacer()
+                if let value { Text(value).foregroundStyle(.secondary).lineLimit(1) }
+                if chevron { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+            }
+            .padding(.vertical, 6)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// A rounded input box like the website's (50 pt tall, a tint of the card).
+extension View {
+    func fieldBox() -> some View {
+        padding(.horizontal, 14).frame(minHeight: 50)
+            .background(Color.secondary.opacity(0.1), in: .rect(cornerRadius: 16))
+    }
+}

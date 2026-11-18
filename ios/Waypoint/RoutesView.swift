@@ -17,40 +17,48 @@ struct RoutesView: View {
     @State private var error: String?
     @State private var note: String?
     @State private var added = 0
-    @State private var showMore = false
+    @State private var webMode: String?
+    // The website's extra search options.
+    @State private var roundTrip = false
+    @State private var returnDate = Date().addingTimeInterval(86400)
+    @State private var useAfter = false
+    @State private var after = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var useArrive = false
+    @State private var arriveBy = Date().addingTimeInterval(86400)
+    @State private var back: SearchReply?
     @FocusState private var focus: Field?
     enum Field { case from, to }
 
     var body: some View {
         NavigationStack(path: $path) {
             HeroScreen {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Routes").font(.system(size: 32, weight: .bold))
-                    Text("Every way from A to B on a day").font(.subheadline).opacity(0.75)
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Routes").font(.system(size: 32, weight: .bold))
+                        Text("Find routes and connections").font(.subheadline).opacity(0.75)
+                    }
+                    Spacer()
+                    AskButton()
                 }
                 .padding(.top, 8)
             } content: {
                 VStack(alignment: .leading, spacing: 16) {
+                    // Same switch as the website: the other three open the website's own views.
+                    ModeSwitch(items: [("routes", "Routes"), ("anywhere", "Anywhere"), ("cost", "Cost"), ("loads", "Shared loads")],
+                               selected: "routes") { m in if m != "routes" { webMode = m } }
                     form
                     if let note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4) }
                     if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad).padding(.horizontal, 4) }
                     results
+                    backResults
                 }
             }
             .keyboardDone("Search") { Task { await search() } }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
-            .navigationDestination(isPresented: $showMore) { WebTab(page: "routes", title: "More route tools") }
-            .overlay(alignment: .topTrailing) {
-                Menu {
-                    Button { showMore = true } label: {
-                        Label("Anywhere, shared loads and cost", systemImage: "ellipsis.circle")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis").font(.headline).foregroundStyle(.white)
-                        .frame(width: 40, height: 40).glassEffect(.regular.interactive(), in: .circle)
-                }
-                .padding(.trailing, 16).padding(.top, 4)
+            .navigationDestination(isPresented: Binding(get: { webMode != nil }, set: { if !$0 { webMode = nil } })) {
+                WebTab(page: "routes", title: ["anywhere": "Where can I go?", "cost": "Cost", "loads": "Shared loads"][webMode ?? ""] ?? "Routes",
+                       query: ["rmode": webMode ?? "routes"])
             }
             .sensoryFeedback(.success, trigger: added)
             .onAppear {
@@ -84,6 +92,12 @@ struct RoutesView: View {
                 Text("Nonstop").tag(0); Text("1 stop").tag(1); Text("2 stops").tag(2)
             }
             .pickerStyle(.segmented)
+            Toggle("Round trip", isOn: $roundTrip.animation(.snappy))
+            if roundTrip { DatePicker("Coming back", selection: $returnDate, in: date..., displayedComponents: .date) }
+            Toggle("Leaving after", isOn: $useAfter.animation(.snappy))
+            if useAfter { DatePicker("Time", selection: $after, displayedComponents: .hourAndMinute) }
+            Toggle("Arriving by", isOn: $useArrive.animation(.snappy))
+            if useArrive { DatePicker("Date and time", selection: $arriveBy, in: date...) }
             Button { Task { await search() } } label: {
                 Group { if busy { ProgressView() } else { Text("Search routes").font(.headline) } }
                     .frame(maxWidth: .infinity).frame(height: 30)
@@ -143,6 +157,21 @@ struct RoutesView: View {
         }
     }
 
+    /// Round trip: the flights back, under the ones out.
+    @ViewBuilder private var backResults: some View {
+        if let b = back {
+            Text(b.itineraries.isEmpty ? "NO FLIGHTS BACK THAT DAY" : "THE WAY BACK · \(b.itineraries.count)")
+                .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4).padding(.top, 8)
+            ForEach(b.itineraries) { it in
+                Button { open(it) } label: { ItinRow(it: it) }
+                    .buttonStyle(PressStyle(scale: 0.98))
+                    .contextMenu {
+                        Button { Task { await addToHome(it) } } label: { Label("Add to Home", systemImage: "plus") }
+                    }
+            }
+        }
+    }
+
     private func open(_ it: Itin) {
         guard let l = it.legs.first else { return }
         path.append(FlightRef(flight: l.flight, date: l.depDate, dep: l.dep))
@@ -161,10 +190,18 @@ struct RoutesView: View {
         let iso = Day.iso.string(from: date)
         var q = ["from": f, "to": t, "date": iso, "maxStops": String(stops)]
         if Calendar.current.isDateInToday(date) { q["hideDeparted"] = "1" }
+        let hm = DateFormatter(); hm.dateFormat = "HH:mm"; hm.locale = Locale(identifier: "en_US_POSIX")
+        if useAfter { q["after"] = hm.string(from: after) }
+        if useArrive { q["arriveBy"] = "\(Day.iso.string(from: arriveBy))T\(hm.string(from: arriveBy))" }
         do {
             let r: SearchReply = try await API.shared.get("api/search", q)
             withAnimation(.snappy) { reply = r }
             if let n = r.quotaNotice { note = n }
+            back = nil
+            if roundTrip {
+                let b: SearchReply = try await API.shared.get("api/search", ["from": t, "to": f, "date": Day.iso.string(from: returnDate), "maxStops": String(stops)])
+                withAnimation(.snappy) { back = b }
+            }
         } catch { self.error = error.localizedDescription }
     }
 

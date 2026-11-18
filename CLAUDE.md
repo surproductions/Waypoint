@@ -678,6 +678,13 @@ iPhone (often saved to the Home Screen).
   the website's panel in a WebTab), and links via AppState.helpOpen (?support=<id|new|list>, ?tab=help). Signed out:
   PublicHelpSection (public questions + contact form → /api/support/public) on "What is Waypoint?" and behind
   "Need help signing in?" on SignInView.
+- App look = the website's, not stock iOS (Nov 2026): SettingsView is HeroScreen + Panels (ModeSwitch pill switches
+  for Appearance / Time format, fieldBox() inputs, CardRow rows); Home's profile picture opens ProfileSheet (not a
+  system Menu). AskButton (chat bubble, Screen.swift) sits in every tab's blue top like the website and opens the
+  website's Ask Waypoint in a sheet (WebTab ?ask=1). Routes and Flights start with the website's switches
+  (ModeSwitch: Routes / Anywhere / Cost / Shared loads → WebTab ?rmode=; Flight / Departures / Arrivals / My flights →
+  ?fmode=); native Routes also has Round trip, Leaving after (after=HH:MM), Arriving by (arriveBy=). The website's goUrl
+  handles ask=1, fmode= and rmode= (event wp-rmode).
 - Notifications in the app: NotificationPrompt shows once after sign-in (wp.notifyAsked) before iPhone's
   own question; profile picture → Notifications (NotificationSettingsView): on/off for this iPhone (off =
   DELETE /api/apns/register/<token>, wp.notify), "Send a test notification" (POST /api/apns/test when

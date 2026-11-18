@@ -49,6 +49,7 @@ struct HomeView: View {
     @AppStorage(Clock.key) private var clock = "12"
     @State private var showNotifications = false
     @State private var confirmSignOut = false
+    @State private var showProfile = false
     @ObservedObject private var beta = Beta.shared
     @AppStorage(Beta.welcomeKey) private var welcomeSeen = false
     @AppStorage(Beta.surveyLaterKey) private var surveyLater: Double = 0
@@ -75,35 +76,11 @@ struct HomeView: View {
     /// Profile circle (menu), greeting and the bell, drawn on the blue itself as plain circles.
     private var topRow: some View {
         HStack(spacing: 10) {
-            Menu {
-                if let u = app.user { Text(u.name ?? u.email ?? "Signed in") }
-                Picker(selection: Binding(get: { theme }, set: { t in
-                    theme = t
-                    NotificationCenter.default.post(name: .wpTheme, object: t)
-                })) {
-                    Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
-                } label: { Label("Appearance", systemImage: "circle.lefthalf.filled") }
-                .pickerStyle(.menu)
-                Picker(selection: Binding(get: { clock }, set: { c in
-                    clock = c
-                    NotificationCenter.default.post(name: .wpClock, object: c)
-                    WatchLink.shared.push(signedIn: true, name: app.user?.name)
-                    Task { let _: Empty? = try? await API.shared.send("api/prefs", method: "PUT", body: ["clock": c]) }
-                })) {
-                    Text("12-hour (1:05 PM)").tag("12"); Text("24-hour (13:05)").tag("24")
-                } label: { Label("Time format", systemImage: "clock") }
-                .pickerStyle(.menu)
-                Button { showNotifications = true } label: { Label("Notifications", systemImage: "bell.badge") }
-                Button { app.showSettings = true } label: { Label("All settings", systemImage: "gearshape") }
-                Button { app.helpOpen = .home } label: { Label("Help & support", systemImage: "questionmark.circle") }
-                Button { app.betaSheet = .feedback } label: { Label("Send feedback", systemImage: "text.bubble") }
-                Button(role: .destructive) { confirmSignOut = true } label: {
-                    Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
-                }
-            } label: {
+            Button { showProfile = true } label: {
                 Avatar(user: app.user, size: 42)
                     .overlay(Circle().strokeBorder(.white.opacity(0.32), lineWidth: 2))
             }
+            .buttonStyle(PressStyle(scale: 0.9))
             .accessibilityLabel("Your profile and settings")
             // The BETA label sits under the greeting (like the website), so a name is never cut short for it.
             VStack(alignment: .leading, spacing: 3) {
@@ -127,6 +104,7 @@ struct HomeView: View {
                 }
             }
             Spacer(minLength: 8)
+            AskButton()
             Button { showBell = true } label: {
                 Image(systemName: "bell")
                     .font(.system(size: 19, weight: .regular))
@@ -185,6 +163,11 @@ struct HomeView: View {
             }
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
             .sheet(isPresented: $app.showSettings) { SettingsView() }
+            .sheet(isPresented: $showProfile) {
+                ProfileSheet(onNotifications: { showProfile = false; after { showNotifications = true } },
+                             onSignOut: { showProfile = false; after { confirmSignOut = true } })
+                    .presentationDetents([.medium, .large])
+            }
             .sheet(item: $app.helpOpen) { start in HelpView(start: start) }
             .sheet(item: $app.betaSheet) { s in
                 switch s {
@@ -210,6 +193,11 @@ struct HomeView: View {
                 InboxView()
             }
         }
+    }
+
+    /// Open something a moment after a sheet closes.
+    private func after(_ f: @escaping () -> Void) {
+        Task { try? await Task.sleep(for: .milliseconds(600)); f() }
     }
 
     private func load() async {
