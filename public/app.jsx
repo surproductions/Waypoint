@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.151';
+const APP_VERSION = '2026-10-03.152';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -3117,6 +3117,55 @@ function ExploreView({ settings, visited, onAddPlace, onFlights }) {
   );
 }
 
+// Chips that take one line: as many as fit, then "+N more" (tap for all of them, "Show less" to fold back).
+// A hidden copy of every chip measures their widths, so the line is worked out before it's drawn (no jump).
+function OneLineChips({ sig, children }) {
+  const items = React.Children.toArray(children);
+  const n = items.length;
+  const box = React.useRef(null);
+  const meter = React.useRef(null);
+  const [open, setOpen] = useState(false);
+  const [fit, setFit] = useState(n);
+  React.useLayoutEffect(() => {
+    const measure = () => {
+      const b = box.current, m = meter.current;
+      if (!b || !m) return;
+      const room = b.clientWidth;
+      const gap = parseFloat(getComputedStyle(b).columnGap) || 8;
+      const ws = [...m.children].map(c => c.getBoundingClientRect().width);
+      const more = ws.pop(); // the last one is a "+N more" sample
+      const all = ws.reduce((a, w) => a + w, 0) + gap * Math.max(0, ws.length - 1);
+      if (all <= room + 0.5) { setFit(ws.length); return; }
+      let used = 0, k = 0;
+      for (const w of ws) {
+        const next = used + (k ? gap : 0) + w;
+        if (next + gap + more > room + 0.5) break;
+        used = next; k++;
+      }
+      setFit(Math.max(1, k));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(box.current);
+    return () => ro.disconnect();
+  }, [sig, n]);
+  const folded = !open && fit < n;
+  return (
+    <div className="one-line">
+      <div className={`chips${folded ? ' one-line-row' : ''}`} ref={box}>
+        {folded ? items.slice(0, fit) : items}
+        {folded && <button type="button" className="chip more-chip" aria-expanded="false" onClick={() => setOpen(true)}>+{n - fit} more</button>}
+        {open && fit < n && <button type="button" className="chip more-chip" aria-expanded="true" onClick={() => setOpen(false)}>Show less</button>}
+      </div>
+      <div className="chips one-line-meter" ref={meter} aria-hidden="true">
+        {items}
+        <span className="chip more-chip">+{n} more</span>
+      </div>
+    </div>
+  );
+}
+
 function PlacesTab({ settings, active, onExplore, savedTrips = [], onRemoveTrip, onPlan }) {
   usePlaces();
   const [visited, setVisited] = usePersisted('visited', []);
@@ -3226,13 +3275,13 @@ function PlacesTab({ settings, active, onExplore, savedTrips = [], onRemoveTrip,
           {groups.map(g => (
             <div key={g.cc} className="places-group">
               <div className="places-country"><span className="flag" aria-hidden="true">{flagOf(g.cc)}</span>{countryName(g.cc)}<small>{g.list.length}</small></div>
-              <div className="chips">
+              <OneLineChips sig={g.list.map(v => v.code).join(',')}>
                 {g.list.map(v => (
                   <button type="button" key={v.code} className="chip place-chip" onClick={() => remove(v)} aria-label={`Remove ${v.city}`}>
                     {v.city} <b>{v.code}</b> <span aria-hidden="true">✕</span>
                   </button>
                 ))}
-              </div>
+              </OneLineChips>
             </div>
           ))}
           <p className="hint">Tap a place to remove it. Your places are saved on this phone only.</p>

@@ -162,24 +162,41 @@ struct MyMapView: View {
             Text("No places yet. Add airports you've flown to and they'll show on your map.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }
-        ForEach(sortedCountries, id: \.self) { cc in
-            Panel(title: "\(countryName(cc)) (\(places.filter { $0.country == cc }.count))") {
-                ForEach(places.filter { $0.country == cc }.sorted { $0.city < $1.city }) { p in
-                    HStack {
-                        Button { selected = p.code; camera = .region(MKCoordinateRegion(center: p.coordinate, latitudinalMeters: 900_000, longitudinalMeters: 900_000)) } label: {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(p.city).font(.subheadline.weight(.semibold))
-                                Text(p.code).font(.caption).foregroundStyle(.secondary)
+        // One card for all places (like the website): each country's cities take one line, "+N more" shows the rest.
+        if !places.isEmpty {
+            Panel(title: "Your places") {
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(sortedCountries, id: \.self) { cc in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Text(flag(cc))
+                                Text(countryName(cc)).font(.headline)
+                                Spacer()
+                                Text("\(places.filter { $0.country == cc }.count)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                             }
+                            PlaceChips(places: places.filter { $0.country == cc }.sorted { $0.city < $1.city },
+                                       onSelect: { p in
+                                           selected = p.code
+                                           camera = .region(MKCoordinateRegion(center: p.coordinate, latitudinalMeters: 900_000, longitudinalMeters: 900_000))
+                                       },
+                                       onRemove: { p in removing = p })
                         }
-                        .buttonStyle(.plain)
-                        Spacer()
-                        Button(role: .destructive) { removing = p } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless)
                     }
+                    Text("Tap a place to see it on the map. Press and hold one to remove it.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }
+    }
+
+    /// "US" → 🇺🇸 (regional indicator letters).
+    private func flag(_ cc: String) -> String {
+        guard cc.count == 2 else { return "" }
+        var out = ""
+        for u in cc.uppercased().unicodeScalars {
+            if let f = UnicodeScalar(127397 + u.value) { out.unicodeScalars.append(f) }
+        }
+        return out
     }
 
     // MARK: data (synced list 'visited': [{code, city, name, country, lat, lon, added}])
@@ -279,5 +296,110 @@ struct MyMapView: View {
 
     private func countryName(_ cc: String) -> String {
         Locale.current.localizedString(forRegionCode: cc) ?? cc
+    }
+}
+
+/// A country's places on one line: as many chips as fit, then "+N more" (tap for all of them, "Show less" folds
+/// back). Every chip is measured in a hidden copy first, so the line is worked out before it's shown.
+private struct PlaceChips: View {
+    let places: [MyMapView.Place]
+    let onSelect: (MyMapView.Place) -> Void
+    let onRemove: (MyMapView.Place) -> Void
+    @State private var open = false
+    @State private var widths: [String: CGFloat] = [:]
+    @State private var moreWidth: CGFloat = 0
+    @State private var room: CGFloat = 0
+    private let gap: CGFloat = 8
+
+    private var measured: Bool { room > 0 && moreWidth > 0 && places.allSatisfy { widths[$0.code] != nil } }
+
+    /// How many chips fit on the line with room left for "+N more" (all of them when they fit by themselves).
+    private var fit: Int {
+        guard measured else { return places.count }
+        let all = places.reduce(CGFloat(0)) { $0 + (widths[$1.code] ?? 0) } + gap * CGFloat(max(0, places.count - 1))
+        if all <= room + 0.5 { return places.count }
+        var used: CGFloat = 0
+        var k = 0
+        for p in places {
+            let next = used + (k > 0 ? gap : 0) + (widths[p.code] ?? 0)
+            if next + gap + moreWidth > room + 0.5 { break }
+            used = next
+            k += 1
+        }
+        return max(1, k)
+    }
+
+    var body: some View {
+        let k = fit
+        Group {
+            if !measured {
+                // Until the chips are measured: one line, cut at the edge (so nothing jumps).
+                HStack(spacing: gap) { ForEach(places) { p in chip(p).fixedSize() } }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .clipped()
+            } else if open || k >= places.count {
+                FlowLayout(spacing: gap) {
+                    ForEach(places) { p in chip(p) }
+                    if open && k < places.count { moreButton("Show less") }
+                }
+            } else {
+                HStack(spacing: gap) {
+                    ForEach(places.prefix(k)) { p in chip(p).fixedSize() }
+                    moreButton("+\(places.count - k) more").fixedSize()
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { w in room = w }
+        .background(alignment: .topLeading) {
+            // The hidden copy that measures every chip and the widest "+N more".
+            HStack(spacing: gap) {
+                ForEach(places) { p in
+                    label(p).fixedSize()
+                        .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { w in widths[p.code] = w }
+                }
+                moreLabel("+\(places.count) more").fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { w in moreWidth = w }
+            }
+            .fixedSize()
+            .hidden()
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func label(_ p: MyMapView.Place) -> some View {
+        HStack(spacing: 5) {
+            Text(p.city).font(.subheadline)
+            Text(p.code).font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor)
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 12)
+        .frame(height: 34)
+        .background(Color.secondary.opacity(0.12), in: .capsule)
+    }
+
+    private func chip(_ p: MyMapView.Place) -> some View {
+        Button { onSelect(p) } label: { label(p) }
+            .buttonStyle(PressStyle())
+            .foregroundStyle(.primary)
+            .contextMenu {
+                Button { onSelect(p) } label: { Label("Show on the map", systemImage: "map") }
+                Button(role: .destructive) { onRemove(p) } label: { Label("Remove from my map", systemImage: "trash") }
+            }
+            .accessibilityLabel("\(p.city), \(p.code)")
+            .accessibilityHint("Shows it on the map. Press and hold to remove it.")
+    }
+
+    private func moreLabel(_ text: String) -> some View {
+        Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor)
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(Color.accentColor.opacity(0.12), in: .capsule)
+    }
+
+    private func moreButton(_ text: String) -> some View {
+        Button { withAnimation(.snappy) { open.toggle() } } label: { moreLabel(text) }
+            .buttonStyle(PressStyle())
     }
 }
