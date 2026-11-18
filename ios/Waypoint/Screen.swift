@@ -140,20 +140,32 @@ struct ModeSwitch: View {
     let items: [(id: String, label: String)]
     let selected: String
     let pick: (String) -> Void
+    @Namespace private var pill
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 ForEach(items, id: \.id) { item in
-                    Button { pick(item.id) } label: {
+                    Button {
+                        guard item.id != selected else { return }
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        withAnimation(.wpSpring) { pick(item.id) }
+                    } label: {
                         Text(item.label).font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14).frame(height: 36)
                             .foregroundStyle(item.id == selected ? Color.white : Color.primary)
-                            .background(item.id == selected ? Color.accentColor : Color.clear, in: .capsule)
+                            .background {
+                                // One blue pill that slides to the chosen item.
+                                if item.id == selected {
+                                    Capsule().fill(Color.accentColor).matchedGeometryEffect(id: "pill", in: pill)
+                                }
+                            }
+                            .contentShape(.capsule)
                     }
                     .buttonStyle(PressStyle(scale: 0.95))
                 }
             }
+            .animation(.wpSpring, value: selected)
             .padding(4)
             .background(Theme.card, in: .capsule)
             .shadow(color: Theme.shadow, radius: 10, y: 4)
@@ -193,4 +205,16 @@ extension View {
         padding(.horizontal, 14).frame(minHeight: 50)
             .background(Color.secondary.opacity(0.1), in: .rect(cornerRadius: 16))
     }
+}
+
+extension Animation {
+    /// The app's one spring: quick, smooth and without a wobble (the website's --spring).
+    static let wpSpring = Animation.spring(response: 0.42, dampingFraction: 0.86)
+}
+
+extension AnyTransition {
+    /// Content that changes under a switch: fades and rises in, fades out.
+    static let wpSwap = AnyTransition.asymmetric(
+        insertion: .opacity.combined(with: .offset(y: 14)).combined(with: .scale(scale: 0.98, anchor: .top)),
+        removal: .opacity)
 }

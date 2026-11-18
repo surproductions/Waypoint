@@ -208,8 +208,8 @@ struct BoardView: View {
                 }
                 DatePicker("Date", selection: $date, displayedComponents: .date)
                 fieldLabel(arriving ? "Arrival time" : "Departure time")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                FlowLayout(spacing: 6) {
+                    Group {
                         ForEach(Self.windows.indices, id: \.self) { i in
                             Chip(title: Self.windows[i].0, on: window == i && !useAfter && !useBefore) {
                                 window = i; useAfter = false; useBefore = false
@@ -217,9 +217,9 @@ struct BoardView: View {
                         }
                     }
                 }
-                Toggle(arriving ? "Arriving after" : "Leaving after", isOn: $useAfter.animation(.snappy))
+                Toggle(arriving ? "Arriving after" : "Leaving after", isOn: $useAfter.animation(.wpSpring))
                 if useAfter { DatePicker("Time", selection: $after, displayedComponents: .hourAndMinute) }
-                Toggle(arriving ? "Arriving before" : "Leaving before", isOn: $useBefore.animation(.snappy))
+                Toggle(arriving ? "Arriving before" : "Leaving before", isOn: $useBefore.animation(.wpSpring))
                 if useBefore { DatePicker("Time", selection: $before, displayedComponents: .hourAndMinute) }
                 Text("Times are local to the airport.").font(.footnote).foregroundStyle(.secondary)
                 PrimaryButton(title: arriving ? "Show arrivals" : "Show departures", busy: busy, disabled: airport.count != 3) {
@@ -254,7 +254,7 @@ struct BoardView: View {
         if !b.isEmpty { q["before"] = b }
         do {
             let r: BoardReply = try await API.shared.get(arriving ? "api/arrivals" : "api/departures", q)
-            withAnimation(.snappy) { reply = r; asked = (airport, airline, iso); showEarlier = false }
+            withAnimation(.wpSpring) { reply = r; asked = (airport, airline, iso); showEarlier = false }
             if let n = r.quotaNotice { error = n }
         } catch { self.error = error.localizedDescription }
     }
@@ -302,7 +302,7 @@ struct BoardView: View {
             }
         }
         if past > 0 && past < all.count {
-            Button { withAnimation(.snappy) { showEarlier.toggle() } } label: {
+            Button { withAnimation(.wpSpring) { showEarlier.toggle() } } label: {
                 HStack {
                     Text(showEarlier ? "Hide the \(past) flight\(past == 1 ? "" : "s") that already \(arriving ? "landed" : "left")"
                          : "Show \(past) earlier flight\(past == 1 ? "" : "s") (already \(arriving ? "landed" : "left"))")
@@ -334,8 +334,8 @@ struct BoardView: View {
                             Spacer()
                             Text("\(list.count) flight\(list.count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary)
                         }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
+                        FlowLayout(spacing: 6) {
+                            Group {
                                 ForEach(list, id: \.self) { f in
                                     Button { open(FlightRef(flight: f.flight, date: q.date, dep: q.airport)) } label: {
                                         VStack(spacing: 1) {
@@ -490,7 +490,7 @@ struct MyFlightsView: View {
             }
             if !flown.isEmpty {
                 ModeSwitch(items: [("flights", "Flights"), ("places", "Places"), ("aircraft", "Aircraft"), ("year", "Year")], selected: view) { v in
-                    withAnimation(.snappy) { view = v }
+                    withAnimation(.wpSpring) { view = v }
                 }
                 switch view {
                 case "places": places
@@ -638,7 +638,7 @@ struct MyFlightsView: View {
             }
             DatePicker("Date", selection: $date, in: ...Date().addingTimeInterval(86400), displayedComponents: .date)
             PrimaryButton(title: "Find and save", busy: busy, disabled: airline.count != 2 || number.isEmpty) { Task { await add() } }
-            Button(manual ? "Hide" : "Can't find it? Add it by hand") { withAnimation(.snappy) { manual.toggle() } }.font(.subheadline)
+            Button(manual ? "Hide" : "Can't find it? Add it by hand") { withAnimation(.wpSpring) { manual.toggle() } }.font(.subheadline)
             if manual {
                 HStack(spacing: 8) {
                     CodeBox(title: "From", text: $mFrom)
@@ -836,7 +836,7 @@ struct AnywhereView: View {
         Usage.track("routes:anywhere")
         do {
             let r: AnywhereReply = try await API.shared.get("api/anywhere", ["from": from, "date": Day.iso.string(from: date), "airline": airline])
-            withAnimation(.snappy) { reply = r }
+            withAnimation(.wpSpring) { reply = r }
         } catch { self.error = error.localizedDescription }
     }
 }
@@ -874,7 +874,7 @@ struct SharedLoadsView: View {
                 Text("Loads people saw on their employee travel site and shared here, best chance first. They're deleted the day after the flight.")
                     .font(.footnote).foregroundStyle(.secondary)
                 CodeBox(title: "From (blank = anywhere)", text: $from)
-                Toggle("Any day", isOn: $anyDay.animation(.snappy))
+                Toggle("Any day", isOn: $anyDay.animation(.wpSpring))
                 if !anyDay { DatePicker("Day", selection: $day, displayedComponents: .date) }
                 Toggle("Show flights still waiting for loads", isOn: $waiting)
             }
@@ -996,8 +996,8 @@ struct CostView: View {
                     Chip(title: "Delta non-rev", on: mode == "delta") { mode = "delta" }
                     Chip(title: "ZED (other airline)", on: mode == "zed") { mode = "zed" }
                 }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                FlowLayout(spacing: 6) {
+                    Group {
                         Chip(title: "One way", on: trip == "oneway") { trip = "oneway" }
                         Chip(title: "Round trip", on: trip == "round") { trip = "round" }
                         Chip(title: "Multi-city", on: trip == "multi") { trip = "multi" }

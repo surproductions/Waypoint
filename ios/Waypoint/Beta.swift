@@ -208,7 +208,7 @@ struct FeedbackSheet: View {
                 "kind": kind, "text": text, "page": page, "version": Beta.appVersion, "device": Beta.device, "src": "app",
             ])
             text = ""
-            withAnimation(.snappy) { sent = true }
+            withAnimation(.wpSpring) { sent = true }
             Haptic.success()
         } catch { self.error = error.localizedDescription }
     }
@@ -377,7 +377,7 @@ struct SurveySheet: View {
         do {
             let _: Empty = try await API.shared.send("api/survey", body: ["answers": a, "src": "app"])
             beta.answered = true
-            withAnimation(.snappy) { phase = "sent" }
+            withAnimation(.wpSpring) { phase = "sent" }
             Haptic.success()
         } catch { self.error = error.localizedDescription }
     }

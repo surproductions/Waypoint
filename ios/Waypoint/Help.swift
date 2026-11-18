@@ -418,7 +418,7 @@ struct SupportThreadView: View {
                 .padding(16)
             }
             .onChange(of: thread?.messages.count) { _, n in
-                if let n, n > 0 { withAnimation(.snappy) { proxy.scrollTo(n - 1, anchor: .bottom) } }
+                if let n, n > 0 { withAnimation(.wpSpring) { proxy.scrollTo(n - 1, anchor: .bottom) } }
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -557,7 +557,7 @@ struct PublicHelpSection: View {
             VStack(spacing: 0) {
                 ForEach(articles) { a in
                     VStack(alignment: .leading, spacing: 8) {
-                        Button { withAnimation(.snappy) { open = open == a.id ? nil : a.id } } label: {
+                        Button { withAnimation(.wpSpring) { open = open == a.id ? nil : a.id } } label: {
                             HStack {
                                 Text(a.title).font(.headline).multilineTextAlignment(.leading)
                                 Spacer()

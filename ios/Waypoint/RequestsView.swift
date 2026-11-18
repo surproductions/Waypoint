@@ -99,7 +99,7 @@ struct RequestsView: View {
     private func load() async {
         do {
             let f: RqFeed = try await API.shared.get("api/requests")
-            withAnimation(.snappy) { feed = f }
+            withAnimation(.wpSpring) { feed = f }
             error = nil
         } catch { if feed == nil { self.error = error.localizedDescription } }
     }

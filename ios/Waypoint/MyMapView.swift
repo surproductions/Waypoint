@@ -400,7 +400,7 @@ private struct PlaceChips: View {
     }
 
     private func moreButton(_ text: String) -> some View {
-        Button { withAnimation(.snappy) { open.toggle() } } label: { moreLabel(text) }
+        Button { withAnimation(.wpSpring) { open.toggle() } } label: { moreLabel(text) }
             .buttonStyle(PressStyle())
     }
 }

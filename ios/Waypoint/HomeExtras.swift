@@ -911,7 +911,7 @@ struct SavedTripsView: View {
                 if let tip = t["standbyTip"] as? String { Label(tip, systemImage: "airplane").font(.footnote) }
             }
             HStack(spacing: 14) {
-                Button(isOpen ? "Hide the plan" : "Day-by-day plan") { withAnimation(.snappy) { openId = isOpen ? nil : id } }
+                Button(isOpen ? "Hide the plan" : "Day-by-day plan") { withAnimation(.wpSpring) { openId = isOpen ? nil : id } }
                 if !airport.isEmpty && airport != homeCode {
                     Button("Flights \(homeCode) → \(airport)") { app.openRoute = ["from": homeCode, "to": airport]; app.tab = .routes }
                 }

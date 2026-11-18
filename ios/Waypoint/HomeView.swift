@@ -9,10 +9,10 @@ struct MainView: View {
     var body: some View {
         TabView(selection: $app.tab) {
             Tab("Home", systemImage: "house.fill", value: AppTab.home) { HomeView() }
-            Tab("Flights", systemImage: "airplane", value: AppTab.flights) { FlightsView() }
             Tab("Routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill", value: AppTab.routes) {
                 RoutesView()
             }
+            Tab("Flights", systemImage: "airplane", value: AppTab.flights) { FlightsView() }
             Tab("Map", systemImage: "map.fill", value: AppTab.map) { MyMapView() }
             Tab("Requests", systemImage: "bubble.left.and.bubble.right.fill", value: AppTab.requests) {
                 RequestsView()
@@ -78,7 +78,7 @@ struct HomeView: View {
     /// Profile circle (menu), greeting and the bell, drawn on the blue itself as plain circles.
     private var topRow: some View {
         HStack(spacing: 10) {
-            Button { showProfile = true } label: {
+            Button { withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { showProfile = true } } label: {
                 Avatar(user: app.user, size: 42)
                     .overlay(Circle().strokeBorder(.white.opacity(0.32), lineWidth: 2))
             }
@@ -138,7 +138,7 @@ struct HomeView: View {
                     if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad) }
                     if showSurveyCard {
                         SurveyCard(onOpen: { app.betaSheet = .survey },
-                                   onLater: { withAnimation(.snappy) { surveyLater = Date().timeIntervalSince1970 } })
+                                   onLater: { withAnimation(.wpSpring) { surveyLater = Date().timeIntervalSince1970 } })
                             .riseIn()
                     }
                     if !loaded {
@@ -170,11 +170,27 @@ struct HomeView: View {
             }
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
             .sheet(isPresented: $app.showSettings) { SettingsView() }
-            .sheet(isPresented: $showProfile) {
-                ProfileSheet(onNotifications: { showProfile = false; after { showNotifications = true } },
-                             onSignOut: { showProfile = false; after { confirmSignOut = true } })
-                    .presentationDetents([.medium, .large])
+            // The profile menu drops down from the profile picture at the top (like the website's ProfileMenu).
+            .overlay(alignment: .top) {
+                ZStack(alignment: .top) {
+                    if showProfile {
+                        Color.black.opacity(0.4).ignoresSafeArea()
+                            .onTapGesture { closeProfile() }
+                            .transition(.opacity)
+                        ProfileSheet(onNotifications: { closeProfile(); after { showNotifications = true } },
+                                     onSignOut: { closeProfile(); after { confirmSignOut = true } },
+                                     onClose: { closeProfile() })
+                            .frame(maxWidth: .infinity)
+                            .background(Theme.background, in: UnevenRoundedRectangle(bottomLeadingRadius: 32, bottomTrailingRadius: 32))
+                            .shadow(color: .black.opacity(0.3), radius: 24, y: 12)
+                            .ignoresSafeArea(edges: .top)
+                            .gesture(DragGesture().onEnded { if $0.translation.height < -40 { closeProfile() } })
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+                .animation(.spring(response: 0.45, dampingFraction: 0.86), value: showProfile)
             }
+            .toolbar(showProfile ? .hidden : .visible, for: .tabBar)
             .sheet(item: $app.helpOpen) { start in HelpView(start: start) }
             .sheet(item: $app.betaSheet) { s in
                 switch s {
@@ -203,6 +219,8 @@ struct HomeView: View {
             }
         }
     }
+
+    private func closeProfile() { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { showProfile = false } }
 
     /// Open something a moment after a sheet closes.
     private func after(_ f: @escaping () -> Void) {

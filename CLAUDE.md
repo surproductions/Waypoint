@@ -715,6 +715,11 @@ iPhone (often saved to the Home Screen).
   native ExploreNativeView (/api/explore, sheet with Find flights → Routes, I've been here → 'visited') and
   SavedTripsView (synced 'itineraries'); no WebTab left there. Still web inside the app: Ask Waypoint (sheet) and
   Settings → More settings (Face ID/passkeys can't work in the app, admin tools).
+- App feel (Nov 2026, from the user's screenshots): tab order Home, Routes, Flights, Map, Requests (like the website).
+  Chip rows inside panels wrap (FlowLayout) instead of scrolling off the edge. Motion: one spring (Animation.wpSpring,
+  response 0.42, damping 0.86) everywhere; ModeSwitch slides one blue pill between choices (matchedGeometryEffect) with a
+  selection tick, and the view under a switch swaps with AnyTransition.wpSwap (fade + rise). The profile menu drops down
+  from the top (HomeView overlay, ProfileSheet with onClose; dim backdrop or swipe up closes; tab bar hidden while open).
 - Notifications in the app: NotificationPrompt shows once after sign-in (wp.notifyAsked) before iPhone's
   own question; profile picture → Notifications (NotificationSettingsView): on/off for this iPhone (off =
   DELETE /api/apns/register/<token>, wp.notify), "Send a test notification" (POST /api/apns/test when

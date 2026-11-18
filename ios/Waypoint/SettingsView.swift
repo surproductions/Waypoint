@@ -334,13 +334,25 @@ struct Device: Decodable, Identifiable {
 struct ProfileSheet: View {
     let onNotifications: () -> Void
     let onSignOut: () -> Void
+    /// Set when shown as the drop-down menu (not a sheet).
+    var onClose: (() -> Void)? = nil
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
     @AppStorage("wp.theme") private var theme = "system"
     @AppStorage(Clock.key) private var clock = "12"
 
     var body: some View {
-        ScrollView {
+        if onClose != nil {
+            // The drop-down: no scrolling, it's sized to its rows.
+            VStack(spacing: 0) { menu }
+        } else {
+            ScrollView { menu }
+                .scrollBounceBehavior(.basedOnSize)
+                .background(Theme.background)
+        }
+    }
+
+    @ViewBuilder private var menu: some View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 12) {
                     Avatar(user: app.user, size: 52)
@@ -374,13 +386,15 @@ struct ProfileSheet: View {
                 }
             }
             .padding(20)
-        }
-        .background(Theme.background)
+            .padding(.top, onClose == nil ? 0 : 50) // below the clock when it drops down from the top
+            if onClose != nil {
+                Capsule().fill(Color.secondary.opacity(0.4)).frame(width: 40, height: 5).frame(maxWidth: .infinity).padding(.bottom, 10)
+            }
     }
 
     /// Close this sheet first, then open the next one (two sheets can't open at the same moment).
     private func later(_ open: @escaping () -> Void) {
-        dismiss()
+        if let onClose { onClose() } else { dismiss() }
         Task { try? await Task.sleep(for: .milliseconds(600)); open() }
     }
 }

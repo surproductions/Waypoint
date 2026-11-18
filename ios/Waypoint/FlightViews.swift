@@ -30,13 +30,17 @@ struct FlightsView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     // Same switch as the website; every view opens right here, under it.
                     ModeSwitch(items: [("flight", "Flight"), ("dep", "Departures"), ("arr", "Arrivals"), ("log", "My flights")],
-                               selected: mode) { m in withAnimation(.snappy) { mode = m } }
-                    switch mode {
-                    case "dep": BoardView(arriving: false) { path.append($0) }.id("dep")
-                    case "arr": BoardView(arriving: true) { path.append($0) }.id("arr")
-                    case "log": MyFlightsView { path.append($0) }
-                    default: lookupPanel
+                               selected: mode) { m in mode = m }
+                    VStack(alignment: .leading, spacing: 18) {
+                        switch mode {
+                        case "dep": BoardView(arriving: false) { path.append($0) }
+                        case "arr": BoardView(arriving: true) { path.append($0) }
+                        case "log": MyFlightsView { path.append($0) }
+                        default: lookupPanel
+                        }
                     }
+                    .id(mode)
+                    .transition(.wpSwap)
                 }
             }
             .keyboardDone(mode == "flight" ? "Find flight" : nil) { lookUp() }

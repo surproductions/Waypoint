@@ -53,12 +53,13 @@ struct RoutesView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     // Same switch as the website; every view opens right here, under it.
                     ModeSwitch(items: [("routes", "Routes"), ("anywhere", "Anywhere"), ("cost", "Cost"), ("loads", "Shared loads")],
-                               selected: mode) { m in withAnimation(.snappy) { mode = m } }
+                               selected: mode) { m in mode = m }
+                    VStack(alignment: .leading, spacing: 16) {
                     switch mode {
                     case "anywhere":
                         AnywhereView { f, t, d in
                             from = f; to = t; date = d; stops = [0]; roundTrip = false
-                            withAnimation(.snappy) { mode = "routes" }
+                            withAnimation(.wpSpring) { mode = "routes" }
                             Task { await search() }
                         }
                     case "cost": CostView(request: costLegs)
@@ -70,6 +71,9 @@ struct RoutesView: View {
                         results
                         backResults
                     }
+                    }
+                    .id(mode)
+                    .transition(.wpSwap)
                 }
             }
             .keyboardDone(mode == "routes" ? "Search" : nil) { Task { await search() } }
@@ -92,7 +96,7 @@ struct RoutesView: View {
         guard let r, !r.isEmpty else { return }
         app.costRequest = nil
         costLegs = r; path = []
-        withAnimation(.snappy) { mode = "cost" }
+        withAnimation(.wpSpring) { mode = "cost" }
     }
 
     /// A route handed over by Ask Waypoint ("Find flights"): fill it in and search.
@@ -123,18 +127,18 @@ struct RoutesView: View {
                 .padding(.top, 18)
                 codeBox("To", text: $to, field: .to)
             }
-            Toggle("Round trip", isOn: $roundTrip.animation(.snappy))
+            Toggle("Round trip", isOn: $roundTrip.animation(.wpSpring))
             Toggle("Also try airports near \(to.count == 3 ? to : "the destination")", isOn: $nearbyOn)
             DatePicker("Departing", selection: $date, displayedComponents: .date)
             if roundTrip { DatePicker("Coming back", selection: $returnDate, in: date..., displayedComponents: .date) }
-            Toggle("Leaving after", isOn: $useAfter.animation(.snappy))
+            Toggle("Leaving after", isOn: $useAfter.animation(.wpSpring))
             if useAfter { DatePicker("Time", selection: $after, displayedComponents: .hourAndMinute) }
-            Toggle("Arriving by", isOn: $useArrive.animation(.snappy))
+            Toggle("Arriving by", isOn: $useArrive.animation(.wpSpring))
             if useArrive { DatePicker("Date and time", selection: $arriveBy, in: date...) }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Stops").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                FlowLayout(spacing: 6) {
+                    Group {
                         ForEach([0, 1, 2, 3], id: \.self) { v in
                             let on = stops.contains(v)
                             let l = ["Nonstop", "1 stop", "2 stops", "3+ stops"][v]
@@ -232,8 +236,8 @@ struct RoutesView: View {
             }
             let dests = Array(Set(outs.compactMap(\.dest))).sorted()
             if dests.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                FlowLayout(spacing: 6) {
+                    Group {
                         ForEach([""] + dests, id: \.self) { c in
                             Button { destFilter = c } label: {
                                 Text(c.isEmpty ? "All" : c).font(.subheadline.weight(.semibold))
@@ -337,12 +341,12 @@ struct RoutesView: View {
                     if let ra: SearchReply = try? await API.shared.get("api/search", qa) { all += ra.itineraries.map { $0.tagged(a) } }
                 }
             }
-            withAnimation(.snappy) { reply = r; outs = all; destFilter = "" }
+            withAnimation(.wpSpring) { reply = r; outs = all; destFilter = "" }
             if let n = r.quotaNotice { note = n }
             back = nil
             if roundTrip {
                 let b: SearchReply = try await API.shared.get("api/search", common.merging(["from": t, "to": f, "date": Day.iso.string(from: returnDate)]) { a, _ in a })
-                withAnimation(.snappy) { back = b }
+                withAnimation(.wpSpring) { back = b }
             }
         } catch { self.error = error.localizedDescription }
     }
