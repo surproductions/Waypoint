@@ -31,8 +31,8 @@ iPhone (often saved to the Home Screen).
   Settings → Your account → PasskeyPanel. Email codes always still work; the admin uses the password;
   the admin signs in with ADMIN_PASSWORD and can revoke, restore and delete accounts.
   Public without sign-in: /api/version, /api/auth/*, /api/push/key, /api/alerts/run,
-  /api/ics, /api/logo/:code, family links (/api/share/:id, plus /api/flight for flights in
-  that plan).
+  /api/ics, /api/logo/:code, /api/help (public articles only when not signed in), /api/support/public (rate
+  limited), family links (/api/share/:id, plus /api/flight for flights in that plan).
 - Load requests (lib/requests.js) are one feed shared by every signed-in account
   (the user chose this over private groups). People
   type what they saw in TravelNet; requests plus answers are deleted the day after the
@@ -422,6 +422,24 @@ iPhone (often saved to the Home Screen).
   background (sendBeacon; a page that is closing drops sends while the service worker controls it, so don't rely on
   unload), POST /api/usage {events, src web|app} → fu:<YYYY-MM> {uses, app uses, people as salted hashes}, written once
   a minute (and on SIGTERM). Tabs count after 1.5 s on screen. Admin "What people use" (this/last month, unused list).
+- Help (Nov 2026; lib/help.js, GET /api/help): ~50 articles in 11 sections, one source for the website, the iPhone app
+  and (public: true, 7 of them) the landing page. Body = paragraphs, "- " lists, **bold**; go: [[label, link]] opens a
+  screen (links like notifications'); related: ids; web: true = website-only (the app hides it). Keep them accurate when
+  features change, plain language, never "TravelNet". Website: hidden tab 'help' (TABS; ProfileMenu → Help & support,
+  Settings → Help and feedback, Home's tips, Ask Waypoint's "Search Help for this", links ?tab=help, ?support=<id|new>);
+  HelpTab = search (searchHelp: title > keywords > section > text, every word must match, plural s dropped), sections,
+  article view (HelpText), one back button (a step back inside Help, else the last tab). Counts: tab:help, help:search,
+  help:article (names only).
+- Support messages (lib/support.js, sp:all newest 300, 60 messages each): people write from Help → Contact support
+  (SupportPanel; GET/POST /api/support, POST /api/support/:id, /:id/read; 8 new a day, 40 messages a day); the admin's
+  bell gets kind 'support' (url /?tab=settings&support=<id> → AdminSupport opens it; one note per unread conversation).
+  AdminSupport (Settings, admin): To answer / Answered / Done / All, bubbles, Send answer, Mark as done / Reopen,
+  Delete, Email instead. An answer → their bell ('support', url /?support=<id>) + Apple push (inbox) + web push
+  (webPushTo in server.js, also used by broadcasts). Not signed in: PublicHelp (landing page section #help with the
+  public questions + contact form; the landing nav and footer "Help"; SignIn "Need help signing in?" goes there, or
+  shows it inline when there's no landing page) → POST /api/support/public {name, email, text, website = honeypot}
+  (3 an hour and 6 a day per IP, 40 a day in all); the admin's answer is emailed (accounts.sendMail via Resend/Brevo,
+  noteEmailed marks it). Deleting an account deletes its conversations.
 - Send a notification (admin, Settings → AdminBroadcast; POST /api/admin/broadcast {title ≤80, body ≤280, link, to
   'all' | 'me' | [account ids]}): to everyone or chosen people (search + tick), "Send a test to me", askConfirm first,
   25 a day. Each person gets a bell item (kind 'news', ★; also Apple push via inbox.onAdd) plus web push to every
@@ -653,6 +671,13 @@ iPhone (often saved to the Home Screen).
   iOS 26.1 · 393×852"), SurveySheet + SurveyCard on Home; AppState.betaSheet / showSettings open them from links
   (?survey=1, ?feedback=1, ?tab=settings, a moment after the bell closes). Usage.track names (src 'app', incl.
   activity:start) via UsageQueue, flushed 15 s after the first or when the app goes to the background.
+- Help in the app (Help.swift): HelpStore (GET /api/help, hourly, drops web: true), HelpView (sheet: .searchable, the
+  same search rules, sections, HelpArticleView with go buttons the app can open and related, Contact support),
+  SupportListView / SupportThreadView (bubbles, reply bar, 30 s refresh, marks read) / SupportComposeView; opened from
+  the profile menu (Help & support), Settings → Help and feedback (the admin also gets "Support messages (admin)" =
+  the website's panel in a WebTab), and links via AppState.helpOpen (?support=<id|new|list>, ?tab=help). Signed out:
+  PublicHelpSection (public questions + contact form → /api/support/public) on "What is Waypoint?" and behind
+  "Need help signing in?" on SignInView.
 - Notifications in the app: NotificationPrompt shows once after sign-in (wp.notifyAsked) before iPhone's
   own question; profile picture → Notifications (NotificationSettingsView): on/off for this iPhone (off =
   DELETE /api/apns/register/<token>, wp.notify), "Send a test notification" (POST /api/apns/test when

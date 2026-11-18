@@ -49,6 +49,8 @@ final class AppState: ObservableObject {
     @Published var betaSheet: BetaSheet?
     /// Settings, opened from the profile menu or a notification's link.
     @Published var showSettings = false
+    /// Help (articles and support conversations), from the profile menu, Settings or a link like "/?support=<id>".
+    @Published var helpOpen: HelpStart?
 
     var user: User? { if case .signedIn(let u) = phase { return u } else { return nil } }
 
@@ -110,6 +112,13 @@ final class AppState: ObservableObject {
             tab = .flights
         } else if q["tab"] == "settings" {
             tab = .home; present { $0.showSettings = true }
+        } else if q["tab"] == "help" || q["support"] != nil {
+            // A support answer ("/?support=<id>"), a new message ("support=new"), or an article.
+            let start: HelpStart
+            if let s = q["support"] { start = s == "new" ? .compose : s == "list" ? .support : .thread(s) }
+            else if let a = q["article"] { start = .article(a) }
+            else { start = .home }
+            tab = .home; present { $0.helpOpen = start }
         } else {
             tab = .home
         }

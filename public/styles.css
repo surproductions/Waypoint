@@ -2422,3 +2422,106 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 .check.box-check { width: 100%; height: 50px; margin-top: 0; padding: 0 14px 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .field > span + .check.box-check { margin-top: 0; }
 .row div.field > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Help (searchable articles) and support conversations ---------- */
+.help-search { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 8px); z-index: 3; margin-bottom: 14px; }
+.help-search input { width: 100%; height: 50px; padding: 0 16px 0 44px; font-size: 17px; box-shadow: var(--shadow);
+  background: var(--sheet) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a94a6' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='m15.5 15.5 4.5 4.5'/%3E%3C/svg%3E") 14px center / 20px 20px no-repeat; }
+.help-list { list-style: none; margin: 4px 0 0; padding: 0; }
+.help-list li + li { border-top: 1px solid var(--rule); }
+.help-list button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 2px;
+  border: 0; background: none; color: inherit; font: inherit; font-size: 16px; text-align: left; cursor: pointer; }
+.help-list button:active { opacity: .6; }
+.help-list .seg-chev { color: var(--ink-2); font-size: 22px; flex: none; }
+.help-list.results button > span:first-child { display: grid; gap: 3px; min-width: 0; }
+.help-list.results small { color: var(--ink-2); font-size: 14px; line-height: 1.35; }
+.help-section h2 { margin-bottom: 2px; }
+.help-contact { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.help-contact > div { flex: 1 1 220px; }
+.help-contact h2 { margin: 0 0 4px; }
+.help-contact p { margin: 0; color: var(--ink-2); }
+.help-contact .secondary { flex: none; }
+.help-bar { margin: 0 0 10px; }
+.help-bar .link, .sp-back { font-weight: 600; text-decoration: none; }
+.help-article h2 { margin: 4px 0 10px; font-size: 22px; line-height: 1.2; }
+.help-text { font-size: 16px; line-height: 1.5; }
+.help-text p { margin: 0 0 12px; }
+.help-text ul { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; }
+.help-text b { font-weight: 650; }
+.help-go { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0 4px; }
+.help-rel-h { display: block; margin-top: 16px; }
+.help-more { display: flex; justify-content: center; gap: 8px; margin: 6px 0 14px; color: var(--ink-2); font-size: 15px; }
+.home-info-acts { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+/* support */
+.sp-panel .primary { margin-top: 12px; }
+.sp-back { display: inline-block; margin-bottom: 8px; }
+.sp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sp-head h2, .sp-head h3 { margin: 0; }
+.sp-status { flex: none; font-size: 13px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--field); color: var(--ink-2); }
+.sp-status.s-answered { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.sp-status.s-open { background: var(--airway-soft); color: var(--airway); }
+.sp-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.sp-list li + li { border-top: 1px solid var(--rule); }
+.sp-row { width: 100%; display: flex; align-items: center; gap: 10px; padding: 12px 2px; border: 0; background: none; color: inherit;
+  font: inherit; text-align: left; cursor: pointer; }
+.sp-row:active { opacity: .6; }
+.sp-row-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.sp-row-main b { font-size: 15px; display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.sp-row-main small { font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.sp-row.unread .sp-row-main b::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--airway); flex: none; }
+.sp-row .seg-chev { color: var(--ink-2); font-size: 22px; }
+.sp-msgs { display: grid; gap: 10px; margin: 14px 0; max-height: 60vh; overflow-y: auto; padding: 2px; }
+.sp-msg { max-width: 86%; padding: 10px 13px; border-radius: 18px; }
+.sp-msg small { display: block; font-size: 12px; opacity: .75; margin-bottom: 3px; }
+.sp-msg p { margin: 0; font-size: 15px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sp-msg.me { justify-self: end; background: var(--airway); color: var(--on-airway); border-bottom-right-radius: 6px; }
+.sp-msg.them { justify-self: start; background: var(--field); border-bottom-left-radius: 6px; }
+.sp-reply { display: grid; gap: 8px; }
+.sp-reply textarea { width: 100%; border-radius: 16px; padding: 12px 14px; font: inherit; font-size: 16px; line-height: 1.4;
+  background: var(--field); color: var(--ink); border: 1px solid var(--field-line); resize: vertical; }
+.sp-reply .primary { margin-top: 0; }
+.sp-filter { margin: 10px 0 4px; }
+.sp-admin-thread .stay-acts { margin-top: 10px; }
+.sp-admin-thread .stay-acts a.chip { color: var(--ink); }
+
+/* ---------- help for people who aren't signed in (PublicHelp: the landing page and the sign-in screen) ---------- */
+.ph { display: grid; gap: 22px; }
+.ph h2 { margin: 0 0 14px; }
+.ph-eyebrow { margin: 0 0 6px; font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--airway); }
+.ph-q { border-top: 1px solid var(--rule); }
+.ph-q:last-child { border-bottom: 1px solid var(--rule); }
+.ph-q > button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 2px;
+  border: 0; background: none; color: inherit; font: 600 17px/1.3 var(--text); text-align: left; cursor: pointer; }
+.ph-q > button i { flex: none; font-style: normal; font-size: 22px; font-weight: 400; transition: transform .25s var(--spring); color: var(--airway); }
+.ph-q.open > button i { transform: rotate(45deg); }
+.ph-a { padding: 0 2px 10px; color: var(--ink-2); }
+.ph-a .help-text { font-size: 15px; }
+.ph-contact { display: grid; gap: 10px; align-content: start; padding: 20px; border-radius: 22px; background: var(--card, var(--sheet)); box-shadow: var(--shadow); }
+.ph-contact h3 { margin: 0; font-size: 20px; }
+.ph-contact p { margin: 0; color: var(--ink-2); font-size: 15px; }
+.ph-contact input, .ph-contact textarea { width: 100%; border-radius: 14px; padding: 12px 14px; font: inherit; font-size: 16px;
+  background: var(--field); color: var(--ink); border: 1px solid var(--field-line); }
+.ph-contact input { height: 50px; }
+.ph-contact textarea { resize: vertical; line-height: 1.4; }
+.ph-hp { position: absolute !important; left: -9999px !important; width: 1px !important; height: 1px !important; opacity: 0; }
+.ph-send { height: 52px; border: 0; border-radius: 999px; font: 600 17px var(--text); cursor: pointer; color: #fff; background: var(--airway); }
+.ph-send:disabled { opacity: .5; cursor: default; }
+.ph-error { color: var(--bad) !important; }
+.ph-fine { font-size: 13px !important; }
+.ph-sent { display: grid; gap: 6px; }
+.ph-sent b { font-size: 17px; }
+.ph-link { justify-self: start; border: 0; background: none; padding: 0; color: var(--airway); font: 600 15px var(--text); cursor: pointer; }
+/* on the landing page: its own colors and width, the questions beside the form on wide screens */
+.land-help { width: var(--l-w); margin: 0 auto; padding: clamp(28px, 5vw, 72px) 0; scroll-margin-top: 84px; }
+.landing .ph { --rule: var(--l-line); --ink: var(--l-ink); --ink-2: var(--l-ink2); --airway: #4DA3FF; --field: rgba(255, 255, 255, .06); --field-line: var(--l-line); }
+.landing.light .ph { --airway: #1F55C4; --field: #fff; }
+.landing .ph h2 { font-size: clamp(28px, 3.4vw, 48px); letter-spacing: -.02em; }
+.landing .ph-contact { background: var(--l-panel); box-shadow: inset 0 0 0 1px var(--l-line); }
+.landing .ph-send { background: linear-gradient(180deg, #3A7BF0, var(--l-royal, #1F55C4)); box-shadow: 0 10px 28px rgba(31, 85, 196, .35); }
+@media (min-width: 900px) { .land-help .ph { grid-template-columns: 1.3fr 1fr; gap: clamp(28px, 4vw, 64px); align-items: start; } }
+.land-help-link { border: 0; background: none; padding: 6px 4px; color: var(--l-ink); font: 600 15px var(--text); cursor: pointer; opacity: .9; }
+.land-foot .land-help-link { color: var(--l-ink2); padding: 0; text-decoration: underline; font-size: 13px; }
+/* on the sign-in screen */
+.auth-help { margin-top: 12px; text-align: left; }
+.auth-help .ph-q > button { font-size: 16px; }
+.auth-help .ph-contact { padding: 16px; }

@@ -24,6 +24,7 @@ struct SettingsView: View {
     @State private var showNotifications = false
     @State private var showFeedback = false
     @State private var showSurvey = false
+    @State private var showHelp: HelpStart?
     @ObservedObject private var beta = Beta.shared
     @State private var confirmSignOut = false
     @State private var confirmOthers = false
@@ -91,14 +92,21 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Button { showHelp = .home } label: { Label("Help: how everything works", systemImage: "questionmark.circle") }
+                    Button { showHelp = .compose } label: { Label("Contact support", systemImage: "envelope") }
+                    if app.user?.id == "admin" {
+                        NavigationLink { WebTab(page: "settings", title: "Support messages", query: ["support": "all"]) } label: {
+                            Label("Support messages (admin)", systemImage: "tray.full")
+                        }
+                    }
                     Button { showFeedback = true } label: { Label("Send feedback", systemImage: "text.bubble") }
                     if beta.surveyOpen {
                         Button { showSurvey = true } label: {
                             Label(beta.answered ? "Change your survey answers" : "Take the survey", systemImage: "checklist")
                         }
                     }
-                } header: { Text("Feedback") } footer: {
-                    Text("Something wrong, an idea, or something you like? It goes straight to the admin.")
+                } header: { Text("Help and feedback") } footer: {
+                    Text("Search how anything in Waypoint works. Can't find it? Contact support, and the admin answers in the app.")
                 }
 
                 if usage != nil || credits != nil {
@@ -162,6 +170,7 @@ struct SettingsView: View {
             .sheet(isPresented: $showNotifications) { NotificationSettingsView() }
             .sheet(isPresented: $showFeedback) { FeedbackSheet(page: "Settings") }
             .sheet(isPresented: $showSurvey) { SurveySheet() }
+            .sheet(item: $showHelp) { start in HelpView(start: start) }
             .confirmationDialog("Sign out of Waypoint on this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { dismiss(); await app.signOut() } }
                 Button("Cancel", role: .cancel) {}

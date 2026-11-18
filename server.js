@@ -10,6 +10,8 @@ const adb = require('./lib/aerodatabox');
 const { buildSchedule, verifyItineraries } = require('./lib/verify');
 const store = require('./lib/store');
 const beta = require('./lib/beta');
+const help = require('./lib/help');
+const support = require('./lib/support');
 const explore = require('./lib/explore');
 const inbox = require('./lib/inbox');
 const prefs = require('./lib/prefs');
@@ -53,7 +55,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.153';
+const VERSION = '2026-10-03.154';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -91,7 +93,7 @@ async function sharedFlightAllowed(req) {
   const flight = String(req.query.flight || '').toUpperCase();
   return Boolean(entry?.plan?.options?.some(o => o.segments.some(s => s.flight === flight && s.date === req.query.date)));
 }
-const PUBLIC_API = [/^\/version$/, /^\/auth\//, /^\/push\/key$/, /^\/alerts\/run$/, /^\/ics$/, /^\/logo\/[A-Z0-9]{2}$/];
+const PUBLIC_API = [/^\/version$/, /^\/auth\//, /^\/push\/key$/, /^\/alerts\/run$/, /^\/ics$/, /^\/logo\/[A-Z0-9]{2}$/, /^\/help$/, /^\/support\/public$/];
 app.use('/api', async (req, res, next) => {
   try {
     req.auth = await accounts.session(tokenOf(req));
@@ -280,6 +282,75 @@ app.post('/api/survey', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// Website notifications (Web Push) to people's browsers: the subscriptions they made for Requests and for flight
+// alerts, each address once. (iPhone app users get Apple push from their bell instead.)
+async function webPushTo(userIds, payload) {
+  const rq = await requests.pushSubs().catch(() => ({}));
+  const watchSubs = await alerts.subsByUser().catch(() => new Map());
+  let pushed = 0;
+  for (const id of userIds) {
+    const subs = [rq[id], ...(watchSubs.get(id) || [])].filter(Boolean)
+      .filter((x, i, all) => all.findIndex(y => y.endpoint === x.endpoint) === i);
+    for (const sub of subs) {
+      const r = await alerts.send(sub, payload).catch(() => null);
+      if (r?.ok) pushed++;
+    }
+  }
+  return pushed;
+}
+
+/* ---------- help articles and support messages (lib/help.js, lib/support.js) ---------- */
+// Help is public, so the landing page can show its short version (?public=1).
+app.get('/api/help', (req, res) => {
+  res.set('Cache-Control', 'no-cache');
+  res.json({ version: VERSION, ...help.list({ publicOnly: req.query.public === '1' || !req.auth }) });
+});
+// Tell the admin (bell + their iPhones) that someone wrote.
+function supportToAdmin(t, text) {
+  const who = t.name || t.email || 'Someone';
+  inbox.add('admin', {
+    title: `${t.by ? 'Support' : 'Support (not signed in)'}: ${who}`,
+    body: text.slice(0, 200), url: `/?tab=settings&support=${t.id}`,
+  }, 'support').catch(() => {});
+}
+app.get('/api/support', wrap(async (req, res) => {
+  const me = meOf(req);
+  res.json({ threads: await support.mine(me.id) });
+}));
+// Written without signing in (landing page, or the app's "What is Waypoint?"): the answer is emailed.
+app.post('/api/support/public', wrap(async (req, res) => {
+  let t;
+  try { t = await support.createPublic(req.body || {}, ipOf(req)); } catch (e) { throw new HttpError(e.message, e.status || 400); }
+  supportToAdmin(t, t.messages[0].text);
+  res.json({ ok: true, mail: accounts.mailReady() });
+}));
+app.post('/api/support', wrap(async (req, res) => {
+  const me = meOf(req);
+  const b = req.body || {};
+  let t;
+  try {
+    t = await support.create({ by: me.id, name: me.name, email: me.email, src: b.src === 'app' ? 'app' : 'web', page: b.page, version: b.version, device: b.device }, b.text);
+  } catch (e) { throw new HttpError(e.message, e.status || 400); }
+  supportToAdmin(t, t.messages[0].text);
+  beta.record(me.id, ['support:sent'], t.src);
+  res.json({ thread: support.forUser(t), threads: await support.mine(me.id) });
+}));
+app.post('/api/support/:id/read', wrap(async (req, res) => {
+  const me = meOf(req);
+  await support.markRead(String(req.params.id), 'user', me.id);
+  res.json({ ok: true });
+}));
+app.post('/api/support/:id', wrap(async (req, res) => {
+  const me = meOf(req);
+  const id = String(req.params.id);
+  // Already waiting unread for the admin: no second notification for the same conversation.
+  const before = await support.find(id);
+  let t;
+  try { t = await support.reply(id, 'user', req.body?.text, me.id); } catch (e) { throw new HttpError(e.message, e.status || 400); }
+  if (!before?.adminUnread) supportToAdmin(t, t.messages[t.messages.length - 1].text);
+  res.json({ thread: support.forUser(t) });
+}));
+
 /* ---------- admin: accounts and who may join ---------- */
 app.use('/api/admin', (req, res, next) => (req.auth?.admin ? next() : res.status(403).json({ error: 'Admin sign-in needed.' })));
 app.get('/api/admin/users', wrap(async (req, res) => {
@@ -310,6 +381,7 @@ app.delete('/api/admin/users/:id', wrap(async (req, res) => {
   await fareWatch.purge(String(req.params.id));
   await apns.purge(String(req.params.id));
   await prefs.purge(String(req.params.id));
+  await support.purgeUser(String(req.params.id)).catch(() => {});
   res.json({ ok: true });
 }));
 app.get('/api/admin/keys', (req, res) => res.json({ keys: keys.summary(), persistent: keys.persistent(), credits: credits.settings() }));
@@ -361,20 +433,52 @@ app.post('/api/admin/broadcast', wrap(async (req, res) => {
   if (!targets.length) throw new HttpError('Choose at least one person.');
   noticesToday.n++;
   // The bell (which also reaches their iPhones through Apple push), then each browser that allowed notifications.
-  const rq = await requests.pushSubs().catch(() => ({}));
-  const watchSubs = await alerts.subsByUser().catch(() => new Map());
-  let pushed = 0;
-  for (const u of targets) {
-    await inbox.add(u.id, { title, body, url }, 'news').catch(() => {});
-    const subs = [rq[u.id], ...(watchSubs.get(u.id) || [])].filter(Boolean)
-      .filter((x, i, all) => all.findIndex(y => y.endpoint === x.endpoint) === i);
-    for (const sub of subs) {
-      const r = await alerts.send(sub, { title, body, url, tag: `wp-news-${Date.now()}` }).catch(() => null);
-      if (r?.ok) pushed++;
-    }
-  }
+  for (const u of targets) await inbox.add(u.id, { title, body, url }, 'news').catch(() => {});
+  const pushed = await webPushTo(targets.map(u => u.id), { title, body, url, tag: `wp-news-${Date.now()}` });
   if (b.to !== 'me') await beta.logBroadcast({ title, body, link: b.link || 'none', to: b.to === 'all' ? 'all' : targets.length, people: targets.length, pushed });
   res.json({ ok: true, people: targets.length, pushed, broadcasts: await beta.broadcasts() });
+}));
+
+// Admin: support messages. An answer goes to the person's bell (and phone), or by email when they wrote without
+// signing in.
+app.get('/api/admin/support', wrap(async (req, res) => {
+  res.json({ threads: await support.all(), mail: accounts.mailReady() });
+}));
+app.post('/api/admin/support/:id/read', wrap(async (req, res) => {
+  await support.markRead(String(req.params.id), 'admin');
+  res.json({ threads: await support.all() });
+}));
+app.post('/api/admin/support/:id/done', wrap(async (req, res) => {
+  try { await support.setDone(String(req.params.id), req.body?.done !== false); } catch (e) { throw new HttpError(e.message, e.status || 400); }
+  res.json({ threads: await support.all() });
+}));
+app.delete('/api/admin/support/:id', wrap(async (req, res) => {
+  await support.remove(String(req.params.id));
+  res.json({ threads: await support.all() });
+}));
+app.post('/api/admin/support/:id', wrap(async (req, res) => {
+  const id = String(req.params.id);
+  let t;
+  try { t = await support.reply(id, 'admin', req.body?.text); } catch (e) { throw new HttpError(e.message, e.status || 400); }
+  const text = t.messages[t.messages.length - 1].text;
+  let note = '';
+  if (t.by) {
+    await inbox.add(t.by, { title: 'Waypoint support answered', body: text.slice(0, 200), url: `/?support=${t.id}` }, 'support').catch(() => {});
+    await webPushTo([t.by], { title: 'Waypoint support answered', body: text.slice(0, 200), url: `/?support=${t.id}`, tag: `wp-support-${t.id}` });
+  } else {
+    // Written without signing in: email the answer, with what they wrote below it.
+    const theirs = [...t.messages].reverse().find(m => m.from === 'user');
+    const origin = `${req.protocol}://${req.get('host')}`;
+    const mail = `${text}\n\n— Waypoint support\n\n${theirs ? `You wrote:\n${theirs.text}\n\n` : ''}To write again, use the contact form at ${origin}`;
+    try {
+      await accounts.sendMail(t.email, 'Re: your message to Waypoint', mail, "The answer is saved, but the email couldn't be sent.");
+      await support.noteEmailed(id, true);
+    } catch (e) {
+      await support.noteEmailed(id, false);
+      note = e.message;
+    }
+  }
+  res.json({ threads: await support.all(), note });
 }));
 
 

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.153';
+const APP_VERSION = '2026-10-03.154';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -5988,7 +5988,7 @@ const FaceIdGlyph = () => (
   </svg>
 );
 
-function SignIn({ setup, onSignedIn, onAbout }) {
+function SignIn({ setup, onSignedIn, onAbout, onHelp }) {
   const [step, setStep] = useState('email');
   const [email, setEmail] = useState(() => { try { return localStorage.getItem('waypoint.email') || ''; } catch { return ''; } });
   const [code, setCode] = useState('');
@@ -6151,6 +6151,8 @@ function SignIn({ setup, onSignedIn, onAbout }) {
         {msg && <p className="auth-error" role="alert">{msg}</p>}
         {step === 'email' && <p className="auth-foot">For airline employees and their families. New here? You'll need an invite code from the admin.</p>}
         {step === 'email' && onAbout && <p className="auth-foot"><button type="button" className="link" onClick={onAbout}>What is Waypoint?</button></p>}
+        {onHelp ? <p className="auth-foot"><button type="button" className="link" onClick={onHelp}>Need help signing in?</button></p>
+          : <SignInHelp />}
       </div>
     </div>
   );
@@ -6190,7 +6192,7 @@ function AvatarColors({ account, settings, update }) {
 }
 
 // Tap the profile icon: quick options, plus a way into the full Settings screen.
-function ProfileMenu({ account, admin, settings, update, onSettings, onFeedback, onSignOut, onClose }) {
+function ProfileMenu({ account, admin, settings, update, onSettings, onFeedback, onHelp, onSignOut, onClose }) {
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -6238,6 +6240,14 @@ function ProfileMenu({ account, admin, settings, update, onSettings, onFeedback,
             </svg>
             All settings<span className="seg-chev" aria-hidden="true">›</span>
           </button>
+          {onHelp && (
+            <button type="button" onClick={onHelp}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="8.6" /><path d="M9.6 9.6a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2.1-2.4 3.4M12 16.9h.01" />
+              </svg>
+              Help & support<span className="seg-chev" aria-hidden="true">›</span>
+            </button>
+          )}
           {onFeedback && (
             <button type="button" onClick={onFeedback}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -7403,6 +7413,382 @@ function HomeScreenGuide({ open, onClose }) {
   );
 }
 
+/* ---------- Help: articles to search (lib/help.js), and support conversations (lib/support.js) ---------- */
+let helpCache = null;
+// The articles, fetched once per open (the landing page asks for the short public list).
+function useHelp(publicOnly = false) {
+  const [d, setD] = useState(() => (!publicOnly && helpCache) || null);
+  useEffect(() => {
+    if (!publicOnly && helpCache) return;
+    fetch(`/api/help${publicOnly ? '?public=1' : ''}`).then(r => r.json())
+      .then(x => { if (!publicOnly) helpCache = x; setD(x); })
+      .catch(() => setD({ sections: [], articles: [], error: true }));
+  }, []);
+  return d;
+}
+const helpNorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\*\*/g, '');
+const HELP_STOP = new Set(['the', 'a', 'an', 'to', 'of', 'and', 'or', 'in', 'on', 'for', 'is', 'it', 'my', 'i', 'how', 'do', 'does', 'can',
+  'what', 'where', 'why', 'when', 'with', 'you', 'your', 'me', 'at', 'be', 'are', 'there', 'get', 'use', 'from', 'this', 'that']);
+// Words in the title count most, then the keywords, the section and the text. Every word has to match somewhere;
+// when no article has them all, the ones matching some come back instead. "alerts" also finds "alert".
+function searchHelp(help, q) {
+  const words = helpNorm(q).split(/[^a-z0-9]+/).filter(w => w.length > 1 && !HELP_STOP.has(w));
+  if (!help || !words.length) return [];
+  const secTitle = Object.fromEntries(help.sections.map(s => [s.id, helpNorm(s.title)]));
+  const scored = help.articles.map(a => {
+    const fields = [[helpNorm(a.title), 8, 5], [helpNorm(a.keywords), 5, 3], [secTitle[a.section] || '', 2, 2], [helpNorm(a.body), 2, 1]];
+    let score = 0, hits = 0;
+    for (const w of words) {
+      const forms = w.length > 3 && w.endsWith('s') ? [w, w.slice(0, -1)] : [w];
+      let s = 0;
+      for (const [text, start, inside] of fields) {
+        if (forms.some(f => new RegExp(`(^|[^a-z0-9])${f}`).test(text))) s += start;
+        else if (forms.some(f => text.includes(f))) s += inside;
+      }
+      if (s) hits++;
+      score += s;
+    }
+    return { a, score, all: hits === words.length };
+  }).filter(x => x.score > 0);
+  const full = scored.filter(x => x.all);
+  return (full.length ? full : scored).sort((x, y) => y.score - x.score).slice(0, 25).map(x => x.a);
+}
+// A short bit of the text around the first word searched for.
+function helpSnippet(body, q) {
+  const plain = String(body).replace(/\*\*/g, '').replace(/^- /gm, '').replace(/\s+/g, ' ').trim();
+  const words = helpNorm(q).split(/[^a-z0-9]+/).filter(w => w.length > 2 && !HELP_STOP.has(w));
+  const low = helpNorm(plain);
+  const at = words.map(w => low.indexOf(w)).filter(i => i >= 0).sort((x, y) => x - y)[0];
+  if (at == null) return plain.slice(0, 130) + (plain.length > 130 ? '…' : '');
+  const from = Math.max(0, at - 50);
+  return `${from ? '…' : ''}${plain.slice(from, from + 140)}${from + 140 < plain.length ? '…' : ''}`;
+}
+// Article text: paragraphs, "- " lists and **bold**.
+function HelpText({ text }) {
+  const inline = s => s.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <b key={i}>{part}</b> : part));
+  const out = [];
+  String(text).split(/\n\s*\n/).forEach((block, bi) => {
+    let list = null;
+    block.split('\n').forEach((line, li) => {
+      if (/^- /.test(line)) {
+        if (!list) { list = []; out.push(<ul key={`${bi}-${li}`}>{list}</ul>); }
+        list.push(<li key={li}>{inline(line.slice(2))}</li>);
+      } else if (line.trim()) {
+        list = null;
+        out.push(<p key={`${bi}-${li}`}>{inline(line)}</p>);
+      }
+    });
+  });
+  return <div className="help-text">{out}</div>;
+}
+
+const SUPPORT_STATUS = { open: 'Waiting for an answer', answered: 'Answered', done: 'Done' };
+const msgTime = at => {
+  const d = new Date(at);
+  const same = d.toDateString() === new Date().toDateString();
+  return `${same ? 'Today' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${tm(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`)}`;
+};
+// One conversation as message bubbles: theirs on one side, Waypoint support on the other.
+function SupportMessages({ messages, mine = 'user', names }) {
+  const end = React.useRef(null);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [messages.length]);
+  return (
+    <div className="sp-msgs">
+      {messages.map((m, i) => (
+        <div key={i} className={`sp-msg ${m.from === mine ? 'me' : 'them'}`}>
+          <small>{names[m.from]} · {msgTime(m.at)}{m.emailed === true ? ' · emailed' : m.emailed === false ? ' · email not sent' : ''}</small>
+          <p>{m.text}</p>
+        </div>
+      ))}
+      <div ref={end} />
+    </div>
+  );
+}
+function ReplyBox({ placeholder, button, onSend, autoFocus }) {
+  const [text, setText] = useState('');
+  const [st, setSt] = useState({ busy: false, error: '' });
+  const send = async e => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    setSt({ busy: true, error: '' });
+    try { await onSend(text); setText(''); setSt({ busy: false, error: '' }); }
+    catch (err) { setSt({ busy: false, error: err.message }); }
+  };
+  return (
+    <form className="sp-reply" onSubmit={send}>
+      <textarea rows={3} maxLength={2000} value={text} placeholder={placeholder} autoFocus={autoFocus} onChange={e => setText(e.target.value)} />
+      {st.error && <p className="warn-text" role="alert">{st.error}</p>}
+      <button type="submit" className="primary" disabled={st.busy || !text.trim()}>{st.busy ? 'Sending…' : button}</button>
+    </form>
+  );
+}
+
+// Contact support: your conversations with the admin, a new message, and each conversation's messages.
+function SupportPanel({ open, setOpen, page }) {
+  const [threads, setThreads] = useState(null);
+  const load = () => fetch('/api/support').then(r => (r.ok ? r.json() : null)).then(d => d && setThreads(d.threads)).catch(() => setThreads(t => t || []));
+  useEffect(() => {
+    load();
+    // An answer can arrive while this is open.
+    const t = setInterval(() => document.visibilityState === 'visible' && load(), 30e3);
+    return () => clearInterval(t);
+  }, []);
+  const thread = threads && open && open !== 'new' ? threads.find(t => t.id === open) : null;
+  useEffect(() => {
+    if (thread && thread.unread) postJSON(`/api/support/${thread.id}/read`).then(() => setThreads(ts => ts.map(t => (t.id === thread.id ? { ...t, unread: false } : t)))).catch(() => {});
+  }, [thread?.id, thread?.unread]);
+  const names = { user: 'You', admin: 'Waypoint support' };
+  if (open === 'new') {
+    return (
+      <section className="panel sp-panel">
+        <h2>New message</h2>
+        <p className="meta-line">Ask anything, or tell us what went wrong. The admin answers here, and you get a notification.</p>
+        <ReplyBox placeholder="What do you need help with?" button="Send" autoFocus onSend={async text => {
+          const d = await postJSON('/api/support', { text, page, version: APP_VERSION, device: deviceInfo(), src: IN_APP ? 'app' : 'web' });
+          setThreads(d.threads);
+          setOpen(d.thread.id);
+        }} />
+        <p className="hint">Sent with your name and email, the app version and your device type, so the admin can answer and find problems.</p>
+      </section>
+    );
+  }
+  if (thread) {
+    return (
+      <section className="panel sp-panel">
+        <div className="sp-head"><h2>Support</h2><span className={`sp-status s-${thread.status}`}>{SUPPORT_STATUS[thread.status]}</span></div>
+        <SupportMessages messages={thread.messages} names={names} />
+        <ReplyBox placeholder="Write a reply…" button="Send" onSend={async text => {
+          const d = await postJSON(`/api/support/${thread.id}`, { text });
+          setThreads(ts => [d.thread, ...ts.filter(t => t.id !== d.thread.id)]);
+        }} />
+      </section>
+    );
+  }
+  return (
+    <section className="panel sp-panel" id="support">
+      <h2>Contact support</h2>
+      <p>Questions, problems or something you can't find? Write to the admin; the answer comes back here and in your bell.</p>
+      <button type="button" className="primary" onClick={() => setOpen('new')}>New message</button>
+      {threads == null ? <Loading text="Loading your messages…" /> : threads.length > 0 && (
+        <ul className="sp-list">
+          {threads.map(t => (
+            <li key={t.id}>
+              <button type="button" className={`sp-row${t.unread ? ' unread' : ''}`} onClick={() => setOpen(t.id)}>
+                <span className="sp-row-main">
+                  <b>{t.messages[0].text.slice(0, 60)}{t.messages[0].text.length > 60 ? '…' : ''}</b>
+                  <small>{SUPPORT_STATUS[t.status]} · {timeAgo(t.updated)}{t.unread ? ' · New answer' : ''}</small>
+                </span>
+                <span className="seg-chev" aria-hidden="true">›</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+// The Help screen: search, every article by section, and Contact support.
+function HelpTab({ active, request, onGo, onBack }) {
+  const help = useHelp();
+  const [q, setQ] = useState('');
+  const [article, setArticle] = useState(null);
+  const [support, setSupport] = useState(null); // conversation id, 'new', or null for the list
+  const [showSupport, setShowSupport] = useState(false);
+  // Opened from a link: a support answer ('/?support=<id>'), a new message, or an article.
+  useEffect(() => {
+    if (!request) return;
+    if (request.support) { setShowSupport(true); setSupport(request.support === 'list' ? null : request.support); setArticle(null); }
+    else if (request.article) { setArticle(request.article); setShowSupport(false); }
+    else if (request.q) { setQ(request.q); setArticle(null); setShowSupport(false); }
+    window.scrollTo(0, 0);
+  }, [request?.n]);
+  const results = useMemo(() => searchHelp(help, q), [help, q]);
+  // Counted once someone stops typing (only that a search happened, never the words).
+  useEffect(() => {
+    if (q.trim().length < 3) return undefined;
+    const t = setTimeout(() => track('help:search'), 1500);
+    return () => clearTimeout(t);
+  }, [q]);
+  const byId = id => help?.articles.find(a => a.id === id);
+  const open = id => { setArticle(id); setQ(''); window.scrollTo(0, 0); track('help:article'); };
+  // One back button: a step back inside Help (an article or support → the list), else back to the last tab.
+  const bar = (fn, label = 'All help') => (
+    <div className="settings-bar">
+      <button type="button" className="back-btn" onClick={fn}>‹ {label}</button>
+    </div>
+  );
+  if (!help) return <>{bar(onBack, 'Back')}<Loading text="Loading help…" /></>;
+  if (showSupport) {
+    return (
+      <>
+        {support ? bar(() => { setSupport(null); window.scrollTo(0, 0); }, 'Messages')
+          : bar(() => { setShowSupport(false); window.scrollTo(0, 0); })}
+        <SupportPanel open={support} setOpen={setSupport} page="Help" />
+      </>
+    );
+  }
+  const a = article && byId(article);
+  if (a) {
+    const section = help.sections.find(s => s.id === a.section);
+    return (
+      <>
+        {bar(() => { setArticle(null); window.scrollTo(0, 0); })}
+        <article className="panel help-article">
+          <span className="lbl">{section?.title}</span>
+          <h2>{a.title}</h2>
+          <HelpText text={a.body} />
+          {a.go.length > 0 && (
+            <div className="help-go">
+              {a.go.map(([label, link]) => <button type="button" key={link} className="secondary" onClick={() => onGo(link)}>{label} ›</button>)}
+            </div>
+          )}
+          {a.related.length > 0 && (
+            <>
+              <span className="lbl help-rel-h">Related</span>
+              <ul className="help-list">
+                {a.related.map(id => byId(id)).filter(Boolean).map(r => (
+                  <li key={r.id}><button type="button" onClick={() => open(r.id)}>{r.title}<span className="seg-chev" aria-hidden="true">›</span></button></li>
+                ))}
+              </ul>
+            </>
+          )}
+        </article>
+        <div className="help-more">
+          <span>Still stuck?</span>
+          <button type="button" className="link" onClick={() => { setShowSupport(true); setSupport('new'); }}>Contact support</button>
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      {bar(onBack, 'Back')}
+      <div className="help-search">
+        <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search help"
+          aria-label="Search help" enterKeyHint="search" />
+      </div>
+      {q.trim() ? (
+        <section className="panel">
+          <h2>{results.length ? `${results.length} result${results.length === 1 ? '' : 's'}` : 'Nothing found'}</h2>
+          {results.length === 0 && <p className="meta-line">Try other words, or ask the admin: Contact support is below.</p>}
+          <ul className="help-list results">
+            {results.map(r => (
+              <li key={r.id}>
+                <button type="button" onClick={() => open(r.id)}>
+                  <span><b>{r.title}</b><small>{helpSnippet(r.body, q)}</small></span>
+                  <span className="seg-chev" aria-hidden="true">›</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : (
+        <>
+          <section className="panel help-contact">
+            <div>
+              <h2>Contact support</h2>
+              <p>Can't find it here? Write to the admin and get an answer in Waypoint.</p>
+            </div>
+            <button type="button" className="secondary" onClick={() => { setShowSupport(true); setSupport(null); }}>Messages ›</button>
+          </section>
+          {help.sections.map(s => (
+            <section className="panel help-section" key={s.id}>
+              <h2>{s.title}</h2>
+              <ul className="help-list">
+                {help.articles.filter(x => x.section === s.id).map(x => (
+                  <li key={x.id}><button type="button" onClick={() => open(x.id)}>{x.title}<span className="seg-chev" aria-hidden="true">›</span></button></li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
+/* ---------- admin: support messages ---------- */
+function AdminSupport({ active, focus }) {
+  const [d, setD] = useState(null);
+  const [filter, setFilter] = useState('todo');
+  const [openId, setOpenId] = useState(null);
+  const [msg, setMsg] = useState('');
+  const load = () => fetch('/api/admin/support').then(r => r.json()).then(x => { if (x.threads) setD(x); }).catch(() => {});
+  useEffect(() => { if (active) load(); }, [active]);
+  // Opened from the bell: that conversation, open.
+  useEffect(() => { if (focus?.id) { setOpenId(focus.id); setFilter('all'); load(); } }, [focus?.n]);
+  const act = async (path, method = 'POST', body) => {
+    setMsg('');
+    try { const r = await postJSON(path, body, method); setD(x => ({ ...x, threads: r.threads })); if (r.note) setMsg(r.note); return r; }
+    catch (e) { setMsg(e.message); throw e; }
+  };
+  const t = d?.threads.find(x => x.id === openId);
+  useEffect(() => { if (t && t.adminUnread) act(`/api/admin/support/${t.id}/read`).catch(() => {}); }, [t?.id, t?.adminUnread]);
+  if (!d) return <section className="panel" id="admin-support"><h2>Support messages</h2><Loading text="Loading…" /></section>;
+  const todo = d.threads.filter(x => x.status === 'open');
+  const shown = d.threads.filter(x => (filter === 'todo' ? x.status === 'open' : filter === 'answered' ? x.status === 'answered' : filter === 'done' ? x.status === 'done' : true));
+  const who = x => x.name || x.email || 'Someone';
+  const names = t ? { user: who(t), admin: 'You' } : {};
+  return (
+    <section className="panel" id="admin-support">
+      <h2>Support messages{todo.length ? ` · ${todo.length} to answer` : ''}</h2>
+      {!d.mail && <div className="notice">Email isn't set up, so people who wrote without signing in can't get your answers.</div>}
+      {t ? (
+        <div className="sp-admin-thread">
+          <button type="button" className="link sp-back" onClick={() => setOpenId(null)}>‹ All messages</button>
+          <div className="sp-head">
+            <h3>{who(t)}</h3>
+            <span className={`sp-status s-${t.status}`}>{SUPPORT_STATUS[t.status]}</span>
+          </div>
+          <p className="meta-line">{[t.signedIn ? t.email : `Not signed in · ${t.email}`, t.src === 'app' ? 'iPhone app' : t.src === 'landing' ? 'home page form' : 'website',
+            t.page && `on ${t.page}`, t.version && `version ${t.version}`, t.device].filter(Boolean).join(' · ')}</p>
+          <SupportMessages messages={t.messages} mine="admin" names={names} />
+          <ReplyBox placeholder={t.signedIn ? 'Your answer (they get it in Waypoint)…' : `Your answer (emailed to ${t.email})…`} button="Send answer"
+            onSend={text => act(`/api/admin/support/${t.id}`, 'POST', { text })} />
+          <div className="stay-acts">
+            {t.email && <a className="chip" href={`mailto:${t.email}?subject=${encodeURIComponent('Your message to Waypoint')}`}>Email instead</a>}
+            <button type="button" className="chip" onClick={() => act(`/api/admin/support/${t.id}/done`, 'POST', { done: t.status !== 'done' }).catch(() => {})}>
+              {t.status === 'done' ? 'Reopen' : 'Mark as done'}</button>
+            <button type="button" className="chip danger-chip" onClick={async () => {
+              if (await askConfirm(`Delete this conversation with ${who(t)}?`, { ok: 'Delete', danger: true })) { await act(`/api/admin/support/${t.id}`, 'DELETE').catch(() => {}); setOpenId(null); }
+            }}>Delete</button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="segmented sp-filter" role="tablist">
+            {[['todo', `To answer${todo.length ? ` (${todo.length})` : ''}`], ['answered', 'Answered'], ['done', 'Done'], ['all', 'All']].map(([k, l]) => (
+              <button type="button" key={k} role="tab" aria-selected={filter === k} onClick={() => setFilter(k)}>{l}</button>
+            ))}
+          </div>
+          {shown.length === 0 ? <p className="meta-line">{filter === 'todo' ? 'Nothing waiting for an answer.' : 'None.'}</p> : (
+            <ul className="sp-list">
+              {shown.map(x => {
+                const last = x.messages[x.messages.length - 1];
+                return (
+                  <li key={x.id}>
+                    <button type="button" className={`sp-row${x.adminUnread ? ' unread' : ''}`} onClick={() => setOpenId(x.id)}>
+                      <span className="sp-row-main">
+                        <b>{who(x)}{!x.signedIn && <span className="tag">Not signed in</span>}</b>
+                        <small>{last.from === 'admin' ? 'You: ' : ''}{last.text.slice(0, 90)}{last.text.length > 90 ? '…' : ''}</small>
+                        <small>{SUPPORT_STATUS[x.status]} · {timeAgo(x.updated)}</small>
+                      </span>
+                      <span className="seg-chev" aria-hidden="true">›</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
+      {msg && <p className="warn-text">{msg}</p>}
+      <p className="hint">People write from Help → Contact support, or from the form on the home page without signing in (those answers are emailed).</p>
+    </section>
+  );
+}
+
 /* ---------- beta: label, welcome, feedback and survey (server: lib/beta.js) ---------- */
 // The admin's switches (Settings → Beta): the BETA label and one-time welcome, and whether the survey is open.
 // Checked on open and again when Waypoint comes back to the front (at most every 10 minutes).
@@ -7909,7 +8295,7 @@ function AdminBroadcast({ active }) {
   );
 }
 
-function SettingsTab({ settings, update, active, onTestAlerts, account, admin, onRenamed, onSignOut, onKeysChanged, beta, onFeedback, onSurvey }) {
+function SettingsTab({ settings, update, active, onTestAlerts, account, admin, onRenamed, onSignOut, onKeysChanged, beta, onFeedback, onSurvey, onHelp, supportFocus }) {
   const [cacheMsg, setCacheMsg] = useState('');
   const [serverVersion, setServerVersion] = useState('');
   const [usage, setUsage] = useState(null);
@@ -7970,15 +8356,18 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
       </section>}
 
       <section className="panel">
-        <h2>Feedback</h2>
-        <p>Something wrong, an idea, or something you like? It goes straight to the admin.</p>
+        <h2>Help and feedback</h2>
+        <p>How everything in Waypoint works, with search. Can't find it? Contact support and the admin answers in Waypoint.</p>
         <div className="actions">
+          <button type="button" className="secondary" onClick={() => onHelp()}>Open Help</button>
+          <button type="button" className="secondary" onClick={() => onHelp({ support: 'new' })}>Contact support</button>
           <button type="button" className="secondary" onClick={onFeedback}>Send feedback</button>
           {beta?.survey.open && <button type="button" className="secondary" onClick={onSurvey}>{beta.survey.answered ? 'Change survey answers' : 'Take the survey'}</button>}
         </div>
       </section>
 
       {admin && <AdminDashboard active={active} />}
+      {admin && <AdminSupport active={active} focus={supportFocus} />}
       {admin && <AdminBroadcast active={active} />}
       {admin && <AdminBeta active={active} />}
       {admin && <AdminCostTables />}
@@ -8273,7 +8662,7 @@ const ASSIST_START = [
   'How do I ask for loads?',
 ];
 
-function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, onAsk, chat, setChat, savedTrips = [], onSaveTrip, onFindFlights }) {
+function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, onAsk, chat, setChat, savedTrips = [], onSaveTrip, onFindFlights, onHelp }) {
   usePlaces();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -8466,11 +8855,11 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
     if (route && (!route.from || !route.to)) return say({ from: 'bot', text: "I couldn't tell which airports you mean. Try codes, like \"next flight from ATL to JFK after 6 pm\"." });
     if (flightNo && !howTo) return flightStatus2(target);
     const h = answerHelp(t);
-    if (h) return say({ from: 'bot', text: h.a, go: h.tab });
+    if (h) return say({ from: 'bot', text: h.a, go: h.tab, help: t });
     return say({
       from: 'bot',
-      text: "I'm not sure about that one. I can find flights on a route, check a flight's status, look up shared loads, or explain how to use the app. Try one of these:",
-      chips: ASSIST_START,
+      text: "I'm not sure about that one. I can find flights on a route, check a flight's status, look up shared loads, or explain how to use the app. Try one of these, or search Help:",
+      chips: ASSIST_START, help: t,
     });
   }
 
@@ -8522,6 +8911,7 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
                 <button type="button" className="link" onClick={() => onGo('requests')}>Ask for loads in Requests ›</button>
               ))}
               {m.go && <button type="button" className="link" onClick={() => { onGo(m.go); }}>Take me there ›</button>}
+              {m.help && onHelp && <button type="button" className="link" onClick={() => onHelp(m.help)}>Search Help for this ›</button>}
               {m.foot && <p className="as-foot">{m.foot}</p>}
             </div>
             {m.chips && (
@@ -8570,7 +8960,7 @@ const timeAgo = at => {
   const d = Math.round(h / 24);
   return d === 1 ? 'yesterday' : `${d} days ago`;
 };
-const NOTE_ICON = { answer: '✈︎', request: '?', alert: '!', news: '★', feedback: '✎' };
+const NOTE_ICON = { answer: '✈︎', request: '?', alert: '!', news: '★', feedback: '✎', support: '✉︎' };
 
 // Unread count for the badge: checked on open, every minute while visible, and on return.
 function useInbox() {
@@ -8709,6 +9099,10 @@ const TABS = [
   {
     id: 'settings', hidden: true, label: 'Settings', title: 'Account and preferences',
     icon: ICON.settings,
+  },
+  {
+    id: 'help', hidden: true, label: 'Help', title: 'How Waypoint works, and support',
+    icon: ICON.info,
   },
 ];
 
@@ -8914,7 +9308,14 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       openSettings();
       // Feedback someone sent (the admin's bell): straight to Settings → Beta.
       if (qs.get('beta')) { setTimeout(() => document.getElementById('admin-beta')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 400); return; }
+      // Someone wrote to support (the admin's bell): that conversation, open.
+      if (qs.get('support')) {
+        setSupportFocus({ id: qs.get('support'), n: Date.now() });
+        setTimeout(() => document.getElementById('admin-support')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 400);
+        return;
+      }
     }
+    else if (qs.get('tab') === 'help' || qs.get('support')) { openHelp({ support: qs.get('support') || undefined, article: qs.get('article') || undefined }); return; }
     else if (qs.get('trip')) openSharedTrip(qs.get('trip'));
     else if (['plan', 'routes', 'map'].includes(qs.get('tab'))) setTab(qs.get('tab'));
     else if (qs.get('tab') === 'flight') { setFlightMode('flight'); setTab('flight'); }
@@ -8931,6 +9332,13 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   // Settings opens from the profile icon as its own screen; Back returns to the tab you were on.
   const backTab = React.useRef('plan');
   const openSettings = () => { if (tab !== 'settings') backTab.current = tab; setTab('settings'); window.scrollTo(0, 0); };
+  // Help opens from the profile menu, Settings, Home's tips or a link; Back returns to the tab you were on.
+  const [helpRequest, setHelpRequest] = useState(null);
+  const [supportFocus, setSupportFocus] = useState(null);
+  const openHelp = (req = {}) => {
+    if (tab !== 'help' && tab !== 'settings') backTab.current = tab;
+    setTab('help'); setHelpRequest({ ...req, n: Date.now() }); window.scrollTo(0, 0);
+  };
 
   useEffect(() => {
     if (!toast) return;
@@ -9009,7 +9417,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     if (qs.get('trip')) { openSharedTrip(qs.get('trip')); history.replaceState(null, '', '/'); }
     // The iPhone app opens each of its web tabs straight on that page; notices the admin sends open a screen
     // (or the survey, or Send feedback) the same way.
-    if (['routes', 'map', 'settings', 'plan', 'flight'].includes(qs.get('tab')) || qs.get('survey') || qs.get('feedback')) {
+    if (['routes', 'map', 'settings', 'plan', 'flight', 'help'].includes(qs.get('tab')) || qs.get('survey') || qs.get('feedback') || qs.get('support')) {
       goUrl(location.href);
       history.replaceState(null, '', '/');
     }
@@ -9433,7 +9841,8 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
           onOpenFlight={seg => openFlight(seg.flight, seg.date, seg)} onAddPlan={addToPlan} inPlan={inPlan}
           onAsk={seg => askLoads(seg).then(() => refreshLoads(true))}
           savedTrips={savedTrips} onSaveTrip={saveTrip}
-          onFindFlights={code => { setAssistOpen(false); openExplore({ from: settings.homeAirport, to: code, date: todayISO() }); }} />
+          onFindFlights={code => { setAssistOpen(false); openExplore({ from: settings.homeAirport, to: code, date: todayISO() }); }}
+          onHelp={q => { setAssistOpen(false); openHelp({ q }); }} />
       )}
       {quickAdd && (
         <QuickAdd settings={settings} onAdd={addToPlan} inPlan={inPlan} onClose={() => setQuickAdd(false)}
@@ -9443,6 +9852,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         <ProfileMenu account={account} admin={admin} settings={settings} update={update}
           onSettings={() => { setProfileOpen(false); openSettings(); }}
           onFeedback={() => { setProfileOpen(false); setFeedbackOpen(true); }}
+          onHelp={() => { setProfileOpen(false); openHelp(); }}
           onSignOut={onSignOut} onClose={() => setProfileOpen(false)} />
       )}
       {betaMenu && (
@@ -9468,7 +9878,10 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
               <li>Tap a flight for full details, or Add flight to add one by flight number.</li>
               <li>Flights leave Home by themselves 2 hours after they land. Tap "I flew this" to keep them in My flights.</li>
             </ul>
-            <button type="button" className="link" onClick={() => setHomeInfo(false)}>Got it</button>
+            <div className="home-info-acts">
+              <button type="button" className="link" onClick={() => setHomeInfo(false)}>Got it</button>
+              <button type="button" className="link" onClick={() => { setHomeInfo(false); openHelp(); }}>All help and support ›</button>
+            </div>
           </div>
         )}
         <OfflineBanner />
@@ -9533,7 +9946,11 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
           </div>
           <SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts}
           account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} onKeysChanged={onKeysChanged}
-          beta={beta} onFeedback={() => setFeedbackOpen(true)} onSurvey={() => setSurveyOpen(true)} /></div>
+          beta={beta} onFeedback={() => setFeedbackOpen(true)} onSurvey={() => setSurveyOpen(true)}
+          onHelp={openHelp} supportFocus={supportFocus} /></div>
+        <div className="pane" hidden={tab !== 'help'}>
+          <HelpTab active={tab === 'help'} request={helpRequest} onGo={goUrl}
+            onBack={() => { setTab(backTab.current || 'plan'); window.scrollTo(0, 0); }} /></div>
       </main>
       </MarksContext.Provider>
       {sheet && (
@@ -9746,6 +10163,77 @@ const LAND_THEMES = [
   ['light', 'Light', <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6" /></svg>],
   ['dark', 'Dark', <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 14.2A8 8 0 0 1 9.8 4a8 8 0 1 0 10.2 10.2Z" /></svg>],
 ];
+// The sign-in screen's help when there's no landing page to go to (opened from the Home Screen).
+function SignInHelp() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <p className="auth-foot"><button type="button" className="link" aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? 'Hide help' : 'Need help signing in?'}</button></p>
+      {open && <div className="auth-help"><PublicHelp heading={false} /></div>}
+    </>
+  );
+}
+
+// Help for people who aren't signed in (the landing page, and the sign-in screen when Waypoint runs from the Home
+// Screen): the common questions, and a message to support with an email address for the answer.
+function PublicHelp({ heading = true }) {
+  const help = useHelp(true);
+  const [open, setOpen] = useState(null);
+  const blank = { name: '', email: '', text: '', website: '' };
+  const [f, setF] = useState(blank);
+  const [st, setSt] = useState({ status: 'idle' });
+  const set = patch => setF(x => ({ ...x, ...patch }));
+  const send = async e => {
+    e.preventDefault();
+    setSt({ status: 'sending' });
+    try {
+      await postJSON('/api/support/public', { ...f, src: 'landing' });
+      setSt({ status: 'sent', to: f.email });
+      setF(blank);
+    } catch (err) { setSt({ status: 'error', error: err.message }); }
+  };
+  return (
+    <div className="ph">
+      <div className="ph-faq">
+        {heading && <><p className="ph-eyebrow">Help</p><h2>Questions?</h2></>}
+        {!help ? <p className="ph-fine">Loading…</p> : help.articles.map(a => (
+          <div className={`ph-q${open === a.id ? ' open' : ''}`} key={a.id}>
+            <button type="button" aria-expanded={open === a.id} onClick={() => setOpen(open === a.id ? null : a.id)}>
+              <span>{a.title}</span><i aria-hidden="true">+</i>
+            </button>
+            {open === a.id && <div className="ph-a"><HelpText text={a.body} /></div>}
+          </div>
+        ))}
+      </div>
+      <form className="ph-contact" onSubmit={send} id="contact">
+        <h3>Contact us</h3>
+        {st.status === 'sent' ? (
+          <div className="ph-sent" role="status">
+            <b>Thanks, your message is in.</b>
+            <p>We'll answer by email at {st.to}. Check your spam folder if you don't see it.</p>
+            <button type="button" className="ph-link" onClick={() => setSt({ status: 'idle' })}>Send another message</button>
+          </div>
+        ) : (
+          <>
+            <p>Can't find the answer? Write to us and we'll reply by email.</p>
+            <input type="text" value={f.name} onChange={e => set({ name: e.target.value })} placeholder="Your name" aria-label="Your name" maxLength={60} autoComplete="name" />
+            <input type="email" value={f.email} onChange={e => set({ email: e.target.value })} placeholder="Your email" aria-label="Your email" maxLength={120}
+              autoComplete="email" autoCapitalize="off" autoCorrect="off" spellCheck="false" required />
+            <textarea rows={4} value={f.text} onChange={e => set({ text: e.target.value })} placeholder="How can we help?" aria-label="Your message" maxLength={2000} required />
+            {/* Left empty by people; simple bots fill it in. */}
+            <input className="ph-hp" type="text" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" value={f.website} onChange={e => set({ website: e.target.value })} />
+            {st.status === 'error' && <p className="ph-error" role="alert">{st.error}</p>}
+            <button type="submit" className="ph-send" disabled={st.status === 'sending' || f.text.trim().length < 3 || !f.email.trim()}>
+              {st.status === 'sending' ? 'Sending…' : 'Send message'}</button>
+            <p className="ph-fine">Your email is only used to answer you.</p>
+          </>
+        )}
+      </form>
+    </div>
+  );
+}
+const scrollToHelp = () => setTimeout(() => document.getElementById('help')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+
 function Landing({ onSignIn }) {
   const look = useLandingTheme();
   useEffect(() => { window.hideSplash?.(); }, []);
@@ -9756,6 +10244,7 @@ function Landing({ onSignIn }) {
       <header className="land-nav">
         <a className="land-brand" href="#top" aria-label="Waypoint"><AppIcon size={34} /><span>WAYPOINT</span></a>
         <div className="land-nav-r">
+          <button type="button" className="land-help-link" onClick={scrollToHelp}>Help</button>
           <div className="land-theme" role="group" aria-label="Appearance">
             {LAND_THEMES.map(([id, label, icon]) => (
               <button type="button" key={id} aria-pressed={look.theme === id} aria-label={label} title={label} onClick={() => look.pick(id)}>{icon}</button>
@@ -9867,9 +10356,14 @@ function Landing({ onSignIn }) {
         </div>
       </section>
 
+      <section className="land-help rv" id="help">
+        <PublicHelp />
+      </section>
+
       <footer className="land-foot">
         <span><AppIcon size={22} /> Waypoint</span>
         <p>Standby estimates are estimates, not load data. Waypoint is an independent tool and isn't affiliated with any airline.</p>
+        <p><button type="button" className="land-help-link" onClick={scrollToHelp}>Help and contact</button></p>
       </footer>
     </div>
   );
@@ -9915,6 +10409,7 @@ function Root() {
   }
   if (!me.user && showLanding) return <Landing onSignIn={() => { try { sessionStorage.setItem('wp.entered', '1'); } catch {} setEntered(true); scrollTopNow(); }} />;
   if (!me.user) return <SignIn setup={me.setup} onAbout={landingOk ? () => { try { sessionStorage.removeItem('wp.entered'); } catch {} setEntered(false); scrollTopNow(); } : null}
+    onHelp={landingOk ? () => { try { sessionStorage.removeItem('wp.entered'); } catch {} setEntered(false); setTimeout(scrollToHelp, 250); } : null}
     onSignedIn={() => { document.activeElement?.blur?.(); resetRouteSearch(); check(); }} />;
   if (me.user.usesWorkEmail && !me.admin) return <PersonalEmailGate account={me.user} onDone={check} onSignOut={signOut} />;
   return <App key={me.user.id} account={me.user} admin={me.admin} keys={me.keys} onSignOut={signOut} />;

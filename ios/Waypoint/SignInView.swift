@@ -18,6 +18,7 @@ struct SignInView: View {
     @State private var message: String?
     @State private var taps: [Date] = []
     @State private var showAbout = false
+    @State private var showHelp = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -117,6 +118,17 @@ struct SignInView: View {
                     .font(.footnote.weight(.semibold)).frame(maxWidth: .infinity)
                     .sheet(isPresented: $showAbout) { AboutWaypoint() }
             }
+            // Help and a message to support (answered by email), on every step.
+            Button("Need help signing in?") { showHelp = true }
+                .font(.footnote.weight(.semibold)).frame(maxWidth: .infinity)
+                .sheet(isPresented: $showHelp) {
+                    NavigationStack {
+                        ScrollView { PublicHelpSection().padding(20) }
+                            .navigationTitle("Help")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showHelp = false } } }
+                    }
+                }
         }
         .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 34)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -431,6 +443,9 @@ struct AboutWaypoint: View {
                         Label("Waypoint never logs in to your employee travel site. It only links to it.", systemImage: "hand.raised")
                     }
                     .font(.subheadline)
+
+                    PublicHelpSection()
+                        .padding(.top, 6)
 
                     Text("Standby estimates are estimates, not load data. Waypoint is an independent tool and isn't affiliated with any airline.")
                         .font(.footnote).foregroundStyle(.secondary)

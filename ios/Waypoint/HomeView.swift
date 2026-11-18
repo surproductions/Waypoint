@@ -95,6 +95,7 @@ struct HomeView: View {
                 .pickerStyle(.menu)
                 Button { showNotifications = true } label: { Label("Notifications", systemImage: "bell.badge") }
                 Button { app.showSettings = true } label: { Label("All settings", systemImage: "gearshape") }
+                Button { app.helpOpen = .home } label: { Label("Help & support", systemImage: "questionmark.circle") }
                 Button { app.betaSheet = .feedback } label: { Label("Send feedback", systemImage: "text.bubble") }
                 Button(role: .destructive) { confirmSignOut = true } label: {
                     Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
@@ -184,6 +185,7 @@ struct HomeView: View {
             }
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
             .sheet(isPresented: $app.showSettings) { SettingsView() }
+            .sheet(item: $app.helpOpen) { start in HelpView(start: start) }
             .sheet(item: $app.betaSheet) { s in
                 switch s {
                 case .feedback: FeedbackSheet(page: "Home")
@@ -197,7 +199,7 @@ struct HomeView: View {
                 guard beta.on, !welcomeSeen else { return }
                 if !notifyAsked, await Notifications.shared.status() == .notDetermined { return }
                 try? await Task.sleep(for: .seconds(0.8))
-                if !Task.isCancelled, app.betaSheet == nil, !app.showSettings, !showBell, !showNotifications { app.betaSheet = .welcome }
+                if !Task.isCancelled, app.betaSheet == nil, app.helpOpen == nil, !app.showSettings, !showBell, !showNotifications { app.betaSheet = .welcome }
             }
             .sheet(isPresented: $showNotifications) { NotificationSettingsView() }
             .confirmationDialog("Sign out of Waypoint on this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
