@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.150';
+const APP_VERSION = '2026-10-03.151';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -257,6 +257,31 @@ async function api(path, params, apiKey, method = 'GET', extraHeaders = {}) {
 function quotaEvent(msg) {
   try { window.dispatchEvent(new CustomEvent('wp-quota', { detail: msg })); } catch {}
 }
+
+/* ---------- feature counts (beta) ---------- */
+// Which features get used, so the admin knows what to improve (Settings → Beta). Only the feature's name is
+// sent (e.g. 'routes:search'), never what was searched; the server counts people with a hash, not a name.
+// Names are queued and sent together 15 seconds after the first one, or as soon as the page goes to the
+// background (sends from a page that is closing are often dropped, so they don't wait for that).
+const usageQ = [];
+let usageT = null;
+let usageOn = false; // only inside the signed-in app (App sets it), never on the landing page or a family link
+function flushUsage() {
+  clearTimeout(usageT); usageT = null;
+  if (!usageQ.length) return;
+  const body = JSON.stringify({ events: usageQ.splice(0, usageQ.length), src: IN_APP ? 'app' : 'web' });
+  // sendBeacon still goes out while the page is closing (a normal request is often dropped then). The plain
+  // fetch is the fallback: a refused count must never count as being signed out.
+  try { if (navigator.sendBeacon && navigator.sendBeacon('/api/usage', new Blob([body], { type: 'application/json' }))) return; } catch {}
+  try { (window.__wpFetch || window.fetch)('/api/usage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {}); } catch {}
+}
+function track(name) {
+  if (!usageOn || usageQ.length >= 60) return;
+  usageQ.push(name);
+  if (!usageT) usageT = setTimeout(flushUsage, 15e3);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushUsage(); });
+window.addEventListener('pagehide', flushUsage);
 
 /* ---------- airlines ---------- */
 const AIRLINES = [
@@ -900,6 +925,7 @@ function estimateCost(legs, mode, cabin, t) {
 
 function CostView({ settings, request }) {
   usePlaces();
+  useEffect(() => { track('routes:cost'); }, []);
   const [t, setT] = useState(null);
   const [mode, setMode] = useState('delta');
   const [trip, setTrip] = useState('round');
@@ -1112,6 +1138,7 @@ function AnywhereView({ settings, onPick }) {
     e?.preventDefault();
     if (from.length !== 3) { setState({ status: 'error', error: 'Pick the airport you leave from.' }); return; }
     setState({ status: 'loading' });
+    track('routes:anywhere');
     try {
       const q = { from, date, airline };
       setState({ status: 'done', d: fresh === true ? await apiFresh('/api/anywhere', q, settings) : await apiCached('/api/anywhere', q, settings, 30 * 60e3) });
@@ -1208,6 +1235,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
       setState({ status: 'error', message: 'Enter 3-letter airport codes for From and To, like ATL and LHR.' });
       return;
     }
+    track('routes:search');
     if (roundTrip && ret < depart) {
       setState({ status: 'error', message: 'The return date needs to be on or after the departure date.' });
       return;
@@ -1523,6 +1551,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
       return;
     }
     setState({ status: 'loading' });
+    track(arriving ? 'board:arr' : 'board:dep');
     try {
       const data = await apiCached(arriving ? '/api/arrivals' : '/api/departures',
         { airport, airline, date, after, before, maxAgeDays: settings.maxAgeDays }, settings, 10 * 60e3);
@@ -2688,6 +2717,7 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
   const has = f => flown.some(x => flownId(x) === flownId(f));
   const save = f => {
     if (has(f)) { onToast(`${f.flight} on ${fmtDay(f.date)} is already in My flights.`); return; }
+    track('log:add');
     setFlown(list => [...list, f]);
     onToast(`Saved ${f.flight} ${f.dep}→${f.arr} to My flights.`);
   };
@@ -3013,6 +3043,7 @@ function ExploreView({ settings, visited, onAddPlace, onFlights }) {
   const [list, setList] = usePersisted('ex.list2', 'trending');
   const [st, setSt] = useState({ status: 'loading' });
   const [open, setOpen] = useState(null);
+  useEffect(() => { track('map:explore'); }, []);
   useEffect(() => {
     let alive = true;
     fetch('/api/explore').then(r => (r.ok ? r.json() : Promise.reject(new Error('Explore is unavailable right now.'))))
@@ -3100,6 +3131,7 @@ function PlacesTab({ settings, active, onExplore, savedTrips = [], onRemoveTrip,
   const homeRow = settings.homeAirport ? toPlace(settings.homeAirport) : null;
   const add = async code => {
     if (!code) return;
+    track('map:add');
     let p = toPlace(code);
     if (!p) {
       // Not in the saved list (or the list has no coordinates): ask the server for this one.
@@ -3496,6 +3528,7 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
     }
     // Seen this flight before on this phone: show that at once, then the fresh copy when it arrives.
     const saved = peekCached('/api/flight', { flight: al + num, date: d }, settings);
+    if (!cached) track('flight:lookup');
     setState(saved ? { status: 'done', data: saved.v, savedAt: saved.t } : { status: 'loading' });
     if (saved) setScrollTo(Date.now());
     try {
@@ -3936,6 +3969,7 @@ function LivePrice({ dep, arr, date, flights, settings, compact }) {
   if (!settings?.hasLive || !dep || !arr || !date) return null;
   const check = async () => {
     setSt({ status: 'loading' });
+    track('price:live');
     try { setSt({ status: 'done', d: await apiCached('/api/live-price', { dep, arr, date, flights: flights.join(',') }, settings, 15 * 60e3) }); }
     catch (e) { setSt({ status: 'error', error: e.message }); }
   };
@@ -4801,7 +4835,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
   }
 
   async function refresh(plan, fresh = true) {
-    if (fresh) setBusy(plan.key);
+    if (fresh) { setBusy(plan.key); track('home:refresh'); }
     const segs = plan.options.flatMap(o => o.segments)
       .filter(s => fresh || isLiveWindow(s));
     // All flights at once (one after another made the last ones wait for every lookup before them).
@@ -5251,6 +5285,7 @@ function RequestCard({ r, settings, onOpenTravelNet, onChanged, onToast }) {
   const [answering, setAnswering] = useState(false);
   const seg = { flight: r.flight, airline: r.airline, dep: r.dep, arr: r.arr, date: r.date, time: r.time };
   const send = async v => {
+    track('loads:answer');
     try {
       await reqApi(settings, 'POST', `/${r.id}/answers`, v);
       setAnswering(false);
@@ -5529,6 +5564,7 @@ const latestAnswer = r => (r && r.answers.length ? r.answers[r.answers.length - 
 function ShareLoadsForm({ seg, onDone }) {
   const { toast } = React.useContext(LoadsCtx);
   const send = async v => {
+    track('loads:answer');
     try {
       await postJSON('/api/requests/loads', {
         flight: seg.flight, date: seg.date, dep: seg.dep, arr: seg.arr, time: seg.time, airline: seg.airline, sig: seg.sig, ...v,
@@ -5595,6 +5631,7 @@ function FlightLoads({ seg, compact }) {
 // Routes → Shared loads: every flight with loads, best chances first.
 function LoadsBoard({ settings, onPrefillRequest }) {
   const feed = useLoadsFeed();
+  useEffect(() => { track('routes:loads'); }, []);
   const { openFlight, addToPlan, toast } = React.useContext(LoadsCtx);
   const [f, setF] = usePersisted('lb.filter', { from: settings.homeAirport || '', to: '', day: 'all', date: '', sort: 'best', waiting: false });
   const [sharing, setSharing] = useState('');
@@ -6099,7 +6136,7 @@ function AvatarColors({ account, settings, update }) {
 }
 
 // Tap the profile icon: quick options, plus a way into the full Settings screen.
-function ProfileMenu({ account, admin, settings, update, onSettings, onSignOut, onClose }) {
+function ProfileMenu({ account, admin, settings, update, onSettings, onFeedback, onSignOut, onClose }) {
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -6147,6 +6184,15 @@ function ProfileMenu({ account, admin, settings, update, onSettings, onSignOut, 
             </svg>
             All settings<span className="seg-chev" aria-hidden="true">›</span>
           </button>
+          {onFeedback && (
+            <button type="button" onClick={onFeedback}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 3.8c4.7 0 8.4 3.1 8.4 7s-3.7 7-8.4 7c-.9 0-1.8-.1-2.6-.35L5.6 19.6c-.4.2-.8-.1-.7-.55l.6-2.9C4.3 14.9 3.6 13 3.6 10.8c0-3.9 3.7-7 8.4-7Z" />
+                <path d="M12 7.6v3.6M12 14.2h.01" strokeWidth="2.2" />
+              </svg>
+              Send feedback<span className="seg-chev" aria-hidden="true">›</span>
+            </button>
+          )}
           <button type="button" className="pm-signout" onClick={async () => { if (await askConfirm('Sign out of Waypoint?', { ok: 'Sign out', danger: true })) onSignOut(); }}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M10 5H5v14h5M15 8l4 4-4 4M19 12H9" />
@@ -6654,10 +6700,11 @@ function TripStaysSheet({ plan, onChange, onClose }) {
   const [to, setTo] = useState(isoAdd(start, 3));
   useEffect(() => { setFrom(start); setTo(kind === 'flight' ? start : isoAdd(start, 3)); }, [kind]);
   const [edit, setEdit] = useState(null); // the option being added or changed
+  useEffect(() => { track('home:stays'); }, []);
   const save = list => onChange({ ...plan, stays: list });
   const blank = () => ({ id: (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()), kind, name: '', link: '', price: null, note: '',
     from, to: kind === 'flight' ? from : to, status: 'idea', ref: '', cancelBy: '', address: '', added: Date.now() });
-  const put = st => { save(stays.some(x => x.id === st.id) ? stays.map(x => (x.id === st.id ? st : x)) : [...stays, st]); setEdit(null); };
+  const put = st => { track('home:stay-saved'); save(stays.some(x => x.id === st.id) ? stays.map(x => (x.id === st.id ? st : x)) : [...stays, st]); setEdit(null); };
   const remove = async st => {
     if (!await askConfirm(`Delete ${st.name || 'this option'}? ${st.status === 'booked' ? 'This only removes it from Waypoint. To cancel the booking itself, cancel it on the booking site first.' : 'It is removed from this trip.'}`, { ok: 'Delete', danger: true })) return;
     save(stays.filter(x => x.id !== st.id));
@@ -6790,6 +6837,7 @@ function StayEditor({ st, onSave, onCancel }) {
 // the checklist and the last live status Home saw.
 const escHtml = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 async function printTrip(plan, status = {}) {
+  track('home:pdf');
   const segsAll = plan.options.flatMap(o => o.segments);
   const codes = [...new Set(segsAll.flatMap(x => [x.dep, x.arr]))];
   const missing = codes.filter(c => !(c in airportCache));
@@ -7301,7 +7349,513 @@ function HomeScreenGuide({ open, onClose }) {
   );
 }
 
-function SettingsTab({ settings, update, active, onTestAlerts, account, admin, onRenamed, onSignOut, onKeysChanged }) {
+/* ---------- beta: label, welcome, feedback and survey (server: lib/beta.js) ---------- */
+// The admin's switches (Settings → Beta): the BETA label and one-time welcome, and whether the survey is open.
+// Checked on open and again when Waypoint comes back to the front (at most every 10 minutes).
+function useBeta() {
+  const [b, setB] = useState(null);
+  const at = React.useRef(0);
+  const load = () => { at.current = Date.now(); return fetch('/api/beta').then(r => (r.ok ? r.json() : null)).then(d => d && setB(d)).catch(() => {}); };
+  useEffect(() => {
+    load();
+    const back = () => { if (document.visibilityState === 'visible' && Date.now() - at.current > 10 * 60e3) load(); };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, []);
+  return {
+    loaded: Boolean(b), on: Boolean(b?.on), survey: b?.survey || { open: false, answered: false }, questions: b?.questions || null,
+    reload: load, markAnswered: () => setB(x => (x ? { ...x, survey: { ...x.survey, answered: true } } : x)),
+  };
+}
+const BETA_WELCOME = 'wp.betaWelcome';
+const SURVEY_LATER = 'wp.surveyLater';
+const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} };
+// "iPhone · Safari 26 · Home Screen · 393×852": what kind of device sent feedback (helps find layout problems).
+function deviceInfo() {
+  const u = navigator.userAgent;
+  const browser = IN_APP ? 'iPhone app' : /Edg\//.test(u) ? 'Edge' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /FxiOS|Firefox\//.test(u) ? 'Firefox' : /Safari\//.test(u) ? 'Safari' : 'Browser';
+  const ver = browser === 'Safari' ? (u.match(/Version\/(\d+)/) || [])[1] : '';
+  return [deviceLabel(), ver ? `${browser} ${ver}` : browser, !IN_APP && isStandalone() ? 'Home Screen' : '', `${screen.width}×${screen.height}`]
+    .filter(Boolean).join(' · ');
+}
+// Sheets drawn on the page itself (portals), so a tab's slide-in animation can't trap them.
+function BetaSheetShell({ label, className = '', onClose, children }) {
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  return ReactDOM.createPortal(
+    <div className="sheet-wrap" role="dialog" aria-modal="true" aria-label={label} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className={`sheet beta-sheet ${className}`}>{children}</div>
+    </div>,
+    document.body,
+  );
+}
+
+const FEEDBACK_KINDS = [['bug', 'Something is wrong'], ['idea', 'Idea'], ['like', 'Something I like'], ['other', 'Other']];
+const FEEDBACK_ASK = {
+  bug: ['What went wrong?', 'What did you tap, what happened, and what did you expect?'],
+  idea: ['What would you like Waypoint to do?', 'An idea, a missing feature, something that could be easier…'],
+  like: ['What works well for you?', 'Knowing what to keep is just as useful.'],
+  other: ['Your message', 'Anything at all.'],
+};
+// Send feedback: goes to the admin's bell and Settings → Beta, with the screen, app version and device type.
+function FeedbackSheet({ page, onClose }) {
+  const [kind, setKind] = useState('bug');
+  const [text, setText] = useState(() => lsGet('wp.fbDraft') || '');
+  const [st, setSt] = useState({ status: 'idle' });
+  useEffect(() => { lsSet('wp.fbDraft', text || null); }, [text]);
+  const send = async e => {
+    e.preventDefault();
+    setSt({ status: 'sending' });
+    try {
+      await postJSON('/api/feedback', { kind, text, page, version: APP_VERSION, device: deviceInfo(), src: IN_APP ? 'app' : 'web' });
+      lsSet('wp.fbDraft', null);
+      setText('');
+      setSt({ status: 'sent' });
+    } catch (err) { setSt({ status: 'error', error: err.message }); }
+  };
+  const [q, ph] = FEEDBACK_ASK[kind];
+  return (
+    <BetaSheetShell label="Send feedback" onClose={onClose}>
+      <div className="sheet-head">
+        <h2>Send feedback</h2>
+        <button type="button" className="link" onClick={onClose}>{st.status === 'sent' ? 'Done' : 'Cancel'}</button>
+      </div>
+      {st.status === 'sent' ? (
+        <div className="beta-done">
+          <span className="beta-tick"><InlineIcon name="check" /></span>
+          <b>Thank you!</b>
+          <p>Your message went to the admin. If you asked a question, they'll reply by email.</p>
+          <div className="beta-done-acts">
+            <button type="button" className="secondary" onClick={() => setSt({ status: 'idle' })}>Send another</button>
+            <button type="button" className="primary" onClick={onClose}>Done</button>
+          </div>
+        </div>
+      ) : (
+        <form className="beta-form" onSubmit={send}>
+          <div className="chips" role="group" aria-label="What kind of feedback">
+            {FEEDBACK_KINDS.map(([k, l]) => (
+              <button type="button" key={k} className="chip" aria-pressed={kind === k} onClick={() => setKind(k)}>{l}</button>
+            ))}
+          </div>
+          <label className="field"><span>{q}</span>
+            <textarea rows={6} maxLength={2000} value={text} placeholder={ph} onChange={e => setText(e.target.value)} />
+          </label>
+          <p className="hint">Sent with {page ? `the screen you were on (${page}), ` : ''}the app version ({APP_VERSION}) and your device type ({deviceInfo()}), so problems are easier to find. Your name and email go with it so the admin can reply.</p>
+          {st.status === 'error' && <p className="warn-text" role="alert">{st.error}</p>}
+          <button type="submit" className="primary wide" disabled={st.status === 'sending' || text.trim().length < 3}>
+            {st.status === 'sending' ? 'Sending…' : 'Send'}
+          </button>
+        </form>
+      )}
+    </BetaSheetShell>
+  );
+}
+
+// The end-of-beta survey: six questions, any of them may be skipped. Answers are kept without names.
+function SurveySheet({ onClose, onDone }) {
+  const [a, setA] = useState({ often: null, miss: [], pay: null, nps: null, missing: '', other: '' });
+  const [st, setSt] = useState({ status: 'loading' });
+  useEffect(() => {
+    fetch('/api/survey').then(r => r.json()).then(d => {
+      if (d.mine) setA(x => ({ ...x, ...d.mine, miss: d.mine.miss || [] }));
+      setSt({ status: d.open ? 'idle' : 'closed', answered: d.answered, q: d.questions });
+    }).catch(() => setSt({ status: 'error', error: "Couldn't load the survey. Check your connection and try again." }));
+  }, []);
+  const set = patch => setA(x => ({ ...x, ...patch }));
+  const q = st.q || {};
+  const toggleMiss = k => set({ miss: a.miss.includes(k) ? a.miss.filter(x => x !== k) : a.miss.length >= 3 ? a.miss : [...a.miss, k] });
+  const submit = async e => {
+    e.preventDefault();
+    setSt(s => ({ ...s, status: 'sending', error: '' }));
+    try {
+      await postJSON('/api/survey', { answers: a, src: IN_APP ? 'app' : 'web' });
+      setSt(s => ({ ...s, status: 'sent' }));
+      onDone && onDone();
+    } catch (err) { setSt(s => ({ ...s, status: 'idle', error: err.message })); }
+  };
+  const one = (field, opts) => (
+    <div className="chips" role="radiogroup">
+      {Object.entries(opts || {}).map(([k, l]) => (
+        <button type="button" key={k} className="chip" role="radio" aria-checked={a[field] === k} aria-pressed={a[field] === k}
+          onClick={() => set({ [field]: a[field] === k ? null : k })}>{l}</button>
+      ))}
+    </div>
+  );
+  return (
+    <BetaSheetShell label="Waypoint survey" className="survey-sheet" onClose={onClose}>
+      <div className="sheet-head">
+        <h2>Help shape Waypoint</h2>
+        <button type="button" className="link" onClick={onClose}>{st.status === 'sent' ? 'Done' : 'Close'}</button>
+      </div>
+      {st.status === 'loading' && <Loading text="Loading the survey…" />}
+      {st.status === 'error' && <p className="warn-text">{st.error}</p>}
+      {st.status === 'closed' && <p>The survey is closed for now. Thank you for helping out!</p>}
+      {st.status === 'sent' && (
+        <div className="beta-done">
+          <span className="beta-tick"><InlineIcon name="check" /></span>
+          <b>Thanks, that really helps.</b>
+          <p>Your answers are in. You can change them any time while the survey is open.</p>
+          <div className="beta-done-acts"><button type="button" className="primary" onClick={onClose}>Done</button></div>
+        </div>
+      )}
+      {(st.status === 'idle' || st.status === 'sending') && (
+        <form className="beta-form survey-form" onSubmit={submit}>
+          <p className="meta-line">{st.answered ? 'You answered already. Change anything and send again to update your answers.'
+            : 'Six quick questions, about two minutes. Skip any you like.'} Anonymous: the admin sees the answers without names.</p>
+          <fieldset><legend>1. How often do you use Waypoint?</legend>{one('often', q.often)}</fieldset>
+          <fieldset><legend>2. Which would you miss most if it went away?</legend>
+            <span className="hint">Pick up to three.</span>
+            <div className="chips">
+              {Object.entries(q.miss || {}).map(([k, l]) => (
+                <button type="button" key={k} className="chip" aria-pressed={a.miss.includes(k)}
+                  disabled={!a.miss.includes(k) && a.miss.length >= 3} onClick={() => toggleMiss(k)}>{l}</button>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset><legend>3. How likely are you to recommend Waypoint to a coworker?</legend>
+            <div className="nps" role="radiogroup" aria-label="0 is not at all likely, 10 is very likely">
+              {Array.from({ length: 11 }, (_, n) => (
+                <button type="button" key={n} role="radio" aria-checked={a.nps === n} aria-pressed={a.nps === n}
+                  onClick={() => set({ nps: a.nps === n ? null : n })}>{n}</button>
+              ))}
+            </div>
+            <div className="nps-ends"><span>Not likely</span><span>Very likely</span></div>
+          </fieldset>
+          <fieldset><legend>4. Would you pay for Waypoint?</legend>
+            <span className="hint">Just asking: it stays free during the beta.</span>
+            {one('pay', q.pay)}
+          </fieldset>
+          <label className="field"><span>5. What's missing, or what bugs you?</span>
+            <textarea rows={3} maxLength={1000} value={a.missing} onChange={e => set({ missing: e.target.value })} placeholder="Optional" />
+          </label>
+          <label className="field"><span>6. Anything else?</span>
+            <textarea rows={3} maxLength={1000} value={a.other} onChange={e => set({ other: e.target.value })} placeholder="Optional" />
+          </label>
+          {st.error && <p className="warn-text" role="alert">{st.error}</p>}
+          <button type="submit" className="primary wide" disabled={st.status === 'sending'}>
+            {st.status === 'sending' ? 'Sending…' : st.answered ? 'Update my answers' : 'Send answers'}
+          </button>
+        </form>
+      )}
+    </BetaSheetShell>
+  );
+}
+
+// Shown once to testers when the admin turns the beta on (and from the BETA label any time).
+function BetaWelcome({ name, onClose, onA2hs }) {
+  const first = String(name || '').trim().split(/\s+/)[0];
+  const needsHome = !IN_APP && isIOS() && !isStandalone();
+  const steps = [
+    ['plus', 'Add your next flight', 'Tap Add flight on Home. Put backups in the same trip, so Plan B is one tap away.'],
+    ['bell', 'Get alerts', needsHome ? 'On iPhone, add Waypoint to your Home Screen first; then it can send delay and gate alerts.'
+      : 'Allow notifications when Waypoint asks, for delays, gate changes and answers to your requests.'],
+    ['requests', 'Share loads', 'Ask the group about a flight, or share what you saw on your employee travel site.'],
+    ['ask', 'Tell us what you think', 'Tap BETA under the greeting at the top, or your profile picture → Send feedback.'],
+  ];
+  return (
+    <BetaSheetShell label="Welcome to the Waypoint beta" className="welcome-sheet" onClose={onClose}>
+      <div className="welcome-top">
+        <AppIcon size={64} />
+        <h2>Welcome to the beta{first && !first.includes('@') ? `, ${first}` : ''}</h2>
+        <p>Thanks for trying Waypoint early. A few things to get you going:</p>
+      </div>
+      <ol className="welcome-steps">
+        {steps.map(([icon, t, d]) => (
+          <li key={t}><i><Icon name={icon} /></i><span><b>{t}</b><small>{d}</small></span></li>
+        ))}
+      </ol>
+      <p className="hint">Some things will break; that's what the beta is for. To learn what to improve, Waypoint counts which features get used (like "searched routes"), never what you searched or who did it.</p>
+      {needsHome && <button type="button" className="secondary wide" onClick={onA2hs}>Show me how to add it to my Home Screen</button>}
+      <button type="button" className="primary wide" onClick={onClose}>Let's go</button>
+    </BetaSheetShell>
+  );
+}
+
+// Tap the BETA label: feedback, the survey (while it's open) and the welcome again.
+function BetaMenu({ beta, onClose, onFeedback, onSurvey, onWelcome }) {
+  const row = (icon, title, sub, fn) => (
+    <button type="button" className="beta-row" onClick={fn}>
+      <i><Icon name={icon} /></i><span><b>{title}</b><small>{sub}</small></span><span className="seg-chev" aria-hidden="true">›</span>
+    </button>
+  );
+  return (
+    <BetaSheetShell label="Waypoint beta" onClose={onClose}>
+      <div className="sheet-head">
+        <h2>Waypoint beta</h2>
+        <button type="button" className="link" onClick={onClose}>Done</button>
+      </div>
+      <p className="beta-lead">You're one of the first people using Waypoint. When something breaks or could be better, say so: it all gets read.</p>
+      <div className="beta-rows">
+        {row('ask', 'Send feedback', 'A problem, an idea, or something you like', onFeedback)}
+        {beta.survey.open && row('check', beta.survey.answered ? 'Change your survey answers' : 'Take the survey', 'Six questions, about two minutes', onSurvey)}
+        {row('info', 'Show the welcome again', 'Tips for getting started', onWelcome)}
+      </div>
+      <p className="hint">Waypoint counts which features get used (like "searched routes"), never what you searched or who did it.</p>
+    </BetaSheetShell>
+  );
+}
+
+/* ---------- admin: beta switches, feedback, what people use, survey results ---------- */
+const FB_KIND_LABEL = { bug: 'Problem', idea: 'Idea', like: 'Thumbs up', other: 'Other' };
+const thisMonth = () => new Date().toISOString().slice(0, 7);
+const lastMonth = () => { const t = new Date(); return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() - 1, 1)).toISOString().slice(0, 7); };
+const monthName = m => new Date(`${m}-15T12:00:00Z`).toLocaleDateString(undefined, { month: 'long', timeZone: 'UTC' });
+function Bars({ rows, total }) {
+  const max = Math.max(1, ...rows.map(r => r.n));
+  return (
+    <ul className="bars">
+      {rows.map(r => (
+        <li key={r.key}>
+          <span className="bars-l">{r.label}</span>
+          <span className="bars-n">{r.n}{total ? <small> · {Math.round((r.n / total) * 100)}%</small> : null}</span>
+          <span className="bars-t"><span style={{ width: `${Math.round((r.n / max) * 100)}%` }} /></span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+function AdminBeta({ active }) {
+  const [d, setD] = useState(null);
+  const [month, setMonth] = useState(thisMonth());
+  const [msg, setMsg] = useState('');
+  const [allFb, setAllFb] = useState(false);
+  const load = (m = month) => fetch(`/api/admin/beta?month=${m}`).then(r => r.json()).then(x => { if (x.settings) setD(x); }).catch(() => {});
+  useEffect(() => { if (active) load(); }, [active]);
+  const flip = async patch => {
+    setMsg('');
+    try { const r = await postJSON('/api/admin/beta', { ...d.settings, ...patch }, 'PUT'); setD(x => ({ ...x, settings: r.settings })); }
+    catch (e) { setMsg(e.message); }
+  };
+  const fbAct = async (path, method) => {
+    try { const r = await postJSON(path, null, method); setD(x => ({ ...x, feedback: r.feedback })); } catch (e) { setMsg(e.message); }
+  };
+  if (!d) return <section className="panel" id="admin-beta"><h2>Beta</h2><Loading text="Loading…" /></section>;
+  const fb = d.feedback || [];
+  const unread = fb.filter(f => !f.read).length;
+  const shownFb = allFb ? fb : fb.slice(0, 8);
+  const sv = d.survey || {};
+  const feat = d.features || { rows: [], unused: [] };
+  const mailto = f => `mailto:${f.email}?subject=${encodeURIComponent('Your Waypoint feedback')}&body=${encodeURIComponent(`\n\n— You wrote (${new Date(f.at).toLocaleDateString()}):\n${f.text}`)}`;
+  return (
+    <>
+      <section className="panel" id="admin-beta">
+        <h2>Beta</h2>
+        <label className="check">
+          <input type="checkbox" checked={d.settings.on} onChange={e => flip({ on: e.target.checked })} />
+          <span>Show the BETA label, and a one-time welcome for testers</span>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={d.settings.survey} onChange={e => flip({ survey: e.target.checked })} />
+          <span>Survey open (a card on Home asks people to answer it)</span>
+        </label>
+        <p className="hint">Tip: when you open the survey, send everyone a notification that opens it (Send a notification → Opens: The survey).</p>
+        <div className="fb-head">
+          <span className="lbl">Feedback{unread ? ` · ${unread} new` : ''}</span>
+          {fb.length > 0 && (
+            <span className="fb-head-acts">
+              {unread > 0 && <button type="button" className="link" onClick={() => fbAct('/api/admin/feedback/all/read', 'POST')}>Mark all as read</button>}
+              <button type="button" className="link danger-link" onClick={async () => {
+                if (await askConfirm(`Delete all ${fb.length} feedback message${fb.length === 1 ? '' : 's'}?`, { ok: 'Delete all', danger: true })) fbAct('/api/admin/feedback/all', 'DELETE');
+              }}>Delete all</button>
+            </span>
+          )}
+        </div>
+        {fb.length === 0 && <p className="meta-line">No feedback yet. People send it from their profile picture → Send feedback, or the BETA label.</p>}
+        <ul className="fb-list">
+          {shownFb.map(f => (
+            <li key={f.id} className={f.read ? 'read' : 'unread'}>
+              <div className="fb-top">
+                <span className={`tag fb-${f.kind}`}>{FB_KIND_LABEL[f.kind] || 'Other'}</span>
+                <b>{f.name || 'Someone'}</b>
+              </div>
+              <p className="fb-text">{f.text}</p>
+              <div className="meta-line">{[ago(f.at), f.page && `on ${f.page}`, f.src === 'app' ? 'iPhone app' : 'website', f.version && `version ${f.version}`, f.device].filter(Boolean).join(' · ')}</div>
+              <div className="stay-acts">
+                {f.email && <a className="chip" href={mailto(f)}>Reply by email</a>}
+                {!f.read && <button type="button" className="chip" onClick={() => fbAct(`/api/admin/feedback/${f.id}/read`, 'POST')}>Mark as read</button>}
+                <button type="button" className="chip danger-chip" onClick={async () => {
+                  if (await askConfirm(`Delete this message from ${f.name || 'someone'}?`, { ok: 'Delete', danger: true })) fbAct(`/api/admin/feedback/${f.id}`, 'DELETE');
+                }}>Delete</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+        {fb.length > 8 && <button type="button" className="link" onClick={() => setAllFb(v => !v)}>{allFb ? 'Show fewer' : `Show all ${fb.length}`}</button>}
+        {msg && <p className="warn-text">{msg}</p>}
+      </section>
+
+      <section className="panel">
+        <h2>What people use</h2>
+        <div className="segmented" role="tablist">
+          {[thisMonth(), lastMonth()].map(m => (
+            <button type="button" key={m} role="tab" aria-selected={month === m} onClick={() => { setMonth(m); load(m); }}>{monthName(m)}</button>
+          ))}
+        </div>
+        {feat.rows.length === 0 ? <p className="meta-line">Nothing counted for {monthName(month)} yet.</p> : (
+          <table className="use-table">
+            <thead><tr><th>Feature</th><th>People</th><th>Uses</th></tr></thead>
+            <tbody>
+              {feat.rows.map(r => (
+                <tr key={r.name}>
+                  <td>{r.label}{r.app > 0 && <small>{r.app === r.uses ? 'all in the app' : `${Math.round((r.app / r.uses) * 100)}% in the app`}</small>}</td>
+                  <td>{r.people}</td><td>{r.uses}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {feat.rows.length > 0 && feat.unused?.length > 0 && <p className="meta-line"><b>Not used in {monthName(month)}:</b> {feat.unused.join(', ')}.</p>}
+        <p className="hint">Counted without names: People is how many different accounts used it, Uses how many times in all. Nothing about what was searched or looked up is kept. Counts reach the server about 15 seconds after something is used.</p>
+      </section>
+
+      <section className="panel">
+        <h2>Survey results</h2>
+        {!sv.answers ? <p className="meta-line">{d.settings.survey ? 'No answers yet.' : 'The survey is closed. Turn it on above when you want answers.'}</p> : (
+          <>
+            <div className="yir-grid">
+              <div><b>{sv.answers}</b><span>{sv.answers === 1 ? 'answer' : 'answers'}</span></div>
+              <div><b>{sv.nps ? sv.nps.average : '–'}</b><span>would recommend (of 10)</span></div>
+              <div><b>{sv.nps ? (sv.nps.score > 0 ? `+${sv.nps.score}` : sv.nps.score) : '–'}</b><span>recommend score</span></div>
+            </div>
+            <span className="lbl">How often they use it</span>
+            <Bars rows={sv.often || []} total={sv.answers} />
+            <span className="lbl">What they'd miss most</span>
+            <Bars rows={(sv.miss || []).filter(r => r.n)} total={sv.answers} />
+            <span className="lbl">Would they pay?</span>
+            <Bars rows={sv.pay || []} total={sv.answers} />
+            {(sv.texts || []).length > 0 && (
+              <>
+                <span className="lbl">In their words</span>
+                <ul className="sv-texts">
+                  {sv.texts.map((t, i) => <li key={i}><small>{t.q}</small><p>{t.text}</p></li>)}
+                </ul>
+              </>
+            )}
+          </>
+        )}
+        <p className="hint">Anonymous: answers are kept without names. Recommend score = the share who picked 9–10 minus the share who picked 0–6 (−100 to +100; above 0 is good, above 30 is great).</p>
+      </section>
+    </>
+  );
+}
+
+// Admin: send a notification to everyone or to chosen people. It lands in their bell and goes out as a phone
+// notification (the iPhone app through Apple push, the website where notifications are allowed).
+const NOTICE_OPENS = [['none', 'Just open Waypoint'], ['home', 'Home'], ['routes', 'Routes'], ['flights', 'Flights'], ['map', 'Map'],
+  ['requests', 'Requests'], ['settings', 'Settings'], ['survey', 'The survey'], ['feedback', 'Send feedback']];
+function AdminBroadcast({ active }) {
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [link, setLink] = useState('none');
+  const [to, setTo] = useState('all');
+  const [picked, setPicked] = useState([]);
+  const [users, setUsers] = useState(null);
+  const [filter, setFilter] = useState('');
+  const [log, setLog] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState({ text: '', ok: false });
+  useEffect(() => {
+    if (!active) return;
+    fetch('/api/admin/users').then(r => r.json()).then(d => setUsers((d.users || []).filter(u => u.status !== 'revoked'))).catch(() => setUsers([]));
+    fetch('/api/admin/beta').then(r => r.json()).then(d => setLog(d.broadcasts || [])).catch(() => {});
+  }, [active]);
+  const list = (users || []).filter(u => !filter || `${u.name} ${u.email}`.toLowerCase().includes(filter.toLowerCase()));
+  const count = to === 'all' ? (users || []).length : picked.length;
+  const ready = title.trim() && body.trim() && count > 0;
+  const who = n => (to === 'all' ? `everyone (${n} ${n === 1 ? 'person' : 'people'})` : `${n} ${n === 1 ? 'person' : 'people'}`);
+  const send = async test => {
+    if (!title.trim() || !body.trim()) { setMsg({ text: 'Add a title and a message first.' }); return; }
+    if (!test && !await askConfirm(`Send "${title.trim()}" to ${who(count)}? It shows in their bell and as a phone notification. It can't be taken back.`, { ok: 'Send' })) return;
+    setBusy(true); setMsg({ text: '' });
+    try {
+      const d = await postJSON('/api/admin/broadcast', { title, body, link, to: test ? 'me' : to === 'all' ? 'all' : picked });
+      setLog(d.broadcasts || []);
+      if (test) setMsg({ text: 'Test sent: check your bell.', ok: true });
+      else {
+        setMsg({ text: `Sent to ${d.people} ${d.people === 1 ? 'person' : 'people'}.${d.pushed ? ` ${d.pushed} website notification${d.pushed === 1 ? '' : 's'} went out` : ''}${d.pushed ? '; ' : ' '}iPhone app users get it through the app.`, ok: true });
+        setTitle(''); setBody('');
+      }
+    } catch (e) { setMsg({ text: e.message }); }
+    setBusy(false);
+  };
+  const toggle = id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]));
+  return (
+    <section className="panel bc-panel">
+      <h2>Send a notification</h2>
+      <p>Goes to people's bell, and as a phone notification where they've allowed them. Use it for news, a fix, or to ask for the survey.</p>
+      <label className="field"><span>Title <small className="count">{title.length}/80</small></span>
+        <input type="text" maxLength={80} value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. New: Hotel & car on the website" />
+      </label>
+      <label className="field"><span>Message <small className="count">{body.length}/280</small></span>
+        <textarea rows={3} maxLength={280} value={body} onChange={e => setBody(e.target.value)} placeholder="Keep it short: it has to fit on a Lock Screen." />
+      </label>
+      <label className="field"><span>Tapping it opens</span>
+        <select value={link} onChange={e => setLink(e.target.value)}>
+          {NOTICE_OPENS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+      </label>
+      <span className="lbl">Send to</span>
+      <div className="segmented" role="tablist">
+        <button type="button" role="tab" aria-selected={to === 'all'} onClick={() => setTo('all')}>Everyone{users ? ` (${users.length})` : ''}</button>
+        <button type="button" role="tab" aria-selected={to === 'pick'} onClick={() => setTo('pick')}>Choose people{picked.length ? ` (${picked.length})` : ''}</button>
+      </div>
+      {to === 'pick' && (
+        <div className="bc-pick">
+          <input type="search" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Search name or email" aria-label="Search people" />
+          <div className="bc-pick-acts">
+            <button type="button" className="link" onClick={() => setPicked(p => [...new Set([...p, ...list.map(u => u.id)])])}>Select {filter ? 'these' : 'all'}</button>
+            {picked.length > 0 && <button type="button" className="link" onClick={() => setPicked([])}>Clear</button>}
+          </div>
+          <ul className="bc-people">
+            {list.map(u => (
+              <li key={u.id}>
+                <label className="check">
+                  <input type="checkbox" checked={picked.includes(u.id)} onChange={() => toggle(u.id)} />
+                  <span><b>{u.name}</b><small>{u.email}{u.lastSeen ? ` · used ${ago(u.lastSeen)}` : ''}</small></span>
+                </label>
+              </li>
+            ))}
+            {users && list.length === 0 && <li className="meta-line">Nobody {filter ? 'matches' : 'yet'}.</li>}
+            {!users && <li className="meta-line">Loading people…</li>}
+          </ul>
+        </div>
+      )}
+      <span className="lbl">Preview</span>
+      <div className="bc-preview" aria-hidden="true">
+        <AppIcon size={38} />
+        <div><b>{title.trim() || 'Title'}</b><span>{body.trim() || 'Your message'}</span></div>
+        <small>now</small>
+      </div>
+      <div className="actions bc-acts">
+        <button type="button" className="secondary" disabled={busy} onClick={() => send(true)}>Send a test to me</button>
+        <button type="button" className="primary" disabled={busy || !ready} onClick={() => send(false)}>
+          {busy ? 'Sending…' : `Send to ${to === 'all' ? 'everyone' : `${count} ${count === 1 ? 'person' : 'people'}`}`}
+        </button>
+      </div>
+      {msg.text && <p className={msg.ok ? 'meta-line' : 'warn-text'} role="status">{msg.text}</p>}
+      {log.length > 0 && (
+        <>
+          <span className="lbl">Sent before</span>
+          <ul className="bc-log">
+            {log.slice(0, 8).map(b => (
+              <li key={b.id}>
+                <b>{b.title}</b>
+                <small>{ago(b.at)} · {b.to === 'all' ? 'everyone' : `${b.people} ${b.people === 1 ? 'person' : 'people'}`}{b.link && b.link !== 'none' ? ` · opens ${(NOTICE_OPENS.find(([k]) => k === b.link) || [0, b.link])[1]}` : ''}</small>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p className="hint">Up to 25 a day. People can always clear them from their bell.</p>
+    </section>
+  );
+}
+
+function SettingsTab({ settings, update, active, onTestAlerts, account, admin, onRenamed, onSignOut, onKeysChanged, beta, onFeedback, onSurvey }) {
   const [cacheMsg, setCacheMsg] = useState('');
   const [serverVersion, setServerVersion] = useState('');
   const [usage, setUsage] = useState(null);
@@ -7361,7 +7915,18 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
         <div className="actions"><button type="button" className="secondary" onClick={() => window.dispatchEvent(new Event('wp-a2hs'))}>Show me how</button></div>
       </section>}
 
+      <section className="panel">
+        <h2>Feedback</h2>
+        <p>Something wrong, an idea, or something you like? It goes straight to the admin.</p>
+        <div className="actions">
+          <button type="button" className="secondary" onClick={onFeedback}>Send feedback</button>
+          {beta?.survey.open && <button type="button" className="secondary" onClick={onSurvey}>{beta.survey.answered ? 'Change survey answers' : 'Take the survey'}</button>}
+        </div>
+      </section>
+
       {admin && <AdminDashboard active={active} />}
+      {admin && <AdminBroadcast active={active} />}
+      {admin && <AdminBeta active={active} />}
       {admin && <AdminCostTables />}
       {admin && <AdminPanel active={active} />}
 
@@ -7768,6 +8333,7 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
   /* ---- trip planner: a few quick questions, then ideas with itineraries ---- */
   async function runPlanner(extra = {}) {
     const pl = ctx.current.planner;
+    track('ask:trip');
     const d = await fetch('/api/trip-plan', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: pl.text, answers: pl.answers, home: settings.homeAirport || '', ...extra }),
@@ -7857,6 +8423,7 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
   async function send(q) {
     const t = (q ?? text).trim();
     if (!t || busy) return;
+    track('ask:chat');
     setText('');
     setChat(c => ({ ...c, msgs: [...c.msgs, { from: 'me', text: t }] }));
     setBusy(true);
@@ -7949,7 +8516,7 @@ const timeAgo = at => {
   const d = Math.round(h / 24);
   return d === 1 ? 'yesterday' : `${d} days ago`;
 };
-const NOTE_ICON = { answer: '✈︎', request: '?', alert: '!' };
+const NOTE_ICON = { answer: '✈︎', request: '?', alert: '!', news: '★', feedback: '✎' };
 
 // Unread count for the badge: checked on open, every minute while visible, and on return.
 function useInbox() {
@@ -8235,17 +8802,45 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     window.addEventListener('wp-quota', h);
     return () => window.removeEventListener('wp-quota', h);
   }, []);
+  // Beta (the admin's switches): the BETA label, a one-time welcome, feedback and the survey.
+  const beta = useBeta();
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [surveyOpen, setSurveyOpen] = useState(false);
+  const [betaMenu, setBetaMenu] = useState(false);
+  const [welcomeAgain, setWelcomeAgain] = useState(false);
+  const [welcomeSeen, setWelcomeSeen] = useState(() => Boolean(lsGet(BETA_WELCOME)));
+  const [surveyLater, setSurveyLater] = useState(() => Number(lsGet(SURVEY_LATER)) || 0);
+  // Feature counts: on while signed in; one "opened Waypoint" per open, and each tab as it's shown.
+  useEffect(() => { usageOn = true; track('app:open'); return () => { flushUsage(); usageOn = false; }; }, []);
+  // A tab counts once it has been on screen for a moment (a link that opens another screen flashes Home first).
+  useEffect(() => {
+    if (tab === 'departures') return;
+    const t = setTimeout(() => track(`tab:${tab}`), 1500);
+    return () => clearTimeout(t);
+  }, [tab]);
   // Home Screen guide: shown once on the first open in a phone browser; Settings can reopen it.
   const [a2hs, setA2hs] = useState(false);
+  // The beta welcome comes first on a tester's first open (it has its own Home Screen button), so the guide
+  // waits for the beta switches and skips this open when the welcome is due; it shows on the next one.
+  const welcomeDue = React.useRef(null);
+  welcomeDue.current = beta.loaded ? (beta.on && !welcomeSeen && !IN_APP) : null;
   useEffect(() => {
     const open = () => setA2hs(true);
     window.addEventListener('wp-a2hs', open);
     let seen = true;
     try { seen = Boolean(localStorage.getItem(A2HS_KEY)); } catch {}
     const phone = /iPhone|iPod|Android.+Mobile/.test(navigator.userAgent);
-    const t = !seen && phone && !isStandalone() ? setTimeout(open, 1500) : null;
+    let tries = 0, t = null;
+    const tryOpen = () => {
+      if (welcomeDue.current === null && tries++ < 8) { t = setTimeout(tryOpen, 500); return; }
+      if (!welcomeDue.current) open();
+    };
+    if (!seen && phone && !isStandalone()) t = setTimeout(tryOpen, 1500);
     return () => { window.removeEventListener('wp-a2hs', open); if (t) clearTimeout(t); };
   }, []);
+  const showWelcome = welcomeAgain || (beta.loaded && beta.on && !welcomeSeen && !IN_APP && !a2hs);
+  const closeWelcome = () => { setWelcomeAgain(false); setWelcomeSeen(true); lsSet(BETA_WELCOME, String(Date.now())); };
+  const showSurveyCard = beta.survey.open && !beta.survey.answered && Date.now() - surveyLater > 3 * 86400e3;
   const closeA2hs = () => { setA2hs(false); try { localStorage.setItem(A2HS_KEY, String(Date.now())); } catch {} };
   const [profileOpen, setProfileOpen] = useState(false);
   const [homeInfo, setHomeInfo] = useState(false);
@@ -8258,10 +8853,17 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const goUrl = url => {
     let qs;
     try { qs = new URL(url || '/', location.origin).searchParams; } catch { return; }
+    if (qs.get('survey')) { setSurveyOpen(true); return; }
+    if (qs.get('feedback')) { setFeedbackOpen(true); return; }
     if (qs.get('tab') === 'requests') { setTab('requests'); setRequestsKey(Date.now()); }
-    else if (qs.get('tab') === 'settings') openSettings();
+    else if (qs.get('tab') === 'settings') {
+      openSettings();
+      // Feedback someone sent (the admin's bell): straight to Settings → Beta.
+      if (qs.get('beta')) { setTimeout(() => document.getElementById('admin-beta')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 400); return; }
+    }
     else if (qs.get('trip')) openSharedTrip(qs.get('trip'));
-    else if (qs.get('tab') === 'plan') setTab('plan');
+    else if (['plan', 'routes', 'map'].includes(qs.get('tab'))) setTab(qs.get('tab'));
+    else if (qs.get('tab') === 'flight') { setFlightMode('flight'); setTab('flight'); }
     else if (qs.get('flight') && qs.get('date')) {
       setFlightRequest({ flight: qs.get('flight'), date: qs.get('date'), n: Date.now() });
       setTab('flight'); setFlightMode('flight');
@@ -8310,6 +8912,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const isFlown = segs => segs.every(s => flown.some(f => f.flight === s.flight && f.date === s.date && f.dep === s.dep));
   // Save flights to My flights; reuses the phone's copy of the flight so the aircraft and tail come along.
   const logFlights = async (segs, legs) => {
+    track('log:add');
     const out = [];
     for (const s of segs) {
       let f = null;
@@ -8350,9 +8953,10 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       history.replaceState(null, '', '/');
     }
     if (qs.get('trip')) { openSharedTrip(qs.get('trip')); history.replaceState(null, '', '/'); }
-    // The iPhone app opens each of its web tabs straight on that page.
-    if (IN_APP && ['routes', 'map', 'settings', 'plan'].includes(qs.get('tab'))) {
-      if (qs.get('tab') === 'settings') openSettings(); else setTab(qs.get('tab'));
+    // The iPhone app opens each of its web tabs straight on that page; notices the admin sends open a screen
+    // (or the survey, or Send feedback) the same way.
+    if (['routes', 'map', 'settings', 'plan', 'flight'].includes(qs.get('tab')) || qs.get('survey') || qs.get('feedback')) {
+      goUrl(location.href);
       history.replaceState(null, '', '/');
     }
   }, []);
@@ -8466,6 +9070,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || 'Could not turn on alerts');
       setPlans(ps => ps.map(p => (p.key === plan.key ? { ...p, watch: { id: d.id } } : p)));
+      track('alerts:on');
       const t = await sendTest(sub);
       setToast(!info.ready ? 'Alerts are saved, but the server still needs its one-time alert setup (see the README).'
         : t.ok ? 'Phone alerts on. A test notification is on its way.' : `Alerts saved, but the test failed: ${t.message}`);
@@ -8512,6 +9117,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       if (!res.ok) throw new Error(d.error || 'Could not turn on alerts');
       const until = (last.arrAbs || (segs[0].depAbs ? segs[0].depAbs + 12 * 3600e3 : Date.parse(`${segs[0].date}T23:59:00Z`) + 86400e3)) + 3 * 3600e3;
       setFlightAlerts(m => ({ ...m, [k]: { id: d.id, until } }));
+      track('alerts:on');
       setToast(!info.ready ? 'Alerts are saved, but the server still needs its one-time alert setup.'
         : `Alerts on for ${name}: delays, gate changes and cancellations.`);
     } catch (e) {
@@ -8559,12 +9165,13 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     if (!pushOk || !autoAlerts || Notification.permission !== 'default') return;
     try {
       const p = await Notification.requestPermission();
-      if (p === 'granted') { await ensureSubscription().catch(() => {}); setNotifyAsked(n => n + 1); }
+      if (p === 'granted') { track('alerts:on'); await ensureSubscription().catch(() => {}); setNotifyAsked(n => n + 1); }
     } catch {}
   };
 
   // Load requests: ask for loads, and opt this phone in or out of request notifications.
   const askLoads = async seg => {
+    track('loads:ask');
     try {
       const d = await reqApi(settings, 'POST', '', {
         flight: seg.flight, airline: seg.airline, dep: seg.dep, arr: seg.arr, date: seg.date, time: seg.time,
@@ -8623,6 +9230,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
 
   // Family links: create once, then keep them in step with plan changes.
   const shareNow = async plan => {
+    track('home:share');
     try {
       const res = await fetch('/api/share', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -8650,6 +9258,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   }, [sharedSig]);
 
   const addToPlan = trip => {
+    track('home:add');
     askForAlerts();
     const segs = trip.segments;
     const key = `${segs[0].dep}|${segs[segs.length - 1].arr}|${segs[0].date}`;
@@ -8667,6 +9276,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   };
 
   const openTravelNet = seg => {
+    track('loads:check');
     try { navigator.clipboard?.writeText(seg.flight); } catch {}
     window.open(settings.loadsUrl || TRAVELNET_DEFAULT, '_blank', 'noopener');
     setLastLoads({ flight: seg.flight, date: seg.date, at: Date.now() });
@@ -8697,6 +9307,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   // Flights open in the full-screen flight view; the Flight tab stays for typed lookups.
   const sheetFrom = React.useRef(null);
   const openFlight = (flight, date, seg = {}) => {
+    track('flight:open');
     const from = lastTap && lastTap.isConnected && !lastTap.closest('.fl-sheet') ? lastTap : null;
     sheetFrom.current = from;
     transition(() => setFlightSheet({ ...seg, flight, date }), from);
@@ -8735,7 +9346,10 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
             onClick={() => setProfileOpen(true)}>
             <Avatar account={account} settings={settings} />
           </button>
-          <span className="hero-hello">{greeting(account.name)}</span>
+          <span className="hero-hello">
+            <span>{greeting(account.name)}</span>
+            {beta.on && <button type="button" className="beta-pill" aria-label="Waypoint beta: send feedback or take the survey" onClick={() => setBetaMenu(true)}>Beta</button>}
+          </span>
           <button type="button" className="icon-btn" aria-label="Ask Waypoint" onClick={() => setAssistOpen(true)}>
             <Icon name="ask" />
           </button>
@@ -8774,7 +9388,20 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       {profileOpen && (
         <ProfileMenu account={account} admin={admin} settings={settings} update={update}
           onSettings={() => { setProfileOpen(false); openSettings(); }}
+          onFeedback={() => { setProfileOpen(false); setFeedbackOpen(true); }}
           onSignOut={onSignOut} onClose={() => setProfileOpen(false)} />
+      )}
+      {betaMenu && (
+        <BetaMenu beta={beta} onClose={() => setBetaMenu(false)}
+          onFeedback={() => { setBetaMenu(false); setFeedbackOpen(true); }}
+          onSurvey={() => { setBetaMenu(false); setSurveyOpen(true); }}
+          onWelcome={() => { setBetaMenu(false); setWelcomeAgain(true); }} />
+      )}
+      {feedbackOpen && <FeedbackSheet page={active?.label || ''} onClose={() => setFeedbackOpen(false)} />}
+      {surveyOpen && <SurveySheet onClose={() => setSurveyOpen(false)} onDone={beta.markAnswered} />}
+      {showWelcome && !feedbackOpen && !surveyOpen && (
+        <BetaWelcome name={account.name} onClose={closeWelcome}
+          onA2hs={() => { closeWelcome(); setA2hs(true); }} />
       )}
       <LoadsCtx.Provider value={loadsActions}>
       <MarksContext.Provider value={marks}>
@@ -8792,6 +9419,18 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
         )}
         <OfflineBanner />
         <QuotaBanner admin={admin} onSettings={openSettings} />
+        {tab === 'plan' && showSurveyCard && (
+          <div className="survey-card" role="note">
+            <div className="survey-card-text">
+              <b>Help shape Waypoint</b>
+              <span>Six quick questions, about two minutes. Anonymous.</span>
+            </div>
+            <div className="survey-card-acts">
+              <button type="button" className="link" onClick={() => { const t = Date.now(); setSurveyLater(t); lsSet(SURVEY_LATER, String(t)); }}>Later</button>
+              <button type="button" className="primary" onClick={() => setSurveyOpen(true)}>Take the survey</button>
+            </div>
+          </div>
+        )}
         {!settings.hasAirLabs && !settings.hasAdb && tab !== 'settings' && tab !== 'requests' && tab !== 'map' && (
           <div className="notice">
             {admin ? <>Add the AirLabs key in <button className="link" onClick={openSettings}>Settings</button> to turn on searches.</>
@@ -8839,7 +9478,8 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
             <button type="button" className="back-btn" onClick={() => { setTab(backTab.current || 'plan'); window.scrollTo(0, 0); }}>‹ Back</button>
           </div>
           <SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts}
-          account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} onKeysChanged={onKeysChanged} /></div>
+          account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} onKeysChanged={onKeysChanged}
+          beta={beta} onFeedback={() => setFeedbackOpen(true)} onSurvey={() => setSurveyOpen(true)} /></div>
       </main>
       </MarksContext.Provider>
       {sheet && (

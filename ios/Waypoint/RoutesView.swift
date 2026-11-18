@@ -153,6 +153,7 @@ struct RoutesView: View {
     private func search() async {
         let f = clean(from), t = clean(to)
         guard f.count == 3, t.count == 3, f != t else { error = "Enter two different 3-letter airport codes."; return }
+        Usage.track("routes:search")
         focus = nil
         busy = true; error = nil; note = nil
         defer { busy = false }
@@ -195,6 +196,7 @@ struct RoutesView: View {
             }
             let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": plans])
             note = "Added \(flights.joined(separator: " + ")) to Home."
+            Usage.track("home:add")
             added += 1
         } catch { self.error = error.localizedDescription }
     }

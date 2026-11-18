@@ -2275,3 +2275,137 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 .lp-plane { offset-path: none; fill: #fff; stroke: #111A2E; stroke-width: 2.2; paint-order: stroke; transition: opacity .35s; animation: none !important; }
 .lp-note .app-icon, .la-alert .app-icon { flex: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, .12); }
 .land-brand .app-icon { box-shadow: 0 0 0 1px rgba(255, 255, 255, .14); }
+
+/* ---------- beta tools: the BETA label, welcome, feedback, survey (everyone) and the admin's panels ---------- */
+/* The label sits under the greeting (beside the profile picture), so a name never gets cut short for it. */
+.hero-hello { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 3px; }
+.hero-hello > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
+.beta-pill {
+  flex: none; height: 18px; padding: 0 7px; border-radius: 999px; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, .4); background: rgba(255, 255, 255, .14); color: #fff;
+  font: 700 10px/1 var(--text); letter-spacing: .09em; text-transform: uppercase;
+  transition: transform .25s var(--spring), background-color .2s;
+  position: relative;
+}
+/* a bigger invisible tap area than the small label itself */
+.beta-pill::after { content: ''; position: absolute; inset: -12px -10px; }
+.beta-pill:active { transform: scale(.92); background: rgba(255, 255, 255, .26); }
+.beta-form { display: grid; gap: 14px; margin-top: 12px; }
+.beta-form .chips { margin-top: 0; }
+.beta-sheet textarea, .bc-panel textarea {
+  width: 100%; border-radius: 16px; padding: 12px 14px; font: inherit; font-size: 16px; line-height: 1.4;
+  background: var(--field); color: var(--ink); border: 1px solid var(--field-line); resize: vertical;
+}
+.beta-sheet .wide, .welcome-sheet .wide { width: 100%; }
+.beta-sheet .hint { margin: 0; }
+.chip:disabled { opacity: .45; cursor: default; }
+.beta-done { display: grid; justify-items: center; text-align: center; gap: 6px; padding: 20px 4px 6px; }
+.beta-done b { font: 700 20px var(--display); }
+.beta-done p { margin: 0; color: var(--ink-2); max-width: 32ch; }
+.beta-tick { width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; background: var(--ok); color: #fff;
+  animation: pop .45s var(--spring) both; }
+.beta-tick .inline-icon { width: 30px; height: 30px; }
+.beta-done-acts { display: flex; gap: 10px; margin-top: 12px; }
+.beta-done-acts .primary, .beta-done-acts .secondary { width: auto; margin-top: 0; padding: 0 22px; min-height: 46px; }
+/* the survey */
+.survey-form fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; min-width: 0; }
+.survey-form legend { padding: 0; margin-bottom: 4px; font-weight: 600; font-size: 16px; }
+.survey-form .hint { margin: -2px 0 2px; }
+.nps { display: grid; grid-template-columns: repeat(11, 1fr); gap: 4px; }
+.nps button { height: 42px; min-width: 0; padding: 0; border: 0; border-radius: 11px; cursor: pointer;
+  background: var(--field); color: var(--ink); font: 700 15px var(--text); transition: background-color .15s, transform .2s var(--spring); }
+.nps button:active { transform: scale(.9); }
+.nps button[aria-pressed="true"] { background: var(--airway); color: var(--on-airway); }
+.nps-ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); }
+/* the welcome */
+.welcome-top { display: grid; justify-items: center; text-align: center; gap: 4px; margin: 0 0 14px; }
+.welcome-top h2 { margin: 6px 0 0; font: 700 22px/1.15 var(--display); letter-spacing: -.01em; }
+.welcome-top .app-icon { width: 54px; height: 54px; }
+.welcome-top p { margin: 0; color: var(--ink-2); }
+.welcome-steps { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 12px; }
+.welcome-steps li, .beta-row { display: flex; align-items: flex-start; gap: 12px; }
+.welcome-steps i, .beta-row i { flex: none; width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center;
+  background: var(--airway-soft); color: var(--airway); }
+.welcome-steps i svg, .beta-row i svg { width: 22px; height: 22px; }
+.welcome-steps b, .beta-row b { display: block; font-size: 16px; }
+.welcome-steps small, .beta-row small { display: block; margin-top: 2px; font-size: 14px; line-height: 1.35; color: var(--ink-2); }
+.welcome-sheet .secondary { margin-top: 12px; }
+.welcome-sheet .hint { margin: 0 0 4px; }
+/* tap BETA */
+.beta-lead { margin: 10px 0 4px; color: var(--ink-2); }
+.beta-rows { display: grid; margin: 6px 0 12px; }
+.beta-row { align-items: center; width: 100%; padding: 12px 2px; border: 0; border-top: 1px solid var(--rule); background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.beta-row:first-child { border-top: 0; }
+.beta-row > span:nth-child(2) { flex: 1; min-width: 0; }
+.beta-row .seg-chev { color: var(--ink-2); font-size: 22px; }
+.beta-row:active { opacity: .6; }
+/* the survey card on Home */
+.survey-card {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 14px; padding: 16px 18px; border-radius: 22px;
+  color: #fff; background: linear-gradient(135deg, var(--airway), color-mix(in srgb, var(--airway) 62%, #7C5CFA));
+  box-shadow: var(--shadow); animation: rise .35s var(--ease) both;
+}
+.survey-card-text { flex: 1 1 210px; display: grid; gap: 2px; }
+.survey-card-text b { font-size: 17px; }
+.survey-card-text span { font-size: 14px; opacity: .88; }
+.survey-card-acts { display: flex; align-items: center; gap: 14px; margin-left: auto; }
+.survey-card .primary { width: auto; margin: 0; min-height: 44px; padding: 0 18px; font-size: 16px; background: #fff; color: var(--airway); box-shadow: none; }
+.survey-card .link { color: #fff; opacity: .9; }
+/* admin: feedback */
+.fb-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-top: 18px; }
+.fb-head-acts { display: flex; gap: 14px; font-size: 14px; }
+.fb-list { list-style: none; padding: 0; margin: 6px 0; }
+.fb-list li { display: grid; gap: 4px; padding: 12px 0; border-top: 1px solid var(--rule); }
+.fb-list li.read { opacity: .78; }
+.fb-list li.unread .fb-top b::after { content: ''; display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: var(--airway); vertical-align: 2px; }
+.fb-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fb-text { margin: 2px 0; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tag.fb-bug { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.tag.fb-idea { color: var(--airway); background: var(--airway-soft); }
+.tag.fb-like { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.fb-list .stay-acts a.chip { color: var(--ink); }
+/* admin: what people use */
+.use-table { width: 100%; border-collapse: collapse; margin: 12px 0 8px; font-size: 14px; }
+.use-table th { padding: 6px 4px; text-align: left; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); }
+.use-table td { padding: 9px 4px; border-top: 1px solid var(--rule); vertical-align: top; }
+.use-table td small { display: block; margin-top: 1px; font-size: 12px; color: var(--ink-2); }
+.use-table th:nth-child(n+2), .use-table td:nth-child(n+2) { width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+.use-table td:nth-child(2) { font-weight: 700; }
+/* admin: survey results */
+.bars { list-style: none; padding: 0; margin: 6px 0 16px; display: grid; gap: 9px; }
+.bars li { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; font-size: 14px; }
+.bars-n { font-weight: 700; font-variant-numeric: tabular-nums; }
+.bars-n small { font-weight: 400; color: var(--ink-2); }
+.bars-t { grid-column: 1 / -1; height: 8px; border-radius: 99px; overflow: hidden; background: var(--field); }
+.bars-t span { display: block; height: 100%; border-radius: inherit; background: var(--airway); transition: width .5s var(--ease); }
+.sv-texts { list-style: none; padding: 0; margin: 6px 0 12px; display: grid; gap: 10px; }
+.sv-texts li { padding: 10px 12px; border-radius: 14px; background: var(--field); }
+.sv-texts small { font-size: 12px; color: var(--ink-2); }
+.sv-texts p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* admin: send a notification */
+.bc-panel .field { margin-top: 12px; }
+.bc-panel .field > span { display: flex; justify-content: space-between; gap: 8px; }
+.bc-panel .field .count { font-weight: 400; font-variant-numeric: tabular-nums; }
+.bc-panel > .lbl { display: block; margin: 16px 0 6px; }
+.bc-pick { margin-top: 10px; }
+.bc-pick-acts { display: flex; gap: 16px; margin: 8px 2px; font-size: 14px; }
+.bc-people { list-style: none; padding: 0 12px; margin: 0; max-height: 320px; overflow-y: auto; border-radius: 16px; background: var(--field); }
+.bc-people li + li { border-top: 1px solid var(--rule); }
+.bc-people .check { width: 100%; margin: 0; padding: 10px 0; border: 0; border-radius: 0; background: none; }
+.bc-people .check:has(input:checked) { background: none; }
+.bc-people .check > span { display: grid; min-width: 0; }
+.bc-people small { font-size: 13px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-people .meta-line { padding: 10px 0; }
+.bc-preview { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 22px;
+  background: color-mix(in srgb, var(--ink) 7%, var(--sheet)); box-shadow: inset 0 0 0 1px var(--field-line); }
+.bc-preview > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.bc-preview b { font-size: 15px; overflow-wrap: anywhere; }
+.bc-preview span { font-size: 14px; line-height: 1.35; color: var(--ink-2); overflow-wrap: anywhere; }
+.bc-preview small { flex: none; font-size: 12px; color: var(--ink-2); }
+.bc-acts .primary, .bc-acts .secondary { width: auto; margin-top: 0; padding: 0 20px; min-height: 46px; flex: 1 1 170px; }
+.bc-acts .primary { order: -1; }
+.bc-log { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 8px; }
+.bc-log li { display: grid; gap: 1px; font-size: 15px; }
+.bc-log small { font-size: 13px; color: var(--ink-2); }
+@media (prefers-reduced-motion: reduce) { .survey-card, .beta-tick { animation: none; } .bars-t span { transition: none; } }

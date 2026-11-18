@@ -20,6 +20,12 @@ struct MainView: View {
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .sheet(isPresented: $askNotifications) { NotificationPrompt() }
+        // Feature counts: the tab that's showing (named like the website's tabs).
+        .onChange(of: app.tab, initial: true) { _, t in
+            let name: [AppTab: String] = [.home: "plan", .flights: "flight", .routes: "routes", .map: "map", .requests: "requests"]
+            if let n = name[t] { Usage.track("tab:\(n)") }
+        }
+        .onAppear { UsageQueue.shared.opened() }
         .task {
             // First open after signing in: explain notifications, then iPhone asks (once).
             let asked = UserDefaults.standard.bool(forKey: Notifications.askedKey)
@@ -36,7 +42,6 @@ struct HomeView: View {
     @State private var plans: [Plan] = []
     @State private var loaded = false
     @State private var error: String?
-    @State private var showSettings = false
     @State private var showBell = false
     @State private var unread = 0
     @State private var weather: [String: TripWx] = [:]
@@ -44,6 +49,15 @@ struct HomeView: View {
     @AppStorage(Clock.key) private var clock = "12"
     @State private var showNotifications = false
     @State private var confirmSignOut = false
+    @ObservedObject private var beta = Beta.shared
+    @AppStorage(Beta.welcomeKey) private var welcomeSeen = false
+    @AppStorage(Beta.surveyLaterKey) private var surveyLater: Double = 0
+    @AppStorage(Notifications.askedKey) private var notifyAsked = false
+
+    /// The survey card: open, not answered, and "Later" was more than 3 days ago.
+    private var showSurveyCard: Bool {
+        beta.surveyOpen && !beta.answered && Date().timeIntervalSince1970 - surveyLater > 3 * 86400
+    }
 
     private var upcoming: [Plan] {
         let cutoff = Day.iso.string(from: Date().addingTimeInterval(-86400))
@@ -80,7 +94,8 @@ struct HomeView: View {
                 } label: { Label("Time format", systemImage: "clock") }
                 .pickerStyle(.menu)
                 Button { showNotifications = true } label: { Label("Notifications", systemImage: "bell.badge") }
-                Button { showSettings = true } label: { Label("All settings", systemImage: "gearshape") }
+                Button { app.showSettings = true } label: { Label("All settings", systemImage: "gearshape") }
+                Button { app.betaSheet = .feedback } label: { Label("Send feedback", systemImage: "text.bubble") }
                 Button(role: .destructive) { confirmSignOut = true } label: {
                     Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
                 }
@@ -89,7 +104,27 @@ struct HomeView: View {
                     .overlay(Circle().strokeBorder(.white.opacity(0.32), lineWidth: 2))
             }
             .accessibilityLabel("Your profile and settings")
-            Text(HomeHero.greeting(app.user?.name)).font(.headline.weight(.medium)).lineLimit(1)
+            // The BETA label sits under the greeting (like the website), so a name is never cut short for it.
+            VStack(alignment: .leading, spacing: 3) {
+                Text(HomeHero.greeting(app.user?.name)).font(.headline.weight(.medium)).lineLimit(1)
+                if beta.on {
+                    Menu {
+                        Button { app.betaSheet = .feedback } label: { Label("Send feedback", systemImage: "text.bubble") }
+                        if beta.surveyOpen {
+                            Button { app.betaSheet = .survey } label: {
+                                Label(beta.answered ? "Change your survey answers" : "Take the survey", systemImage: "checklist")
+                            }
+                        }
+                        Button { app.betaSheet = .welcome } label: { Label("Show the welcome again", systemImage: "info.circle") }
+                    } label: {
+                        Text("BETA").font(.system(size: 10, weight: .bold)).tracking(0.9).foregroundStyle(.white)
+                            .padding(.horizontal, 7).frame(height: 18)
+                            .background(.white.opacity(0.14), in: .capsule)
+                            .overlay(Capsule().strokeBorder(.white.opacity(0.4), lineWidth: 1))
+                    }
+                    .accessibilityLabel("Waypoint beta: send feedback or take the survey")
+                }
+            }
             Spacer(minLength: 8)
             Button { showBell = true } label: {
                 Image(systemName: "bell")
@@ -120,6 +155,11 @@ struct HomeView: View {
             } content: {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad) }
+                    if showSurveyCard {
+                        SurveyCard(onOpen: { app.betaSheet = .survey },
+                                   onLater: { withAnimation(.snappy) { surveyLater = Date().timeIntervalSince1970 } })
+                            .riseIn()
+                    }
                     if !loaded {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
                     } else if upcoming.isEmpty {
@@ -143,7 +183,22 @@ struct HomeView: View {
                 }
             }
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
-            .sheet(isPresented: $showSettings) { SettingsView() }
+            .sheet(isPresented: $app.showSettings) { SettingsView() }
+            .sheet(item: $app.betaSheet) { s in
+                switch s {
+                case .feedback: FeedbackSheet(page: "Home")
+                case .survey: SurveySheet()
+                case .welcome: BetaWelcome().presentationDetents([.large])
+                }
+            }
+            .task { await beta.load(force: true) }
+            // A tester's first open with the beta on: the welcome, once, after iPhone's notification question.
+            .task(id: "\(beta.on)-\(notifyAsked)-\(welcomeSeen)") {
+                guard beta.on, !welcomeSeen else { return }
+                if !notifyAsked, await Notifications.shared.status() == .notDetermined { return }
+                try? await Task.sleep(for: .seconds(0.8))
+                if !Task.isCancelled, app.betaSheet == nil, !app.showSettings, !showBell, !showNotifications { app.betaSheet = .welcome }
+            }
             .sheet(isPresented: $showNotifications) { NotificationSettingsView() }
             .confirmationDialog("Sign out of Waypoint on this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { await app.signOut() } }

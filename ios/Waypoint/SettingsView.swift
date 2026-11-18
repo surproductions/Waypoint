@@ -22,6 +22,9 @@ struct SettingsView: View {
     @State private var monthReset: Date?
     @State private var message: String?
     @State private var showNotifications = false
+    @State private var showFeedback = false
+    @State private var showSurvey = false
+    @ObservedObject private var beta = Beta.shared
     @State private var confirmSignOut = false
     @State private var confirmOthers = false
     @State private var signingOut: Device?
@@ -87,6 +90,17 @@ struct SettingsView: View {
                     Button { showNotifications = true } label: { Label("Notifications on this iPhone", systemImage: "bell.badge") }
                 }
 
+                Section {
+                    Button { showFeedback = true } label: { Label("Send feedback", systemImage: "text.bubble") }
+                    if beta.surveyOpen {
+                        Button { showSurvey = true } label: {
+                            Label(beta.answered ? "Change your survey answers" : "Take the survey", systemImage: "checklist")
+                        }
+                    }
+                } header: { Text("Feedback") } footer: {
+                    Text("Something wrong, an idea, or something you like? It goes straight to the admin.")
+                }
+
                 if usage != nil || credits != nil {
                     Section {
                         if let usage {
@@ -146,6 +160,8 @@ struct SettingsView: View {
                 }
             }
             .sheet(isPresented: $showNotifications) { NotificationSettingsView() }
+            .sheet(isPresented: $showFeedback) { FeedbackSheet(page: "Settings") }
+            .sheet(isPresented: $showSurvey) { SurveySheet() }
             .confirmationDialog("Sign out of Waypoint on this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { dismiss(); await app.signOut() } }
                 Button("Cancel", role: .cancel) {}

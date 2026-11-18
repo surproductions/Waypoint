@@ -28,6 +28,7 @@ final class LiveActivities: ObservableObject {
             activity = try Activity.request(attributes: attrs, content: content, pushType: nil)
         }
         let depAbs = leg.depAbs ?? 0
+        Usage.track("activity:start")
         Task {
             for await data in activity.pushTokenUpdates {
                 let hex = data.map { String(format: "%02x", $0) }.joined()

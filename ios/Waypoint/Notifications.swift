@@ -55,6 +55,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         }
         if allowed {
             wanted = true
+            Usage.track("alerts:on")
             await MainActor.run { UIApplication.shared.registerForRemoteNotifications() }
         }
         return allowed

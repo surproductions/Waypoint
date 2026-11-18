@@ -84,6 +84,7 @@ enum HomeSync {
         }
         all[i]["stays"] = stays.map(\.dict)
         let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": all])
+        Usage.track("home:stay-saved")
         // Already shared with family: keep their link up to date.
         if all[i]["share"] is [String: Any] { _ = try? await postShare(all[i]) }
     }
@@ -106,6 +107,7 @@ enum HomeSync {
             throw APIError(message: "This trip isn't on Home anymore.")
         }
         let r = try await postShare(all[i])
+        Usage.track("home:share")
         let old = all[i]["share"] as? [String: Any]
         if old?["id"] as? String != r.id || old?["editKey"] as? String != r.editKey {
             all[i]["share"] = ["id": r.id, "editKey": r.editKey]
@@ -237,6 +239,7 @@ struct StaysSheet: View {
             }
             .screen()
             .navigationTitle("Hotel, car & flights")
+            .onAppear { Usage.track("home:stays") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task { await load() }

@@ -85,6 +85,7 @@ struct FlightsView: View {
     private func lookUp() {
         let f = cleaned
         guard f.count >= 3 else { return }
+        Usage.track("flight:lookup")
         recentRaw = ([f] + recent.filter { $0 != f }).prefix(8).joined(separator: ",")
         path.append(FlightRef(flight: f, date: Day.iso.string(from: date)))
     }
@@ -154,7 +155,7 @@ struct FlightDetailView: View {
         .navigationTitle(ref.flight)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load(fresh: true) }
-        .task { await load(fresh: false) }
+        .task { Usage.track("flight:open"); await load(fresh: false) }
         .onChange(of: legIndex) { _, _ in Task { await loadAirports() } }
     }
 
@@ -265,6 +266,7 @@ struct FlightDetailView: View {
 
     /// Like the website: copy the flight number, then open the employee travel site to search the route.
     private func openTravelSite() {
+        Usage.track("loads:check")
         UIPasteboard.general.string = ref.flight
         note = "Copied \(ref.flight). Search \(leg?.dep ?? "") to \(leg?.arr ?? ""), \(Day.pretty(ref.date)) on your travel site."
         if let url = URL(string: (UserDefaults.standard.string(forKey: "wp.loadsUrl")).flatMap { $0.isEmpty ? nil : $0 } ?? "https://travelnet.delta.com/user") {
@@ -494,6 +496,7 @@ struct FlightDetailView: View {
             }
             let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": plans])
             note = "Added \(ref.flight) to Home."
+            Usage.track("home:add")
             Haptic.success()
         } catch { note = error.localizedDescription }
     }
@@ -661,6 +664,7 @@ private struct ShareLoadsSheet: View {
         if !noteText.isEmpty { body["note"] = noteText }
         do {
             let _: Empty = try await API.shared.send("api/requests/loads", body: body)
+            Usage.track("loads:answer")
             Haptic.success()
             done(); dismiss()
         } catch { message = error.localizedDescription }

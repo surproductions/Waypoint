@@ -45,6 +45,10 @@ final class AppState: ObservableObject {
     @Published var tab: AppTab = .home
     @Published var openFlight: FlightRef?
     @Published var webReload = 0
+    /// Feedback, the survey or the beta welcome, shown over Home (from the BETA label or a notification's link).
+    @Published var betaSheet: BetaSheet?
+    /// Settings, opened from the profile menu or a notification's link.
+    @Published var showSettings = false
 
     var user: User? { if case .signedIn(let u) = phase { return u } else { return nil } }
 
@@ -92,10 +96,30 @@ final class AppState: ObservableObject {
         if let f = q["flight"], let d = q["date"] {
             tab = .flights
             openFlight = FlightRef(flight: f, date: d)
+        } else if q["survey"] != nil {
+            tab = .home; present { $0.betaSheet = .survey }
+        } else if q["feedback"] != nil {
+            tab = .home; present { $0.betaSheet = .feedback }
         } else if q["tab"] == "requests" {
             tab = .requests
+        } else if q["tab"] == "routes" {
+            tab = .routes
+        } else if q["tab"] == "map" {
+            tab = .map
+        } else if q["tab"] == "flight" {
+            tab = .flights
+        } else if q["tab"] == "settings" {
+            tab = .home; present { $0.showSettings = true }
         } else {
             tab = .home
+        }
+    }
+
+    /// Opens a sheet a moment later, so one that's closing (the bell) is gone first.
+    private func present(_ change: @escaping (AppState) -> Void) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(650))
+            change(self)
         }
     }
 }
@@ -125,7 +149,11 @@ struct RootView: View {
             if phase == .active, app.user != nil {
                 Task { await LiveActivities.shared.refreshAll() }
                 WatchLink.shared.push(signedIn: true, name: app.user?.name)
+                UsageQueue.shared.opened()
+                Task { await Beta.shared.load() }
             }
+            // Feature counts go out before iPhone pauses the app.
+            if phase == .background { UsageQueue.shared.flush() }
         }
     }
 }

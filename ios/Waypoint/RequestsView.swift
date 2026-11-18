@@ -327,6 +327,7 @@ private struct AskSheet: View {
         if !note.trimmingCharacters(in: .whitespaces).isEmpty { body["note"] = note }
         do {
             let _: Empty = try await API.shared.send("api/requests", body: body)
+            Usage.track("loads:ask")
             await done()
             dismiss()
         } catch { message = error.localizedDescription }
@@ -393,6 +394,7 @@ private struct AnswerSheet: View {
         if !note.isEmpty { body["note"] = note }
         do {
             let _: Empty = try await API.shared.send("api/requests/\(item.id)/answers", body: body)
+            Usage.track("loads:answer")
             await done()
             dismiss()
         } catch { message = error.localizedDescription }

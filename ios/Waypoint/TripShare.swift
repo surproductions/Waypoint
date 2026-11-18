@@ -25,6 +25,7 @@ enum TripPDF {
     /// `cities` maps airport codes to city names (looked up before calling, so this stays synchronous).
     @MainActor
     static func make(title: String, plan: Plan, stays: [Stay], cities: [String: String] = [:]) throws -> URL {
+        Usage.track("home:pdf")
         let formatter = UIMarkupTextPrintFormatter(markupText: html(title: title, plan: plan, stays: stays, cities: cities))
         let renderer = UIPrintPageRenderer()
         renderer.addPrintFormatter(formatter, startingAtPageAt: 0)

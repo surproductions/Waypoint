@@ -177,7 +177,7 @@ iPhone (often saved to the Home Screen).
   /api/inbox/read {id|'all'}, DELETE /api/inbox/:id|all): every notification Waypoint sends, per
   account in Upstash nt:<accountId> (newest 60, 30 days), whether or not a phone push went out:
   answers to your requests (always), new requests (if Notify me = all), flight alerts for watched
-  trips (watches now store the account id). Red badge = unread; tapping one marks it read and opens
+  trips (watches now store the account id), the admin's notices (kind 'news') and, for the admin, feedback. Red badge = unread; tapping one marks it read and opens
   it (goUrl: ?tab=requests or ?flight=&date=); ✕ deletes one, "Clear all" (confirm) and "Mark all as
   read". Polled once a minute while the app is visible. Notifications about a flight carry expires =
   2 hours after it lands (flightEndsAt in server.js: real arrAbs for watched-trip alerts, else the
@@ -400,6 +400,28 @@ iPhone (often saved to the Home Screen).
 - Admin Settings → Usage (AdminDashboard; GET /api/admin/dashboard): people today/week/month, devices,
   each service's use with a month-end projection, top searched routes (st:routes:<YYYY-MM>, counts only),
   and people at 80%+ of daily lookups or Claude credits.
+- Beta tools (Nov 2026; lib/beta.js, Beta.swift in the app). The admin's switches (Settings → Beta, AdminBeta; cfg:beta
+  {on, survey}, GET/PUT /api/admin/beta): on = a BETA label under the greeting in the blue top (BetaMenu: Send feedback,
+  the survey, the welcome again) and a one-time welcome (BetaWelcome, localStorage wp.betaWelcome; it goes first and the
+  Home Screen guide waits for the next open; not inside the iPhone app's web pages); survey = the survey is open (a card
+  on Home, "Later" hides it 3 days, wp.surveyLater). GET /api/beta {on, survey {open, answered}, questions, kinds}.
+  Send feedback (FeedbackSheet; profile menu, Settings → Feedback, BETA, ?feedback=1): POST /api/feedback {kind
+  bug|idea|like|other, text 3–2000, page, version, device, src} → fb:all (newest 200, 10 a day each) + the admin's bell
+  (kind 'feedback', url /?tab=settings&beta=feedback scrolls to #admin-beta); the admin sees name and email (Reply by
+  email = mailto), Mark as read, Delete. Survey (SurveySheet, ?survey=1; GET/POST /api/survey): often, miss (up to 3),
+  nps 0–10, pay, missing, other; one answer per person kept by a salted hash (sv:responses), shown to the admin
+  without names or times (text answers sorted, not by time). Keys/words in lib/beta.js QUESTIONS, mirrored in
+  Beta.swift SurveyChoices. Feature counts: track(name) in app.jsx / Usage.track in the app queue names (only those in
+  lib/beta.js FEATURES, never what was searched) and send them 15 s after the first, or when the page/app goes to the
+  background (sendBeacon; a page that is closing drops sends while the service worker controls it, so don't rely on
+  unload), POST /api/usage {events, src web|app} → fu:<YYYY-MM> {uses, app uses, people as salted hashes}, written once
+  a minute (and on SIGTERM). Tabs count after 1.5 s on screen. Admin "What people use" (this/last month, unused list).
+- Send a notification (admin, Settings → AdminBroadcast; POST /api/admin/broadcast {title ≤80, body ≤280, link, to
+  'all' | 'me' | [account ids]}): to everyone or chosen people (search + tick), "Send a test to me", askConfirm first,
+  25 a day. Each person gets a bell item (kind 'news', ★; also Apple push via inbox.onAdd) plus web push to every
+  browser subscription found in rq:subs (requests.pushSubs) and watches (alerts.subsByUser). link is a key of
+  NOTICE_LINKS in server.js (home, routes, flights, map, requests, settings, survey, feedback, none); the website's goUrl
+  and the app's AppState.open handle all of them. Log: bc:log (newest 30), shown under the form.
 - Sync (lib/sync.js; GET /api/sync?have=list:at,..., PUT /api/sync/:list {v}, 400 KB per list, own
   600 KB body limit): trips on Home ('plans'), My flights ('flown'), My map ('visited') and saved
   itineraries ('itineraries') are kept per account in Upstash sy:<accountId>:<list> = { v, at } as
@@ -619,6 +641,12 @@ iPhone (often saved to the Home Screen).
   "More settings" → the website's Settings in a WebTab, Sign out. WebTab injects a document-start script copying
   theme, clock, homeAirport, homeAirline, loadsUrl from UserDefaults into the site's waypoint.settings.v1; the site
   posts homeAirline and loadsUrl back with theme/homeAirport/clock.
+- Beta tools in the app (Beta.swift): Beta.shared (GET /api/beta on Home and on return to the front), a BETA capsule
+  under Home's greeting (Menu: Send feedback, survey, welcome again), BetaWelcome once (wp.betaWelcome, after iPhone's
+  notification question), FeedbackSheet (profile menu, Settings → Feedback; version "app 1.0 (1)", device "iPhone ·
+  iOS 26.1 · 393×852"), SurveySheet + SurveyCard on Home; AppState.betaSheet / showSettings open them from links
+  (?survey=1, ?feedback=1, ?tab=settings, a moment after the bell closes). Usage.track names (src 'app', incl.
+  activity:start) via UsageQueue, flushed 15 s after the first or when the app goes to the background.
 - Notifications in the app: NotificationPrompt shows once after sign-in (wp.notifyAsked) before iPhone's
   own question; profile picture → Notifications (NotificationSettingsView): on/off for this iPhone (off =
   DELETE /api/apns/register/<token>, wp.notify), "Send a test notification" (POST /api/apns/test when

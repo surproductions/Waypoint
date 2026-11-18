@@ -9,6 +9,7 @@ const weather = require('./lib/weather');
 const adb = require('./lib/aerodatabox');
 const { buildSchedule, verifyItineraries } = require('./lib/verify');
 const store = require('./lib/store');
+const beta = require('./lib/beta');
 const explore = require('./lib/explore');
 const inbox = require('./lib/inbox');
 const prefs = require('./lib/prefs');
@@ -52,7 +53,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.150';
+const VERSION = '2026-10-03.151';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -238,6 +239,46 @@ app.put('/api/prefs', wrap(async (req, res) => {
   try { res.json(await prefs.set(req.auth.user.id, { clock: req.body?.clock })); } catch (e) { throw new HttpError(e.message, e.status || 400); }
 }));
 
+/* ---------- beta tools: label, feedback, feature counts, survey (lib/beta.js) ---------- */
+const meOf = req => {
+  if (!req.auth?.user) throw new HttpError('Please sign in.', 401);
+  return req.auth.user;
+};
+app.get('/api/beta', wrap(async (req, res) => {
+  const me = meOf(req);
+  const s = await beta.settings();
+  const sv = await beta.surveyState(me.id);
+  res.json({ on: s.on, survey: { open: s.survey, answered: sv.answered }, questions: beta.QUESTIONS, kinds: beta.KINDS });
+}));
+app.post('/api/feedback', wrap(async (req, res) => {
+  const me = meOf(req);
+  let item;
+  try { item = await beta.addFeedback(me, req.body || {}); } catch (e) { throw new HttpError(e.message, e.status || 400); }
+  beta.record(me.id, ['feedback:sent'], item.src);
+  if (me.id !== 'admin') {
+    const what = { bug: 'Problem', idea: 'Idea', like: 'Thumbs up', other: 'Feedback' }[item.kind] || 'Feedback';
+    inbox.add('admin', { title: `${what} from ${item.name || 'someone'}`, body: item.text.slice(0, 200), url: '/?tab=settings&beta=feedback' }, 'feedback').catch(() => {});
+  }
+  res.json({ ok: true });
+}));
+// Feature counts: names only (lib/beta.js keeps a list of the ones it counts), no details about what was looked up.
+app.post('/api/usage', (req, res) => {
+  if (!req.auth?.user) return res.status(204).end();
+  beta.record(req.auth.user.id, Array.isArray(req.body?.events) ? req.body.events : [], req.body?.src);
+  res.status(204).end();
+});
+app.get('/api/survey', wrap(async (req, res) => {
+  const me = meOf(req);
+  res.json({ ...(await beta.surveyState(me.id)), questions: beta.QUESTIONS });
+}));
+app.post('/api/survey', wrap(async (req, res) => {
+  const me = meOf(req);
+  if (!(await beta.settings()).survey) throw new HttpError('The survey is closed.', 400);
+  try { await beta.answerSurvey(me.id, req.body?.answers || {}, req.body?.src); } catch (e) { throw new HttpError(e.message, e.status || 400); }
+  beta.record(me.id, ['survey:done'], req.body?.src);
+  res.json({ ok: true });
+}));
+
 /* ---------- admin: accounts and who may join ---------- */
 app.use('/api/admin', (req, res, next) => (req.auth?.admin ? next() : res.status(403).json({ error: 'Admin sign-in needed.' })));
 app.get('/api/admin/users', wrap(async (req, res) => {
@@ -281,6 +322,60 @@ app.put('/api/admin/keys', wrap(async (req, res) => {
 app.put('/api/admin/rules', wrap(async (req, res) => {
   res.json(await accounts.setRules(req.body || {}));
 }));
+// Admin: beta switches, feedback, what people use, survey results, and notices to everyone or chosen people.
+app.get('/api/admin/beta', wrap(async (req, res) => {
+  res.json({
+    settings: await beta.settings(), feedback: await beta.listFeedback(),
+    features: await beta.features(/^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : undefined),
+    survey: await beta.surveyResults(), broadcasts: await beta.broadcasts(),
+  });
+}));
+app.put('/api/admin/beta', wrap(async (req, res) => {
+  res.json({ settings: await beta.setSettings({ on: req.body?.on, survey: req.body?.survey }) });
+}));
+app.post('/api/admin/feedback/:id/read', wrap(async (req, res) => res.json({ feedback: await beta.readFeedback(String(req.params.id)) })));
+app.delete('/api/admin/feedback/:id', wrap(async (req, res) => res.json({ feedback: await beta.removeFeedback(String(req.params.id)) })));
+
+// Where a notice opens when tapped: only Waypoint's own screens.
+const NOTICE_LINKS = {
+  home: '/?tab=plan', routes: '/?tab=routes', flights: '/?tab=flight', map: '/?tab=map', requests: '/?tab=requests',
+  settings: '/?tab=settings', survey: '/?survey=1', feedback: '/?feedback=1', none: '/',
+};
+let noticesToday = { day: '', n: 0 };
+app.post('/api/admin/broadcast', wrap(async (req, res) => {
+  const b = req.body || {};
+  const title = String(b.title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const body = String(b.body || '').replace(/\s+/g, ' ').trim().slice(0, 280);
+  if (!title || !body) throw new HttpError('Add a title and a message.');
+  const url = NOTICE_LINKS[b.link] || '/';
+  const day = new Date().toISOString().slice(0, 10);
+  if (noticesToday.day !== day) noticesToday = { day, n: 0 };
+  if (noticesToday.n >= 25) throw new HttpError("That's 25 notices today. Try again tomorrow.", 429);
+  const people = (await accounts.listUsers()).filter(u => u.status !== 'revoked');
+  let targets;
+  if (b.to === 'me') targets = [{ id: 'admin', name: 'You' }];
+  else if (b.to === 'all') targets = people;
+  else if (Array.isArray(b.to)) targets = people.filter(u => b.to.includes(u.id));
+  else throw new HttpError('Choose who gets it.');
+  if (!targets.length) throw new HttpError('Choose at least one person.');
+  noticesToday.n++;
+  // The bell (which also reaches their iPhones through Apple push), then each browser that allowed notifications.
+  const rq = await requests.pushSubs().catch(() => ({}));
+  const watchSubs = await alerts.subsByUser().catch(() => new Map());
+  let pushed = 0;
+  for (const u of targets) {
+    await inbox.add(u.id, { title, body, url }, 'news').catch(() => {});
+    const subs = [rq[u.id], ...(watchSubs.get(u.id) || [])].filter(Boolean)
+      .filter((x, i, all) => all.findIndex(y => y.endpoint === x.endpoint) === i);
+    for (const sub of subs) {
+      const r = await alerts.send(sub, { title, body, url, tag: `wp-news-${Date.now()}` }).catch(() => null);
+      if (r?.ok) pushed++;
+    }
+  }
+  if (b.to !== 'me') await beta.logBroadcast({ title, body, link: b.link || 'none', to: b.to === 'all' ? 'all' : targets.length, people: targets.length, pushed });
+  res.json({ ok: true, people: targets.length, pushed, broadcasts: await beta.broadcasts() });
+}));
+
 
 function apiKeyFrom(req) {
   const key = keys.get('airlabs');
@@ -1959,4 +2054,10 @@ const mcpOn = require('./lib/mcp').mount(app, { port: PORT, internalToken: INTER
 app.listen(PORT, '0.0.0.0', () => {
   if (mcpOn) console.log('Claude connector ready at /mcp/<MCP_SECRET>');
   console.log(`Waypoint is running on http://localhost:${PORT}`);
+});
+
+// Render stops the old server on each deploy: write this minute's feature counts first.
+process.once('SIGTERM', () => {
+  beta.flush().catch(() => {}).finally(() => process.exit(0));
+  setTimeout(() => process.exit(0), 4000).unref();
 });
