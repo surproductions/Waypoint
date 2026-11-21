@@ -29,6 +29,8 @@ final class LiveActivities: ObservableObject {
         }
         let depAbs = leg.depAbs ?? 0
         Usage.track("activity:start")
+        // Add the latest shared loads a moment later (they come from the Requests feed).
+        Task { await self.update(leg, ref: ref) }
         Task {
             for await data in activity.pushTokenUpdates {
                 let hex = data.map { String(format: "%02x", $0) }.joined()
@@ -61,13 +63,24 @@ final class LiveActivities: ObservableObject {
 
     func update(_ leg: Leg, ref: FlightRef) async {
         for a in Activity<FlightAttributes>.activities where a.attributes.flight == ref.flight && a.attributes.date == ref.date {
-            let state = leg.activityState
+            var state = leg.activityState
+            state.loads = await LiveActivities.loadsLine(ref)
             if state.phase == "landed" || state.phase == "cancelled" {
                 await a.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(2 * 3600)))
             } else {
                 await a.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(45 * 60)))
             }
         }
+    }
+
+    /// The latest loads someone shared for this flight (the Requests feed), in a few words.
+    static func loadsLine(_ ref: FlightRef) async -> String? {
+        guard let r = await LoadsFeed.shared.request(flight: ref.flight, date: ref.date, dep: ref.dep),
+              let a = r.answers.last else { return nil }
+        let seats = [a.first, a.comfort, a.main].compactMap { $0 }
+        guard !seats.isEmpty else { return nil }
+        let open = seats.reduce(0, +)
+        return "\(open) open" + (a.standby.map { " · \($0) on standby" } ?? "")
     }
 
     /// When the app comes to the front: fresh status for every tracked flight (5-minute cache).

@@ -55,7 +55,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.161';
+const VERSION = '2026-10-03.162';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -1641,7 +1641,11 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
       const lv = await cached(`alertflight:${a.flight}`, ALERT_CACHE_MS, noStats(),
         () => airlabsData('flight', { flight_iata: a.flight }, serverAirLabs, { calls: 0 })).catch(() => null);
       if (!lv || lv.dep_iata !== a.dep || String(lv.dep_time || '').slice(0, 10) !== a.date) return null;
-      return liveActivityState(lv);
+      const st = liveActivityState(lv);
+      // The latest loads someone shared for this flight (the same Requests feed the person sees in the app).
+      const loads = await requests.loadsLine(a.flight, a.date).catch(() => null);
+      if (loads) st.loads = loads;
+      return st;
     }).catch(e => ({ error: e.message }));
   }
   res.json(result);
@@ -1667,7 +1671,34 @@ function liveActivityState(lv) {
     aircraft: lv.model || lv.aircraft_icao || null, tail: lv.reg_number || null,
     altFt: phase === 'enroute' && lv.alt != null ? Math.round(lv.alt * 3.28084 / 1000) * 1000 : null,
     speedMph: phase === 'enroute' && lv.speed != null ? Math.round(lv.speed / 1.609344 / 10) * 10 : null,
+    ...boardingFor(lv, phase),
   };
+}
+
+// Boarding usually starts 30-50 minutes before departure by plane size (an estimate; the same rule as boardingLead
+// in ios/Shared/FlightAttributes.swift), plus Waypoint's standby estimate for the scheduled time.
+function boardingLead(aircraft) {
+  const a = String(aircraft || '').toUpperCase();
+  if (['A33', 'A34', 'A35', 'A38', 'B74', 'B76', 'B77', 'B78', '747', '767', '777', '787'].some(x => a.includes(x))) return 50;
+  if (['CRJ', 'CR7', 'CR9', 'E17', 'E75', 'E7W', 'ERJ', 'DH8', 'AT7', 'Q400'].some(x => a.includes(x))) return 30;
+  return 40;
+}
+function boardingFor(lv, phase) {
+  if (phase === 'enroute' || phase === 'landed' || phase === 'cancelled') return {};
+  const lead = boardingLead(lv.aircraft_icao || lv.model);
+  const dep = String(lv.dep_actual || lv.dep_estimated || lv.dep_time || '').slice(11, 16);
+  const depUtc = Date.parse(String(lv.dep_actual_utc || lv.dep_estimated_utc || lv.dep_time_utc || '').replace(' ', 'T') + 'Z');
+  const out = {};
+  if (/^\d{2}:\d{2}$/.test(dep)) {
+    const m = ((Number(dep.slice(0, 2)) * 60 + Number(dep.slice(3, 5)) - lead) % 1440 + 1440) % 1440;
+    out.boardTime = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  }
+  if (Number.isFinite(depUtc)) out.boardAbs = depUtc - lead * 60000;
+  try {
+    const o = odds.legOdds({ depDate: String(lv.dep_time || '').slice(0, 10), depTime: String(lv.dep_time || '').slice(11, 16), aircraft: lv.aircraft_icao });
+    if (o?.level) out.standby = o.level[0].toUpperCase() + o.level.slice(1);
+  } catch {}
+  return out;
 }
 
 // iPhone app: its push token (banners for bell notifications) and Live Activities to keep updated.

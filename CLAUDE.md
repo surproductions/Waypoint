@@ -589,6 +589,13 @@ iPhone (often saved to the Home Screen).
   small changes aren't pushed), countdown to leaving/landing; app only: inbound plane and landing weather.
   Every added key is optional. The widget also has a .small layout (supplementalActivityFamilies) for the
   Apple Watch Smart Stack.
+  Boarding and standby (Nov 2026, the user asked for it like Delta's own Live Activity): boardTime / boardAbs = an
+  estimate (airlines don't publish boarding openly): departure minus boardingLead (50 min wide-bodies, 30 regional
+  jets, else 40; same rule in Shared/FlightAttributes.swift and server.js boardingFor), standby = Waypoint's estimate
+  level, loads = the newest shared loads ("16 open · 6 on standby"; app LiveActivities.loadsLine from LoadsFeed, server
+  requests.loadsLine). Before take-off the Lock Screen and Dynamic Island show Tiles (BOARDS ~ time / BOARDING Now,
+  GATE, STANDBY or terminal or doors) and the countdown goes Boarding in → Boarding now · doors close in (15 min before
+  departure) → Doors closing · leaves in; the arrival side moves under the tiles. prefs.apply also rewrites boardTime.
 - Apple Watch app (ios/WaypointWatch, bundle app.waypoint.standby.watchkitapp, watchOS 26, embedded in the
   iPhone app under Waypoint.app/Watch; the workflow checks it's there): no sign-in screen. The iPhone's
   WatchLink (WatchConnectivity updateApplicationContext) hands over { token = wp_session cookie, server, name }

@@ -341,6 +341,16 @@ struct Leg: Decodable, Hashable {
         let sky = weather?.arr?.forecast?.condition ?? weather?.arr?.now?.wx
         let wx = [temp.map { "\(Int($0.rounded()))°F" }, sky?.lowercased()].compactMap { $0 }
         if !wx.isEmpty { s.arrWeather = wx.joined(separator: ", ") }
+        // Boarding: usually 30–50 minutes before departure, by plane size (an estimate).
+        let lead = boardingLead(aircraft?.type ?? aircraft?.name)
+        if let d = depAbs, d > 0 { s.boardAbs = d - Double(lead) * 60000 }
+        if let m = minutes(depShown) {
+            let b = ((m - lead) % 1440 + 1440) % 1440
+            s.boardTime = Clock.show(String(format: "%02d:%02d", b / 60, b % 60))
+        }
+        if let date = times?.schedDep?.date, let o = Odds.estimate(date: date, time: depScheduled, aircraft: aircraft?.type) {
+            s.standby = o.level.rawValue
+        }
         return s
     }
 }

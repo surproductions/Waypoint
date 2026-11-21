@@ -27,6 +27,11 @@ struct FlightAttributes: ActivityAttributes {
         var speedMph: Int?
         var inbound: String?       // "Plane coming from MSP, 20m late" (set by the app only)
         var arrWeather: String?    // "54°F, light rain" where it lands (set by the app only)
+        // Boarding (an estimate: airlines don't publish it openly) and standby help.
+        var boardTime: String?     // local time boarding usually starts, e.g. "7:20 AM"
+        var boardAbs: Double?      // the same as ms since 1970
+        var standby: String?       // Waypoint's standby estimate: "Light", "Moderate", "Heavy"
+        var loads: String?         // latest shared loads: "16 open · 6 on standby"
     }
 
     var flight: String
@@ -36,7 +41,30 @@ struct FlightAttributes: ActivityAttributes {
     var date: String
 }
 
+/// Minutes before departure that boarding usually starts: big jets earlier, regional jets later
+/// (the same rule as boardingLead in server.js).
+func boardingLead(_ aircraft: String?) -> Int {
+    let a = (aircraft ?? "").uppercased()
+    let wide = ["A33", "A34", "A35", "A38", "B74", "B76", "B77", "B78", "747", "767", "777", "787", "A330", "A350", "A380"]
+    let regional = ["CRJ", "CR7", "CR9", "E17", "E75", "E7W", "E170", "E175", "ERJ", "DH8", "AT7", "Q400", "CRJ900", "CRJ700"]
+    if wide.contains(where: { a.contains($0) }) { return 50 }
+    if regional.contains(where: { a.contains($0) }) { return 30 }
+    return 40
+}
+
 extension FlightAttributes.ContentState {
+    var boardDate: Date? { (boardAbs ?? 0) > 0 ? Date(timeIntervalSince1970: boardAbs! / 1000) : nil }
+    /// Doors usually close 15 minutes before departure.
+    var doorsDate: Date? { depDate.map { $0.addingTimeInterval(-15 * 60) } }
+    /// Before take-off: still to board, boarding now, or doors about to close.
+    var boardingStage: String? {
+        guard !inAir, !done, let d = depDate else { return nil }
+        let now = Date()
+        if let b = boardDate, now < b { return "soon" }
+        if now < d.addingTimeInterval(-15 * 60) { return "boarding" }
+        if now < d { return "closing" }
+        return nil
+    }
     var depDate: Date? { depAbs > 0 ? Date(timeIntervalSince1970: depAbs / 1000) : nil }
     var arrDate: Date? { arrAbs > 0 ? Date(timeIntervalSince1970: arrAbs / 1000) : nil }
     var inAir: Bool { phase == "enroute" }
@@ -60,6 +88,7 @@ extension FlightAttributes.ContentState {
     }
     /// One more line when there's something worth knowing.
     var extraLine: String? {
+        if !inAir, !done, let l = loads { return "Shared loads: \(l)" }
         if phase == "scheduled" || phase == "delayed", let i = inbound { return i }
         if !done, let w = arrWeather { return "Landing weather: \(w)" }
         if let t = tail { return "Plane \(t)" }

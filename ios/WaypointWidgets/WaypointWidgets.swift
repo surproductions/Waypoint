@@ -42,7 +42,7 @@ struct FlightLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 6) {
                         Progress(state: s)
-                        Facts(state: s).font(.caption.weight(.semibold))
+                        if Tiles.shows(s) { Tiles(state: s) } else { Facts(state: s).font(.caption.weight(.semibold)) }
                         if let extra = s.extraLine ?? s.aircraft {
                             Text(extra).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
@@ -67,6 +67,7 @@ struct FlightLiveActivity: Widget {
         if s.isBad { return "Cancelled" }
         if s.inAir || s.phase == "landed" { return Clock.short(s.arrTime) }
         if let g = s.depGate { return g }
+        if s.boardingStage == "soon", let b = s.boardTime { return Clock.short(b) }
         return Clock.short(s.depTime)
     }
 }
@@ -126,7 +127,14 @@ private struct LockScreenView: View {
                 Spacer(minLength: 4)
                 TimeText(best: state.arrTime, sched: state.arrSched, late: state.arrLate, dim: .white.opacity(0.9))
             }
-            Facts(state: state).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+            if Tiles.shows(state) {
+                Tiles(state: state)
+                if let r = state.rightFacts {
+                    Text("Arrives \(r)").font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                }
+            } else {
+                Facts(state: state).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+            }
             if let extra = state.extraLine {
                 Text(extra).font(.caption2).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
             }
@@ -157,6 +165,7 @@ private struct SmallView: View {
                 Text(Clock.short(state.depTime)).foregroundStyle(state.isLate ? .orange : .primary)
                 Spacer(minLength: 2)
                 if let g = state.depGate, !state.inAir, !state.done { Text("Gate \(g)") }
+                else if let b = state.boardTime, state.boardingStage == "soon" { Text("Boards \(Clock.short(b))") }
                 else if let b = state.baggage { Text("Belt \(b)") }
                 Spacer(minLength: 2)
                 Text(Clock.short(state.arrTime)).foregroundStyle(state.arrLate ? .orange : .primary)
@@ -194,6 +203,12 @@ private struct Countdown: View {
         Group {
             if state.done {
                 EmptyView()
+            } else if state.boardingStage == "soon", let b = state.boardDate {
+                Text("Boarding in \(b, style: .relative)")
+            } else if state.boardingStage == "boarding", let c = state.doorsDate {
+                Text("Boarding now · doors close in \(c, style: .relative)")
+            } else if state.boardingStage == "closing", let d = state.depDate {
+                Text("Doors closing · leaves in \(d, style: .relative)")
             } else if state.inAir, let a = state.arrDate, a > Date() {
                 Text("Lands in \(a, style: .relative)")
             } else if !state.inAir, let d = state.depDate, d > Date() {
@@ -233,5 +248,42 @@ private struct Progress: View {
         } else {
             ProgressView(value: 0).tint(tone(state))
         }
+    }
+}
+
+/// Before take-off, the facts you look for at the airport, in boxes like the airline's own Live Activity:
+/// boarding time (an estimate), gate, and Waypoint's standby estimate (or the terminal).
+private struct Tiles: View {
+    let state: FlightAttributes.ContentState
+
+    static func shows(_ s: FlightAttributes.ContentState) -> Bool {
+        !s.inAir && !s.done && (s.boardTime != nil || s.depGate != nil)
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            tile(state.boardingStage == "soon" || state.boardingStage == nil ? "BOARDS ~" : "BOARDING",
+                 state.boardingStage == "soon" || state.boardingStage == nil ? (state.boardTime.map { Clock.short($0) } ?? "—") : "Now",
+                 highlight: state.boardingStage == "boarding")
+            tile("GATE", state.depGate ?? "TBD", highlight: state.depGate != nil)
+            if let sb = state.standby {
+                tile("STANDBY", sb, color: sb == "Light" ? Color.green : sb == "Heavy" ? Color.red : Color.orange)
+            } else if let t = state.depTerminal {
+                tile("TERMINAL", t)
+            } else if let d = state.doorsDate {
+                tile("DOORS", d.formatted(date: .omitted, time: .shortened))
+            }
+        }
+    }
+
+    private func tile(_ label: String, _ value: String, highlight: Bool = false, color: Color? = nil) -> some View {
+        VStack(spacing: 1) {
+            Text(label).font(.system(size: 9, weight: .bold)).tracking(0.5).opacity(0.65)
+            Text(value).font(.system(size: 17, weight: .bold, design: .rounded))
+                .foregroundStyle(color ?? (highlight ? Color.cyan : Color.white))
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 5)
+        .background(.white.opacity(0.12), in: .rect(cornerRadius: 10))
     }
 }
