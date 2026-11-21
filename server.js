@@ -55,7 +55,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.160';
+const VERSION = '2026-10-03.161';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -758,14 +758,20 @@ app.get('/api/search', wrap(async (req, res) => {
     }
   }
 
+  // Not checked against that day's real schedule (no AeroDataBox key, its lookups are paused, or it failed): the times
+  // are the airlines' weekly timetables, which can still show last season's times. Say so in plain words.
+  const unchecked = !(verify && !verify.error) && result.itineraries.length > 0;
   res.json({
     ...result,
     verify,
+    unchecked,
+    uncheckedNote: unchecked ? UNCHECKED_NOTE : null,
     truncated: result.truncated || stats.truncated,
     stats: { calls: stats.calls, cached: stats.cached, ms: Date.now() - started },
   });
 }));
 
+const UNCHECKED_NOTE = "These times come from the airlines' weekly timetables and couldn't be checked against this day's real schedule right now, so a flight may have moved or may not fly that day. Open a flight or check your employee travel site before you go.";
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 // AeroDataBox often leaves gates out. On today's board, fill them in from AirLabs' live

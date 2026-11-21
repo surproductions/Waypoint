@@ -334,6 +334,11 @@ iPhone (often saved to the Home Screen).
   before the caps and in the Google backup. Both apply to the outbound only.
 - lib/verify.js: corrects first flights against AeroDataBox's dated schedule
   (AirLabs patterns go stale across seasons, e.g. DL2235 07:25 vs 08:05).
+  AirLabs also keeps a flight's old season next to the new one (DL2957 ATL-YYZ at 08:05 and 08:55): engine
+  currentLegs/supersededIds drop the older-updated pattern of the same flight + route when they share a day (both
+  dated; else both kept), in routes, departures and arrivals. When the schedule check didn't run (no AeroDataBox key,
+  its lookups paused, or it failed) /api/search adds unchecked + uncheckedNote, shown above the results on the website
+  and in the app.
 - Airport and airline boxes use CodeField (type-ahead): lists from /api/airports/list
   (lib/airports.json) and /api/airlines/list (Travelpayouts free data file, saved 30 days,
   merged with the curated AIRLINES list), cached on the phone a week. Only real codes are

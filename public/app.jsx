@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.160';
+const APP_VERSION = '2026-10-03.161';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -817,8 +817,11 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
           {data.verify.removed ? `, removed ${data.verify.removed} trip${data.verify.removed === 1 ? '' : 's'} with flights that don't operate that day` : ''}.
         </p>
       )}
+      {data.unchecked && data.uncheckedNote && !data.verify?.error && (
+        <p className="meta-line warn-text">{data.uncheckedNote}</p>
+      )}
       {data.verify?.error && (
-        <p className="meta-line warn-text">Couldn't check the airline's schedule: {data.verify.error}</p>
+        <p className="meta-line warn-text">{data.uncheckedNote || `Couldn't check the airline's schedule: ${data.verify.error}`}</p>
       )}
       {data.staleSkipped > 0 && (
         <p className="meta-line">

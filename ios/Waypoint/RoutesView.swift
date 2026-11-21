@@ -234,6 +234,9 @@ struct RoutesView: View {
             if r.source == "google", let w = r.warnings.first {
                 Text(w).font(.footnote).foregroundStyle(Theme.warn).padding(.horizontal, 4)
             }
+            if let u = r.uncheckedNote {
+                Label(u, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.warn).padding(.horizontal, 4)
+            }
             let dests = Array(Set(outs.compactMap(\.dest))).sorted()
             if dests.count > 1 {
                 FlowLayout(spacing: 6) {
@@ -392,13 +395,15 @@ struct SearchReply: Decodable {
     let warnings: [String]
     let source: String?
     let quotaNotice: String?
-    enum CodingKeys: String, CodingKey { case itineraries, warnings, source, quotaNotice }
+    let uncheckedNote: String?
+    enum CodingKeys: String, CodingKey { case itineraries, warnings, source, quotaNotice, uncheckedNote }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         itineraries = ((try? c.decode([Lossy<Itin>].self, forKey: .itineraries)) ?? []).compactMap(\.value)
         warnings = (try? c.decode([String].self, forKey: .warnings)) ?? []
         source = c.str(.source)
         quotaNotice = c.str(.quotaNotice)
+        uncheckedNote = c.str(.uncheckedNote)
     }
 }
 
