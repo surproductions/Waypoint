@@ -55,7 +55,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.162';
+const VERSION = '2026-10-03.163';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -519,6 +519,14 @@ async function airlabs(endpoint, params, apiKey, stats) {
 }
 
 // Memory first, then the shared Upstash cache (survives restarts), then the API.
+// The last saved copy of a lookup, however old (up to maxAge), without asking the service again. Used when
+// live lookups are paused: the 10-minute flight-alert check keeps fetching watched flights, so its copy is
+// often the newest gate and delay Waypoint has.
+async function peekCached(key, maxAge) {
+  const hit = cache.get(key) || await store.get('c:' + key).catch(() => null);
+  return hit && Date.now() - hit.t < maxAge ? hit : null;
+}
+
 async function cached(key, ttl, stats, loader) {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.t < ttl) {
@@ -1827,6 +1835,26 @@ async function liveRecords(flight, date, stats) {
     const recs = legs.filter(m => m.dep && m.schedDepDate === date).map(m => adbToLive(m, flight));
     if (recs.length) return { records: recs, other };
   }
+  // Nothing new could be asked for (lookups paused or no answer): use the newest copy the flight-alert check or an
+  // earlier lookup saved in the last 45 minutes, so gates and delays still show. No extra requests.
+  const saved = [];
+  for (const k of [`alertflight:${flight}`, `flight:${flight}`]) {
+    const h = await peekCached(k, 45 * 60e3);
+    const lv = h && h.v && !Array.isArray(h.v) && h.v.dep_iata ? h.v : null;
+    if (onDate(lv)) saved.push({ t: h.t, recs: [lv] });
+  }
+  const faSaved = await peekCached(`fa:${flight}`, 45 * 60e3);
+  if (faSaved && Array.isArray(faSaved.v)) { const hits = faSaved.v.filter(onDate); if (hits.length) saved.push({ t: faSaved.t, recs: hits }); }
+  const adbSaved = await peekCached(`adbflight:${flight}:${date}`, 45 * 60e3);
+  if (adbSaved && Array.isArray(adbSaved.v)) {
+    const recs = adbSaved.v.filter(m => m.dep && m.schedDepDate === date).map(m => adbToLive(m, flight));
+    if (recs.length) saved.push({ t: adbSaved.t, recs });
+  }
+  if (saved.length) {
+    saved.sort((a, b) => b.t - a.t);
+    stats.savedLive = saved[0].t;
+    return { records: saved[0].recs, other };
+  }
   return { records: [], other };
 }
 
@@ -2123,7 +2151,8 @@ app.get('/api/flight', wrap(async (req, res) => {
     runDays: DAYS.filter(d => runDays.includes(d)),
     legs: entries,
     adbCheck,
-    liveNote: live && !liveOnDate ? `Live status is available for the ${live.dep_time?.slice(0, 10)} departure.` : null,
+    liveNote: live && !liveOnDate ? `Live status is available for the ${live.dep_time?.slice(0, 10)} departure.`
+      : stats.savedLive ? `New lookups are paused, so this shows the last status Waypoint checked, ${Math.max(1, Math.round((Date.now() - stats.savedLive) / 60000))} min ago.` : null,
     stats: { calls: stats.calls, cached: stats.cached },
   });
 }));

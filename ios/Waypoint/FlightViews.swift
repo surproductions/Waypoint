@@ -157,6 +157,7 @@ struct FlightDetailView: View {
                             .clipShape(.rect(cornerRadius: 24))
                     }
                     hero(leg)
+                    if let n = reply?.liveNote { Text(n).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
                     FlightExtras(ref: ref, leg: leg)
                     if let note { Text(note).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
                     SharedLoadsPanel(ref: ref, leg: leg)

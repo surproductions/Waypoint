@@ -141,6 +141,7 @@ struct FlightReply: Decodable {
     let date: String?
     let legs: [Lossy<Leg>]?
     let message: String?
+    let liveNote: String?
     var allLegs: [Leg] { legs?.compactMap(\.value) ?? [] }
 }
 

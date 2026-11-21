@@ -512,7 +512,9 @@ iPhone (often saved to the Home Screen).
   AeroAPI first (lib/flightaware.js, key 'flightaware' / FLIGHTAWARE_API_KEY, Personal plan ≈ $5 free a month ≈
   1,000 lookups, quota service 'fa' default 300 (FlightAware has no spending cap of its own, so this is the safety limit; Flight data limits lists every service for the admin, noKey ones too, and PUT /api/admin/quota takes airlabs/adb/fa/serpapi/daily); GET /flights/<ICAO ident>, cached 2 min as fa:<flight>, mapped
   by toLive() to an AirLabs-shaped record with _source) → AirLabs /flight → AeroDataBox flightOnDate (adbToLive).
-  The AirLabs weekly schedule there is optional (a quota error just means rows = []). In the air with no
+  The AirLabs weekly schedule there is optional (a quota error just means rows = []). When nothing new can be asked (lookups paused) liveRecords
+  falls back to peekCached: the newest saved alertflight:/flight:/fa:/adbflight: copy from the last 45 min (the 10-minute
+  alert check keeps fetching watched flights), no extra calls; liveNote says how old it is (website and app). In the air with no
   position: lib/opensky.js (free, no key) asks OpenSky for a 6°×6° box around where the plane should be and
   matches the ICAO callsign (cached 2 min, osky:). alerts.run tries AirLabs → AeroDataBox → FlightAware (last, to
   keep its allowance for lookups). Route search: when AirLabs has no key or hit its monthly limit (quota.available,
