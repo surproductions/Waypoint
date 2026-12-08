@@ -8,8 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="description" content="Plan standby trips and share loads with other airline employees.">
   <meta name="apple-mobile-web-app-title" content="Waypoint">
-  <meta name="theme-color" content="#1D4698" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#18398A" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#F5F5F3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0B0C0F" media="(prefers-color-scheme: dark)">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -20,7 +20,7 @@
     #splash {
       position: fixed; inset: 0; z-index: 1000;
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
-      background: linear-gradient(180deg, var(--hero-a, #1D4698) 0, #0C1634 230px, #060B1A 60%, #060A16 100%);
+      background: #111318;
       color: #F3F6FB; transition: opacity .28s ease, transform .28s ease;
     }
     #splash.out { opacity: 0; transform: scale(1.03); pointer-events: none; }
@@ -30,7 +30,7 @@
       letter-spacing: .22em; text-indent: .22em; animation: wp-rise .45s .12s ease-out both;
     }
     #splash .slow { position: absolute; bottom: calc(40px + env(safe-area-inset-bottom, 0px)); font: 14px system-ui, sans-serif;
-      color: #93A3C2; opacity: 0; animation: wp-fade .3s 6s forwards; }
+      color: #8E929A; opacity: 0; animation: wp-fade .3s 6s forwards; }
     @keyframes wp-pop { from { opacity: 0; transform: scale(.6) rotate(-45deg); } to { opacity: 1; transform: none; } }
     @keyframes wp-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
     @keyframes wp-fade { to { opacity: 1; } }
@@ -46,7 +46,7 @@
       else root.removeAttribute('data-theme');
       var dark = theme === 'dark' || (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
       document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
-        if (theme === 'light' || theme === 'dark') { m.removeAttribute('media'); m.setAttribute('content', dark ? '#18398A' : '#1D4698'); }
+        if (theme === 'light' || theme === 'dark') { m.removeAttribute('media'); m.setAttribute('content', dark ? '#0B0C0F' : '#F5F5F3'); }
       });
     };
     try { window.applyTheme((JSON.parse(localStorage.getItem('waypoint.settings.v1') || '{}').theme) || 'system'); } catch (e) {}

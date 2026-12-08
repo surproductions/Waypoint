@@ -88,7 +88,15 @@ iPhone (often saved to the Home Screen).
   drawn in code, no video file). Then a rotating-words line, three feature sections with mock cards, three points,
   a tile grid, a final call to action and a footer disclaimer. Sections fade in on scroll (useReveal, .rv). Only
   show things Waypoint really does; never "TravelNet". Sizes via clamp(); breakpoints 760 / 1000 / 1800px.
-- Look (Nov 2026, based on a banking-app reference the user sent): every screen starts with a blue area
+- Look (Dec 2026, "premium neutral", from the user's mock-up; last block of styles.css "Premium neutral look"): no blue
+  top any more. Page #F5F5F3 (dark #0B0C0F), white cards (dark #141519, outlined) with a soft shadow, ink #14161B,
+  one blue for actions (--airway #2D5BE3 / dark #6D8EF5), 10px buttons, white inputs with a thin line and a blue focus
+  ring, segmented = grey track + white segment. The header (.hero, still the element name) sits on the page colour:
+  avatar, Ask and bell in ink, then a big title + grey line (greeting is sr-only). Home's HomeHero = "Today" + the black
+  next-departure board (.nd-card: label + status, big codes with time · city, cells Flight/Gate/Boards/Departs, in the
+  air Flight/Arrives/Lands/Lands in) + Add flight / Find routes / Tips chips. Splash, sign-in and landing hero use the
+  board black #111318; theme-color #F5F5F3 / #0B0C0F. The notes below describe the older blue look it replaced.
+- Older look (Nov 2026, based on a banking-app reference the user sent): every screen starts with a blue area
   (.hero, gradient --hero-a → --hero-b, full width, also the theme-color) and the content sits on a rounded
   sheet over it (main.stage). Light mode: #F3F5F8 page, white borderless cards with a soft shadow (--shadow,
   --card-line transparent), royal blue --airway #1F55C4. Dark mode: deep navy (#070C1A background, #111A2E

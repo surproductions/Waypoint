@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.165';
+const APP_VERSION = '2026-10-03.166';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -9173,55 +9173,71 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
   useLiveClock();
   const now = Date.now();
   const next = nextFlightOf(plans, status, now);
-  const flying = next && next.dep <= now && !next.cancelled;
-  const ring = next && !next.cancelled
-    ? (flying ? (now - next.dep) / Math.max(1, next.arr - next.dep) : 1 - Math.min(1, (next.dep - now) / (24 * 3600e3)))
-    : 0;
+  const ap = useAirports(next ? [next.s.dep, next.s.arr] : []);
+  const city = c => (ap[c] && (ap[c].city || ap[c].name)) || '';
+  const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  const sub = `${today}${plans.length ? ` · ${plans.length} trip${plans.length === 1 ? '' : 's'}` : ''}`;
+  let board = null;
+  if (next) {
+    const live = next.live;
+    const flying = next.dep <= now && !next.cancelled;
+    const st = flightStatus({
+      status: live && live.status, depAbs: next.dep, arrAbs: next.arr, depDelay: live && live.delay,
+      arrDelay: live && live.arrDelay, live: live && live.live, schedArrAbs: live && live.schedArrAbs,
+    }, now);
+    const lands = hhmmPlus((live && live.arrEst) || next.s.arrTime, 0);
+    const boards = hhmmPlus(next.time, -boardingLead(next.s));
+    const cells = [
+      ['Flight', next.s.flight],
+      [flying ? 'Arrives' : 'Gate', flying ? ((live && (live.arrGate || live.baggage)) ? (live.arrGate ? `Gate ${live.arrGate}` : `Belt ${live.baggage}`) : '—') : ((live && live.gate) || '—')],
+      flying ? ['Lands', lands || '—'] : ['Boards', boards ? `~${boards}` : '—'],
+      [flying ? 'Lands in' : (next.dep - now > 0 ? 'Departs' : 'Leaving'), next.cancelled ? '—' : untilText(flying ? next.arr - now : next.dep - now).replace(/^in /, '')],
+    ];
+    board = (
+      <button type="button" className="nd-card" onClick={() => onOpen(next.s)}
+        aria-label={`${flying ? 'In the air' : 'Next departure'}: ${next.s.flight}, ${next.s.dep} to ${next.s.arr}, ${st.label}. Open it.`}>
+        <span className="nd-top">
+          <span className="nd-label">{next.cancelled ? 'Cancelled' : flying ? 'In the air' : next.s.date === todayISO() ? 'Next departure' : `Next departure · ${fmtDay(next.s.date)}`}</span>
+          <span className={`nd-status t-${st.tone}`}>{st.label}</span>
+        </span>
+        <span className="nd-route">
+          <span className="nd-end"><b>{next.s.dep}</b><small>{[next.time && tm(next.time), city(next.s.dep)].filter(Boolean).join(' · ')}</small></span>
+          <span className="nd-line" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor">{ICON.flights}</svg></span>
+          <span className="nd-end right"><b>{next.s.arr}</b><small>{[lands, city(next.s.arr)].filter(Boolean).join(' · ')}</small></span>
+        </span>
+        <span className="nd-cells">
+          {cells.map(([k, v]) => <span key={k}><i>{k}</i><b>{v}</b></span>)}
+        </span>
+      </button>
+    );
+  } else if (plans.length) {
+    // Trips whose flights have no saved times: still show the next one by date.
+    const up = plans.map(p => p.options[0]?.segments[0]).filter(x => x && x.date >= todayISO()).sort((a, b) => a.date.localeCompare(b.date))[0];
+    if (up) board = (
+      <button type="button" className="nd-card" onClick={() => onOpen(up)}>
+        <span className="nd-top"><span className="nd-label">Next trip</span><span className="nd-status t-muted">{up.date === todayISO() ? 'Today' : fmtDay(up.date)}</span></span>
+        <span className="nd-route">
+          <span className="nd-end"><b>{up.dep}</b><small>{up.time ? tm(up.time) : ''}</small></span>
+          <span className="nd-line" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor">{ICON.flights}</svg></span>
+          <span className="nd-end right"><b>{up.arr}</b><small>{up.flight}</small></span>
+        </span>
+      </button>
+    );
+  }
+  if (!board) board = (
+    <div className="nd-card empty">
+      <span className="nd-top"><span className="nd-label">Your trips</span></span>
+      <span className="nd-empty"><b>No trips yet</b><small>Add a flight and it shows up here.</small></span>
+    </div>
+  );
   return (
     <div className="hero-body">
-      {next ? (
-        <button type="button" className="hero-next" onClick={() => onOpen(next.s)}
-          aria-label={`Next flight ${next.s.flight}, ${next.s.dep} to ${next.s.arr}. Open it.`}>
-          <span className="hero-label">{next.cancelled ? 'Cancelled' : flying ? 'In the air now' : 'Next flight'}</span>
-          <span className="hero-big">
-            <b>{next.s.dep}</b>
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{ICON.flights}</svg>
-            <b>{next.s.arr}</b>
-          </span>
-          <span className="hero-sub">{next.s.flight} · {next.s.date === todayISO() ? 'Today' : fmtDay(next.s.date)}{next.time ? ` · ${tm(next.time)}` : ''}</span>
-          {!next.cancelled && (
-            <span className="hero-count">
-              <svg className="hero-ring" viewBox="0 0 36 36" aria-hidden="true">
-                <circle cx="18" cy="18" r="14" />
-                <circle cx="18" cy="18" r="14" pathLength="100" style={{ strokeDasharray: `${Math.round(ring * 100)} 100` }} />
-              </svg>
-              {flying ? `Lands ${untilText(next.arr - now)}` : `Leaves ${untilText(next.dep - now)}`}
-            </span>
-          )}
-        </button>
-      ) : plans.length ? (() => {
-        // Trips whose flights have no saved times: still show the next one by date.
-        const today = todayISO();
-        const up = plans.map(p => p.options[0]?.segments[0]).filter(x => x && x.date >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
-        if (!up) return null;
-        return (
-          <button type="button" className="hero-next" onClick={() => onOpen(up)}>
-            <span className="hero-label">Next trip</span>
-            <span className="hero-big"><b>{up.dep}</b><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{ICON.flights}</svg><b>{up.arr}</b></span>
-            <span className="hero-sub">{up.flight} · {up.date === today ? 'Today' : fmtDay(up.date)}{up.time ? ` · ${tm(up.time)}` : ''}</span>
-          </button>
-        );
-      })() : (
-        <div className="hero-next">
-          <span className="hero-label">Your trips</span>
-          <span className="hero-big"><b>No trips yet</b></span>
-          <span className="hero-sub">Add a flight and it shows up here.</span>
-        </div>
-      )}
+      <div className="hero-title"><h1>Today</h1><p>{sub}</p></div>
+      {board}
       <div className="hero-actions">
-        <button type="button" className="hero-act main" data-haptic onClick={onAdd}><i><Icon name="plus" /></i>Add flight</button>
-        <button type="button" className="hero-act" data-haptic onClick={onRoutes}><i><Icon name="routes" /></i>Find routes</button>
-        <button type="button" className="hero-act" data-haptic aria-expanded={tipsOpen} onClick={onTips}><i><Icon name="info" /></i>Tips</button>
+        <button type="button" className="hero-act main" data-haptic onClick={onAdd}><Icon name="plus" />Add flight</button>
+        <button type="button" className="hero-act" data-haptic onClick={onRoutes}><Icon name="routes" />Find routes</button>
+        <button type="button" className="hero-act" data-haptic aria-expanded={tipsOpen} onClick={onTips}><Icon name="info" />Tips</button>
       </div>
     </div>
   );
@@ -10004,7 +10020,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
             <Avatar account={account} settings={settings} />
           </button>
           <span className="hero-hello">
-            <span>{greeting(account.name)}</span>
+            <span className="sr-only">{greeting(account.name)}</span>
             {beta.on && <button type="button" className="beta-pill" aria-label="Waypoint beta: send feedback or take the survey" onClick={() => setBetaMenu(true)}>Beta</button>}
           </span>
           <button type="button" className="icon-btn" aria-label="Ask Waypoint" onClick={() => setAssistOpen(true)}>
