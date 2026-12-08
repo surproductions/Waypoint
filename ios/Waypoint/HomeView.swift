@@ -561,6 +561,7 @@ private struct TripSection: View {
     var expanded = false
     @EnvironmentObject private var app: AppState
     @State private var copied: String?
+    @State private var showAll = false
     @State private var tools = false
     @State private var pending: Pending?
     @State private var error: String?
@@ -583,7 +584,8 @@ private struct TripSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(spacing: 0) {
-                Button { if let s = plan.options.first?.segments.first { peek = PeekItem(seg: s) } } label: {
+                // The heading opens the whole trip: every option (first choice and backups) with each flight.
+                Button { showAll = true } label: {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(cityHeading).font(.system(size: 19, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
@@ -664,6 +666,12 @@ private struct TripSection: View {
         }
         .sheet(item: $sharing) { s in ActivityView(items: s.items).presentationDetents([.medium, .large]) }
         .sheet(isPresented: $tools) { TripMoreSheet(plan: plan, changed: changed) }
+        .sheet(isPresented: $showAll) {
+            TripAllSheet(plan: plan, title: cityHeading, subtitle: subtitle, weather: weatherFor) { ref in
+                showAll = false
+                Task { try? await Task.sleep(for: .milliseconds(350)); open(ref) }
+            }
+        }
         .sheet(item: $peek) { p in
             FlightPeekSheet(seg: p.seg) {
                 peek = nil
@@ -1131,5 +1139,58 @@ struct AirlineLogo: View {
         .frame(width: size, height: size)
         .background(Color.white, in: .rect(cornerRadius: size * 0.25))
         .clipShape(.rect(cornerRadius: size * 0.25))
+    }
+}
+
+
+/// Every option in one trip (first choice and backups), each flight as its full card, opened from the trip's heading.
+/// Tap a card for the flight screen; Check loads per option goes to the employee travel site.
+private struct TripAllSheet: View {
+    let plan: Plan
+    let title: String
+    let subtitle: String
+    let weather: (Segment) -> TripWx?
+    let open: (FlightRef) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title).font(.system(size: 24, weight: .semibold)).lineLimit(2)
+                        Text(subtitle).font(.subheadline).foregroundStyle(Theme.ink2)
+                    }
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(.primary)
+                            .frame(width: 34, height: 34).background(Theme.sunken, in: Circle())
+                    }
+                    .accessibilityLabel("Close")
+                }
+                ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(plan.options.count > 1 ? "PLAN \(String(UnicodeScalar(UInt8(65 + min(i, 25))))) · \(i == 0 ? "FIRST CHOICE" : "BACKUP")" : "YOUR FLIGHTS")
+                                .font(.system(size: 11.5, weight: .bold)).tracking(1.2).foregroundStyle(Theme.ink2)
+                            Spacer()
+                            if let s = option.segments.first {
+                                Button("Check loads") { TravelSite.open(s) }.buttonStyle(.wp)
+                            }
+                        }
+                        ForEach(Array(option.segments.enumerated()), id: \.offset) { _, s in
+                            Button { open(s.ref) } label: { PlanFlightCard(seg: s, weather: weather(s)) }
+                                .buttonStyle(PressStyle(scale: 0.98))
+                        }
+                    }
+                }
+                Text("Check loads copies the flight number and opens your employee travel site. Tap a flight for all its details.")
+                    .font(.footnote).foregroundStyle(Theme.ink2)
+            }
+            .padding(18)
+        }
+        .background(Theme.background.ignoresSafeArea())
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
     }
 }
