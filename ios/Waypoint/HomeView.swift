@@ -141,6 +141,7 @@ private struct TabBarHider: UIViewRepresentable {
 struct HomeView: View {
     @EnvironmentObject private var app: AppState
     @State private var openTrips: Set<String> = []
+    @AppStorage("wp.tripsExpanded") private var tripsExpanded = false
     @State private var plans: [Plan] = []
     @State private var loaded = false
     @State private var error: String?
@@ -251,15 +252,18 @@ struct HomeView: View {
                         HStack {
                             Text("Trips").font(.system(size: 22, weight: .semibold))
                             Spacer()
+                            // Details: every trip open, with each flight's full card, on one page.
+                            Button(tripsExpanded ? "Compact" : "Details") { withAnimation(.wpSpring) { tripsExpanded.toggle() } }
+                                .font(.subheadline.weight(.semibold)).padding(.trailing, 14)
                             Button("Edit") { selecting = true }.font(.subheadline.weight(.semibold))
                         }
                     }
                     ForEach(Array(upcoming.enumerated()), id: \.element.id) { i, plan in
                         // Later trips fold to one line (the mock-up); tap one to open its full panel.
-                        if i > 0 && !openTrips.contains(plan.key) {
+                        if i > 0 && !openTrips.contains(plan.key) && !tripsExpanded {
                             CompactTrip(plan: plan) { withAnimation(.wpSpring) { _ = openTrips.insert(plan.key) } }.riseIn(min(i, 5))
                         } else {
-                            TripSection(plan: plan, weather: weather, open: { path.append($0) }) { await load() }.riseIn(min(i, 5))
+                            TripSection(plan: plan, weather: weather, open: { path.append($0) }, changed: { await load() }, expanded: tripsExpanded).riseIn(min(i, 5))
                         }
                     }
                     if loaded { EstimateCheck() }
@@ -400,8 +404,10 @@ private struct HomeHero: View {
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("YOUR TRIPS").font(.system(size: 11.5, weight: .semibold)).tracking(1.4).foregroundStyle(Theme.boardDim)
-                        Text(loaded ? "No trips yet" : "Loading…").font(.system(size: 22, weight: .semibold))
-                        Text("Add a flight and it shows up here.").font(.subheadline).foregroundStyle(Theme.boardDim)
+                        // With trips on Home but no first choice still to fly (it landed; backups wait), say so.
+                        Text(!loaded ? "Loading…" : trips > 0 ? "Nothing else leaving soon" : "No trips yet").font(.system(size: 22, weight: .semibold))
+                        Text(trips > 0 ? "Your first choice has flown. Backups are in your trips below." : "Add a flight and it shows up here.")
+                            .font(.subheadline).foregroundStyle(Theme.boardDim)
                     }
                     .foregroundStyle(Theme.boardInk)
                     .padding(18).frame(maxWidth: .infinity, alignment: .leading)
@@ -552,7 +558,9 @@ private struct TripSection: View {
     let weather: [String: TripWx]
     let open: (FlightRef) -> Void
     let changed: () async -> Void
+    var expanded = false
     @EnvironmentObject private var app: AppState
+    @State private var copied: String?
     @State private var tools = false
     @State private var pending: Pending?
     @State private var error: String?
@@ -590,22 +598,41 @@ private struct TripSection: View {
                 .buttonStyle(.plain)
                 ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
                     Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
+                    if expanded {
+                        // Details view: every flight as its full card (times, gates, status, landing weather).
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(plan.options.count > 1 ? "PLAN \(letter(i)) · \(i == 0 ? "FIRST CHOICE" : "BACKUP")" : "YOUR FLIGHTS")
+                                .font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Theme.ink2)
+                            ForEach(Array(option.segments.enumerated()), id: \.offset) { _, s in
+                                Button { open(s.ref) } label: { PlanFlightCard(seg: s, weather: weatherFor(s)) }
+                                    .buttonStyle(PressStyle(scale: 0.98))
+                            }
+                        }
+                        .padding(12)
+                        .contextMenu {
+                            OptionMenu(plan: plan, index: i, changed: changed,
+                                       onRemove: { pending = Pending(title: "Remove \(label(option)) from Home?", option: i) }, onOpen: open).items
+                        }
+                    } else {
                     TripOptionRow(option: option, index: i) { if let s = option.segments.first { peek = PeekItem(seg: s) } }
                         .contextMenu {
                             OptionMenu(plan: plan, index: i, changed: changed,
                                        onRemove: { pending = Pending(title: "Remove \(label(option)) from Home?", option: i) }, onOpen: open).items
                         }
+                    }
                 }
                 Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
                 HStack(spacing: 8) {
-                    Button { if let s = plan.options.first?.segments.first { open(s.ref) } } label: {
-                        Text("Check loads").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    // Check loads goes straight to the employee travel site (flight number copied); Details opens
+                    // Waypoint's own flight screen with everything else.
+                    Button { if let s = TravelSite.next(in: plan) { TravelSite.open(s); copied = s.flight } } label: {
+                        Label("Check loads", systemImage: "arrow.up.right.square").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 44)
                             .background(Color.accentColor, in: .rect(cornerRadius: 10))
                     }
                     .buttonStyle(PressStyle(scale: 0.97))
-                    Button { Task { await shareLink() } } label: {
-                        Text("Share").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    Button { if let s = TravelSite.next(in: plan) { open(s.ref) } } label: {
+                        Text("Details").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                             .padding(.horizontal, 18).frame(height: 44)
                             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
                     }
@@ -613,6 +640,10 @@ private struct TripSection: View {
                     tripMenu
                 }
                 .padding(14)
+                if let copied {
+                    Text("Copied \(copied). Search the route and day on your travel site.")
+                        .font(.footnote).foregroundStyle(Theme.ink2).padding(.horizontal, 16).padding(.bottom, 12)
+                }
             }
             .background(Theme.card, in: .rect(cornerRadius: 18))
             .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.cardLine))
@@ -909,9 +940,9 @@ private struct EmptyHome: View {
             Text("Find a flight and add it here. Your trips show your first choice and backups for each travel day, with live times and gates.")
                 .foregroundStyle(.secondary)
             Button { app.tab = .routes } label: { Text("Find routes").frame(maxWidth: .infinity) }
-                .buttonStyle(.glassProminent).controlSize(.large)
+                .buttonStyle(.wpProminent).controlSize(.large)
             Button { app.tab = .flights } label: { Text("Look up a flight").frame(maxWidth: .infinity) }
-                .buttonStyle(.glass).controlSize(.large)
+                .buttonStyle(.wp).controlSize(.large)
         }
         .padding(20)
         .background(Theme.card, in: .rect(cornerRadius: 24))
@@ -968,7 +999,7 @@ struct InboxView: View {
             }
             .background(Theme.background.ignoresSafeArea())
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Mark all as read") {
@@ -976,7 +1007,7 @@ struct InboxView: View {
                         }
                         Button("Clear all", role: .destructive) { confirmClear = true }
                     } label: { Image(systemName: "ellipsis") }
-                }
+                }.sharedBackgroundVisibility(.hidden)
             }
             .task { await load() }
             .refreshable { await load() }

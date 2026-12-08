@@ -112,7 +112,7 @@ struct AskButton: View {
         .sheet(isPresented: $open) {
             NavigationStack {
                 WebTab(page: "plan", title: "Ask Waypoint", query: ["ask": "1"])
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = false } } }
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = false } }.sharedBackgroundVisibility(.hidden) }
             }
             .presentationDragIndicator(.visible)
         }
@@ -168,6 +168,49 @@ struct ModeSwitch: View {
         .padding(3)
         .background(Theme.sunken, in: .rect(cornerRadius: 10))
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// Waypoint's own buttons, used everywhere instead of the system's Liquid Glass (Dec 2026, the user asked for the
+/// app's look): filled blue for the main action, a quiet grey tile with a thin edge for the rest.
+struct WPButtonStyle: ButtonStyle {
+    var prominent = false
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration, prominent: prominent)
+    }
+    private struct Face: View {
+        let configuration: Configuration
+        let prominent: Bool
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            configuration.label
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(prominent ? Color.white : Color.accentColor)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .frame(minHeight: 42)
+                .background(prominent ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Theme.sunken),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(prominent ? Color.clear : Theme.line))
+                .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.45)
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .animation(.wpSpring, value: configuration.isPressed)
+        }
+    }
+}
+extension ButtonStyle where Self == WPButtonStyle {
+    static var wp: WPButtonStyle { WPButtonStyle() }
+    static var wpProminent: WPButtonStyle { WPButtonStyle(prominent: true) }
+}
+
+/// ModeSwitch for any value (replaces the system's segmented Picker).
+struct WPSegmented<T: Hashable>: View {
+    @Binding var selection: T
+    let items: [(T, String)]
+    var body: some View {
+        ModeSwitch(items: items.enumerated().map { (id: String($0.offset), label: $0.element.1) },
+                   selected: String(items.firstIndex { $0.0 == selection } ?? 0)) { id in
+            if let i = Int(id), items.indices.contains(i) { selection = items[i].0 }
+        }
     }
 }
 

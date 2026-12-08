@@ -139,7 +139,7 @@ struct NotificationPrompt: View {
             Button {
                 Task { busy = true; await Notifications.shared.askAndRegister(); busy = false; dismiss() }
             } label: { Text("Turn on notifications").font(.headline).frame(maxWidth: .infinity).frame(height: 32) }
-                .buttonStyle(.glassProminent).disabled(busy)
+                .buttonStyle(.wpProminent).disabled(busy)
             Button("Not now") {
                 UserDefaults.standard.set(true, forKey: Notifications.askedKey)
                 dismiss()
@@ -210,7 +210,7 @@ struct NotificationSettingsView: View {
             }
             .navigationTitle("Notifications")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }.sharedBackgroundVisibility(.hidden) }
             .task { await refresh() }
             .onChange(of: scenePhase) { _, p in if p == .active { Task { await refresh() } } }
         }

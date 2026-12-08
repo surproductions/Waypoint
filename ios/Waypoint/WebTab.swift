@@ -27,7 +27,7 @@ struct WebTab: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Text(title).font(.headline)
-                }
+                }.sharedBackgroundVisibility(.hidden)
             }
     }
 }

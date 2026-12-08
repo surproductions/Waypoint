@@ -56,7 +56,7 @@ struct MyMapView: View {
             .keyboardDone()
             .navigationTitle("My map")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { AskButton(onBlue: false) }
+                ToolbarItem(placement: .topBarTrailing) { AskButton(onBlue: false) }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         NavigationLink { ExploreNativeView() } label: {
@@ -66,7 +66,7 @@ struct MyMapView: View {
                             Label("Saved trips", systemImage: "bookmark")
                         }
                     } label: { Image(systemName: "ellipsis") }
-                }
+                }.sharedBackgroundVisibility(.hidden)
             }
             .task { await load() }
             .refreshable { await load() }
@@ -147,7 +147,7 @@ struct MyMapView: View {
                     .submitLabel(.done)
                     .onSubmit { Task { await add() } }
                 Button { Task { await add() } } label: { Text("Add").frame(height: 30) }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.wpProminent)
                     .disabled(adding.trimmingCharacters(in: .whitespaces).count != 3)
             }
             HStack {

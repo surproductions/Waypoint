@@ -712,6 +712,19 @@ iPhone (often saved to the Home Screen).
   Booking.com (searchresults.html ss/checkin/checkout). Dates: if another Home trip leaves from this trip's last airport
   on or after it lands (the way back), its day ends the hotel/car dates; car pick-up = landing + 45 min, drop-off = that
   flight − 2 h (half hours, Expedia "1030AM"). Gmail is not connected (see the chat of Dec 8: restricted Google scope).
+- Round 3 (Dec 2026, from the user's screenshots): Home trip panels = Check loads (straight to the employee travel site,
+  flight number copied: TravelSite.open / openTravelNet, the first trip flight not yet left) + Details (Waypoint's flight
+  screen) + ••• (Share with family moved in there; the website's menu also has "Loads and standby for these flights" =
+  the old loads sheet). FlightPeekSheet has Check loads (site) + Details. App only: Trips header "Details" / "Compact"
+  (wp.tripsExpanded) opens every trip with each flight as its full PlanFlightCard. The hero board says "Nothing else
+  leaving soon" when trips exist but no first choice is still to fly. No Liquid Glass in the app: WPButtonStyle
+  (.wp quiet grey tile / .wpProminent filled blue, Screen.swift) replaces .glass/.glassProminent/.bordered, WPSegmented
+  (ModeSwitch for any value) replaces segmented Pickers, and every ToolbarItem has .sharedBackgroundVisibility(.hidden).
+  PageClip.script also finds the hotel by its address line ("5101 W Century Blvd, Inglewood, CA 90304": nearAddress,
+  addrCount) and the name just above it (nearName), or a title element (pageName: Expedia content-hotel-title,
+  Booking.com hp_hotel_name / pp-header__title); hotels prefer JSON-LD name, then pageName; pages with one address are
+  remembered for the checkout page. The PDF header h1 sets its own light colour (UIMarkupTextPrintFormatter didn't
+  inherit it).
 - Trip PDF (Dec 2026, printTrip on the website and TripPDF.html in the app, same design): dark #111318 header band
   ("Trip itinerary", big DEP → ARR, cities and dates, WAYPOINT + made-at), a 4-column summary with thin dividers, a card
   per plan (first choice outlined in ink, badge "Plan A · First choice") with boarding-pass rows (flight/airline/date,

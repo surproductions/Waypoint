@@ -126,7 +126,7 @@ struct SignInView: View {
                         ScrollView { PublicHelpSection().padding(20) }
                             .navigationTitle("Help")
                             .navigationBarTitleDisplayMode(.inline)
-                            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showHelp = false } } }
+                            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showHelp = false } }.sharedBackgroundVisibility(.hidden) }
                     }
                 }
         }
@@ -164,7 +164,7 @@ struct SignInView: View {
         } label: {
             Text(label).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 36)
         }
-        .buttonStyle(.glassProminent)
+        .buttonStyle(.wpProminent)
         .disabled(disabled || busy)
         .padding(.top, 4)
     }
@@ -454,7 +454,7 @@ struct AboutWaypoint: View {
             }
             .navigationTitle("What is Waypoint?")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }.sharedBackgroundVisibility(.hidden) }
         }
     }
 }

@@ -232,7 +232,7 @@ struct HelpView: View {
             .refreshable { await store.load(force: true) }
             .navigationTitle("Help")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }.sharedBackgroundVisibility(.hidden) }
             .navigationDestination(for: HelpRoute.self) { route in
                 switch route {
                 case .article(let id):
@@ -289,7 +289,7 @@ struct HelpArticleView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(links, id: \.self) { g in
                             Button { onGo(g[1]) } label: { Label(g[0], systemImage: "arrow.up.forward") }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.wp)
                         }
                     }
                     .padding(.top, 4)
@@ -597,7 +597,7 @@ struct PublicHelpSection: View {
                     Button { Task { await send() } } label: {
                         Text(busy ? "Sending…" : "Send message").font(.headline).frame(maxWidth: .infinity).frame(height: 30)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.wpProminent)
                     .disabled(busy || !ready)
                     Text("Your email is only used to answer you.").font(.caption).foregroundStyle(.secondary)
                 }

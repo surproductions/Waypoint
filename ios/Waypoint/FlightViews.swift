@@ -174,10 +174,7 @@ struct FlightDetailView: View {
                 }
                 if let leg {
                     if legs.count > 1 {
-                        Picker("Leg", selection: $legIndex) {
-                            ForEach(legs.indices, id: \.self) { i in Text("\(legs[i].dep) → \(legs[i].arr)").tag(i) }
-                        }
-                        .pickerStyle(.segmented)
+                        WPSegmented(selection: $legIndex, items: legs.indices.map { ($0, "\(legs[$0].dep) → \(legs[$0].arr)") })
                     }
                     if let d = depAirport, let a = arrAirport {
                         FlightMap(leg: leg, dep: d, arr: a)
@@ -639,12 +636,12 @@ private struct SharedLoadsPanel: View {
             }
             HStack(spacing: 10) {
                 if request == nil {
-                    Button { app.tab = .requests } label: { Text("Ask others").frame(maxWidth: .infinity) }.buttonStyle(.glass)
+                    Button { app.tab = .requests } label: { Text("Ask others").frame(maxWidth: .infinity) }.buttonStyle(.wp)
                 }
                 Button { sharing = true } label: {
                     Text(request?.answers.isEmpty == false ? "Update loads" : "Share loads you saw").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.wp)
             }
         }
         .task(id: ref) { await load(fresh: false) }
@@ -698,10 +695,10 @@ private struct ShareLoadsSheet: View {
             .navigationTitle("Share loads")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Share") { Task { await send() } }.disabled(busy || [first, comfort, main].allSatisfy(\.isEmpty))
-                }
+                }.sharedBackgroundVisibility(.hidden)
             }
         }
     }

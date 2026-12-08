@@ -42,7 +42,7 @@ private struct PrimaryButton: View {
             Group { if busy { ProgressView() } else { Text(title).font(.headline) } }
                 .frame(maxWidth: .infinity).frame(height: 30)
         }
-        .buttonStyle(.glassProminent)
+        .buttonStyle(.wpProminent)
         .disabled(busy || disabled)
     }
 }
@@ -484,7 +484,7 @@ struct MyFlightsView: View {
                     Label("Add a flight you took", systemImage: "plus").font(.headline)
                         .frame(maxWidth: .infinity).frame(height: 30)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.wp)
             }
             if let note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4) }
             if loaded && flown.isEmpty {
@@ -599,7 +599,7 @@ struct MyFlightsView: View {
         let planes = Dictionary(grouping: list.compactMap { plane($0) }) { $0 }
         let fav = planes.max { $0.value.count < $1.value.count }
         if years.count > 1 {
-            Picker("Year", selection: $year) { ForEach(years, id: \.self) { Text(String($0)).tag($0) } }.pickerStyle(.segmented)
+            WPSegmented(selection: $year, items: years.map { ($0, String($0)) })
         }
         Panel(title: "\(year) in review") {
             if list.isEmpty { Text("No flights saved for \(String(year)).").foregroundStyle(.secondary) } else {
@@ -619,7 +619,7 @@ struct MyFlightsView: View {
                 ShareLink(item: "My \(String(year)) with Waypoint: \(list.count) flights, \(miles.formatted()) miles, \(airports.count) airports, \(countries.count) countries.") {
                     Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity).frame(height: 28)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.wp)
             }
         }
     }
@@ -1124,7 +1124,7 @@ struct CostView: View {
                 Button {
                     Task { await saveQuote(l) }
                 } label: { Text(saving ? "Saving…" : "Save").font(.headline).frame(height: 30) }
-                .buttonStyle(.glassProminent).disabled(saving || Double(quote) == nil)
+                .buttonStyle(.wpProminent).disabled(saving || Double(quote) == nil)
             }
             if let quoteNote { Text(quoteNote).font(.footnote).foregroundStyle(.secondary) }
         }

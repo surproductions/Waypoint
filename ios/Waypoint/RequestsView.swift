@@ -45,12 +45,9 @@ struct RequestsView: View {
                         Label("Ask for loads on a flight", systemImage: "plus").font(.headline)
                             .frame(maxWidth: .infinity).frame(height: 32)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.wpProminent)
 
-                    Picker("Show", selection: $show) {
-                        ForEach(Show.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
+                    WPSegmented(selection: $show, items: Show.allCases.map { ($0, $0.rawValue) })
 
                     if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad) }
 
@@ -180,12 +177,12 @@ private struct RequestCard: View {
 
             HStack(spacing: 8) {
                 Button(action: share) { Label("Share loads", systemImage: "square.and.pencil").frame(maxWidth: .infinity) }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.wpProminent)
                 Button(action: open) { Label("Flight", systemImage: "airplane").frame(maxWidth: .infinity) }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.wp)
                 if item.canRemove {
                     Button(role: .destructive, action: remove) { Image(systemName: "trash") }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.wp)
                         .accessibilityLabel("Delete request")
                 }
             }
@@ -211,10 +208,7 @@ private struct NotifyPicker: View {
 
     var body: some View {
         Panel(title: "Notify me") {
-            Picker("Notify me", selection: Binding(get: { mode }, set: set)) {
-                Text("Off").tag("off"); Text("Answers to mine").tag("answers"); Text("Every request").tag("all")
-            }
-            .pickerStyle(.segmented)
+            WPSegmented(selection: Binding(get: { mode }, set: set), items: [("off", "Off"), ("answers", "Answers to mine"), ("all", "Every request")])
             Text(mode == "all" ? "You hear about every new request and every answer to yours."
                  : mode == "answers" ? "You hear when someone shares loads for a flight you asked about."
                  : "No notifications from Requests. Answers still show in the bell.")
@@ -245,8 +239,7 @@ private struct AskSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Find by", selection: $byRoute) { Text("Flight number").tag(false); Text("Route").tag(true) }
-                        .pickerStyle(.segmented)
+                    WPSegmented(selection: $byRoute, items: [(false, "Flight number"), (true, "Route")])
                     if byRoute {
                         HStack {
                             TextField("From", text: $from).textInputAutocapitalization(.characters).autocorrectionDisabled()
@@ -297,10 +290,10 @@ private struct AskSheet: View {
             .navigationTitle("Ask for loads")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Ask") { Task { await ask() } }.disabled(busy || picked == nil)
-                }
+                }.sharedBackgroundVisibility(.hidden)
             }
             .onAppear { if from.isEmpty { from = homeCode } }
         }
@@ -371,11 +364,11 @@ private struct AnswerSheet: View {
             .navigationTitle("Share loads")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Share") { Task { await send() } }
                         .disabled(busy || [first, comfort, main, standby, note].allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty })
-                }
+                }.sharedBackgroundVisibility(.hidden)
             }
         }
         .presentationDetents([.medium, .large])

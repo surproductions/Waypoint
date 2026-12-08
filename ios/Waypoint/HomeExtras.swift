@@ -218,7 +218,7 @@ struct PlanBBox: View {
                             Label("Find other flights \(at ?? plan.options.first?.segments.first?.dep ?? "") → \(last)", systemImage: "magnifyingglass")
                                 .font(.subheadline.weight(.semibold))
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.wp)
                     }
                 }
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)
@@ -316,7 +316,7 @@ struct TripMoreSheet: View {
                                 newItem = ""
                                 Task { await saveChecklist() }
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.wp)
                         }
                     }
 
@@ -324,8 +324,8 @@ struct TripMoreSheet: View {
                         if !companions.isEmpty {
                             Text("Traveling with " + companions.compactMap { $0["name"] as? String }.joined(separator: ", ")).font(.subheadline)
                             HStack(spacing: 8) {
-                                Button("I got on") { tellFlight = first?.flight ?? ""; tellWhat = "on" }.buttonStyle(.glassProminent)
-                                Button("Didn't get on") { tellFlight = first?.flight ?? ""; tellWhat = "missed" }.buttonStyle(.glass)
+                                Button("I got on") { tellFlight = first?.flight ?? ""; tellWhat = "on" }.buttonStyle(.wpProminent)
+                                Button("Didn't get on") { tellFlight = first?.flight ?? ""; tellWhat = "missed" }.buttonStyle(.wp)
                             }
                         }
                         Text(companions.isEmpty ? "Send this trip to someone you're traveling with. It lands in their notifications and one tap adds it to their Home." : "Add another companion")
@@ -334,7 +334,7 @@ struct TripMoreSheet: View {
                             TextField("Their Waypoint email", text: $email)
                                 .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox()
                             Button(busy ? "Sending…" : "Send") { Task { await sendCompanion() } }
-                                .buttonStyle(.glassProminent).disabled(busy || !email.contains("@"))
+                                .buttonStyle(.wpProminent).disabled(busy || !email.contains("@"))
                         }
                     }
 
@@ -351,7 +351,7 @@ struct TripMoreSheet: View {
             .screen()
             .navigationTitle("Trip tools")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }.sharedBackgroundVisibility(.hidden) }
             .alert(tellWhat == "on" ? "Which flight did you get on?" : "Which flight didn't you get on?",
                    isPresented: Binding(get: { tellWhat != nil }, set: { if !$0 { tellWhat = nil } })) {
                 TextField("Flight", text: $tellFlight).textInputAutocapitalization(.characters)
@@ -445,15 +445,15 @@ struct SelectDeleteSheet: View {
             .navigationTitle("Select flights to delete")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(picked.count == plans.count ? "None" : "Select all") {
                         picked = picked.count == plans.count ? [] : Set(plans.map(\.key))
                     }
-                }
+                }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .bottomBar) {
                     Button("Delete \(picked.count)", role: .destructive) { confirm = true }.disabled(picked.isEmpty)
-                }
+                }.sharedBackgroundVisibility(.hidden)
             }
             .confirmationDialog("Delete what you picked from Home?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) { Task { await delete() } }
@@ -539,7 +539,7 @@ struct SharedTripSheet: View {
                         Button { Task { await add() } } label: {
                             Text(added ? "Added to Home" : "Add to my Home").font(.headline).frame(maxWidth: .infinity).frame(height: 30)
                         }
-                        .buttonStyle(.glassProminent).disabled(added)
+                        .buttonStyle(.wpProminent).disabled(added)
                     }
                 }
                 .padding(16)
@@ -547,7 +547,7 @@ struct SharedTripSheet: View {
             .screen()
             .navigationTitle("Shared trip")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }.sharedBackgroundVisibility(.hidden) }
             .task { await load() }
         }
     }
@@ -724,10 +724,10 @@ struct FlightExtras: View {
             Text("A paid ticket price from Google Flights, not a standby fare.").font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 if let l = p["link"] as? String, let u = URL(string: l) {
-                    Button("Open Google Flights") { UIApplication.shared.open(u) }.buttonStyle(.glass)
+                    Button("Open Google Flights") { UIApplication.shared.open(u) }.buttonStyle(.wp)
                 }
                 Button(watching ? "Watching the price" : "Alert me if it drops") { Task { await watchPrice(mine ?? cheap) } }
-                    .buttonStyle(.glass).disabled(watching)
+                    .buttonStyle(.wp).disabled(watching)
             }
         }
     }
@@ -854,11 +854,11 @@ struct ExploreNativeView: View {
                         open = nil
                         app.openRoute = ["from": homeCode, "to": code]; app.tab = .routes
                     } label: { Label("Find flights \(homeCode.isEmpty ? "" : homeCode + " ")→ \(code)", systemImage: "airplane").frame(maxWidth: .infinity).frame(height: 28) }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.wpProminent)
                 }
                 if !code.isEmpty {
                     Button { Task { await been(p) } } label: { Label("I've been here", systemImage: "mappin.and.ellipse").frame(maxWidth: .infinity).frame(height: 28) }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.wp)
                 }
                 if let w = (p["wikipedia"] as? String).flatMap { URL(string: $0) } {
                     Button("Read more on Wikipedia") { UIApplication.shared.open(w) }.font(.footnote)

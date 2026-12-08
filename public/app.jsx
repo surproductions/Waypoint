@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.179';
+const APP_VERSION = '2026-10-03.180';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4967,7 +4967,7 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
   );
 }
 
-function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, onEnableAlerts, onCost, onStatus }) {
+function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, onEnableAlerts, onCost, onStatus }) {
   const [status, setStatus] = useState(() => (shareId ? {} : loadHomeStatus()));
   useEffect(() => { if (onStatus) onStatus(status); }, [status]);
   const [peek, setPeek] = useState(null);
@@ -5391,10 +5391,22 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
                   </button>
                 ) : (
                   <>
-                    <button type="button" className="primary" data-haptic onClick={() => onLoads({ segments: p.options[0].segments })}>Check loads</button>
-                    <button type="button" className="secondary" onClick={() => onShare(p)}>{p.share ? 'Copy link' : 'Share'}</button>
+                    {/* Check loads goes straight to the employee travel site (flight number copied); Details shows
+                        Waypoint's own flight screen with everything else. */}
+                    <button type="button" className="primary" data-haptic onClick={() => {
+                      const firsts = p.options.map(o => o.segments[0]).filter(Boolean);
+                      const s = firsts.find(x => (x.depAbs || Infinity) > Date.now()) || firsts[0];
+                      if (onTravelSite && s) onTravelSite(s); else onLoads({ segments: p.options[0].segments });
+                    }}>Check loads</button>
+                    <button type="button" className="secondary" onClick={() => {
+                      const firsts = p.options.map(o => o.segments[0]).filter(Boolean);
+                      const s = firsts.find(x => (x.depAbs || Infinity) > Date.now()) || firsts[0];
+                      if (onOpenFlight && s) onOpenFlight(s); else onLoads({ segments: p.options[0].segments });
+                    }}>Details</button>
                     <button type="button" className="secondary tp-more" aria-label={`More for the ${w ? `${w.dep} to ${w.arr}` : ''} trip`}
                       onClick={() => askActions(p.title, [
+                        { label: p.share ? 'Copy family link' : 'Share with family', run: () => onShare(p) },
+                        { label: 'Loads and standby for these flights', run: () => onLoads({ segments: p.options[0].segments }) },
                         { label: busy === p.key ? 'Updating…' : 'Update every flight now', run: () => refresh(p) },
                         onCost && { label: 'Estimate cost', run: () => onCost(p) },
                         { label: `Hotel & car${(p.stays || []).length ? ` · ${p.stays.length}` : ''}`, run: () => setStaysFor(p.key) },
@@ -7179,7 +7191,7 @@ async function printTrip(plan, status = {}) {
     #print-root .pt-band { background: #111318; color: #F2F3F5; border-radius: 14px; padding: 18px 22px 16px; }
     #print-root .pt-band td { vertical-align: bottom; }
     #print-root .pt-eyebrow { font-size: 7.5pt; letter-spacing: .18em; text-transform: uppercase; color: #9A9EA8; font-weight: 600; }
-    #print-root .pt-band h1 { font-size: 30pt; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; margin-top: 6px; }
+    #print-root .pt-band h1 { color: #F2F3F5 !important; font-size: 30pt; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; margin-top: 6px; }
     #print-root .pt-band h1 i { font-style: normal; color: #6D8EF5; margin: 0 4px; }
     #print-root .pt-sub { color: #C9CCD3; font-size: 10.5pt; margin-top: 3px; }
     #print-root .pt-made { text-align: right; color: #9A9EA8; font-size: 8pt; }
@@ -10469,7 +10481,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
           <div className="pane" hidden={flightMode !== 'arr'}><DeparturesTab dir="arr" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
         </div>
         <div className="pane" hidden={tab !== 'plan'}>
-          <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onShare={shareNow}
+          <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onTravelSite={openTravelNet} onShare={shareNow}
             onCost={p => { setCostRequest({ legs: p.options[0].segments.map(x => ({ from: x.dep, to: x.arr, airline: x.airline || x.flight.slice(0, 2) })), n: Date.now() }); setTab('routes'); window.scrollTo(0, 0); }}
             active={tab === 'plan'} onFlew={logFlights} isFlown={isFlown} onStatus={setHomeStatus}
             onEnableAlerts={settings.autoAlerts === false ? null : async () => {

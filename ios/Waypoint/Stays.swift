@@ -145,7 +145,7 @@ struct TripStays: View {
                 Label(stays.isEmpty ? "Hotel, car & paid flights" : "Hotel, car & flights (\(stays.count) saved)", systemImage: "bed.double")
                     .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).frame(height: 26)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.wp)
         }
         .padding(14)
         .background(Theme.card, in: .rect(cornerRadius: 20))
@@ -195,10 +195,7 @@ struct StaysSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Picker("", selection: $kind) {
-                        Text("Hotel").tag(Stay.Kind.hotel); Text("Rental car").tag(Stay.Kind.car); Text("Flight").tag(Stay.Kind.flight)
-                    }
-                    .pickerStyle(.segmented)
+                    WPSegmented(selection: $kind, items: [(Stay.Kind.hotel, "Hotel"), (.car, "Rental car"), (.flight, "Flight")])
 
                     Panel(title: kind == .hotel ? "Find a hotel" : kind == .car ? "Find a rental car" : "Find a paid flight") {
                         DatePicker(kind.startLabel, selection: $from, displayedComponents: .date)
@@ -210,18 +207,18 @@ struct StaysSheet: View {
                                   systemImage: "magnifyingglass")
                                 .frame(maxWidth: .infinity).frame(height: 28)
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.wpProminent)
                         if kind == .hotel {
                             Button { browsing = bookingURL() } label: {
                                 Label("Search Booking.com", systemImage: "building.2").frame(maxWidth: .infinity).frame(height: 26)
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.wp)
                         }
                         if kind == .flight {
                             Button { browsing = googleFlightsURL() } label: {
                                 Label("Compare on Google Flights", systemImage: "airplane").frame(maxWidth: .infinity).frame(height: 26)
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.wp)
                         }
                         Text(kind == .flight
                              ? "For a paid ticket (a confirmed backup, or when standby looks too tight). It opens inside Waypoint; tap **Save this option** on a fare you like."
@@ -259,7 +256,7 @@ struct StaysSheet: View {
             .navigationTitle("Hotel, car & flights")
             .onAppear { Usage.track("home:stays") }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }.sharedBackgroundVisibility(.hidden) }
             .task { await load() }
             .fullScreenCover(item: Binding(get: { browsing.map { BrowserTarget(url: $0) } }, set: { browsing = $0?.url })) { t in
                 InAppBrowser(start: t.url) { clip in
@@ -411,6 +408,7 @@ struct StaysSheet: View {
             return n
         }
         if let n = clip.name, !n.isEmpty { return PageClip.tidy(n) }
+        if kind == .hotel, let n = clip.pageName { return PageClip.tidy(n) }
         // Checkout pages are titled "Secure booking", "Review and book"… so try the page heading, then the title.
         for candidate in [clip.heading ?? "", clip.title] {
             let t = PageClip.tidy(candidate)
@@ -492,9 +490,9 @@ private struct StayRow: View {
             if !stay.address.isEmpty { Label(stay.address, systemImage: "mappin.and.ellipse").font(.footnote).foregroundStyle(.secondary) }
             if !stay.note.isEmpty { Text(stay.note).font(.footnote).foregroundStyle(.secondary) }
             HStack(spacing: 8) {
-                if !stay.link.isEmpty { Button("Open", action: open).buttonStyle(.glass) }
-                if stay.status == .idea { Button("Choose", action: choose).buttonStyle(.glassProminent) }
-                Button(stay.status == .booked ? "Edit booking" : "Edit", action: edit).buttonStyle(.glass)
+                if !stay.link.isEmpty { Button("Open", action: open).buttonStyle(.wp) }
+                if stay.status == .idea { Button("Choose", action: choose).buttonStyle(.wpProminent) }
+                Button(stay.status == .booked ? "Edit booking" : "Edit", action: edit).buttonStyle(.wp)
                 Spacer()
                 Button(role: .destructive, action: delete) { Image(systemName: "trash") }.buttonStyle(.borderless)
             }
@@ -564,7 +562,7 @@ private struct StayEditor: View {
             .scrollDismissesKeyboard(.interactively)
             .keyboardDone()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         var s = stay
@@ -576,7 +574,7 @@ private struct StayEditor: View {
                         done(s); dismiss()
                     }
                     .disabled(stay.name.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
+                }.sharedBackgroundVisibility(.hidden)
             }
             .onAppear {
                 priceText = stay.price.map { String(Int($0.rounded())) } ?? ""
@@ -659,7 +657,7 @@ struct InAppBrowser: View {
                         }
                         Spacer(minLength: 0)
                         Button("Save") { Haptic.success(); save(found) }
-                            .font(.subheadline.weight(.bold)).buttonStyle(.borderedProminent).tint(Color.accentColor)
+                            .font(.subheadline.weight(.bold)).buttonStyle(.wpProminent).tint(Color.accentColor)
                         Button { page.booking = nil } label: { Image(systemName: "xmark").font(.caption.weight(.bold)) }
                             .foregroundStyle(.secondary).accessibilityLabel("Not now")
                     }
@@ -719,6 +717,10 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     private func remember(_ d: [String: Any]) {
+        // A page showing exactly one address is about one place: keep its name and address.
+        if (d["addrCount"] as? NSNumber)?.intValue == 1 {
+            for k in ["nearAddress", "nearName", "pageName"] { if let v = d[k] as? String, !v.isEmpty { memory[k] = v } }
+        }
         // Only a page about one hotel or car (not a list of search results) is worth remembering.
         guard (d["count"] as? NSNumber)?.intValue == 1 else { return }
         for k in ["name", "address", "airline", "vendor"] {
@@ -797,6 +799,7 @@ struct PageClip {
     let confirmed: Bool     // the page says the booking is done
     let start: String?      // check-in / pick-up date shown on the page (yyyy-MM-dd)
     let end: String?        // check-out / drop-off date
+    let pageName: String?   // the hotel's name as the page shows it (near its address, or its title element)
 
     init(_ d: [String: Any], url: URL, fallbackTitle: String) {
         self.url = url
@@ -819,7 +822,13 @@ struct PageClip {
         vendor = v.isEmpty ? nil : v
         // A car's pick-up place goes where a hotel's address would.
         let pickup = (d["pickup"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let near = (d["nearAddress"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if address.isEmpty && !near.isEmpty { address = near }
         if address.isEmpty && !pickup.isEmpty { address = pickup }
+        let pn = ((d["pageName"] as? String) ?? (d["nearName"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let pn2 = (d["nearName"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // The element named as the hotel's title wins; else the line above the address.
+        pageName = [pn, pn2].first { !$0.isEmpty && !Self.isGeneric($0) }
         let r = (d["ref"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         ref = r.isEmpty ? nil : r
         confirmed = (d["confirmed"] as? Bool) == true && !r.isEmpty
@@ -1000,6 +1009,23 @@ struct PageClip {
         }
         return null;
       }
+      // The hotel as the page shows it: an address line ("5101 W Century Blvd, Inglewood, CA 90304") and the
+      // name just above it (Expedia's checkout and hotel pages publish no structured data for either).
+      var ADDR = /^\d{1,6}[A-Za-z]?\s+[^,]{2,60},\s*[^,]{2,40},\s*([A-Z]{2}\s*\d{5}(-\d{4})?|[A-Za-z .]{2,30}\s+[A-Z0-9]{3,4}\s?[A-Z0-9]{0,4}|[A-Za-z .]{3,30})(,\s*[A-Za-z .]{2,40})?$/;
+      var addrAt = [];
+      for (var ai = 0; ai < lines.length; ai++) if (ADDR.test(lines[ai]) && !/\$/.test(lines[ai])) addrAt.push(ai);
+      out.addrCount = addrAt.length;
+      if (addrAt.length) {
+        var at = addrAt[0];
+        out.nearAddress = lines[at];
+        for (var ni = at - 1; ni >= Math.max(0, at - 4); ni--) {
+          var cand = lines[ni];
+          if (cand.length < 4 || cand.length > 120 || /^\d+(\.\d)?\s*(\/\s*10)?$/.test(cand) || /\$|reviews?|rating|out of|^\d+\s*\/\s*\d+$|^(photos?|gallery|share|save)$/i.test(cand)) continue;
+          out.nearName = cand; break;
+        }
+      }
+      var titled = document.querySelector('[data-stid="content-hotel-title"] h1, [data-stid="content-hotel-title"], h1[data-stid], [data-testid="property-name"], #hp_hotel_name, h2.pp-header__title');
+      if (titled && titled.innerText) out.pageName = titled.innerText.trim().split('\n')[0].slice(0, 120);
       out.start = dateAfter(/^(check-?in|pick-?up)\b/i);
       out.end = dateAfter(/^(check-?out|drop-?off)\b/i);
       return JSON.stringify(out);

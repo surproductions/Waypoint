@@ -90,13 +90,23 @@ struct FlightPeekSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.top, 14)
-            Button(action: onLoads) {
-                Text("Check loads").font(.headline).foregroundStyle(.white)
-                    .frame(maxWidth: .infinity).frame(height: 52)
-                    .background(Color(red: 0.176, green: 0.357, blue: 0.890), in: .rect(cornerRadius: 12))
+            HStack(spacing: 10) {
+                Button { TravelSite.open(seg) } label: {
+                    Text("Check loads").font(.headline).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).frame(height: 52)
+                        .background(Color(red: 0.176, green: 0.357, blue: 0.890), in: .rect(cornerRadius: 12))
+                }
+                .buttonStyle(PressStyle(scale: 0.97))
+                Button(action: onLoads) {
+                    Text("Details").font(.headline).foregroundStyle(ink)
+                        .padding(.horizontal, 20).frame(height: 52)
+                        .background(Color.white.opacity(0.1), in: .rect(cornerRadius: 12))
+                }
+                .buttonStyle(PressStyle(scale: 0.97))
             }
-            .buttonStyle(PressStyle(scale: 0.97))
             .padding(.top, 22)
+            Text("Check loads copies \(seg.flight) and opens your employee travel site.")
+                .font(.footnote).foregroundStyle(dim).padding(.top, 8)
         }
         .foregroundStyle(ink)
         .padding(.horizontal, 22).padding(.top, 26)
@@ -119,6 +129,24 @@ struct FlightPeekSheet: View {
         case .info: return Color(red: 0.56, green: 0.69, blue: 1)
         case .muted: return dim
         }
+    }
+}
+
+/// "Check loads": copy the flight number and open the person's employee travel site (Settings; blank = Delta's),
+/// where they search the route and day. Waypoint never reads that site.
+enum TravelSite {
+    @MainActor
+    static func open(_ s: Segment) {
+        Usage.track("loads:check")
+        UIPasteboard.general.string = s.flight
+        let saved = UserDefaults.standard.string(forKey: "wp.loadsUrl") ?? ""
+        if let url = URL(string: saved.isEmpty ? "https://travelnet.delta.com/user" : saved) { UIApplication.shared.open(url) }
+    }
+    /// The flight to check: the first one in the trip that hasn't left yet, else the first choice's first.
+    static func next(in plan: Plan) -> Segment? {
+        let now = Date().timeIntervalSince1970 * 1000
+        let firsts = plan.options.compactMap(\.segments.first)
+        return firsts.first { ($0.depAbs ?? .infinity) > now } ?? firsts.first
     }
 }
 

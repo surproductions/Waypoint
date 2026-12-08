@@ -146,11 +146,11 @@ struct FeedbackSheet: View {
             .navigationTitle("Send feedback")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(sent ? "Done" : "Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(sent ? "Done" : "Cancel") { dismiss() } }.sharedBackgroundVisibility(.hidden)
                 if !sent {
                     ToolbarItem(placement: .confirmationAction) {
                         Button(busy ? "Sending…" : "Send") { Task { await send() } }.disabled(busy || !ready)
-                    }
+                    }.sharedBackgroundVisibility(.hidden)
                 }
             }
         }
@@ -190,8 +190,8 @@ struct FeedbackSheet: View {
             Text("Your message went to the admin. If you asked a question, they'll reply by email.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
             HStack(spacing: 12) {
-                Button("Send another") { withAnimation { sent = false } }.buttonStyle(.bordered)
-                Button("Done") { dismiss() }.buttonStyle(.borderedProminent)
+                Button("Send another") { withAnimation { sent = false } }.buttonStyle(.wp)
+                Button("Done") { dismiss() }.buttonStyle(.wpProminent)
             }
             .padding(.top, 8)
         }
@@ -243,9 +243,9 @@ struct SurveySheet: View {
             .navigationTitle("Help shape Waypoint")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(phase == "sent" ? "Done" : "Close") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(phase == "sent" ? "Done" : "Close") { dismiss() } }.sharedBackgroundVisibility(.hidden)
                 if phase == "open" {
-                    ToolbarItem(placement: .confirmationAction) { Button(busy ? "Sending…" : "Send") { Task { await send() } }.disabled(busy) }
+                    ToolbarItem(placement: .confirmationAction) { Button(busy ? "Sending…" : "Send") { Task { await send() } }.disabled(busy) }.sharedBackgroundVisibility(.hidden)
                 }
             }
         }
@@ -334,7 +334,7 @@ struct SurveySheet: View {
             Text("Thanks, that really helps.").font(.title2.weight(.bold))
             Text("Your answers are in. You can change them any time while the survey is open.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
-            Button("Done") { dismiss() }.buttonStyle(.borderedProminent).padding(.top, 8)
+            Button("Done") { dismiss() }.buttonStyle(.wpProminent).padding(.top, 8)
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -415,7 +415,7 @@ struct BetaWelcome: View {
                 Text("Some things will break; that's what the beta is for. To learn what to improve, Waypoint counts which features get used (like \"searched routes\"), never what you searched or who did it.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button { dismiss() } label: { Text("Let's go").font(.headline).frame(maxWidth: .infinity).frame(height: 30) }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.wpProminent)
             }
             .padding(24)
         }

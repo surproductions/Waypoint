@@ -271,7 +271,7 @@ struct SettingsView: View {
                 HStack(spacing: 8) {
                     TextField("Your name", text: $name).submitLabel(.done).onSubmit { Task { await rename() } }.fieldBox()
                     if name.trimmingCharacters(in: .whitespaces) != (app.user?.name ?? "") && !name.isEmpty {
-                        Button("Save") { Task { await rename() } }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                        Button("Save") { Task { await rename() } }.buttonStyle(.wpProminent).buttonBorderShape(.capsule)
                     }
                 }
             }

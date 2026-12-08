@@ -170,10 +170,10 @@ enum TripPDF {
         body{font-family:-apple-system,Helvetica,sans-serif;font-size:10pt;line-height:1.4;color:#14161B;margin:0}
         table{width:100%;border-collapse:collapse}td{padding:0;vertical-align:top}
         h1,h2{margin:0}
-        .band{background:#111318;color:#F2F3F5;border-radius:14px;padding:18px 22px 16px}
+        .band,.band td{background:#111318;color:#F2F3F5}.band{border-radius:14px;padding:18px 22px 16px}
         .band td{vertical-align:bottom}
         .eyebrow{font-size:7.5pt;letter-spacing:.18em;text-transform:uppercase;color:#9A9EA8;font-weight:600}
-        h1{font-size:30pt;font-weight:800;letter-spacing:-.02em;line-height:1.1;margin-top:6px}
+        h1{font-size:30pt;font-weight:800;letter-spacing:-.02em;line-height:1.1;margin-top:6px;color:#F2F3F5}
         h1 i{font-style:normal;color:#6D8EF5;margin:0 4px}
         .sub{color:#C9CCD3;font-size:10.5pt;margin-top:3px}
         .made{text-align:right;color:#9A9EA8;font-size:8pt}
