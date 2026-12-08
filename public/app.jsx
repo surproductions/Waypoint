@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.181';
+const APP_VERSION = '2026-10-03.182';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -7015,6 +7015,7 @@ function TripStaysSheet({ plan, onChange, onClose }) {
             <button type="button" className="secondary wide" onClick={() => setEdit(blank())}><InlineIcon name="plus" /> Save an option</button>
             <p className="hint">Found one you like? Copy its link and total price, then Save an option. The website can't read other sites' pages, so type or paste the details; the iPhone app can save them from the page itself.</p>
             {shown.length > 0 && <h3 className="stays-h">Saved on this trip</h3>}
+            <StayTotal stays={stays} />
             {shown.map(st => (
               <div key={st.id} className={`stay-row${st.status !== 'idea' ? ' picked' : ''}`}>
                 <div className="stay-head">
@@ -7178,7 +7179,7 @@ async function printTrip(plan, status = {}) {
   const checks = [...CHECK_DEFAULTS.filter(i => !i.abroad || abroad), ...(plan.checklist?.custom || [])];
   const half = Math.ceil(checks.length / 2);
   const checkCol = list => list.map(i => `<div class="pt-chk"><span class="pt-box${done[i.id] ? ' pt-on' : ''}">${done[i.id] ? '✓' : ''}</span>${e(i.text)}</div>`).join('');
-  const total = picked.reduce((n, x) => n + (x.price || 0), 0);
+  const paid = stayTotals(stays);
   const chosen = k => picked.find(x => x.kind === k);
   const made = new Date().toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: !window.__wp24 });
   const html = `
@@ -7242,6 +7243,12 @@ async function printTrip(plan, status = {}) {
     #print-root .pt-ideas th { text-align: left; font-size: 6.8pt; letter-spacing: .14em; text-transform: uppercase; color: #8A8F99; padding: 0 8px 5px 0; }
     #print-root .pt-ideas td { padding: 6px 8px 6px 0; border-top: 1px solid #EEF0F3; font-size: 9pt; }
     #print-root .pt-ideas .pt-r { text-align: right; padding-right: 0; font-weight: 700; }
+    #print-root .pt-paid { margin-top: 10px; border: 1px solid #E3E4E8; border-radius: 10px; border-collapse: separate; border-spacing: 0; overflow: hidden; }
+    #print-root .pt-paid td { padding: 7px 12px; border-top: 1px solid #EEF0F3; }
+    #print-root .pt-paid tr:first-child td { border-top: 0; }
+    #print-root .pt-paid .pt-r { text-align: right; font-weight: 600; }
+    #print-root .pt-paid .pt-tot td { font-weight: 700; font-size: 11.5pt; background: #F6F7F9; }
+    #print-root .pt-paid .pt-more td { color: #6B707A; }
     #print-root .pt-chk { padding: 3px 0; font-size: 9.5pt; break-inside: avoid; }
     #print-root .pt-box { display: inline-block; width: 12px; height: 12px; border: 1.3px solid #8A8F99; border-radius: 3px; margin-right: 8px; vertical-align: -2px; text-align: center; font-size: 8pt; line-height: 10px; color: #fff; }
     #print-root .pt-box.pt-on { background: #14161B; border-color: #14161B; }
@@ -7259,11 +7266,12 @@ async function printTrip(plan, status = {}) {
     <td><span class="pt-lab">First choice</span><b>${e(first.map(x => x.flight).join(' + ') || '—')}</b><small>${a ? `${e(tm(a.time) || '')} from ${e(a.dep)}` : ''}</small></td>
     <td><span class="pt-lab">Backups</span><b>${plan.options.length - 1 || 'None'}</b><small>${plan.options.length === 2 ? 'other way there' : plan.options.length > 2 ? 'other ways there' : 'none saved'}</small></td>
     <td><span class="pt-lab">Stay</span><b>${e(chosen('hotel')?.name || '—')}</b><small>${chosen('car') ? e(chosen('car').name) : 'No car'}</small></td>
-    <td><span class="pt-lab">Booked and chosen</span><b>${total ? e(money(total)) : '—'}</b><small>${picked.length} item${picked.length === 1 ? '' : 's'}</small></td>
+    <td><span class="pt-lab">Paid so far</span><b>${paid.paid ? e(money(paid.paid)) : '—'}</b><small>${paid.chosen ? `+ ${e(money(paid.chosen))} chosen` : `${picked.filter(x => x.status === 'booked').length} booked`}</small></td>
   </tr></table>
   <h2 class="pt-h">Flights</h2>
   ${plan.options.map(option).join('')}
   ${picked.length ? `<h2 class="pt-h">Reservations</h2>${picked.map(stayCard).join('')}` : ''}
+  ${paid.empty ? '' : `<table class="pt-paid">${paid.parts.map(([k, v]) => `<tr><td>${e(STAY_TOTAL_NAME[k])}</td><td class="pt-r">${e(money(v))}</td></tr>`).join('')}<tr class="pt-tot"><td>Paid so far</td><td class="pt-r">${e(money(paid.paid))}</td></tr>${paid.chosen ? `<tr class="pt-more"><td>Chosen, not booked yet</td><td class="pt-r">${e(money(paid.chosen))}</td></tr><tr class="pt-tot"><td>All together</td><td class="pt-r">${e(money(paid.paid + paid.chosen))}</td></tr>` : ''}</table>`}
   ${ideas.length ? `<h2 class="pt-h">Other options compared</h2><table class="pt-ideas"><tr><th>Type</th><th>Option</th><th>Dates</th><th class="pt-r">Price</th></tr>${ideas.map(x => `<tr><td>${e(STAY_KIND[x.kind] || '')}</td><td><b>${e(x.name || '—')}</b></td><td>${e(x.from === x.to || x.kind === 'flight' ? fmtDay(x.from) : `${fmtDay(x.from)} – ${fmtDay(x.to)}`)}</td><td class="pt-r">${x.price != null ? e(money(x.price)) : '—'}</td></tr>`).join('')}</table>` : ''}
   ${checks.length ? `<h2 class="pt-h">Checklist</h2><table><tr><td style="width:50%">${checkCol(checks.slice(0, half))}</td><td>${checkCol(checks.slice(half))}</td></tr></table>` : ''}
   ${plan.notes ? `<h2 class="pt-h">Notes</h2><p class="pt-notes">${e(plan.notes)}</p>` : ''}
@@ -7286,6 +7294,30 @@ async function printTrip(plan, status = {}) {
 // Hotel, rental car and paid flights saved on the trip in the iPhone app: booked and chosen ones first,
 // other options people were comparing after.
 const STAY_KIND = { hotel: 'Hotel', car: 'Rental car', flight: 'Paid flight' };
+// What the trip's bookings add up to: booked (bought) ones by kind, plus chosen ones not booked yet.
+const STAY_TOTAL_NAME = { hotel: 'Hotel', car: 'Rental car', flight: 'Flights' };
+function stayTotals(stays) {
+  const booked = (stays || []).filter(s => s.status === 'booked');
+  const sum = l => l.reduce((n, s) => n + (Number(s.price) || 0), 0);
+  const parts = ['hotel', 'car', 'flight'].map(k => [k, sum(booked.filter(s => s.kind === k))]).filter(([, v]) => v > 0);
+  const paid = sum(booked), chosen = sum((stays || []).filter(s => s.status === 'chosen'));
+  return { parts, paid, chosen, unpriced: booked.filter(s => s.price == null).length, empty: !paid && !chosen };
+}
+function StayTotal({ stays }) {
+  const t = stayTotals(stays);
+  if (t.empty) return null;
+  const money = n => `$${Math.round(n).toLocaleString()}`;
+  return (
+    <div className="stay-total">
+      <div className="stay-total-head"><span className="lbl">Paid so far</span><b>{money(t.paid)}</b></div>
+      {(t.parts.length > 1 || (t.parts.length === 1 && t.chosen > 0)) ? t.parts.map(([k, v]) => (
+        <div key={k} className="stay-total-row"><span>{STAY_TOTAL_NAME[k]}</span><b>{money(v)}</b></div>
+      )) : t.parts.length === 1 && <div className="meta-line">{STAY_TOTAL_NAME[t.parts[0][0]]}</div>}
+      {t.chosen > 0 && <div className="meta-line">Plus {money(t.chosen)} chosen but not booked yet: {money(t.paid + t.chosen)} in all.</div>}
+      {t.unpriced > 0 && <div className="meta-line">{t.unpriced} booking{t.unpriced === 1 ? ' has' : 's have'} no price yet. Edit it to add the total.</div>}
+    </div>
+  );
+}
 function SharedStays({ stays }) {
   if (!stays.length) return null;
   const money = n => `$${Math.round(n).toLocaleString()}`;
@@ -7311,6 +7343,7 @@ function SharedStays({ stays }) {
     <section className="panel shared-stays">
       <h2>Hotel, car and flights</h2>
       {main.length ? main.map(card) : <p className="meta-line">Nothing chosen or booked yet.</p>}
+      <StayTotal stays={stays} />
       {ideas.length > 0 && (
         <details>
           <summary>Other options being compared ({ideas.length})</summary>

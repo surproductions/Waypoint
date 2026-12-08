@@ -66,6 +66,62 @@ struct Stay: Identifiable, Hashable {
     }
 }
 
+/// What the trip's bookings add up to: booked (bought) ones by kind, plus chosen ones not booked yet.
+struct StayTotals {
+    let parts: [(kind: Stay.Kind, amount: Double)]
+    let paid: Double
+    let chosen: Double
+    let unpriced: Int
+    init(_ stays: [Stay]) {
+        let booked = stays.filter { $0.status == .booked }
+        parts = Stay.Kind.allCases.compactMap { k in
+            let v = booked.filter { $0.kind == k }.compactMap(\.price).reduce(0, +)
+            return v > 0 ? (k, v) : nil
+        }
+        paid = booked.compactMap(\.price).reduce(0, +)
+        chosen = stays.filter { $0.status == .chosen }.compactMap(\.price).reduce(0, +)
+        unpriced = booked.filter { $0.price == nil }.count
+    }
+    var isEmpty: Bool { paid == 0 && chosen == 0 }
+    static func money(_ v: Double) -> String { "$" + Int(v.rounded()).formatted() }
+    static func name(_ k: Stay.Kind) -> String { k == .hotel ? "Hotel" : k == .car ? "Rental car" : "Flights" }
+}
+
+/// "Paid so far": the booked hotel, car and flights with their total.
+struct StayTotalCard: View {
+    let totals: StayTotals
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("PAID SO FAR").font(.system(size: 11.5, weight: .bold)).tracking(1.2).foregroundStyle(Theme.ink2)
+                Spacer()
+                Text(StayTotals.money(totals.paid)).font(.system(size: 22, weight: .bold)).monospacedDigit()
+            }
+            if totals.parts.count > 1 || (totals.parts.count == 1 && totals.chosen > 0) {
+                ForEach(totals.parts, id: \.kind) { p in
+                    HStack {
+                        Label(StayTotals.name(p.kind), systemImage: p.kind.icon).font(.subheadline).foregroundStyle(Theme.ink2)
+                        Spacer()
+                        Text(StayTotals.money(p.amount)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    }
+                }
+            } else if let p = totals.parts.first {
+                Text(StayTotals.name(p.kind)).font(.caption).foregroundStyle(Theme.ink2)
+            }
+            if totals.chosen > 0 {
+                Text("Plus \(StayTotals.money(totals.chosen)) chosen but not booked yet: \(StayTotals.money(totals.paid + totals.chosen)) in all.")
+                    .font(.caption).foregroundStyle(Theme.ink2)
+            }
+            if totals.unpriced > 0 {
+                Text("\(totals.unpriced) booking\(totals.unpriced == 1 ? " has" : "s have") no price yet. Edit it to add the total.")
+                    .font(.caption).foregroundStyle(Theme.ink2)
+            }
+        }
+        .padding(12)
+        .background(Theme.sunken, in: .rect(cornerRadius: 14))
+    }
+}
+
 /// Reads and writes one trip in the synced Home list, keeping every field the app doesn't know about.
 enum HomeSync {
     static func plans() async throws -> [[String: Any]] {
@@ -141,6 +197,8 @@ struct TripStays: View {
                         .foregroundStyle(s.status == .booked ? Theme.ok : Theme.warn)
                 }
             }
+            let totals = StayTotals(stays)
+            if !totals.isEmpty { StayTotalCard(totals: totals) }
             Button { open = true } label: {
                 Label(stays.isEmpty ? "Hotel, car & paid flights" : "Hotel, car & flights (\(stays.count) saved)", systemImage: "bed.double")
                     .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).frame(height: 26)
@@ -231,6 +289,7 @@ struct StaysSheet: View {
                     }
 
                     if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                    if !StayTotals(stays).isEmpty { StayTotalCard(totals: StayTotals(stays)) }
 
                     if shown.isEmpty {
                         Text("No \(kind.noun)s saved yet.").font(.subheadline).foregroundStyle(.secondary)

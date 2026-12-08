@@ -1997,6 +1997,11 @@ html.vt .fl-sheet { animation: none; }
 .stay-links a { flex: 1; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .stays-sheet .wide { width: 100%; }
 .stays-h { font-size: 16px; margin: 18px 0 4px; }
+.stay-total { background: var(--field); border-radius: 14px; padding: 12px 14px; margin: 10px 0; display: grid; gap: 5px; }
+.stay-total-head { display: flex; align-items: baseline; justify-content: space-between; }
+.stay-total-head b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.stay-total-row { display: flex; justify-content: space-between; font-size: 15px; color: var(--ink-2, inherit); }
+.stay-total-row b { color: var(--ink); font-variant-numeric: tabular-nums; }
 .stay-row { padding: 12px 0; border-top: 1px solid var(--rule); display: grid; gap: 3px; }
 .stay-row.picked .stay-name { color: var(--airway); }
 .stay-price { margin-left: auto; font-size: 17px; }

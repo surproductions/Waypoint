@@ -131,7 +131,6 @@ enum TripPDF {
         let a = first.first, z = first.last
         let picked = stays.filter { $0.status != .idea }.sorted { $0.from < $1.from }
         let ideas = stays.filter { $0.status == .idea }.sorted { ($0.price ?? .infinity) < ($1.price ?? .infinity) }
-        let total = picked.compactMap(\.price).reduce(0, +)
         let hotel = picked.first { $0.kind == .hotel }, car = picked.first { $0.kind == .car }
         let backups = plan.options.count - 1
         let made = Date().formatted(date: .abbreviated, time: .shortened)
@@ -150,12 +149,22 @@ enum TripPDF {
         body += cell("First choice", first.map(\.flight).joined(separator: " + "), a.map { "\($0.time.map { Clock.show($0) } ?? "") from \($0.dep)" } ?? "")
         body += cell("Backups", backups > 0 ? "\(backups)" : "None", backups == 1 ? "other way there" : backups > 1 ? "other ways there" : "none saved")
         body += cell("Stay", hotel?.name ?? "—", car?.name ?? "No car")
-        body += cell("Booked and chosen", total > 0 ? money(total) : "—", "\(picked.count) item\(picked.count == 1 ? "" : "s")")
+        let paidTotals = StayTotals(stays)
+        body += cell("Paid so far", paidTotals.paid > 0 ? money(paidTotals.paid) : "—",
+                     paidTotals.chosen > 0 ? "+ \(money(paidTotals.chosen)) chosen" : "\(picked.filter { $0.status == .booked }.count) booked")
         body += "</tr></table>"
 
         body += "<h2>Flights</h2>"
         body += plan.options.enumerated().map { optionBlock($0.element, index: $0.offset, count: plan.options.count, cities: cities) }.joined()
         if !picked.isEmpty { body += "<h2>Reservations</h2>" + picked.map(stayBlock).joined() }
+        let totals = StayTotals(stays)
+        if !totals.isEmpty {
+            body += "<table class=paid>"
+            for p in totals.parts { body += "<tr><td>\(StayTotals.name(p.kind))</td><td class=r>\(money(p.amount))</td></tr>" }
+            body += "<tr class=tot><td>Paid so far</td><td class=r>\(money(totals.paid))</td></tr>"
+            if totals.chosen > 0 { body += "<tr class=more><td>Chosen, not booked yet</td><td class=r>\(money(totals.chosen))</td></tr><tr class=tot><td>All together</td><td class=r>\(money(totals.paid + totals.chosen))</td></tr>" }
+            body += "</table>"
+        }
         if !ideas.isEmpty {
             body += "<h2>Other options compared</h2><table class=ideas><tr><th>Type</th><th>Option</th><th>Dates</th><th class=r>Price</th></tr>"
             for s in ideas {
@@ -170,6 +179,9 @@ enum TripPDF {
         body{font-family:-apple-system,Helvetica,sans-serif;font-size:10pt;line-height:1.4;color:#14161B;margin:0}
         table{width:100%;border-collapse:collapse}td{padding:0;vertical-align:top}
         h1,h2{margin:0}
+        .paid{margin-top:10px;border:1px solid #E3E4E8;border-radius:10px}.paid td{padding:7px 12px;border-top:1px solid #EEF0F3}
+        .paid tr:first-child td{border-top:0}.paid .r{text-align:right;font-weight:600}
+        .paid .tot td{font-weight:700;font-size:11.5pt;background:#F6F7F9}.paid .more td{color:#6B707A}
         .band,.band td{background:#111318;color:#F2F3F5}.band{border-radius:14px;padding:18px 22px 16px}
         .band td{vertical-align:bottom}
         .eyebrow{font-size:7.5pt;letter-spacing:.18em;text-transform:uppercase;color:#9A9EA8;font-weight:600}

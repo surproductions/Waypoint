@@ -725,6 +725,10 @@ iPhone (often saved to the Home Screen).
   Booking.com hp_hotel_name / pp-header__title); hotels prefer JSON-LD name, then pageName; pages with one address are
   remembered for the checkout page. The PDF header h1 sets its own light colour (UIMarkupTextPrintFormatter didn't
   inherit it).
+- Paid so far (Dec 2026): what a trip's booked stays (status booked = bought) add up to, by kind (Hotel / Rental car /
+  Flights), plus chosen-not-booked as "Plus $N chosen … in all" and a note for bookings without a price. Website
+  stayTotals + StayTotal (TripStaysSheet, SharedStays, printTrip's .pt-paid table and the "Paid so far" summary cell);
+  app StayTotals + StayTotalCard (Stays.swift: TripStays card on Home, StaysSheet) and TripPDF (.paid table, summary cell).
 - Trip PDF (Dec 2026, printTrip on the website and TripPDF.html in the app, same design): dark #111318 header band
   ("Trip itinerary", big DEP → ARR, cities and dates, WAYPOINT + made-at), a 4-column summary with thin dividers, a card
   per plan (first choice outlined in ink, badge "Plan A · First choice") with boarding-pass rows (flight/airline/date,
