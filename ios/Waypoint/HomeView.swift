@@ -5,6 +5,8 @@ import SwiftUI
 struct MainView: View {
     @EnvironmentObject private var app: AppState
     @State private var askNotifications = false
+    /// The dock and flight bar step aside while the keyboard is up, so they never sit on top of a search box.
+    @State private var keyboardUp = false
 
     /// The flight bar shows from 24 h before Home's next first-choice flight until it lands, on every tab but Home.
     private var barSeg: Segment? {
@@ -28,9 +30,9 @@ struct MainView: View {
         // The Departure dock (the website's tab bar) instead of the system one: room for it under every screen,
         // the dock itself stays at the bottom (the keyboard covers it rather than pushing it up).
         .background(TabBarHider())
-        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: barSeg == nil ? 66 : 124) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: keyboardUp ? 0 : barSeg == nil ? 66 : 124) }
         .overlay(alignment: .bottom) {
-            if !app.hideDock {
+            if !app.hideDock && !keyboardUp {
                 VStack(spacing: 8) {
                     if let s = barSeg {
                         DockFlightBar(seg: s) { app.openFlight = s.ref; app.tab = .flights }
@@ -40,6 +42,12 @@ struct MainView: View {
                 }
                 .ignoresSafeArea(.keyboard).transition(.move(edge: .bottom).combined(with: .opacity))
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.2)) { keyboardUp = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            withAnimation(.wpSpring) { keyboardUp = false }
         }
         .sheet(isPresented: $askNotifications) { NotificationPrompt() }
         // Feature counts: the tab that's showing (named like the website's tabs).
@@ -920,37 +928,45 @@ struct InboxView: View {
     @State private var deleting: InboxItem?
     @State private var confirmClear = false
 
+    /// Waypoint's own look (not a stock list): title on the page colour, "New" and "Earlier" cards, each row with an
+    /// icon for what it's about (gate, delay, landed, answer…), a short time and a blue dot while unread.
     var body: some View {
         NavigationStack {
-            List {
-                if loaded && items.isEmpty {
-                    Text("Nothing yet. Answers to your requests and alerts about your flights show up here.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(items) { n in
-                    Button {
-                        Task {
-                            let _: Empty? = try? await API.shared.send("api/inbox/read", body: ["id": n.id])
-                            dismiss()
-                            app.open(n.url)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Notifications").font(.system(size: 30, weight: .semibold))
+                            Text(subtitle).font(.subheadline).foregroundStyle(Theme.ink2)
                         }
-                    } label: {
-                        HStack(alignment: .top, spacing: 10) {
-                            Circle().fill(n.read ? Color.clear : Color.accentColor).frame(width: 8, height: 8).padding(.top, 6)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(n.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                                if !n.body.isEmpty { Text(n.body).font(.subheadline).foregroundStyle(.secondary) }
-                                Text(Date(timeIntervalSince1970: n.at / 1000), style: .relative).font(.caption).foregroundStyle(.tertiary)
+                        Spacer()
+                        if items.contains(where: { !$0.read }) {
+                            Button("Mark all read") {
+                                Task { let _: Empty? = try? await API.shared.send("api/inbox/read", body: ["id": "all"]); await load() }
                             }
+                            .font(.subheadline.weight(.semibold))
                         }
                     }
-                    .swipeActions {
-                        Button(role: .destructive) { deleting = n } label: { Label("Delete", systemImage: "trash") }
+                    if loaded && items.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: "bell").font(.system(size: 30)).foregroundStyle(.tertiary)
+                            Text("You're all caught up").font(.headline)
+                            Text("Answers to your requests and alerts about your flights show up here.")
+                                .font(.subheadline).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 40)
+                    }
+                    let fresh = items.filter { !$0.read }, old = items.filter(\.read)
+                    if !fresh.isEmpty { section("New", fresh) }
+                    if !old.isEmpty { section("Earlier", old) }
+                    if !items.isEmpty {
+                        Text("Press and hold one to delete it.").font(.caption).foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity)
                     }
                 }
+                .padding(.horizontal, 16).padding(.bottom, 30)
             }
-            .navigationTitle("Notifications")
-            .navigationBarTitleDisplayMode(.inline)
+            .background(Theme.background.ignoresSafeArea())
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -969,7 +985,7 @@ struct InboxView: View {
                 Button("Delete", role: .destructive) {
                     Task {
                         let _: Empty? = try? await API.shared.send("api/inbox/\(n.id)", method: "DELETE")
-                        items.removeAll { $0.id == n.id }
+                        withAnimation(.wpSpring) { items.removeAll { $0.id == n.id } }
                     }
                 }
                 Button("Cancel", role: .cancel) {}
@@ -981,6 +997,87 @@ struct InboxView: View {
                 Button("Cancel", role: .cancel) {}
             }
         }
+    }
+
+    private var subtitle: String {
+        let n = items.filter { !$0.read }.count
+        return n == 0 ? "Nothing new" : "\(n) new"
+    }
+
+    private func section(_ title: String, _ list: [InboxItem]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased()).font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.horizontal, 4)
+            VStack(spacing: 0) {
+                ForEach(Array(list.enumerated()), id: \.element.id) { i, n in
+                    if i > 0 { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 66) }
+                    row(n)
+                }
+            }
+            .background(Theme.card, in: .rect(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.cardLine))
+            .shadow(color: Theme.shadow, radius: 8, y: 3)
+        }
+    }
+
+    private func row(_ n: InboxItem) -> some View {
+        let look = Self.look(n)
+        return Button {
+            Task {
+                let _: Empty? = try? await API.shared.send("api/inbox/read", body: ["id": n.id])
+                dismiss()
+                app.open(n.url)
+            }
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: look.icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(look.tint)
+                    .frame(width: 38, height: 38).background(look.tint.opacity(0.14), in: .rect(cornerRadius: 11))
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(n.title).font(.system(size: 16, weight: n.read ? .medium : .semibold)).foregroundStyle(.primary).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(Self.ago(n.at)).font(.caption).foregroundStyle(.tertiary).monospacedDigit()
+                        if !n.read { Circle().fill(Color.accentColor).frame(width: 8, height: 8) }
+                    }
+                    if !n.body.isEmpty {
+                        Text(n.body).font(.subheadline).foregroundStyle(Theme.ink2).multilineTextAlignment(.leading).lineLimit(3)
+                    }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) { deleting = n } label: { Label("Delete", systemImage: "trash") }
+        }
+    }
+
+    /// An icon and colour for what the notification is about, read from its kind and words.
+    static func look(_ n: InboxItem) -> (icon: String, tint: Color) {
+        let t = (n.title + " " + n.body).lowercased()
+        if t.contains("cancel") { return ("xmark.octagon.fill", Theme.bad) }
+        if t.contains("missed connection") || t.contains("tight connection") { return ("exclamationmark.triangle.fill", Theme.warn) }
+        if t.contains("delay") || t.contains("late") { return ("clock.fill", Theme.warn) }
+        if t.contains("gate") { return ("door.left.hand.open", Color.accentColor) }
+        if t.contains("landed") || t.contains("arrived") { return ("airplane.arrival", Theme.ok) }
+        if t.contains("took off") || t.contains("departed") || t.contains("in the air") { return ("airplane.departure", Color.accentColor) }
+        switch n.kind {
+        case "answer", "request": return ("bubble.left.and.bubble.right.fill", Color.accentColor)
+        case "news": return ("star.fill", Theme.warn)
+        case "support": return ("questionmark.bubble.fill", Color.accentColor)
+        case "feedback": return ("text.bubble.fill", Color.accentColor)
+        case "admin": return ("gauge.with.dots.needle.67percent", Theme.warn)
+        default: return ("bell.fill", Color.accentColor)
+        }
+    }
+
+    /// "now", "5m", "3h", "2d".
+    static func ago(_ ms: Double) -> String {
+        let s = max(0, Date().timeIntervalSince1970 - ms / 1000)
+        if s < 60 { return "now" }
+        if s < 3600 { return "\(Int(s / 60))m" }
+        if s < 86400 { return "\(Int(s / 3600))h" }
+        return "\(Int(s / 86400))d"
     }
 
     private func load() async {

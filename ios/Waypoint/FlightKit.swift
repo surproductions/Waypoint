@@ -369,11 +369,13 @@ struct InboxItem: Decodable, Identifiable, Hashable {
     let url: String
     let at: Double
     let read: Bool
-    enum CodingKeys: String, CodingKey { case id, title, body, url, at, read }
+    let kind: String
+    enum CodingKeys: String, CodingKey { case id, title, body, url, at, read, kind }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.str(.id) ?? UUID().uuidString; title = c.str(.title) ?? ""; body = c.str(.body) ?? ""
         url = c.str(.url) ?? "/"; at = c.num(.at) ?? 0; read = c.bool(.read)
+        kind = c.str(.kind) ?? "info"
     }
 }
 

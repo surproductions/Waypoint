@@ -598,25 +598,42 @@ struct FlightExtras: View {
     private var future: Bool { leg.depAbs.map { $0 > Date().timeIntervalSince1970 * 1000 } ?? true }
     private var k: String { "\(ref.flight)|\(ref.date)" }
 
+    /// Lock Screen tracking, Add to Home and the seat map belong to the flight screen; it hands them in so all the
+    /// small actions sit in one row of four (the rest under More) instead of a stack of wide buttons.
+    var tracking = false
+    var onTrack: (() -> Void)?
+    var onAdd: (() -> Void)?
+    var seatMap: (() -> Void)?
+
     var body: some View {
-        Panel {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                small(flown ? "Flown" : "I flew this", flown ? "checkmark.seal.fill" : "checkmark.seal") { Task { await flew() } }
+                if let onTrack, future {
+                    chip(tracking ? "Tracking" : "Lock Screen", tracking ? "iphone.badge.checkmark" : "iphone.badge.play", on: tracking, onTrack)
+                }
+                if let onAdd { chip("Add to Home", "plus", onAdd) }
                 if future {
-                    small(alertOn ? "Alerts on" : "Alert me", alertOn ? "bell.fill" : "bell") { Task { await toggleAlert() } }
-                    small("Remind me", "calendar.badge.plus") { remind() }
+                    chip(alertOn ? "Alerts on" : "Alert me", alertOn ? "bell.fill" : "bell", on: alertOn) { Task { await toggleAlert() } }
+                } else {
+                    chip(flown ? "Flown" : "I flew this", flown ? "checkmark.seal.fill" : "checkmark.seal", on: flown) { Task { await flew() } }
                 }
-            }
-            if future {
-                if let p = price { priceView(p) } else {
-                    Button { Task { await checkPrice() } } label: {
-                        Label(priceBusy ? "Checking…" : "Check live price", systemImage: "dollarsign.circle")
-                            .frame(maxWidth: .infinity).frame(height: 28)
+                Menu {
+                    if future {
+                        Button { Task { await flew() } } label: { Label(flown ? "In My flights" : "I flew this", systemImage: "checkmark.seal") }
+                        Button { remind() } label: { Label("Remind me (calendar)", systemImage: "calendar.badge.plus") }
+                        if let seatMap { Button(action: seatMap) { Label("See the seat map", systemImage: "square.grid.3x3") } }
+                        Button { Task { await checkPrice() } } label: { Label("Check live price", systemImage: "dollarsign.circle") }
+                    } else {
+                        Button { remind() } label: { Label("Remind me (calendar)", systemImage: "calendar.badge.plus") }
                     }
-                    .buttonStyle(.glass).disabled(priceBusy)
+                } label: {
+                    chipFace("More", "ellipsis", on: false)
                 }
-                if let priceError { Text(priceError).font(.footnote).foregroundStyle(.secondary) }
+                .buttonStyle(PressStyle(scale: 0.95))
             }
+            if priceBusy { HStack(spacing: 8) { ProgressView(); Text("Checking the price…").font(.footnote).foregroundStyle(.secondary) } }
+            if let p = price { priceView(p).padding(.top, 2) }
+            if let priceError { Text(priceError).font(.footnote).foregroundStyle(.secondary) }
             if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
         }
         .task {
@@ -626,16 +643,21 @@ struct FlightExtras: View {
         }
     }
 
-    private func small(_ t: String, _ icon: String, _ a: @escaping () -> Void) -> some View {
-        Button(action: a) {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 18, weight: .semibold))
-                Text(t).font(.caption.weight(.semibold)).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity).frame(height: 58)
-            .background(Color.secondary.opacity(0.1), in: .rect(cornerRadius: 16))
+    private func chipFace(_ t: String, _ icon: String, on: Bool) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon).font(.system(size: 17, weight: .semibold))
+            Text(t).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
         }
-        .buttonStyle(PressStyle(scale: 0.95)).foregroundStyle(Color.accentColor)
+        .foregroundStyle(on ? Color.white : Color.primary)
+        .frame(maxWidth: .infinity).frame(height: 56)
+        .background(on ? Color.accentColor : Theme.sunken, in: .rect(cornerRadius: 12))
+        .contentShape(.rect)
+    }
+
+    private func chip(_ t: String, _ icon: String, on: Bool = false, _ a: @escaping () -> Void) -> some View {
+        Button(action: a) { chipFace(t, icon, on: on) }
+            .buttonStyle(PressStyle(scale: 0.95))
+            .accessibilityLabel(t)
     }
 
     private func flew() async {

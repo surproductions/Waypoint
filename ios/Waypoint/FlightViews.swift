@@ -185,7 +185,6 @@ struct FlightDetailView: View {
                     }
                     hero(leg)
                     if let n = reply?.liveNote { Text(n).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
-                    FlightExtras(ref: ref, leg: leg)
                     if let note { Text(note).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
                     SharedLoadsPanel(ref: ref, leg: leg)
                     info(leg)
@@ -243,38 +242,32 @@ struct FlightDetailView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     gateRow("Departs", terminal: leg.gates?.depTerminal, gate: leg.gates?.depGate, bags: nil)
                     gateRow("Arrives", terminal: leg.gates?.arrTerminal, gate: leg.gates?.arrGate, bags: leg.gates?.baggage)
-                    HStack(spacing: 10) {
-                        Button { Task { await toggleTracking(leg) } } label: {
-                            Label(tracking ? "Stop tracking" : "Lock Screen", systemImage: tracking ? "xmark.circle" : "iphone.badge.play")
-                                .frame(maxWidth: .infinity).frame(height: 28)
-                        }
-                        .buttonStyle(.glassProminent)
-                        Button { Task { await addToHome(leg) } } label: {
-                            Label("Add to Home", systemImage: "plus").frame(maxWidth: .infinity).frame(height: 28)
-                        }
-                        .buttonStyle(.glass)
-                    }
-                    .padding(.top, 4)
                     Button { openTravelSite() } label: {
-                        Label("Check loads on your employee travel site", systemImage: "arrow.up.right.square")
-                            .frame(maxWidth: .infinity).frame(height: 28)
+                        Label("Check loads", systemImage: "arrow.up.right")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).frame(height: 50)
+                            .background(Color.accentColor, in: .rect(cornerRadius: 12))
                     }
-                    .buttonStyle(.glass)
-                    if leg.depDate.map({ $0 > Date() }) ?? true, let url = seatMapURL(leg) {
-                        Button {
-                            note = leg.airline == "DL"
-                                ? "On Delta's results, tap Seats next to \(ref.flight). Open seats on a map are not loads."
-                                : "Pick \(ref.flight), then view seats on the airline's site. Open seats on a map are not loads."
-                            UIApplication.shared.open(url)
-                        } label: {
-                            Label(leg.airline == "DL" ? "See the seat map on Delta's site" : "Find the seat map (Google Flights)",
-                                  systemImage: "square.grid.3x3.fill")
-                                .frame(maxWidth: .infinity).frame(height: 28)
-                        }
-                        .buttonStyle(.glass)
-                    }
+                    .buttonStyle(PressStyle(scale: 0.97))
+                    .padding(.top, 6)
+                    FlightExtras(ref: ref, leg: leg, tracking: tracking,
+                                 onTrack: { Task { await toggleTracking(leg) } },
+                                 onAdd: { Task { await addToHome(leg) } },
+                                 seatMap: seatMapAction(leg))
                 }
             }
+        }
+    }
+
+    /// Opens the seat map (future flights only), with a hint that open seats on a map aren't loads.
+    private func seatMapAction(_ leg: Leg) -> (() -> Void)? {
+        guard leg.depDate.map({ $0 > Date() }) ?? true, let url = seatMapURL(leg) else { return nil }
+        return {
+            note = leg.airline == "DL"
+                ? "On Delta's results, tap Seats next to \(ref.flight). Open seats on a map are not loads."
+                : "Pick \(ref.flight), then view seats on the airline's site. Open seats on a map are not loads."
+            UIApplication.shared.open(url)
         }
     }
 

@@ -114,6 +114,12 @@ iPhone (often saved to the Home Screen).
   Employee travel site / Flight lookups today, Help and feedback / Privacy, red Sign out, version); rows jump to
   the panels below. The app's dock carries the flight bar too (DockFlightBar, AppState.nextSeg published by Home;
   24 h before the next first-choice flight until it lands, on every tab except Home).
+  App clean-up (Dec 2026, from the user's screenshots): the dock and flight bar hide while the keyboard is up (MainView
+  keyboardUp), HeroScreen paints the page colour under the clock so scrolled titles don't hit the status bar. The
+  flight screen's card ends with one blue "Check loads" and one row of four chips (FlightExtras: Lock Screen, Add to
+  Home, Alert me, More menu = I flew this, Remind me, seat map, Check live price). InboxView is Waypoint-styled: title
+  + "N new", New / Earlier cards, an icon per kind (gate, delay, landed, cancelled, answer, news…), short times, hold
+  to delete (InboxItem.kind).
   The app's tab bar is the Departure dock too (Dock + TabBarHider in HomeView.swift; system tab bar hidden, app.hideDock
   while the profile menu is open); ModeSwitch is a full-width grey track with a sliding white segment. The notes below describe the older blue look it replaced.
 - Older look (Nov 2026, based on a banking-app reference the user sent): every screen starts with a blue area

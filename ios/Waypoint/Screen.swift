@@ -47,6 +47,10 @@ struct HeroScreen<Hero: View, Content: View>: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        // A page-coloured strip under the clock, so scrolled content never runs into the status bar.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Color.clear.frame(height: 0).background(Theme.background)
+        }
         // The page colour everywhere (the website's premium neutral look: no blue area on top).
         .background { Theme.background.ignoresSafeArea() }
         .containerBackground(Theme.background, for: .navigation)
