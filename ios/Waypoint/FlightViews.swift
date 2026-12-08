@@ -6,8 +6,8 @@ import UIKit
 struct FlightsView: View {
     @EnvironmentObject private var app: AppState
     @State private var path: [FlightRef] = []
-    @State private var airline = "DL"
-    @State private var number = ""
+    @State private var query = ""
+    @State private var recentTick = 0
     @State private var date = Date()
     @AppStorage("wp.recentFlights") private var recentRaw = ""
     @State private var mode = "flight"
@@ -46,6 +46,7 @@ struct FlightsView: View {
             .keyboardDone(mode == "flight" ? "Find flight" : nil) { lookUp() }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
+            .onChange(of: path) { _, _ in recentTick += 1 }
             .onChange(of: app.openFlight) { _, ref in
                 if let ref { mode = "flight"; path = [ref]; app.openFlight = nil }
             }
@@ -53,55 +54,81 @@ struct FlightsView: View {
         }
     }
 
+    /// One search box (Dec 2026, the website's look): "DL1234", or just "1234" for your usual airline, with the day
+    /// as a small chip; then "Looked up today".
     @ViewBuilder private var lookupPanel: some View {
-                    Panel(title: "Look up a flight") {
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Airline").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                TextField("DL", text: $airline)
-                                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                                    .submitLabel(.next)
-                                    .font(.title3.weight(.semibold))
-                                    .padding(.horizontal, 14).frame(height: 50)
-                                    .background(Theme.background, in: .rect(cornerRadius: 14))
-                            }
-                            .frame(width: 92)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Flight number").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                TextField("1234", text: $number)
-                                    .keyboardType(.numberPad)
-                                    .font(.title3.weight(.semibold))
-                                    .padding(.horizontal, 14).frame(height: 50)
-                                    .background(Theme.background, in: .rect(cornerRadius: 14))
-                            }
-                        }
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium)).foregroundStyle(.tertiary)
+                        TextField("Flight number, like DL1234", text: $query)
+                            .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                            .font(.system(size: 17, weight: .medium))
+                            .submitLabel(.search)
+                            .onSubmit(lookUp)
                         DatePicker("Date", selection: $date, displayedComponents: .date)
-                        Button(action: lookUp) { Text("Find flight").font(.headline).frame(maxWidth: .infinity).frame(height: 30) }
-                            .buttonStyle(.glassProminent)
-                            .disabled(cleaned.count < 3)
-                    }
-
-                    if !recent.isEmpty {
-                        Text("RECENT").font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4)
-                        ForEach(recent, id: \.self) { f in
-                            Button {
-                                airline = String(f.prefix(2)); number = String(f.dropFirst(2)); lookUp()
-                            } label: {
-                                HStack(spacing: 12) {
-                                    AirlineLogo(code: String(f.prefix(2)), size: 30)
-                                    Text(f).font(.headline)
-                                    Spacer()
-                                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
-                                }
-                                .padding(14).background(Theme.card, in: .rect(cornerRadius: 18))
-                                .shadow(color: Theme.shadow, radius: 10, y: 4)
-                            }
-                            .buttonStyle(PressStyle(scale: 0.97))
+                            .labelsHidden().datePickerStyle(.compact).scaleEffect(0.9)
+                        Button(action: lookUp) {
+                            Image(systemName: "arrow.right").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+                                .frame(width: 40, height: 40).background(Color.accentColor, in: .rect(cornerRadius: 10))
                         }
+                        .disabled(cleaned.count < 3)
+                        .opacity(cleaned.count < 3 ? 0.45 : 1)
+                        .accessibilityLabel("Find flight")
+                    }
+                    .padding(.leading, 14).padding(.trailing, 6).frame(height: 54)
+                    .background(Theme.card, in: .rect(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line))
+                    .shadow(color: Theme.shadow, radius: 6, y: 2)
+
+                    let items = recentTick >= 0 ? RecentFlights.load() : []
+                    if !items.isEmpty {
+                        Text("Looked up today").font(.system(size: 22, weight: .semibold)).padding(.top, 8)
+                        VStack(spacing: 0) {
+                            ForEach(Array(items.enumerated()), id: \.element.key) { i, r in
+                                if i > 0 { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 62) }
+                                Button {
+                                    query = r.flight
+                                    if let d = Day.iso.date(from: r.date) { date = d }
+                                    lookUp()
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        AirlineLogo(code: String(r.flight.prefix(2)), size: 30)
+                                            .frame(width: 36, height: 36).background(Theme.sunken, in: .rect(cornerRadius: 9))
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text([r.flight, r.dep.map { "\($0) → \(r.arr ?? "")" }].compactMap { $0 }.joined(separator: " · "))
+                                                .font(.system(size: 16.5, weight: .semibold)).lineLimit(1)
+                                            Text([r.date != Day.today ? Day.pretty(r.date) : nil, r.time.map { Clock.show($0) }, r.gate.map { "Gate \($0)" }].compactMap { $0 }.joined(separator: " · "))
+                                                .font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1)
+                                        }
+                                        Spacer(minLength: 6)
+                                        if let label = r.label {
+                                            HStack(spacing: 6) {
+                                                Circle().frame(width: 7, height: 7)
+                                                Text(label).font(.subheadline.weight(.medium)).lineLimit(1)
+                                            }
+                                            .foregroundStyle(RecentFlights.color(r.tone))
+                                        }
+                                    }
+                                    .padding(.vertical, 13).padding(.horizontal, 14)
+                                    .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .background(Theme.card, in: .rect(cornerRadius: 18))
+                        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.cardLine))
+                        .shadow(color: Theme.shadow, radius: 8, y: 3)
                     }
     }
 
-    private var cleaned: String { (airline + number).uppercased().filter { $0.isLetter || $0.isNumber } }
+    /// "DL1234" as typed, or the usual airline + "1234" when only digits were typed.
+    private var cleaned: String {
+        let q = query.uppercased().filter { $0.isLetter || $0.isNumber }
+        if q.first?.isNumber == true && q.allSatisfy(\.isNumber) {
+            let al = UserDefaults.standard.string(forKey: "wp.homeAirline").flatMap { $0.isEmpty ? nil : $0.uppercased() } ?? "DL"
+            return al + q
+        }
+        return q
+    }
 
     private func lookUp() {
         let f = cleaned
@@ -186,6 +213,7 @@ struct FlightDetailView: View {
         do {
             let r = try await FlightCache.shared.reply(ref, fresh: fresh)
             reply = r
+            if let l = r.allLegs.first { RecentFlights.save(flight: ref.flight, date: ref.date, leg: l, last: r.allLegs.last) }
             error = nil
             if let dep = ref.dep, let i = r.allLegs.firstIndex(where: { $0.dep == dep }) { legIndex = i }
             await loadAirports()

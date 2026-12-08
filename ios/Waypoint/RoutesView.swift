@@ -34,8 +34,11 @@ struct RoutesView: View {
     @State private var useArrive = false
     @State private var arriveBy = Date().addingTimeInterval(86400)
     @State private var back: SearchReply?
+    @State private var moreOpen = false
+    @State private var cityNames: [String: String] = [:]
     @FocusState private var focus: Field?
     enum Field { case from, to }
+    private var homeCity: String { cityNames[homeCode.uppercased()] ?? "" }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -43,12 +46,16 @@ struct RoutesView: View {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Routes").font(.system(size: 30, weight: .semibold))
-                        Text("Find routes and connections").font(.subheadline).foregroundStyle(Theme.ink2)
+                        Text(homeCity.isEmpty ? "Find routes and connections" : "Every way from \(homeCity)").font(.subheadline).foregroundStyle(Theme.ink2)
                     }
                     Spacer()
                     AskButton()
                 }
                 .padding(.top, 8)
+                .task(id: homeCode) {
+                    let c = homeCode.uppercased()
+                    if c.count == 3, cityNames[c] == nil, let a = await Airports.shared.get(c), !a.city.isEmpty { cityNames[c] = a.city }
+                }
             } content: {
                 VStack(alignment: .leading, spacing: 16) {
                     // Same switch as the website; every view opens right here, under it.
@@ -66,6 +73,7 @@ struct RoutesView: View {
                     case "loads": SharedLoadsView { path.append($0) }
                     default:
                         form
+                        recentList
                         if let note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4) }
                         if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad).padding(.horizontal, 4) }
                         results
@@ -110,8 +118,9 @@ struct RoutesView: View {
 
     // MARK: form
 
+    /// The website's Dec 2026 form: From / To, Date and Stops up front, everything else under More options.
     private var form: some View {
-        Panel(title: "Find routes") {
+        Panel {
             HStack(spacing: 8) {
                 codeBox("From", text: $from, field: .from)
                 Button {
@@ -119,89 +128,147 @@ struct RoutesView: View {
                     from = to
                     to = f
                 } label: {
-                    Image(systemName: "arrow.left.arrow.right").font(.headline)
-                        .frame(width: 40, height: 50)
+                    Image(systemName: "arrow.left.arrow.right").font(.subheadline.weight(.semibold))
+                        .frame(width: 32, height: 50)
                 }
                 .buttonStyle(.plain).foregroundStyle(Color.accentColor)
                 .accessibilityLabel("Swap From and To")
                 .padding(.top, 18)
                 codeBox("To", text: $to, field: .to)
             }
-            Toggle("Round trip", isOn: $roundTrip.animation(.wpSpring))
-            Toggle("Also try airports near \(to.count == 3 ? to : "the destination")", isOn: $nearbyOn)
-            DatePicker("Departing", selection: $date, displayedComponents: .date)
-            if roundTrip { DatePicker("Coming back", selection: $returnDate, in: date..., displayedComponents: .date) }
-            Toggle("Leaving after", isOn: $useAfter.animation(.wpSpring))
-            if useAfter { DatePicker("Time", selection: $after, displayedComponents: .hourAndMinute) }
-            Toggle("Arriving by", isOn: $useArrive.animation(.wpSpring))
-            if useArrive { DatePicker("Date and time", selection: $arriveBy, in: date...) }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Stops").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                FlowLayout(spacing: 6) {
-                    Group {
-                        ForEach([0, 1, 2, 3], id: \.self) { v in
-                            let on = stops.contains(v)
-                            let l = ["Nonstop", "1 stop", "2 stops", "3+ stops"][v]
-                            Button {
-                                if on { if stops.count > 1 { stops.remove(v) } } else { stops.insert(v) }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Text(l)
-                                    if let n = stopCounts?[v] {
-                                        Text("\(n)").font(.caption.weight(.bold)).opacity(0.8)
-                                    }
-                                }
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 14).frame(height: 36)
-                                .foregroundStyle(on ? Color.white : Color.primary)
-                                .background(on ? Color.accentColor : Color.secondary.opacity(0.1), in: .capsule)
-                            }
-                            .buttonStyle(PressStyle(scale: 0.95))
-                        }
-                    }
-                }
-                Text("\(SearchPrefs.saver ? "Saving requests: searches stop at 1 stop. " : "")3+ searches up to 3 connections, \(SearchPrefs.int("maxHours", 48)) hours max. \(SearchPrefs.connect == "airline" ? "Connections stay on one airline." : SearchPrefs.connect == "alliance" ? "Connections stay within one alliance and its partners." : "Connections can mix any airlines.") Change this in Settings → Connections.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Airline (blank = any)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    TextField("DL", text: $airline)
-                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                        .font(.title3.weight(.semibold))
-                        .onChange(of: airline) { _, v in
-                            let c = String(v.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(2))
-                            if c != v { airline = c }
-                        }
-                        .padding(.horizontal, 14).frame(height: 50)
-                        .background(Theme.background, in: .rect(cornerRadius: 14))
+                    Text("Date").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    DatePicker("Date", selection: $date, displayedComponents: .date)
+                        .labelsHidden().datePickerStyle(.compact)
+                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .background(Theme.card, in: .rect(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Sort by").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    Menu {
-                        Picker("Sort by", selection: $sort) {
-                            Text("Earliest departure").tag("depart")
-                            Text("Shortest trip").tag("duration")
-                            Text("Fewest stops").tag("stops")
+                    Text("Stops").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    HStack(spacing: 0) {
+                        ForEach([0, 1, 2, 3], id: \.self) { v in
+                            let on = (stops.max() ?? 0) == v
+                            Button { withAnimation(.wpSpring) { stops = Set(0...v) } } label: {
+                                Text(["Nonstop", "1", "2", "3+"][v]).font(.subheadline.weight(.semibold))
+                                    .lineLimit(1).minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity).frame(height: 44)
+                                    .foregroundStyle(on ? Color.primary : Theme.ink2)
+                                    .background { if on { RoundedRectangle(cornerRadius: 8).fill(Theme.segment).shadow(color: .black.opacity(0.08), radius: 2, y: 1) } }
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .layoutPriority(v == 0 ? 1 : 0)
                         }
-                    } label: {
-                        HStack {
-                            Text(["depart": "Earliest", "duration": "Shortest", "stops": "Fewest stops"][sort] ?? "Earliest")
-                            Spacer()
-                            Image(systemName: "chevron.up.chevron.down").font(.caption)
-                        }
-                        .font(.body.weight(.semibold)).foregroundStyle(.primary)
-                        .padding(.horizontal, 14).frame(height: 50)
-                        .background(Theme.background, in: .rect(cornerRadius: 14))
                     }
+                    .padding(3)
+                    .background(Theme.sunken, in: .rect(cornerRadius: 10))
+                }
+                .frame(maxWidth: .infinity)
+            }
+            DisclosureGroup(isExpanded: $moreOpen.animation(.wpSpring)) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle("Round trip", isOn: $roundTrip.animation(.wpSpring))
+                    if roundTrip { DatePicker("Coming back", selection: $returnDate, in: date..., displayedComponents: .date) }
+                    Toggle("Also try airports near \(to.count == 3 ? to : "the destination")", isOn: $nearbyOn)
+                    Toggle("Leaving after", isOn: $useAfter.animation(.wpSpring))
+                    if useAfter { DatePicker("Time", selection: $after, displayedComponents: .hourAndMinute) }
+                    Toggle("Arriving by", isOn: $useArrive.animation(.wpSpring))
+                    if useArrive { DatePicker("Date and time", selection: $arriveBy, in: date...) }
+                    HStack(alignment: .bottom, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Airline (blank = any)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            TextField("DL", text: $airline)
+                                .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                                .font(.body.weight(.semibold))
+                                .onChange(of: airline) { _, v in
+                                    let c = String(v.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(2))
+                                    if c != v { airline = c }
+                                }
+                                .padding(.horizontal, 14).frame(height: 46)
+                                .background(Theme.card, in: .rect(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Sort by").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            Menu {
+                                Picker("Sort by", selection: $sort) {
+                                    Text("Earliest departure").tag("depart")
+                                    Text("Shortest trip").tag("duration")
+                                    Text("Fewest stops").tag("stops")
+                                }
+                            } label: {
+                                HStack {
+                                    Text(["depart": "Earliest", "duration": "Shortest", "stops": "Fewest stops"][sort] ?? "Earliest")
+                                    Spacer()
+                                    Image(systemName: "chevron.up.chevron.down").font(.caption)
+                                }
+                                .font(.body.weight(.semibold)).foregroundStyle(.primary)
+                                .padding(.horizontal, 14).frame(height: 46)
+                                .background(Theme.card, in: .rect(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+                            }
+                        }
+                    }
+                    Text("\(SearchPrefs.saver ? "Saving requests: searches stop at 1 stop. " : "")3+ searches up to 3 connections, \(SearchPrefs.int("maxHours", 48)) hours max. \(SearchPrefs.connect == "airline" ? "Connections stay on one airline." : SearchPrefs.connect == "alliance" ? "Connections stay within one alliance and its partners." : "Connections can mix any airlines.") Change this in Settings → Connections.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(.top, 10)
+            } label: {
+                Text("More options").font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor)
+            }
+            .tint(Color.accentColor)
+            Button { Task { await search() } } label: {
+                Group { if busy { ProgressView().tint(.white) } else { Text("Search flights").font(.headline) } }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 50)
+                    .background(Color.accentColor, in: .rect(cornerRadius: 12))
+            }
+            .buttonStyle(PressStyle(scale: 0.97))
+            .disabled(busy || clean(from).count != 3 || clean(to).count != 3)
+            .opacity(busy || clean(from).count != 3 || clean(to).count != 3 ? 0.5 : 1)
+        }
+    }
+
+    /// Recent searches on this iPhone (the mock-up's "Recent"); tap one to search it again.
+    @ViewBuilder private var recentList: some View {
+        let list = RecentRoutes.load()
+        if reply == nil && !busy && !list.isEmpty {
+            Text("Recent").font(.system(size: 22, weight: .semibold)).padding(.top, 6)
+            VStack(spacing: 0) {
+                ForEach(Array(list.enumerated()), id: \.element.key) { i, r in
+                    if i > 0 { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 50) }
+                    Button {
+                        from = r.from; to = r.to; stops = Set(0...max(0, min(3, r.stops)))
+                        if r.date >= Day.today, let d = Day.iso.date(from: r.date) { date = d } else { date = Date() }
+                        Task { await search() }
+                    } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "clock").font(.system(size: 18)).foregroundStyle(.tertiary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(cityNames[r.from] ?? r.from) to \(cityNames[r.to] ?? r.to)").font(.system(size: 16.5, weight: .semibold)).lineLimit(1)
+                                Text("\(r.stops == 0 ? "Nonstop" : "Up to \(r.stops == 3 ? "3+" : String(r.stops)) stop\(r.stops == 1 ? "" : "s")") · \(r.date > Day.today ? Day.pretty(r.date) : "Today")")
+                                    .font(.subheadline).foregroundStyle(Theme.ink2)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 13)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            Button { Task { await search() } } label: {
-                Group { if busy { ProgressView() } else { Text("Search routes").font(.headline) } }
-                    .frame(maxWidth: .infinity).frame(height: 30)
+            .background(Theme.card, in: .rect(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.cardLine))
+            .shadow(color: Theme.shadow, radius: 8, y: 3)
+            .task(id: list.map(\.key).joined()) {
+                for c in Set(list.flatMap { [$0.from, $0.to] }) where cityNames[c] == nil {
+                    if let a = await Airports.shared.get(c), !a.city.isEmpty { cityNames[c] = a.city }
+                }
             }
-            .buttonStyle(.glassProminent)
-            .disabled(busy || clean(from).count != 3 || clean(to).count != 3)
         }
     }
 
@@ -220,7 +287,19 @@ struct RoutesView: View {
                     if c.count == 3 && field == .from && clean(to).count < 3 { focus = .to }
                 }
                 .padding(.horizontal, 14).frame(height: 50)
-                .background(Theme.background, in: .rect(cornerRadius: 14))
+                .overlay(alignment: .trailing) {
+                    let c = clean(text.wrappedValue)
+                    if c.count == 3, let city = cityNames[c] {
+                        Text(city).font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1).padding(.trailing, 12)
+                            .padding(.leading, 64).allowsHitTesting(false)
+                    }
+                }
+                .background(Theme.card, in: .rect(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(focus == field ? Color.accentColor : Theme.line, lineWidth: focus == field ? 1.5 : 1))
+                .task(id: clean(text.wrappedValue)) {
+                    let c = clean(text.wrappedValue)
+                    if c.count == 3, cityNames[c] == nil, let a = await Airports.shared.get(c), !a.city.isEmpty { cityNames[c] = a.city }
+                }
         }
     }
 
@@ -323,6 +402,7 @@ struct RoutesView: View {
         defer { busy = false }
         lastTo = t
         let iso = Day.iso.string(from: date)
+        RecentRoutes.save(from: f, to: t, stops: stops.max() ?? 0, date: iso)
         let maxStops = String(SearchPrefs.saver ? min(stops.max() ?? 0, 1) : (stops.max() ?? 0))
         var common = SearchPrefs.params
         common["maxStops"] = maxStops

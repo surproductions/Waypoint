@@ -6,6 +6,13 @@ struct MainView: View {
     @EnvironmentObject private var app: AppState
     @State private var askNotifications = false
 
+    /// The flight bar shows from 24 h before Home's next first-choice flight until it lands, on every tab but Home.
+    private var barSeg: Segment? {
+        guard app.tab != .home, let s = app.nextSeg, let dep = s.depAbs else { return nil }
+        let now = Date().timeIntervalSince1970 * 1000
+        return dep - now < 24 * 3600 * 1000 && (s.arrAbs ?? dep) > now ? s : nil
+    }
+
     var body: some View {
         TabView(selection: $app.tab) {
             Tab("Home", systemImage: "house.fill", value: AppTab.home) { HomeView().toolbar(.hidden, for: .tabBar) }
@@ -21,9 +28,18 @@ struct MainView: View {
         // The Departure dock (the website's tab bar) instead of the system one: room for it under every screen,
         // the dock itself stays at the bottom (the keyboard covers it rather than pushing it up).
         .background(TabBarHider())
-        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 66) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: barSeg == nil ? 66 : 124) }
         .overlay(alignment: .bottom) {
-            if !app.hideDock { Dock(tab: $app.tab).ignoresSafeArea(.keyboard).transition(.move(edge: .bottom).combined(with: .opacity)) }
+            if !app.hideDock {
+                VStack(spacing: 8) {
+                    if let s = barSeg {
+                        DockFlightBar(seg: s) { app.openFlight = s.ref; app.tab = .flights }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    Dock(tab: $app.tab)
+                }
+                .ignoresSafeArea(.keyboard).transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .sheet(isPresented: $askNotifications) { NotificationPrompt() }
         // Feature counts: the tab that's showing (named like the website's tabs).
@@ -116,6 +132,7 @@ private struct TabBarHider: UIViewRepresentable {
 
 struct HomeView: View {
     @EnvironmentObject private var app: AppState
+    @State private var openTrips: Set<String> = []
     @State private var plans: [Plan] = []
     @State private var loaded = false
     @State private var error: String?
@@ -230,7 +247,12 @@ struct HomeView: View {
                         }
                     }
                     ForEach(Array(upcoming.enumerated()), id: \.element.id) { i, plan in
-                        TripSection(plan: plan, weather: weather, open: { path.append($0) }) { await load() }.riseIn(min(i, 5))
+                        // Later trips fold to one line (the mock-up); tap one to open its full panel.
+                        if i > 0 && !openTrips.contains(plan.key) {
+                            CompactTrip(plan: plan) { withAnimation(.wpSpring) { _ = openTrips.insert(plan.key) } }.riseIn(min(i, 5))
+                        } else {
+                            TripSection(plan: plan, weather: weather, open: { path.append($0) }) { await load() }.riseIn(min(i, 5))
+                        }
                     }
                     if loaded { EstimateCheck() }
                 }
@@ -269,6 +291,7 @@ struct HomeView: View {
             }
             .toolbar(.hidden, for: .tabBar)
             .onChange(of: showProfile) { _, v in withAnimation(.wpSpring) { app.hideDock = v } }
+            .onChange(of: nextFlight, initial: true) { _, s in if app.nextSeg != s { app.nextSeg = s } }
             .sheet(item: $app.helpOpen) { start in HelpView(start: start) }
             .sheet(item: $app.betaSheet) { s in
                 switch s {
@@ -536,13 +559,15 @@ private struct TripSection: View {
     }
 
     @State private var cities: [String: String] = [:]
+    @State private var peek: PeekItem?
+    struct PeekItem: Identifiable { let id = UUID(); let seg: Segment }
 
     /// The trip as one panel (Dec 2026, the user's mock-up): the route in words and how many backups, then one row
     /// per option (A, B, C: flight · time, the standby estimate meter, live status), then Check loads, Share, •••.
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(spacing: 0) {
-                Button { if let s = plan.options.first?.segments.first { open(s.ref) } } label: {
+                Button { if let s = plan.options.first?.segments.first { peek = PeekItem(seg: s) } } label: {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(cityHeading).font(.system(size: 19, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
@@ -557,7 +582,7 @@ private struct TripSection: View {
                 .buttonStyle(.plain)
                 ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
                     Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
-                    TripOptionRow(option: option, index: i) { if let s = option.segments.first { open(s.ref) } }
+                    TripOptionRow(option: option, index: i) { if let s = option.segments.first { peek = PeekItem(seg: s) } }
                         .contextMenu {
                             OptionMenu(plan: plan, index: i, changed: changed,
                                        onRemove: { pending = Pending(title: "Remove \(label(option)) from Home?", option: i) }, onOpen: open).items
@@ -600,6 +625,12 @@ private struct TripSection: View {
         }
         .sheet(item: $sharing) { s in ActivityView(items: s.items).presentationDetents([.medium, .large]) }
         .sheet(isPresented: $tools) { TripMoreSheet(plan: plan, changed: changed) }
+        .sheet(item: $peek) { p in
+            FlightPeekSheet(seg: p.seg) {
+                peek = nil
+                Task { try? await Task.sleep(for: .milliseconds(350)); open(p.seg.ref) }
+            }
+        }
     }
 
     private var tripMenu: some View {

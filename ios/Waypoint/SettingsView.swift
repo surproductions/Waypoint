@@ -30,6 +30,8 @@ struct SettingsView: View {
     @State private var confirmSignOut = false
     @State private var confirmOthers = false
     @State private var signingOut: Device?
+    @State private var query = ""
+    @State private var lookups: String?
 
     private var isAdmin: Bool { app.user?.id == "admin" }
 
@@ -59,11 +61,14 @@ struct SettingsView: View {
                 }
                 .padding(.top, 8)
             } content: {
+                ScrollViewReader { proxy in
                 VStack(alignment: .leading, spacing: 16) {
-                    account
-                    appearance
-                    travel
-                    help
+                    index(proxy)
+                    if shows("account") { account.id("account") }
+                    if shows("appearance") { appearance.id("appearance") }
+                    if shows("travel") { travel.id("travel") }
+                    if shows("help") { help.id("help") }
+                    if shows("notifications") {
                     Panel(title: "Notifications") {
                         CardRow(icon: "bell.badge", title: "Notifications on this iPhone") { showNotifications = true }
                         Divider()
@@ -75,19 +80,33 @@ struct SettingsView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    SearchSettingsPanel()
-                    if usage != nil || credits != nil { counts }
-                    devicesPanel
+                    .id("notifications")
+                    }
+                    if shows("connections") { SearchSettingsPanel().id("connections") }
+                    if (usage != nil || credits != nil) && shows("counts") { counts.id("counts") }
+                    if shows("devices") { devicesPanel.id("devices") }
+                    if shows("more") {
                     Panel {
                         NavigationLink { WebTab(page: "settings", title: "More settings") } label: {
                             CardRow(icon: "slider.horizontal.3", title: "More settings", value: "Face ID, connections, admin") {}
                                 .allowsHitTesting(false)
                         }
                         .buttonStyle(.plain)
-                        Divider()
-                        CardRow(icon: "rectangle.portrait.and.arrow.right", title: "Sign out", tint: Theme.bad, chevron: false) { confirmSignOut = true }
+                    }
                     }
                     if let message { Text(message).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4) }
+                    if query.isEmpty {
+                        Button { confirmSignOut = true } label: {
+                            Text("Sign out").font(.headline).foregroundStyle(Theme.bad)
+                                .frame(maxWidth: .infinity).frame(height: 54)
+                                .background(Theme.card, in: .rect(cornerRadius: 16))
+                                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.cardLine))
+                        }
+                        .buttonStyle(PressStyle(scale: 0.98))
+                        Text("Waypoint \(appVersion)").font(.footnote).foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
                 }
             }
             .keyboardDone()
@@ -118,6 +137,120 @@ struct SettingsView: View {
                 Button("Cancel", role: .cancel) {}
             }
         }
+    }
+
+    // MARK: grouped list (the Dec 2026 mock-up: search, profile card, grouped rows, red Sign out)
+
+    private static let words: [String: String] = [
+        "account": "account name email sign in profile",
+        "appearance": "appearance theme dark light mode time format clock 12 24 hour",
+        "travel": "travel home airport airline usual employee site loads",
+        "help": "help feedback support survey privacy",
+        "notifications": "notifications alerts phone push price watches",
+        "connections": "connections search stops layover saver",
+        "counts": "lookups today credits counts limits",
+        "devices": "devices signed in sign out iphone",
+        "more": "more settings face id passkeys admin",
+    ]
+
+    /// While searching, only the panels whose words match stay on screen.
+    private func shows(_ key: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return true }
+        let hay = key + " " + (Self.words[key] ?? "")
+        return q.split(separator: " ").allSatisfy { w in hay.contains(w.hasSuffix("s") && w.count > 3 ? String(w.dropLast()) : String(w)) }
+    }
+
+    private var appVersion: String {
+        let i = Bundle.main.infoDictionary
+        return "\(i?["CFBundleShortVersionString"] as? String ?? "1.0") (\(i?["CFBundleVersion"] as? String ?? "1"))"
+    }
+
+    private var airlineName: String {
+        let c = homeAirline.uppercased()
+        return ["DL": "Delta", "AA": "American", "UA": "United", "WN": "Southwest", "AS": "Alaska", "B6": "JetBlue",
+                "NK": "Spirit", "F9": "Frontier", "HA": "Hawaiian", "AC": "Air Canada", "WS": "WestJet"][c] ?? c
+    }
+
+    private var travelValue: String {
+        [homeAirport.uppercased(), airlineName].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    @ViewBuilder private func index(_ proxy: ScrollViewProxy) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search settings", text: $query)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                    .buttonStyle(.plain).accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 14).frame(height: 46)
+        .background(Theme.sunken, in: .rect(cornerRadius: 12))
+        if query.isEmpty {
+            Button { jump("account", proxy) } label: {
+                HStack(spacing: 14) {
+                    Avatar(user: app.user, size: 52)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(app.user?.name ?? "Your account").font(.system(size: 18, weight: .semibold)).foregroundStyle(.primary)
+                        Text("Account, sign-in and devices").font(.subheadline).foregroundStyle(Theme.ink2)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                .padding(16)
+                .background(Theme.card, in: .rect(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.cardLine))
+                .shadow(color: Theme.shadow, radius: 8, y: 3)
+                .contentShape(.rect)
+            }
+            .buttonStyle(PressStyle(scale: 0.98))
+            group([
+                ("circle.lefthalf.filled", Color(red: 0.36, green: 0.36, blue: 0.86), "Appearance",
+                 ["light": "Light", "dark": "Dark"][theme] ?? "Automatic", { jump("appearance", proxy) }),
+                ("bell.fill", Color(red: 0.94, green: 0.36, blue: 0.27), "Notifications", autoAlerts ? "On" : "Off", { jump("notifications", proxy) }),
+                ("airplane", Color(red: 0.18, green: 0.36, blue: 0.89), "Travel preferences", travelValue, { jump("travel", proxy) }),
+                ("clock.fill", Color(red: 0.95, green: 0.6, blue: 0.1), "Time format", clock == "24" ? "24-hour" : "12-hour", { jump("appearance", proxy) }),
+            ])
+            group([
+                ("link", Color(red: 0.2, green: 0.6, blue: 0.45), "Employee travel site", loadsUrl.isEmpty ? "Default" : "Your own", { jump("travel", proxy) }),
+                ("chart.bar.fill", Color(red: 0.45, green: 0.48, blue: 0.55), "Flight lookups today", lookups ?? "", { jump("counts", proxy) }),
+            ])
+            group([
+                ("questionmark.circle.fill", Color(red: 0.1, green: 0.6, blue: 0.75), "Help and feedback", "", { showHelp = .home }),
+                ("hand.raised.fill", Color(red: 0.45, green: 0.48, blue: 0.55), "Privacy", "", { showHelp = .article("privacy") }),
+            ])
+            Text("All settings").font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.top, 8).padding(.horizontal, 4)
+        }
+    }
+
+    private func group(_ rows: [(String, Color, String, String, () -> Void)]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
+                if i > 0 { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 58) }
+                Button(action: r.4) {
+                    HStack(spacing: 14) {
+                        Image(systemName: r.0).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 30, height: 30).background(r.1, in: .rect(cornerRadius: 8))
+                        Text(r.2).font(.system(size: 16.5)).foregroundStyle(.primary)
+                        Spacer()
+                        if !r.3.isEmpty { Text(r.3).font(.system(size: 16)).foregroundStyle(Theme.ink2).lineLimit(1) }
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 14).frame(minHeight: 54)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .background(Theme.card, in: .rect(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.cardLine))
+        .shadow(color: Theme.shadow, radius: 8, y: 3)
+    }
+
+    private func jump(_ id: String, _ proxy: ScrollViewProxy) {
+        withAnimation(.wpSpring) { proxy.scrollTo(id, anchor: .top) }
     }
 
     private func label(_ t: String) -> some View {
@@ -261,7 +394,10 @@ struct SettingsView: View {
             let daily: Daily?; let resets: Resets?
         }
         if let q: Quota = try? await API.shared.get("api/quota") {
-            if let d = q.daily { usage = "\(max(0, d.limit - d.used)) of \(d.limit) left" }
+            if let d = q.daily {
+                usage = "\(max(0, d.limit - d.used)) of \(d.limit) left"
+                lookups = d.limit > 0 ? "\(d.used) of \(d.limit)" : "No limit"
+            }
             dayReset = q.resets?.day.map { Date(timeIntervalSince1970: $0 / 1000) }
             monthReset = q.resets?.month.map { Date(timeIntervalSince1970: $0 / 1000) }
         }

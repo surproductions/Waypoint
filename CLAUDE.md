@@ -102,6 +102,18 @@ iPhone (often saved to the Home Screen).
   "Today · First choice and N backups" (tap → first flight), one row per option (A dark / B, C grey badge, flights · time,
   3-step estimate meter + Light/Moderate/Heavy, live status dot; tap opens it, hold = option menu), then Check loads /
   Share / ••• (Update every flight, Cost, Hotel & car, Checklist, PDF, alerts, Delete). Heading "Trips" + Edit (select).
+  Mock-up round 2 (Dec 2026): on Home, trips after the first fold to one line (.trip-compact / app CompactTrip: date
+  tile, cities, flight · time · N options, "N days"; tap unfolds). Tapping a trip row opens a dark flight sheet
+  (FlightPeek / app FlightPeekSheet in HomePremium.swift: codes + arc, Gate / Boards / Standby, Check loads, Flight
+  details) instead of the Flights tab. Flights = one search box ("Flight number, like DL1234"; digits alone use the
+  usual airline) + a date chip, and a "Looked up today" list kept on the phone (wp.recentFlights; app RecentFlights,
+  UserDefaults wp.lookedUp). Routes = From/To (city name shown in the box), Date + Stops (Nonstop/1/2/3+), the rest
+  under "More options", "Search flights", and "Recent" (wp.recentRoutes, last 5, tap searches again; app RecentRoutes).
+  Routes' subtitle is "Every way from <home city>". Settings opens with a grouped list (SettingsIndex / app index():
+  search that hides non-matching panels, profile card, Appearance / Notifications / Travel preferences / Time format,
+  Employee travel site / Flight lookups today, Help and feedback / Privacy, red Sign out, version); rows jump to
+  the panels below. The app's dock carries the flight bar too (DockFlightBar, AppState.nextSeg published by Home;
+  24 h before the next first-choice flight until it lands, on every tab except Home).
   The app's tab bar is the Departure dock too (Dock + TabBarHider in HomeView.swift; system tab bar hidden, app.hideDock
   while the profile menu is open); ModeSwitch is a full-width grey track with a sliding white segment. The notes below describe the older blue look it replaced.
 - Older look (Nov 2026, based on a banking-app reference the user sent): every screen starts with a blue area

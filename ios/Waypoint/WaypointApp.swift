@@ -45,6 +45,8 @@ final class AppState: ObservableObject {
     @Published var tab: AppTab = .home
     /// Hides the Departure dock while Home's profile menu is open.
     @Published var hideDock = false
+    /// Home's next first-choice flight, for the flight bar above the dock.
+    @Published var nextSeg: Segment?
     @Published var openFlight: FlightRef?
     /// Routes to search (from Ask Waypoint's "Find flights"): from, to.
     @Published var openRoute: [String: String]?

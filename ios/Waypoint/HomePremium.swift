@@ -1,0 +1,311 @@
+import SwiftUI
+
+/// A flight from Home in a dark sheet (Dec 2026, the user's mock-up, same as the website's FlightPeek): status, codes
+/// and times, gate, boarding and the standby estimate, with Check loads. Live status only in the live window, through
+/// the same 5-minute FlightCache as Home's rows (no extra lookups).
+struct FlightPeekSheet: View {
+    let seg: Segment
+    let onLoads: () -> Void
+    @State private var leg: Leg?
+    @State private var depCity = ""
+    @State private var arrCity = ""
+
+    private let ink = Theme.boardInk
+    private let dim = Theme.boardDim
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { _ in content }
+            .task(id: seg) {
+                depCity = await Airports.shared.get(seg.dep)?.city ?? ""
+                arrCity = await Airports.shared.get(seg.arr)?.city ?? ""
+                if seg.inLiveWindow { leg = try? await FlightCache.shared.leg(seg.ref) }
+            }
+            .presentationDetents([.height(500)])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(Theme.board)
+            .presentationCornerRadius(28)
+    }
+
+    private var content: some View {
+        let depAbs = leg?.depAbs ?? seg.depAbs
+        let arrAbs = leg?.arrAbs ?? seg.arrAbs
+        let status = leg?.status2 ?? FlightStatus.of(status: nil, depAbs: depAbs, arrAbs: arrAbs, depDelay: nil, arrDelay: nil, live: false)
+        let depTime = leg?.depBest ?? leg?.depScheduled ?? seg.time
+        let arrTime = leg?.arrBest ?? leg?.arrScheduled ?? seg.arrTime
+        let lead = boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name)
+        let now = Date().timeIntervalSince1970 * 1000
+        let boardAt = depAbs.map { $0 - Double(lead) * 60000 }
+        let flying = depAbs.map { now >= $0 } ?? false && !(arrAbs.map { now >= $0 } ?? false)
+        let odds = Odds.estimate(date: seg.date, time: seg.time, aircraft: leg?.aircraft?.type)
+        var sub: [String] = []
+        if let p = leg?.aircraft?.name ?? leg?.aircraft?.type { sub.append(p) }
+        if flying, let a = arrAbs { sub.append("Lands in \(fmtDuration((a - now) / 60000))") }
+        else if let b = boardAt, b > now { sub.append("Boards in \(fmtDuration((b - now) / 60000))") }
+        else if let d = depAbs, d > now { sub.append("Boarding now") }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                AirlineLogo(code: seg.airlineCode, size: 34)
+                    .frame(width: 40, height: 40).background(.white.opacity(0.08), in: .rect(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(seg.flight).font(.system(size: 20, weight: .semibold))
+                    if !sub.isEmpty { Text(sub.joined(separator: " · ")).font(.subheadline).foregroundStyle(dim).lineLimit(1) }
+                }
+                Spacer(minLength: 6)
+                HStack(spacing: 6) {
+                    Circle().frame(width: 7, height: 7)
+                    Text(status.label).font(.subheadline.weight(.medium))
+                }
+                .foregroundStyle(boardColor(status))
+            }
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(seg.dep).font(.system(size: 44, weight: .semibold))
+                    Text(depTime.map { Clock.show($0) } ?? " ").font(.subheadline).foregroundStyle(dim)
+                }
+                ArcLine().stroke(dim, style: StrokeStyle(lineWidth: 1.6, dash: [4, 5]))
+                    .frame(height: 40).padding(.horizontal, 6).padding(.bottom, 26)
+                    .overlay(alignment: .bottomLeading) { Circle().fill(Color(red: 0.36, green: 0.82, blue: 0.56)).frame(width: 9, height: 9).padding(.bottom, 22).padding(.leading, 2) }
+                    .overlay(alignment: .bottomTrailing) { Circle().fill(ink).frame(width: 9, height: 9).padding(.bottom, 22).padding(.trailing, 2) }
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(seg.arr).font(.system(size: 44, weight: .semibold))
+                    Text(arrTime.map { Clock.show($0) } ?? " ").font(.subheadline).foregroundStyle(dim)
+                }
+            }
+            .padding(.top, 22)
+            HStack {
+                Text(depCity); Spacer(); Text(arrCity)
+            }
+            .font(.footnote).foregroundStyle(dim).padding(.top, 2)
+            Rectangle().fill(Theme.boardLine).frame(height: 1).padding(.top, 16)
+            HStack(alignment: .top, spacing: 0) {
+                cell("GATE", leg?.gates?.depGate ?? "—")
+                cell("BOARDS", depTime.flatMap { boardsTime($0, lead) }.map { "~\($0)" } ?? "—")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("STANDBY").font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(dim)
+                    Text(odds?.level.rawValue ?? "—").font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(odds.map { o -> Color in
+                            switch o.level { case .light: return Color(red: 0.36, green: 0.82, blue: 0.56); case .moderate: return Color(red: 0.94, green: 0.69, blue: 0.35); case .heavy: return Color(red: 1, green: 0.49, blue: 0.4) }
+                        } ?? ink)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.top, 14)
+            Button(action: onLoads) {
+                Text("Check loads").font(.headline).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 52)
+                    .background(Color(red: 0.176, green: 0.357, blue: 0.890), in: .rect(cornerRadius: 12))
+            }
+            .buttonStyle(PressStyle(scale: 0.97))
+            .padding(.top, 22)
+        }
+        .foregroundStyle(ink)
+        .padding(.horizontal, 22).padding(.top, 26)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func cell(_ k: String, _ v: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(dim)
+            Text(v).font(.system(size: 19, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func boardColor(_ s: FlightStatus) -> Color {
+        switch s.tone {
+        case .ok: return Color(red: 0.36, green: 0.82, blue: 0.56)
+        case .warn: return Color(red: 0.94, green: 0.69, blue: 0.35)
+        case .bad: return Color(red: 1, green: 0.49, blue: 0.4)
+        case .info: return Color(red: 0.56, green: 0.69, blue: 1)
+        case .muted: return dim
+        }
+    }
+}
+
+/// Boarding in the airport's own time: "HH:mm" minus the usual lead.
+func boardsTime(_ t: String, _ lead: Int) -> String? {
+    let p = t.prefix(5).split(separator: ":").compactMap { Int($0) }
+    guard p.count == 2 else { return nil }
+    let m = ((p[0] * 60 + p[1] - lead) % 1440 + 1440) % 1440
+    return Clock.show(String(format: "%02d:%02d", m / 60, m % 60))
+}
+
+/// The dashed arc between the two airport codes.
+private struct ArcLine: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX + 6, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: r.maxX - 6, y: r.maxY), control: CGPoint(x: r.midX, y: r.minY - r.height * 0.6))
+        return p
+    }
+}
+
+/// A later trip folded to one line (the mock-up): date tile, route in words, first flight · time · options, days to go.
+struct CompactTrip: View {
+    let plan: Plan
+    let onOpen: () -> Void
+    @State private var cities: [String: String] = [:]
+
+    var body: some View {
+        let f = plan.options.first?.segments.first
+        let l = plan.options.first?.segments.last
+        Button(action: onOpen) {
+            HStack(spacing: 14) {
+                VStack(spacing: 2) {
+                    Text(month).font(.system(size: 11, weight: .semibold)).tracking(0.9).foregroundStyle(.tertiary)
+                    Text(day).font(.system(size: 26, weight: .semibold)).monospacedDigit()
+                }
+                .frame(minWidth: 40)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(cities[f?.dep ?? ""] ?? f?.dep ?? "") to \(cities[l?.arr ?? ""] ?? l?.arr ?? "")")
+                        .font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                    Text([f?.flight, f?.time.map { Clock.show($0) }, "\(plan.options.count) option\(plan.options.count == 1 ? "" : "s")"].compactMap { $0 }.joined(separator: " · "))
+                        .font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Text(until).font(.subheadline).foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 18).padding(.vertical, 14)
+            .background(Theme.card, in: .rect(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.cardLine))
+            .shadow(color: Theme.shadow, radius: 8, y: 3)
+            .contentShape(.rect)
+        }
+        .buttonStyle(PressStyle(scale: 0.98))
+        .foregroundStyle(.primary)
+        .task(id: plan.key) {
+            for c in [f?.dep, l?.arr].compactMap({ $0 }) {
+                if let a = await Airports.shared.get(c), !a.city.isEmpty { cities[c] = a.city }
+            }
+        }
+    }
+
+    private var date: Date? { Day.iso.date(from: plan.firstDate) }
+    private var month: String { date.map { let f = DateFormatter(); f.dateFormat = "MMM"; f.timeZone = Day.iso.timeZone; return f.string(from: $0).uppercased() } ?? "" }
+    private var day: String { date.map { let f = DateFormatter(); f.dateFormat = "d"; f.timeZone = Day.iso.timeZone; return f.string(from: $0) } ?? "" }
+    private var until: String {
+        guard let d = date, let t = Day.iso.date(from: Day.today) else { return "" }
+        let n = Int((d.timeIntervalSince(t) / 86400).rounded())
+        return n <= 0 ? "Today" : n == 1 ? "Tomorrow" : "\(n) days"
+    }
+}
+
+/// Flights looked up on this iPhone today (and later dates looked up today), newest first, 8 at most; kept in
+/// UserDefaults (wp.lookedUp). Filled when a flight screen loads, so the list costs no extra lookups.
+enum RecentFlights {
+    struct Item: Codable {
+        let flight: String
+        let date: String
+        let dep, arr, time, gate, label, tone: String?
+        let at: Double
+        var key: String { "\(flight)|\(date)" }
+    }
+    private static let key = "wp.lookedUp"
+
+    static func load() -> [Item] {
+        guard let d = UserDefaults.standard.data(forKey: key), let list = try? JSONDecoder().decode([Item].self, from: d) else { return [] }
+        let today = Day.today
+        let start = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970
+        return list.filter { $0.date >= today || $0.at >= start }.prefix(8).map { $0 }
+    }
+
+    static func save(flight: String, date: String, leg: Leg, last: Leg?) {
+        let st = leg.status2
+        let tone: String
+        switch st.tone { case .ok: tone = "ok"; case .warn: tone = "warn"; case .bad: tone = "bad"; case .info: tone = "info"; case .muted: tone = "muted" }
+        let item = Item(flight: flight, date: date, dep: leg.dep, arr: (last ?? leg).arr, time: leg.depBest ?? leg.depScheduled,
+                        gate: leg.gates?.depGate, label: st.label, tone: tone, at: Date().timeIntervalSince1970)
+        let list = [item] + load().filter { $0.key != item.key }
+        if let d = try? JSONEncoder().encode(Array(list.prefix(8))) { UserDefaults.standard.set(d, forKey: key) }
+    }
+
+    static func color(_ tone: String?) -> Color {
+        switch tone { case "ok": return Theme.ok; case "warn": return Theme.warn; case "bad": return Theme.bad; case "info": return .accentColor; default: return Theme.ink2 }
+    }
+}
+
+/// Routes searches made on this iPhone, newest first (the mock-up's "Recent" list). Kept on the phone only.
+enum RecentRoutes {
+    struct Item: Codable {
+        var from: String
+        var to: String
+        var stops: Int
+        var date: String
+        var key: String { "\(from)-\(to)" }
+    }
+    private static let store = "wp.recentRoutes"
+
+    static func load() -> [Item] {
+        guard let d = UserDefaults.standard.data(forKey: store),
+              let list = try? JSONDecoder().decode([Item].self, from: d) else { return [] }
+        return list
+    }
+
+    static func save(from: String, to: String, stops: Int, date: String) {
+        var list = load().filter { !($0.from == from && $0.to == to) }
+        list.insert(Item(from: from, to: to, stops: stops, date: date), at: 0)
+        if let d = try? JSONEncoder().encode(Array(list.prefix(5))) { UserDefaults.standard.set(d, forKey: store) }
+    }
+}
+
+/// The website's flight bar above the Departure dock: from 24 h before the next first-choice flight until it lands,
+/// "DL1234 · ATL → LAX", "Boards ~5:20 PM · Gate B12" (or "Lands …" in the air) and a countdown ring. Tap opens the
+/// flight. The gate comes from the same 5-minute FlightCache Home uses, only inside the live window.
+struct DockFlightBar: View {
+    let seg: Segment
+    let onOpen: () -> Void
+    @State private var leg: Leg?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { ctx in
+            let now = ctx.date.timeIntervalSince1970 * 1000
+            let dep = seg.depAbs ?? 0
+            let arr = seg.arrAbs ?? dep
+            let flying = now >= dep
+            let target = flying ? arr : dep
+            let mins = max(0, Int((target - now) / 60000))
+            let span = flying ? max(1, arr - dep) : 24 * 3600 * 1000
+            let frac = min(1, max(0, flying ? (now - dep) / span : 1 - (dep - now) / span))
+            let gate = leg?.gates?.depGate
+            Button(action: onOpen) {
+                HStack(spacing: 12) {
+                    Image(systemName: "airplane").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 32, height: 32).background(Color.accentColor, in: .circle)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(seg.flight) · \(seg.dep) → \(seg.arr)").font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(line(flying: flying, gate: gate)).font(.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    ZStack {
+                        Circle().stroke(Theme.line, lineWidth: 3)
+                        Circle().trim(from: 0, to: frac).stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        Text(mins >= 60 ? "\(mins / 60)h" : "\(mins)m").font(.system(size: 11, weight: .bold)).monospacedDigit()
+                    }
+                    .frame(width: 36, height: 36)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .background(Theme.card, in: .rect(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.line))
+                .shadow(color: .black.opacity(0.14), radius: 12, y: 5)
+                .contentShape(.rect)
+            }
+            .buttonStyle(PressStyle(scale: 0.97))
+            .accessibilityLabel("Next flight \(seg.flight), \(line(flying: flying, gate: gate))")
+        }
+        .frame(maxWidth: 440)
+        .padding(.horizontal, 12)
+        .task(id: seg) { if seg.inLiveWindow { leg = try? await FlightCache.shared.leg(seg.ref) } }
+    }
+
+    private func line(flying: Bool, gate: String?) -> String {
+        var parts: [String] = []
+        if flying {
+            if let t = seg.arrTime { parts.append("Lands \(Clock.show(t))") } else { parts.append("In the air") }
+        } else if let t = seg.time, let b = boardsTime(t, boardingLead(leg?.aircraft?.name)) {
+            parts.append("Boards ~\(b)")
+        }
+        if !flying, let gate, !gate.isEmpty { parts.append("Gate \(gate)") }
+        return parts.joined(separator: " · ")
+    }
+}
