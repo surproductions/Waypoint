@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.174';
+const APP_VERSION = '2026-10-03.175';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -6258,7 +6258,7 @@ function SignIn({ setup, onSignedIn, onAbout, onHelp }) {
           <h1 className="auth-word">WAYPOINT</h1>
         </div>
         <DepartureBoard />
-        <p className="auth-headline">Your seat is out there.</p>
+        <p className="auth-headline">Your seat is out there</p>
         <p className="auth-tag">Plan trips, track flights, share loads with crew.</p>
       </div>
       <div className="auth-sheet">
@@ -10731,7 +10731,7 @@ function Landing({ onSignIn }) {
         <div className="land-hero-in">
           <div className="land-copy">
             <p className="land-eyebrow">For airline employees · Invitation only</p>
-            <h1>Your seat is out there.</h1>
+            <h1>Your seat is out there</h1>
             <p className="land-lead">Waypoint plans your standby day: the flight you want, the backups behind it, and live updates from the gate to the belt.</p>
             <div className="land-cta">
               <button type="button" className="land-btn" onClick={onSignIn}>Sign in</button>
