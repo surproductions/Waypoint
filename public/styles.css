@@ -2874,3 +2874,121 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .tp-actions .tp-more { width: 52px; padding: 0; font-size: 15px; letter-spacing: .05em; }
 @media (min-width: 1000px) { .trips-grid .plan-trip { margin: 0; } }
 .tp-status, .nd-status { background: none !important; padding: 0 !important; border: 0 !important; box-shadow: none !important; }
+
+/* later trips folded to one line */
+.trip-compact { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 18px; border: 1px solid var(--card-line);
+  border-radius: var(--r-xl); background: var(--sheet); box-shadow: var(--shadow); color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: transform .22s var(--spring); }
+.trip-compact:active { transform: scale(.98); }
+.tc-date { flex: none; display: grid; justify-items: center; line-height: 1; min-width: 40px; }
+.tc-date small { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.tc-date b { font: 650 26px var(--display); margin-top: 3px; font-variant-numeric: tabular-nums; }
+.tc-main { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.tc-main b { font: 650 17px var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-main small { font-size: 14.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-when { flex: none; font-size: 14.5px; color: var(--ink-3); }
+
+/* a flight from Home in a dark sheet */
+.sheet.peek { background: var(--board); color: var(--board-ink); max-width: 520px; padding: 12px 22px calc(22px + env(safe-area-inset-bottom, 0px));
+  border-radius: 26px 26px 0 0; }
+.sheet-wrap > .sheet.peek::before { background: rgba(255, 255, 255, .22); }
+.pk-top { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+.pk-no { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.pk-no b { font: 650 20px var(--display); }
+.pk-no small { font-size: 14px; color: var(--board-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.peek .tp-status.t-ok { color: #5BD08F; } .peek .tp-status.t-warn { color: #F0B15A; } .peek .tp-status.t-bad { color: #FF7D66; }
+.peek .tp-status.t-info { color: #8FB0FF; } .peek .tp-status.t-muted { color: var(--board-2); }
+.pk-route { display: grid; grid-template-columns: auto 1fr auto; align-items: end; gap: 10px; margin: 22px 0 2px; }
+.pk-end { display: grid; gap: 4px; }
+.pk-end.right { text-align: right; }
+.pk-end b { font: 650 44px/1 var(--display); letter-spacing: -.02em; }
+.pk-end small { font-size: 15px; color: var(--board-2); font-variant-numeric: tabular-nums; }
+.pk-arc { width: 100%; height: 46px; color: var(--board-2); align-self: center; }
+.pk-arc .pk-a { fill: #5BD08F; } .pk-arc .pk-b { fill: var(--board-ink); }
+.pk-cities { display: flex; justify-content: space-between; font-size: 13px; color: var(--board-2); margin-bottom: 14px; }
+.pk-cells { grid-template-columns: repeat(3, 1fr); padding-top: 14px; }
+.pk-cells b { font-size: 19px; }
+.pk-est.t-ok { color: #5BD08F; background: none; } .pk-est.t-warn { color: #F0B15A; background: none; } .pk-est.t-bad { color: #FF7D66; background: none; }
+.pk-loads { width: 100%; margin: 20px 0 0; min-height: 52px; font-size: 17px; }
+.pk-more { display: block; width: 100%; margin-top: 8px; padding: 10px; border: 0; background: none; color: var(--board-2); font: 500 15px var(--text); cursor: pointer; }
+:root[data-theme="dark"] .pk-loads { color: #fff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .pk-loads { color: #fff; } }
+.peek .pk-loads { background: #2D5BE3; border-color: #2D5BE3; color: #fff; }
+
+/* Flights: one search box and "Looked up today" */
+.flight-search { display: flex; gap: 8px; align-items: stretch; margin: 0 0 18px; }
+.fs-box { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 14px;
+  background: var(--field); border: 1px solid var(--field-line); border-radius: var(--r-l); box-shadow: var(--shadow); }
+.fs-box:focus-within { border-color: var(--airway); box-shadow: 0 0 0 3px color-mix(in srgb, var(--airway) 18%, transparent); }
+.fs-box svg { flex: none; width: 20px; height: 20px; color: var(--ink-3); }
+.fs-box input { flex: 1; min-width: 0; height: 100%; border: 0 !important; background: none !important; box-shadow: none !important; padding: 0;
+  font: 500 17px var(--text); text-transform: uppercase; }
+.fs-box input::placeholder { text-transform: none; color: var(--ink-3); }
+.fs-date input { height: 52px !important; width: 132px; padding: 0 8px; font-size: 14px; border-radius: var(--r-l); }
+.fs-go { min-height: 52px; height: 52px; margin: 0; padding: 0 18px; width: auto; border-radius: var(--r-l); }
+@media (max-width: 380px) { .fs-date input { width: 112px; font-size: 13px; } }
+.recent-flights .sec-title { display: block; margin: 4px 0 10px; }
+.list-panel { list-style: none; margin: 0 0 18px; padding: 0 16px; background: var(--sheet); border: 1px solid var(--card-line);
+  border-radius: var(--r-xl); box-shadow: var(--shadow); }
+.list-panel > li + li { border-top: 1px solid var(--rule); }
+.lp-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 0; border: 0; background: none; color: inherit;
+  font: inherit; text-align: left; cursor: pointer; transition: opacity .2s; }
+.lp-row:active { opacity: .6; }
+.lp-main { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.lp-main b { font: 600 16.5px var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lp-main small { font-size: 14.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.lp-row svg.lp-chev { width: 16px; height: 16px; color: var(--ink-3); flex: none; }
+.lp-ic { flex: none; width: 22px; height: 22px; color: var(--ink-3); }
+
+/* Routes: date + stops side by side, the rest folded under More options */
+.rt-when { align-items: end; }
+.rt-stops { display: flex; margin: 0; height: 50px; align-items: stretch; }
+.rt-stops button { flex: 1; min-width: 0; padding: 0 4px; font-size: 15px; }
+.rt-more { margin: 4px 0 14px; border-top: 1px solid var(--rule); padding-top: 10px; }
+.rt-more > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between;
+  font: 600 15px var(--text); color: var(--airway); padding: 6px 0; }
+.rt-more > summary::-webkit-details-marker { display: none; }
+.rt-more > summary::after { content: ''; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(45deg); margin-right: 4px; transition: transform .25s var(--ease); }
+.rt-more[open] > summary::after { transform: rotate(-135deg); }
+.rt-more[open] > summary { margin-bottom: 8px; }
+.recent-routes .sec-title { display: block; margin: 8px 0 10px; }
+.fs-box { padding-right: 6px; }
+.fs-date input { height: 38px !important; width: auto; max-width: 128px; padding: 0 6px; font-size: 13.5px; color: var(--ink-2);
+  background: var(--sunken) !important; border: 0 !important; border-radius: 9px; box-shadow: none !important; }
+.fs-go { flex: none; width: 40px; height: 40px; border: 0; border-radius: 10px; background: var(--airway); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.fs-go:disabled { opacity: .45; }
+.fs-go svg { width: 20px; height: 20px; }
+.fs-go .spinner { width: 16px; height: 16px; border: 2px solid rgba(255,255,255,.4); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.rt-when { display: grid; grid-template-columns: 1fr 1.3fr; gap: 12px; }
+.rt-stops button { font-size: 14px; }
+.fs-date { position: relative; flex: none; display: grid; place-items: center; height: 36px; padding: 0 10px; border-radius: 9px;
+  background: var(--sunken); color: var(--ink-2); font: 600 13.5px var(--text); white-space: nowrap; cursor: pointer; }
+.fs-date input { position: absolute; inset: 0; width: 100% !important; max-width: none; height: 100% !important; opacity: 0; cursor: pointer; }
+.row.rt-when { display: grid; grid-template-columns: 1fr 1.3fr; gap: 12px; }
+.segmented.rt-stops button { flex: 1 1 0; min-width: 0; padding: 0 2px; }
+.segmented.rt-stops button:first-child { flex: 1.9 1 0; }
+.row.rt-when { grid-template-columns: 1fr 1.25fr; }
+
+/* Settings: a grouped list first (the mock-up), the full panels under "All settings" */
+.settings-index { margin: 0 0 8px; }
+.si-search { margin: 0 0 16px; height: 46px; background: var(--sunken); border-color: transparent; box-shadow: none; }
+.si-search input { text-transform: none; font-size: 16px; font-weight: 400; }
+.settings-index[data-searching] .si-groups { display: none; }
+.settings-cols > [data-filtered] { display: none !important; }
+.si-profile { display: flex; align-items: center; gap: 14px; width: 100%; padding: 16px; margin: 0 0 14px; border: 1px solid var(--card-line);
+  border-radius: var(--r-xl); background: var(--sheet); box-shadow: var(--shadow); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.si-profile .avatar { width: 52px !important; height: 52px !important; font-size: 19px !important; }
+.si-profile .lp-main b { font: 650 19px var(--display); }
+.si-profile .lp-chev, .si-row .lp-chev { width: 16px; height: 16px; color: var(--ink-3); flex: none; }
+.settings-index .list-panel { margin-bottom: 14px; }
+.si-ic { flex: none; width: 32px; height: 32px; border-radius: 9px; background: var(--sunken); color: var(--ink-2); display: grid; place-items: center; }
+.si-ic svg { width: 17px; height: 17px; }
+.si-val { flex: none; max-width: 45%; font-size: 15.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.si-row .lp-main b { font-weight: 500; }
+.si-signout { display: block; margin: 18px auto 4px; border: 0; background: none; color: var(--bad); font: 600 17px var(--text); cursor: pointer; padding: 8px 16px; }
+.si-version { text-align: center; color: var(--ink-3); font-size: 14px; margin: 4px 0 26px; letter-spacing: .02em; }
+.si-all { display: block; margin: 6px 0 10px; }
+.settings-cols > section.flash { animation: si-flash 1.2s var(--ease); }
+@keyframes si-flash { 0%, 40% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--airway) 40%, transparent); } 100% { box-shadow: var(--shadow); } }
