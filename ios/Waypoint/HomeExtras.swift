@@ -611,16 +611,17 @@ struct FlightExtras: View {
                 if let onTrack, future {
                     chip(tracking ? "Tracking" : "Lock Screen", tracking ? "iphone.badge.checkmark" : "iphone.badge.play", on: tracking, onTrack)
                 }
-                if let onAdd { chip("Add to Home", "plus", onAdd) }
+                if let onAdd { chip("Add to trips", "plus", onAdd) }
                 if future {
                     chip(alertOn ? "Alerts on" : "Alert me", alertOn ? "bell.fill" : "bell", on: alertOn) { Task { await toggleAlert() } }
+                    if onAdd == nil { chip("Remind me", "calendar.badge.plus") { remind() } }
                 } else {
                     chip(flown ? "Flown" : "I flew this", flown ? "checkmark.seal.fill" : "checkmark.seal", on: flown) { Task { await flew() } }
                 }
                 Menu {
                     if future {
                         Button { Task { await flew() } } label: { Label(flown ? "In My flights" : "I flew this", systemImage: "checkmark.seal") }
-                        Button { remind() } label: { Label("Remind me (calendar)", systemImage: "calendar.badge.plus") }
+                        if onAdd != nil { Button { remind() } label: { Label("Remind me (calendar)", systemImage: "calendar.badge.plus") } }
                         if let seatMap { Button(action: seatMap) { Label("See the seat map", systemImage: "square.grid.3x3") } }
                         Button { Task { await checkPrice() } } label: { Label("Check live price", systemImage: "dollarsign.circle") }
                     } else {

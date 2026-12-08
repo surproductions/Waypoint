@@ -151,6 +151,7 @@ struct FlightDetailView: View {
     @State private var error: String?
     @State private var note: String?
     @State private var tracking = false
+    @State private var onTrips = false
     @State private var depAirport: Airport?
     @State private var arrAirport: Airport?
 
@@ -242,18 +243,32 @@ struct FlightDetailView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     gateRow("Departs", terminal: leg.gates?.depTerminal, gate: leg.gates?.depGate, bags: nil)
                     gateRow("Arrives", terminal: leg.gates?.arrTerminal, gate: leg.gates?.arrGate, bags: leg.gates?.baggage)
-                    Button { openTravelSite() } label: {
-                        Label("Check loads", systemImage: "arrow.up.right")
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity).frame(height: 50)
-                            .background(Color.accentColor, in: .rect(cornerRadius: 12))
+                    // The two main actions, side by side: check loads (filled blue) and keep this flight as a
+                    // trip on Home (blue tint, a tick once it's there).
+                    HStack(spacing: 10) {
+                        Button { openTravelSite() } label: {
+                            Label("Check loads", systemImage: "arrow.up.right")
+                                .font(.headline).lineLimit(1).minimumScaleFactor(0.85)
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity).frame(height: 50)
+                                .background(Color.accentColor, in: .rect(cornerRadius: 12))
+                        }
+                        .buttonStyle(PressStyle(scale: 0.97))
+                        Button { Task { await addToHome(leg) } } label: {
+                            Label(onTrips ? "In your trips" : "Add to trips", systemImage: onTrips ? "checkmark" : "plus")
+                                .font(.headline).lineLimit(1).minimumScaleFactor(0.85)
+                                .foregroundStyle(Color.accentColor)
+                                .frame(maxWidth: .infinity).frame(height: 50)
+                                .background(Color.accentColor.opacity(0.14), in: .rect(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1.5))
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                        .buttonStyle(PressStyle(scale: 0.97))
+                        .disabled(onTrips)
                     }
-                    .buttonStyle(PressStyle(scale: 0.97))
                     .padding(.top, 6)
                     FlightExtras(ref: ref, leg: leg, tracking: tracking,
                                  onTrack: { Task { await toggleTracking(leg) } },
-                                 onAdd: { Task { await addToHome(leg) } },
                                  seatMap: seatMapAction(leg))
                 }
             }
@@ -531,7 +546,7 @@ struct FlightDetailView: View {
             if let i = plans.firstIndex(where: { ($0["key"] as? String) == key }) {
                 var options = plans[i]["options"] as? [[String: Any]] ?? []
                 let exists = options.contains { (($0["segments"] as? [[String: Any]]) ?? []).map { $0["flight"] as? String ?? "" } == [ref.flight] }
-                if exists { note = "\(ref.flight) is already on Home."; return }
+                if exists { withAnimation(.wpSpring) { onTrips = true }; note = "\(ref.flight) is already in your trips on Home."; return }
                 options.append(["segments": [seg]])
                 plans[i]["options"] = options
             } else {
@@ -539,7 +554,8 @@ struct FlightDetailView: View {
                 plans.sort { (($0["key"] as? String) ?? "").suffix(10) < (($1["key"] as? String) ?? "").suffix(10) }
             }
             let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": plans])
-            note = "Added \(ref.flight) to Home."
+            withAnimation(.wpSpring) { onTrips = true }
+            note = "Added \(ref.flight) to your trips on Home."
             Usage.track("home:add")
             Haptic.success()
         } catch { note = error.localizedDescription }

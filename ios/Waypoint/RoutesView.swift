@@ -342,7 +342,7 @@ struct RoutesView: View {
                     Button { open(it) } label: { ItinRow(it: it) }
                         .buttonStyle(PressStyle(scale: 0.98))
                         .contextMenu {
-                            Button { Task { await addToHome(it) } } label: { Label("Add to Home", systemImage: "plus") }
+                            Button { Task { await addToHome(it) } } label: { Label("Add to trips", systemImage: "plus") }
                             ForEach(it.legs, id: \.flight) { l in
                                 Button { path.append(FlightRef(flight: l.flight, date: l.depDate, dep: l.dep)) } label: {
                                     Label("Open \(l.flight)", systemImage: "airplane")
@@ -363,7 +363,7 @@ struct RoutesView: View {
                 Button { open(it) } label: { ItinRow(it: it) }
                     .buttonStyle(PressStyle(scale: 0.98))
                     .contextMenu {
-                        Button { Task { await addToHome(it) } } label: { Label("Add to Home", systemImage: "plus") }
+                        Button { Task { await addToHome(it) } } label: { Label("Add to trips", systemImage: "plus") }
                     }
             }
         }
@@ -461,7 +461,7 @@ struct RoutesView: View {
                 plans.append(["key": key, "title": "\(first.dep) to \(last.arr), \(Day.pretty(first.depDate))", "options": [["segments": segs]]])
             }
             let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": plans])
-            note = "Added \(flights.joined(separator: " + ")) to Home."
+            note = "Added \(flights.joined(separator: " + ")) to your trips on Home."
             Usage.track("home:add")
             added += 1
         } catch { self.error = error.localizedDescription }

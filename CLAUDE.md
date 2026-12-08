@@ -116,8 +116,10 @@ iPhone (often saved to the Home Screen).
   24 h before the next first-choice flight until it lands, on every tab except Home).
   App clean-up (Dec 2026, from the user's screenshots): the dock and flight bar hide while the keyboard is up (MainView
   keyboardUp), HeroScreen paints the page colour under the clock so scrolled titles don't hit the status bar. The
-  flight screen's card ends with one blue "Check loads" and one row of four chips (FlightExtras: Lock Screen, Add to
-  Home, Alert me, More menu = I flew this, Remind me, seat map, Check live price). InboxView is Waypoint-styled: title
+  flight screen's card ends with two main buttons side by side, "Check loads" (filled blue) and "Add to trips" (blue
+  tint + edge, "In your trips" with a tick once added; the app's name for adding a flight to Home, also in Routes'
+  hold menu), then one row of chips (FlightExtras: Lock Screen, Alert me, Remind me, More menu = I flew this, seat
+  map, Check live price). InboxView is Waypoint-styled: title
   + "N new", New / Earlier cards, an icon per kind (gate, delay, landed, cancelled, answer, news…), short times, hold
   to delete (InboxItem.kind).
   The app's tab bar is the Departure dock too (Dock + TabBarHider in HomeView.swift; system tab bar hidden, app.hideDock
