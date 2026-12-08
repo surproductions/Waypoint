@@ -95,6 +95,9 @@ struct RoutesView: View {
                 takeRoute(app.openRoute)
             }
             .onChange(of: app.openRoute) { _, r in takeRoute(r) }
+            // Follow Settings: a new home airport fills From, a new usual airline fills Airline.
+            .onChange(of: homeCode) { _, c in if c.count == 3 { from = c.uppercased() } }
+            .onChange(of: homeAirline) { _, a in airline = a.uppercased() }
             .onChange(of: app.costRequest) { _, r in takeCost(r) }
             .task { takeCost(app.costRequest) }
         }

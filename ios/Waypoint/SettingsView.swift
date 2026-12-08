@@ -303,7 +303,12 @@ struct SettingsView: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     label("Usual airline")
-                    TextField("DL", text: Binding(get: { homeAirline }, set: { homeAirline = String($0.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(2)) }))
+                    TextField("DL", text: Binding(get: { homeAirline }, set: {
+                        let v = String($0.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(2))
+                        homeAirline = v
+                        // Saved on the account (website and other devices) once it's a full code, or cleared.
+                        if v.count == 2 || v.isEmpty { Task { let _: Empty? = try? await API.shared.send("api/prefs", method: "PUT", body: ["homeAirline": v]) } }
+                    }))
                         .textInputAutocapitalization(.characters).autocorrectionDisabled()
                         .font(.title3.weight(.semibold)).fieldBox()
                 }
@@ -431,6 +436,7 @@ struct SettingsView: View {
         guard let a = await Airports.shared.get(c) else { airportCity = "Couldn't find \(c). Check the code."; return }
         homeAirport = c
         airportCity = "\(a.city) · \(a.name)"
+        let _: Empty? = try? await API.shared.send("api/prefs", method: "PUT", body: ["homeAirport": c])
     }
 
     private func signOutDevice(_ id: String) async {

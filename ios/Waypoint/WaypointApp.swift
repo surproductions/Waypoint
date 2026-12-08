@@ -81,12 +81,21 @@ final class AppState: ObservableObject {
         Task { await Notifications.shared.registerIfAllowed() }
         // Time format saved on the account (set on the website or another device).
         Task {
-            struct Prefs: Decodable { let clock: String? }
-            if let p: Prefs = try? await API.shared.get("api/prefs"), let c = p.clock, ["12", "24"].contains(c),
-               UserDefaults.standard.string(forKey: Clock.key) != c {
-                UserDefaults.standard.set(c, forKey: Clock.key)
+            struct Prefs: Decodable { let clock: String?; let homeAirport: String?; let homeAirline: String? }
+            guard let p: Prefs = try? await API.shared.get("api/prefs") else { return }
+            let d = UserDefaults.standard
+            if let c = p.clock, ["12", "24"].contains(c), d.string(forKey: Clock.key) != c {
+                d.set(c, forKey: Clock.key)
                 WatchLink.shared.push(signedIn: true, name: u.name)
             }
+            // Home airport and usual airline are saved on the account: take them, or save this iPhone's
+            // if the account has none yet.
+            var missing: [String: String] = [:]
+            if let a = p.homeAirport { if d.string(forKey: "wp.homeAirport") != a { d.set(a, forKey: "wp.homeAirport") } }
+            else if let a = d.string(forKey: "wp.homeAirport"), a.count == 3 { missing["homeAirport"] = a }
+            if let l = p.homeAirline { if d.string(forKey: "wp.homeAirline") != l { d.set(l, forKey: "wp.homeAirline") } }
+            else if let l = d.string(forKey: "wp.homeAirline"), !l.isEmpty { missing["homeAirline"] = l }
+            if !missing.isEmpty { let _: Empty? = try? await API.shared.send("api/prefs", method: "PUT", body: missing) }
         }
         WatchLink.shared.push(signedIn: true, name: u.name)
     }

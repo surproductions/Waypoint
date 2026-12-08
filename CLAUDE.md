@@ -168,6 +168,12 @@ iPhone (often saved to the Home Screen).
   iPhone app: Shared/Clock.swift (Clock.show / Clock.short, UserDefaults wp.clock), profile menu → Time format
   (PUT /api/prefs, .wpClock → window.__wpSetClock in web pages, RootView .id(clock) redraws), read from
   /api/prefs at sign-in and from the site's wp message; the watch gets it in WatchLink's context (clockText).
+  Home airport and usual airline are saved on the account too (Dec 2026, prefs pf:<id> { homeAirport, homeAirline },
+  same PUT /api/prefs): the website adopts the account's values on open (pushes its own when the account has none) and
+  PUTs when Settings/the profile menu change them (prefsReady/sentPrefs in App); the app adopts them at sign-in
+  (AppState, also pushes its own if missing) and PUTs from SettingsView (airport after it's checked, airline at 2
+  letters or cleared). Routes (website useOnChange; app RoutesView/BoardView/others .onChange of the AppStorage) follow
+  a change at once.
 - Sign-in: focusing a box adds html.auth-typing (room under the form)
   and scrolls the box to ~38% of the visible screen (visualViewport), so the keyboard never covers it.
 - Saved first: flight lookups (Flights tab, FlightSheet) show the phone's last copy at once via peekCached (up to

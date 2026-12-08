@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.178';
+const APP_VERSION = '2026-10-03.179';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -10282,10 +10282,35 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   // change made on another device or in the iPhone app.
   useEffect(() => {
     if (!account?.id) return;
+    prefsReady.current = false;
     fetch('/api/prefs').then(r => (r.ok ? r.json() : null)).then(p => {
-      if (p && ['12', '24'].includes(p.clock)) update({ clock: p.clock });
+      if (!p) return;
+      const patch = {};
+      if (['12', '24'].includes(p.clock)) patch.clock = p.clock;
+      // Home airport and usual airline follow the account (set here, on another device or in the app).
+      if (typeof p.homeAirport === 'string') patch.homeAirport = p.homeAirport;
+      if (typeof p.homeAirline === 'string') patch.homeAirline = p.homeAirline;
+      const missing = {};
+      if (p.homeAirport === undefined && stored.homeAirport) missing.homeAirport = stored.homeAirport;
+      if (p.homeAirline === undefined && stored.homeAirline !== undefined) missing.homeAirline = stored.homeAirline || '';
+      sentPrefs.current = { homeAirport: patch.homeAirport ?? stored.homeAirport, homeAirline: patch.homeAirline ?? stored.homeAirline };
+      if (Object.keys(patch).length) update(patch);
+      if (Object.keys(missing).length) postJSON('/api/prefs', missing, 'PUT').catch(() => {});
+      prefsReady.current = true;
     }).catch(() => {});
   }, [account?.id]);
+  // Changing them in Settings (or the profile menu) saves them on the account too.
+  const prefsReady = React.useRef(false);
+  const sentPrefs = React.useRef({});
+  useEffect(() => {
+    if (!account?.id || !prefsReady.current) return;
+    const now = { homeAirport: stored.homeAirport || '', homeAirline: stored.homeAirline || '' };
+    const was = sentPrefs.current;
+    if (now.homeAirport === (was.homeAirport || '') && now.homeAirline === (was.homeAirline || '')) return;
+    if (now.homeAirport && now.homeAirport.length !== 3) return;
+    sentPrefs.current = now;
+    postJSON('/api/prefs', now, 'PUT').catch(() => {});
+  }, [stored.homeAirport, stored.homeAirline, account?.id]);
   const active = TABS.find(t => t.id === tab);
   const [flightRequest, setFlightRequest] = useState(null);
   // Flights open in the full-screen flight view; the Flight tab stays for typed lookups.

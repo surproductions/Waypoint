@@ -55,7 +55,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.178';
+const VERSION = '2026-10-03.179';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -238,7 +238,8 @@ app.get('/api/prefs', wrap(async (req, res) => {
 }));
 app.put('/api/prefs', wrap(async (req, res) => {
   if (!req.auth) throw new HttpError('Please sign in.', 401);
-  try { res.json(await prefs.set(req.auth.user.id, { clock: req.body?.clock })); } catch (e) { throw new HttpError(e.message, e.status || 400); }
+  const b = req.body || {};
+  try { res.json(await prefs.set(req.auth.user.id, { clock: b.clock, homeAirport: b.homeAirport, homeAirline: b.homeAirline })); } catch (e) { throw new HttpError(e.message, e.status || 400); }
 }));
 
 /* ---------- beta tools: label, feedback, feature counts, survey (lib/beta.js) ---------- */

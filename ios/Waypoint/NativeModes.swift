@@ -233,6 +233,9 @@ struct BoardView: View {
             if airport.isEmpty { airport = homeCode.isEmpty ? "ATL" : homeCode }
             if airline.isEmpty && reply == nil { airline = homeAirline.isEmpty ? "DL" : homeAirline }
         }
+        // Follow Settings when the home airport or usual airline changes.
+        .onChange(of: homeCode) { _, c in if c.count == 3 { airport = c } }
+        .onChange(of: homeAirline) { _, a in if !a.isEmpty { airline = a } }
     }
 
     private var range: (String, String) {
@@ -805,6 +808,7 @@ struct AnywhereView: View {
             }
         }
         .onAppear { if from.isEmpty { from = homeCode } }
+        .onChange(of: homeCode) { _, c in if c.count == 3 { from = c } }
     }
 
     private func row(_ x: AnywhereReply.Dest) -> some View {
@@ -890,6 +894,7 @@ struct SharedLoadsView: View {
         .task { await load(fresh: false) }
         .refreshable { await load(fresh: true) }
         .onAppear { if from.isEmpty { from = homeCode } }
+        .onChange(of: homeCode) { _, c in if c.count == 3 { from = c } }
     }
 
     private func load(fresh: Bool) async {
