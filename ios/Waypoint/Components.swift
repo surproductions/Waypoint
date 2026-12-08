@@ -180,22 +180,21 @@ enum AirlineNames {
 struct WaypointMark: View {
     var size: CGFloat = 34
     var body: some View {
-        // The same shapes as the app icon (public/icon.svg, a 512 grid): ring, four-point star, dark centre.
-        // Drawn from the icon's 68…444 window, so the ring just fits the frame.
+        // The same shape as the app icon (public/icon.svg, a 512 grid): the "chart star", a four-point star with
+        // curved sides and a round cut-out in the middle (even-odd, so the background shows through).
+        // Drawn from the icon's 68…444 window, like the website's WaypointMark.
         Canvas { ctx, s in
             let k = s.width / 376
             func p(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: (x - 68) * k, y: (y - 68) * k) }
-            ctx.stroke(Path(ellipseIn: CGRect(x: (80 - 68) * k, y: (80 - 68) * k, width: 352 * k, height: 352 * k)),
-                       with: .color(Color(red: 0.81, green: 0.89, blue: 1).opacity(0.28)), lineWidth: 12 * k)
             var star = Path()
-            let pts = [(256.0, 86.0), (290, 222), (426, 256), (290, 290), (256, 426), (222, 290), (86, 256), (222, 222)]
-            for (i, q) in pts.enumerated() {
-                if i == 0 { star.move(to: p(q.0, q.1)) } else { star.addLine(to: p(q.0, q.1)) }
-            }
+            star.move(to: p(256, 92))
+            star.addQuadCurve(to: p(420, 256), control: p(272, 240))
+            star.addQuadCurve(to: p(256, 420), control: p(272, 272))
+            star.addQuadCurve(to: p(92, 256), control: p(240, 272))
+            star.addQuadCurve(to: p(256, 92), control: p(240, 240))
             star.closeSubpath()
-            ctx.fill(star, with: .color(Color(red: 0.30, green: 0.64, blue: 1)))
-            ctx.fill(Path(ellipseIn: CGRect(x: (228 - 68) * k, y: (228 - 68) * k, width: 56 * k, height: 56 * k)),
-                     with: .color(Color(red: 0.04, green: 0.07, blue: 0.16)))
+            star.addEllipse(in: CGRect(x: (236 - 68) * k, y: (236 - 68) * k, width: 40 * k, height: 40 * k))
+            ctx.fill(star, with: .color(Color(red: 0.95, green: 0.95, blue: 0.96)), style: FillStyle(eoFill: true))
         }
         .frame(width: size, height: size)
     }

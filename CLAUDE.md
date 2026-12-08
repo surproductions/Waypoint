@@ -66,7 +66,10 @@ iPhone (often saved to the Home Screen).
 - Splash and sign-in: the splash is plain HTML/CSS in public/index.html (shows before
   Babel compiles); the app calls window.hideSplash() when ready. Sign-in (SignIn in
   app.jsx) has no visible admin link: tapping the logo 7 times within 4 seconds opens
-  admin sign-in. App icons: public/icon.svg, icon-512.png, apple-touch-icon.png.
+  admin sign-in. App icons: public/icon.svg, icon-512.png, apple-touch-icon.png (the iOS workflow makes the app
+  and watch icons from icon-512.png). Logo (Dec 2026) = the "chart star": the waypoint symbol from flight charts, a
+  four-point star with curved sides and a round even-odd cut-out, #F2F3F5 on #111318 (the dock's black); MARK_PATH in
+  app.jsx, the splash in index.html and WaypointMark in Components.swift draw the same shape.
   The sign-in hero is DepartureBoard: a split-flap departures board (Flap/FlapText tiles riffle
   through letters into BOARD_CITIES; rows go STANDBY amber → BOARDING blue → CLEARED + seat green, one
   step every 1.6 s; live clock). Plain DOM/CSS, pauses when hidden, still with reduced motion.

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.164';
+const APP_VERSION = '2026-10-03.165';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -5815,24 +5815,19 @@ if (!window.__wpFetch) {
   };
 }
 
-// The Waypoint mark, drawn with exactly the shapes of the app icon (public/icon.svg): ring, four-point star,
-// dark centre. WaypointMark is the mark alone (for dark or blue backgrounds); AppIcon is the whole icon with its
-// navy rounded square, as it looks on a phone's Home Screen and in notifications.
-const MARK_SHAPES = (
-  <>
-    <circle cx="256" cy="256" r="176" fill="none" stroke="#CFE3FF" strokeOpacity=".28" strokeWidth="12" />
-    <path d="M256 86 L290 222 L426 256 L290 290 L256 426 L222 290 L86 256 L222 222 Z" fill="#4DA3FF" />
-    <circle cx="256" cy="256" r="28" fill="#0A1328" />
-  </>
-);
+// The Waypoint mark, drawn with exactly the shapes of the app icon (public/icon.svg): the "chart star", the
+// waypoint symbol from flight charts, with a round cut-out in the middle (even-odd, so the background shows
+// through). WaypointMark is the mark alone (for dark or blue backgrounds); AppIcon is the whole icon with its
+// near-black rounded square, as it looks on a phone's Home Screen and in notifications.
+const MARK_PATH = 'M256 92 Q272 240 420 256 Q272 272 256 420 Q240 272 92 256 Q240 240 256 92Z M236 256 a20 20 0 1 0 40 0 a20 20 0 1 0 -40 0Z';
+const MARK_SHAPES = <path d={MARK_PATH} fill="#F2F3F5" fillRule="evenodd" />;
 function WaypointMark({ size = 56 }) {
   return <svg viewBox="68 68 376 376" width={size} height={size} aria-hidden="true">{MARK_SHAPES}</svg>;
 }
 function AppIcon({ size = 30 }) {
   return (
     <svg className="app-icon" viewBox="0 0 512 512" width={size} height={size} aria-hidden="true" style={{ borderRadius: '23%' }}>
-      <defs><radialGradient id="app-icon-bg" cx="50%" cy="32%" r="80%"><stop offset="0" stopColor="#17305E" /><stop offset=".55" stopColor="#0A1328" /><stop offset="1" stopColor="#060A16" /></radialGradient></defs>
-      <rect width="512" height="512" fill="url(#app-icon-bg)" />
+      <rect width="512" height="512" fill="#111318" />
       {MARK_SHAPES}
     </svg>
   );
