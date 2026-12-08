@@ -52,8 +52,9 @@ struct SettingsView: View {
                     }
                     Spacer()
                     Button { dismiss() } label: {
-                        Text("Done").font(.headline).foregroundStyle(.white)
-                            .padding(.horizontal, 16).frame(height: 38).background(.white.opacity(0.16), in: .capsule)
+                        Text("Done").font(.headline).foregroundStyle(.primary)
+                            .padding(.horizontal, 16).frame(height: 38).background(Theme.card, in: .rect(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
                     }
                 }
                 .padding(.top, 8)

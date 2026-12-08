@@ -23,8 +23,8 @@ struct SignInView: View {
 
     var body: some View {
         ZStack {
-            RadialGradient(colors: [Color(red: 0.075, green: 0.145, blue: 0.29), Color(red: 0.04, green: 0.075, blue: 0.157),
-                                    Color(red: 0.024, green: 0.04, blue: 0.086)],
+            RadialGradient(colors: [Color(red: 0.10, green: 0.11, blue: 0.14), Color(red: 0.067, green: 0.075, blue: 0.094),
+                                    Color(red: 0.043, green: 0.047, blue: 0.059)],
                            center: UnitPoint(x: 0.5, y: 0.18), startRadius: 10, endRadius: 700)
                 .ignoresSafeArea()
             GeometryReader { geo in
@@ -286,9 +286,9 @@ struct DepartureBoard: View {
         }
         .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 6)
         .frame(maxWidth: 400)
-        .background(LinearGradient(colors: [Color(red: 0.05, green: 0.086, blue: 0.19), Color(red: 0.035, green: 0.06, blue: 0.13)],
+        .background(LinearGradient(colors: [Color(red: 0.090, green: 0.098, blue: 0.118), Color(red: 0.067, green: 0.075, blue: 0.094)],
                                    startPoint: .top, endPoint: .bottom), in: .rect(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color(red: 0.47, green: 0.63, blue: 0.9).opacity(0.16), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.08), lineWidth: 1))
         .shadow(color: .black.opacity(0.45), radius: 30, y: 24)
         .accessibilityHidden(true)
         .task {

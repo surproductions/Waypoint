@@ -178,23 +178,31 @@ struct RootView: View {
 
 enum Theme {
     static let background = Color("LaunchBackground")
-    static let card = Color(uiColor: UIColor { t in
-        t.userInterfaceStyle == .dark ? UIColor(red: 0.067, green: 0.102, blue: 0.180, alpha: 1) : .white
-    })
-    /// The blue area at the top of each screen (the website's --hero-a / --hero-b).
-    static let heroA = Color(uiColor: UIColor { t in
-        t.userInterfaceStyle == .dark ? UIColor(red: 0.094, green: 0.224, blue: 0.541, alpha: 1) : UIColor(red: 0.114, green: 0.275, blue: 0.596, alpha: 1)
-    })
-    static let heroB = Color(uiColor: UIColor { t in
-        t.userInterfaceStyle == .dark ? UIColor(red: 0.047, green: 0.118, blue: 0.306, alpha: 1) : UIColor(red: 0.090, green: 0.227, blue: 0.518, alpha: 1)
-    })
+    private static func dyn(_ light: UInt32, _ dark: UInt32) -> Color {
+        func ui(_ v: UInt32) -> UIColor { UIColor(red: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) }
+        return Color(uiColor: UIColor { t in t.userInterfaceStyle == .dark ? ui(dark) : ui(light) })
+    }
+    /// The premium neutral look (Dec 2026, same as the website): white cards on a light neutral page,
+    /// near-black in dark mode with outlined cards.
+    static let card = dyn(0xFFFFFF, 0x141519)
+    static let sunken = dyn(0xEFEFEC, 0x1D1F25)
+    static let line = dyn(0xE6E6E2, 0x24262C)
+    static let ink2 = dyn(0x5F636C, 0xA0A4AD)
+    /// The top of each screen is now the page colour (the website's header has no blue area any more).
+    static let heroA = background
+    static let heroB = background
+    /// Home's next-departure board, in the dock's black.
+    static let board = dyn(0x111318, 0x17191E)
+    static let boardLine = dyn(0x262931, 0x2A2D35)
+    static let boardInk = Color(red: 0.949, green: 0.953, blue: 0.961)
+    static let boardDim = Color(red: 0.557, green: 0.573, blue: 0.604)
     /// Cards float on a soft shadow in light mode; dark mode has none.
     static let shadow = Color(uiColor: UIColor { t in
-        t.userInterfaceStyle == .dark ? .clear : UIColor(red: 0.06, green: 0.11, blue: 0.2, alpha: 0.08)
+        t.userInterfaceStyle == .dark ? .clear : UIColor(red: 0.08, green: 0.086, blue: 0.106, alpha: 0.07)
     })
-    static let ok = Color(red: 0.20, green: 0.70, blue: 0.40)
-    static let warn = Color(red: 0.95, green: 0.62, blue: 0.15)
-    static let bad = Color(red: 0.90, green: 0.27, blue: 0.24)
+    static let ok = dyn(0x17794D, 0x4FC48A)
+    static let warn = dyn(0x9C5A00, 0xE3A64A)
+    static let bad = dyn(0xBE3A1E, 0xF27A60)
 
     static func color(for phase: String) -> Color {
         switch phase {

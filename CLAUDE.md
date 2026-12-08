@@ -95,7 +95,9 @@ iPhone (often saved to the Home Screen).
   avatar, Ask and bell in ink, then a big title + grey line (greeting is sr-only). Home's HomeHero = "Today" + the black
   next-departure board (.nd-card: label + status, big codes with time · city, cells Flight/Gate/Boards/Departs, in the
   air Flight/Arrives/Lands/Lands in) + Add flight / Find routes / Tips chips. Splash, sign-in and landing hero use the
-  board black #111318; theme-color #F5F5F3 / #0B0C0F. The notes below describe the older blue look it replaced.
+  board black #111318; theme-color #F5F5F3 / #0B0C0F. The iPhone app matches: Theme (WaypointApp.swift: card, sunken,
+  line, ink2, board…; heroA/heroB = the page colour), LaunchBackground/AccentColor assets, HeroScreen without the blue
+  area or rounded sheet, HomeHero = "Today" + the board + chip shortcuts, neutral sign-in background. The notes below describe the older blue look it replaced.
 - Older look (Nov 2026, based on a banking-app reference the user sent): every screen starts with a blue area
   (.hero, gradient --hero-a → --hero-b, full width, also the theme-color) and the content sits on a rounded
   sheet over it (main.stage). Light mode: #F3F5F8 page, white borderless cards with a soft shadow (--shadow,

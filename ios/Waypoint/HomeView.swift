@@ -79,14 +79,15 @@ struct HomeView: View {
     private var topRow: some View {
         HStack(spacing: 10) {
             Button { withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { showProfile = true } } label: {
-                Avatar(user: app.user, size: 42)
-                    .overlay(Circle().strokeBorder(.white.opacity(0.32), lineWidth: 2))
+                Avatar(user: app.user, size: 38)
             }
             .buttonStyle(PressStyle(scale: 0.9))
             .accessibilityLabel("Your profile and settings")
             // The BETA label sits under the greeting (like the website), so a name is never cut short for it.
             VStack(alignment: .leading, spacing: 3) {
-                Text(HomeHero.greeting(app.user?.name)).font(.headline.weight(.medium)).lineLimit(1)
+                // The greeting is read out by VoiceOver only; the screen's title is "Today" (the website's look).
+                Text(HomeHero.greeting(app.user?.name)).font(.caption).lineLimit(1).frame(width: 1, height: 1).opacity(0)
+                    .accessibilityHidden(false)
                 if beta.on {
                     Menu {
                         Button { app.betaSheet = .feedback } label: { Label("Send feedback", systemImage: "text.bubble") }
@@ -97,10 +98,9 @@ struct HomeView: View {
                         }
                         Button { app.betaSheet = .welcome } label: { Label("Show the welcome again", systemImage: "info.circle") }
                     } label: {
-                        Text("BETA").font(.system(size: 10, weight: .bold)).tracking(0.9).foregroundStyle(.white)
+                        Text("BETA").font(.system(size: 10, weight: .bold)).tracking(0.9).foregroundStyle(Theme.ink2)
                             .padding(.horizontal, 7).frame(height: 18)
-                            .background(.white.opacity(0.14), in: .capsule)
-                            .overlay(Capsule().strokeBorder(.white.opacity(0.4), lineWidth: 1))
+                            .background(Theme.sunken, in: .capsule)
                     }
                     .accessibilityLabel("Waypoint beta: send feedback or take the survey")
                 }
@@ -110,8 +110,8 @@ struct HomeView: View {
             Button { showBell = true } label: {
                 Image(systemName: "bell")
                     .font(.system(size: 19, weight: .regular))
-                    .frame(width: 42, height: 42)
-                    .background(.white.opacity(0.14), in: .circle)
+                    .frame(width: 40, height: 40)
+                    .foregroundStyle(.primary)
                     .overlay(alignment: .topTrailing) {
                         if unread > 0 {
                             Text("\(min(unread, 99))").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
@@ -130,7 +130,7 @@ struct HomeView: View {
             HeroScreen {
                 VStack(spacing: 0) {
                     topRow
-                    HomeHero(next: nextFlight, loaded: loaded,
+                    HomeHero(next: nextFlight, loaded: loaded, trips: upcoming.count,
                              onAdd: { app.tab = .flights }, onRoutes: { app.tab = .routes }, onRequests: { app.tab = .requests })
                 }
             } content: {
@@ -255,10 +255,12 @@ struct HomeView: View {
     }
 }
 
-/// Home's blue area: a greeting, the next flight with a countdown, and three round shortcuts.
+/// Home's header (Dec 2026, the website's premium look): "Today" with the date, the black next-departure board
+/// (in the dock's colours) and three shortcut chips.
 private struct HomeHero: View {
     let next: Segment?
     let loaded: Bool
+    var trips = 0
     let onAdd: () -> Void
     let onRoutes: () -> Void
     let onRequests: () -> Void
@@ -270,62 +272,117 @@ private struct HomeHero: View {
         return first.isEmpty || first.contains("@") ? "\(part)!" : "\(part), \(first)"
     }
 
+    private var subtitle: String {
+        let f = DateFormatter(); f.dateFormat = "EEEE, MMMM d"
+        let d = f.string(from: Date())
+        return trips > 0 ? "\(d) · \(trips) trip\(trips == 1 ? "" : "s")" : d
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Today").font(.system(size: 30, weight: .semibold)).tracking(-0.6)
+                Text(subtitle).font(.subheadline).foregroundStyle(Theme.ink2)
+            }
+            .padding(.top, 12)
             Group {
                 if let s = next {
-                    NavigationLink(value: s.ref) { nextBlock(s) }.buttonStyle(PressStyle(scale: 0.97))
+                    NavigationLink(value: s.ref) { board(s) }.buttonStyle(PressStyle(scale: 0.98))
                 } else {
-                    VStack(spacing: 4) {
-                        Text("Your trips").font(.subheadline).opacity(0.66)
-                        Text(loaded ? "No trips yet" : "Loading…").font(.system(size: 34, weight: .bold))
-                        Text("Add a flight and it shows up here.").font(.subheadline).opacity(0.82)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("YOUR TRIPS").font(.system(size: 11.5, weight: .semibold)).tracking(1.4).foregroundStyle(Theme.boardDim)
+                        Text(loaded ? "No trips yet" : "Loading…").font(.system(size: 22, weight: .semibold))
+                        Text("Add a flight and it shows up here.").font(.subheadline).foregroundStyle(Theme.boardDim)
                     }
+                    .foregroundStyle(Theme.boardInk)
+                    .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.board, in: .rect(cornerRadius: 18))
                 }
             }
             .padding(.top, 18)
             .riseIn()
-            HStack(spacing: 26) {
-                HeroAction(title: "Add flight", icon: "plus", main: true, action: onAdd).riseIn(1)
-                HeroAction(title: "Find routes", icon: "point.topleft.down.to.point.bottomright.curvepath.fill", action: onRoutes).riseIn(2)
-                HeroAction(title: "Requests", icon: "bubble.left.and.bubble.right.fill", action: onRequests).riseIn(3)
+            HStack(spacing: 8) {
+                HeroAction(title: "Add flight", icon: "plus", main: true, action: onAdd)
+                HeroAction(title: "Find routes", icon: "point.topleft.down.to.point.bottomright.curvepath.fill", action: onRoutes)
+                HeroAction(title: "Requests", icon: "bubble.left.and.bubble.right.fill", action: onRequests)
             }
-            .padding(.top, 22)
+            .padding(.top, 14)
+            .riseIn(1)
         }
     }
 
-    private func nextBlock(_ s: Segment) -> some View {
+    private func board(_ s: Segment) -> some View {
         let now = Date()
         let dep = s.depAbs.map { Date(timeIntervalSince1970: $0 / 1000) }
         let arr = s.arrAbs.map { Date(timeIntervalSince1970: $0 / 1000) }
         let flying = dep.map { $0 <= now } ?? false
-        let day = s.date == Day.today ? "Today" : Day.pretty(s.date)
-        return VStack(spacing: 4) {
-            Text(flying ? "In the air now" : "Next flight").font(.subheadline).opacity(0.66)
-            HStack(spacing: 12) {
-                Text(s.dep)
-                Image(systemName: "airplane").font(.system(size: 22, weight: .semibold)).opacity(0.85)
-                Text(s.arr)
+        let day = s.date == Day.today ? nil : Day.pretty(s.date)
+        // Boarding in the airport's own time: the timetable "HH:MM" minus the usual lead (like the website).
+        let boards: String? = s.time.flatMap { t -> String? in
+            let p = t.prefix(5).split(separator: ":").compactMap { Int($0) }
+            guard p.count == 2 else { return nil }
+            let m = ((p[0] * 60 + p[1] - boardingLead(nil)) % 1440 + 1440) % 1440
+            return Clock.show(String(format: "%02d:%02d", m / 60, m % 60))
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(flying ? "IN THE AIR" : day.map { "NEXT DEPARTURE · \($0.uppercased())" } ?? "NEXT DEPARTURE")
+                    .font(.system(size: 11.5, weight: .semibold)).tracking(1.4).foregroundStyle(Theme.boardDim)
+                Spacer()
+                HStack(spacing: 6) {
+                    Circle().frame(width: 7, height: 7)
+                    Text(flying ? "In the air" : "Scheduled").font(.footnote.weight(.semibold))
+                }
+                .foregroundStyle(flying ? Color(red: 0.56, green: 0.69, blue: 1) : Theme.boardDim)
             }
-            .font(.system(size: 40, weight: .bold))
-            Text([s.flight, day, s.time.map { Clock.show($0) }].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).opacity(0.82)
-            Group {
-                if flying, let a = arr, a > now {
-                    Label("Lands in \(a, style: .relative)", systemImage: "clock.fill")
-                } else if let d = dep, d > now {
-                    Label("Leaves in \(d, style: .relative)", systemImage: "clock.fill")
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(s.dep).font(.system(size: 38, weight: .semibold)).monospacedDigit()
+                    Text(s.time.map { Clock.show($0) } ?? " ").font(.footnote).foregroundStyle(Theme.boardDim)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "airplane").font(.system(size: 16, weight: .semibold))
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(s.arr).font(.system(size: 38, weight: .semibold)).monospacedDigit()
+                    Text(s.arrTime.map { Clock.show($0) } ?? " ").font(.footnote).foregroundStyle(Theme.boardDim)
                 }
             }
-            .font(.footnote.weight(.semibold))
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .background(.white.opacity(0.14), in: .capsule)
-            .padding(.top, 8)
+            .padding(.vertical, 14)
+            Rectangle().fill(Theme.boardLine).frame(height: 1)
+            HStack(alignment: .top, spacing: 0) {
+                cell("FLIGHT", s.flight)
+                cell(flying ? "LANDS" : "BOARDS", flying ? (s.arrTime.map { Clock.show($0) } ?? "—") : (boards.map { "~\($0)" } ?? "—"))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(flying ? "LANDS IN" : "DEPARTS").font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
+                    Group {
+                        if flying, let a = arr, a > now { Text(a, style: .relative) }
+                        else if let d = dep, d > now { Text(d, style: .relative) }
+                        else { Text("—") }
+                    }
+                    .font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.top, 12)
         }
-        .frame(maxWidth: .infinity)
+        .foregroundStyle(Theme.boardInk)
+        .padding(.horizontal, 18).padding(.vertical, 16)
+        .background(Theme.board, in: .rect(cornerRadius: 18))
+        .shadow(color: .black.opacity(0.14), radius: 13, y: 8)
         .contentShape(.rect)
+    }
+
+    private func cell(_ k: String, _ v: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
+            Text(v).font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
+/// A shortcut chip under the board (the website's .hero-act): blue for the main one, white with a line otherwise.
 private struct HeroAction: View {
     let title: String
     let icon: String
@@ -334,18 +391,17 @@ private struct HeroAction: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 21, weight: .semibold))
-                    .foregroundStyle(main ? Theme.heroA : .white)
-                    .frame(width: 58, height: 58)
-                    .background(main ? Color.white : Color.white.opacity(0.14), in: .circle)
-                    .shadow(color: .black.opacity(main ? 0.18 : 0), radius: 10, y: 6)
-                Text(title).font(.footnote.weight(.medium))
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 13, weight: .semibold))
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
             }
-            .frame(minWidth: 78)
+            .foregroundStyle(main ? Color.white : Color.primary)
+            .padding(.horizontal, 12).frame(height: 38)
+            .background(main ? Color.accentColor : Theme.card, in: .rect(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(main ? Color.clear : Theme.line))
+            .shadow(color: Theme.shadow, radius: 6, y: 2)
         }
-        .buttonStyle(PressStyle(scale: 0.9))
+        .buttonStyle(PressStyle(scale: 0.95))
     }
 }
 

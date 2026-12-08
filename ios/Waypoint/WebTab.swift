@@ -11,8 +11,7 @@ struct WebTab: View {
 
     var body: some View {
         WebPage(page: page, query: query, reload: app.webReload)
-            // The same blue behind the status bar and top bar as the page's own blue area just below,
-            // so the top reads as one color.
+            // The page colour behind the status bar and top bar, like the website's header.
             .background {
                 VStack(spacing: 0) {
                     Theme.heroA.frame(height: 260)
@@ -27,7 +26,7 @@ struct WebTab: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    Text(title).font(.headline).foregroundStyle(.white)
+                    Text(title).font(.headline)
                 }
             }
     }

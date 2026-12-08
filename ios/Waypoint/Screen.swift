@@ -29,7 +29,7 @@ func hideKeyboard() {
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
 
-/// The look shared with the website: a blue area on top, the content on a rounded sheet over it.
+/// The look shared with the website: a header on the page colour (title, grey line), then the content.
 struct HeroScreen<Hero: View, Content: View>: View {
     @ViewBuilder let hero: () -> Hero
     @ViewBuilder let content: () -> Content
@@ -38,26 +38,17 @@ struct HeroScreen<Hero: View, Content: View>: View {
         ScrollView {
             VStack(spacing: 0) {
                 hero()
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 52)
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(LinearGradient(colors: [Theme.heroA, Theme.heroB], startPoint: .top, endPoint: .bottom))
                 content()
-                    .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 24)
+                    .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 24)
                     .frame(maxWidth: .infinity, minHeight: 560, alignment: .top)
-                    .background(Theme.background, in: UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30))
-                    .padding(.top, -30)
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        // Blue behind the top (so pulling down shows more blue), the page color behind the rest.
-        .background {
-            VStack(spacing: 0) {
-                Theme.heroA.frame(height: 420)
-                Theme.background
-            }
-            .ignoresSafeArea()
-        }
+        // The page colour everywhere (the website's premium neutral look: no blue area on top).
+        .background { Theme.background.ignoresSafeArea() }
         .containerBackground(Theme.background, for: .navigation)
         .toolbarBackground(.hidden, for: .navigationBar)
     }
@@ -108,16 +99,16 @@ struct AskButton: View {
         Button { open = true } label: {
             Image(systemName: "ellipsis.bubble")
                 .font(.system(size: 18, weight: .regular))
-                .foregroundStyle(onBlue ? Color.white : Color.accentColor)
-                .frame(width: 42, height: 42)
-                .background(onBlue ? Color.white.opacity(0.14) : Color.accentColor.opacity(0.12), in: .circle)
+                .foregroundStyle(onBlue ? Color.primary : Color.accentColor)
+                .frame(width: 40, height: 40)
+                .background(onBlue ? Color.clear : Color.accentColor.opacity(0.12), in: .circle)
         }
         .buttonStyle(PressStyle(scale: 0.9))
         .accessibilityLabel("Ask Waypoint")
         .sheet(isPresented: $open) {
             NavigationStack {
                 WebTab(page: "plan", title: "Ask Waypoint", query: ["ask": "1"])
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = false }.foregroundStyle(.white) } }
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = false } } }
             }
             .presentationDragIndicator(.visible)
         }
