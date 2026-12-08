@@ -62,7 +62,7 @@ struct SignInView: View {
             if !focused {
                 DepartureBoard().padding(.top, 16).transition(.opacity.combined(with: .move(edge: .top)))
             }
-            Text("Your seat is out there.")
+            Text("Your seat is out there")
                 .font(.system(size: 26, weight: .bold)).foregroundStyle(.white).padding(.top, 18)
             Text("Plan trips, track flights, share loads with crew.")
                 .font(.subheadline).foregroundStyle(Color(red: 0.58, green: 0.64, blue: 0.76)).padding(.top, 6)
@@ -418,7 +418,7 @@ struct AboutWaypoint: View {
                 VStack(alignment: .leading, spacing: 22) {
                     VStack(spacing: 12) {
                         WaypointMark(size: 64)
-                        Text("Your seat is out there.").font(.system(size: 30, weight: .heavy)).multilineTextAlignment(.center)
+                        Text("Your seat is out there").font(.system(size: 30, weight: .heavy)).multilineTextAlignment(.center)
                         Text("Waypoint plans your standby day: the flight you want, the backups behind it, and live updates from the gate to the belt.")
                             .font(.callout).multilineTextAlignment(.center).opacity(0.85)
                     }

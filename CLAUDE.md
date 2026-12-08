@@ -73,7 +73,7 @@ iPhone (often saved to the Home Screen).
   The sign-in hero is DepartureBoard: a split-flap departures board (Flap/FlapText tiles riffle
   through letters into BOARD_CITIES; rows go STANDBY amber → BOARDING blue → CLEARED + seat green, one
   step every 1.6 s; live clock). Plain DOM/CSS, pauses when hidden, still with reduced motion.
-  Headline "Your seat is out there." (Replaced an earlier globe that looked too much like Soar.)
+  Headline "Your seat is out there" (no full stop) (Replaced an earlier globe that looked too much like Soar.)
 - Landing page (Landing in app.jsx, styles.css "Landing page"; Nov 2026, format like harkcard.com): shown by Root to
   anyone not signed in, before SignIn, except in the iPhone app, when running from the Home Screen (standalone) or on
   an ?invite= link. "Sign in" sets sessionStorage wp.entered → SignIn; SignIn's "What is Waypoint?" link goes back.
