@@ -453,7 +453,7 @@ struct RoutesView: View {
             if let i = plans.firstIndex(where: { ($0["key"] as? String) == key }) {
                 var options = plans[i]["options"] as? [[String: Any]] ?? []
                 if options.contains(where: { (($0["segments"] as? [[String: Any]]) ?? []).map { $0["flight"] as? String ?? "" } == flights }) {
-                    note = "\(flights.joined(separator: " + ")) is already on Home."; return
+                    note = "\(flights.joined(separator: " + ")) is already in your trips on Home."; return
                 }
                 options.append(["segments": segs])
                 plans[i]["options"] = options
