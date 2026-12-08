@@ -2992,3 +2992,20 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .si-all { display: block; margin: 6px 0 10px; }
 .settings-cols > section.flash { animation: si-flash 1.2s var(--ease); }
 @keyframes si-flash { 0%, 40% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--airway) 40%, transparent); } 100% { box-shadow: var(--shadow); } }
+
+/* Landing fixes (Dec 2026): the nav's Sign in never wraps, and on narrow phones the brand and theme switch shrink
+   to make room; the hero phone's screen loses the big blue block (neutral board black like the app). */
+.land-btn { white-space: nowrap; flex: none; }
+.land-nav-r { min-width: 0; }
+@media (max-width: 430px) {
+  .land-brand { gap: 8px; font-size: 13px; letter-spacing: .16em; }
+  .land-nav-r { gap: 6px; }
+  .land-theme button { width: 30px; height: 30px; }
+  .land-help-link { padding: 6px 2px; font-size: 14px; }
+  .land-btn.small { padding: 0 14px; }
+}
+@media (max-width: 370px) { .land-brand span { display: none; } }
+.lp-screen { background: radial-gradient(120% 40% at 50% 0%, rgba(45, 91, 227, .22), transparent 70%), #0B0C0F; }
+.lp-card { background: #17181D; box-shadow: 0 12px 30px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(255, 255, 255, .06); }
+.lp-backups div { background: #141519; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05); }
+.lp-note { background: rgba(28, 29, 34, .88); }
