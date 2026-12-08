@@ -164,8 +164,17 @@ iPhone (often saved to the Home Screen).
   else every 10 min. Flights not on Home: "🔔 Alert me about this
   flight" on a Flights lookup (flightAlerts screen key, its own one-option watch); hidden for flights
   already on Home.
-- Tab bar: a compact floating frosted pill, centred; tabs are icons and only the active tab shows its name
-  (the label slides open); .app bottom padding and the toast sit above it.
+- Tab bar = the Departure dock (Dock in app.jsx, styles.css "Departure dock", Dec 2026): a dark floating dock in the
+  departures board's colours (#111318, always dark), full width up to 440px. The active tab sits on a light tile
+  (.dock-tile, rendered inside the active button) that glides to the next tab while the other icons glide too (FLIP:
+  rects measured on tap, else after each switch); its name flips in letter by letter (flapText, split-flap like the
+  sign-in board). Requests shows a red count of unread bell items that link to ?tab=requests. From 24 h before the next
+  first-choice flight (nextFlightOf, shared with HomeHero) until it lands, a flight bar (.dock-live) rides above the
+  dock: flight, route, "Boards ~time" (departure minus boardingLead: 50 wide-bodies / 30 regional / 40) or "Lands",
+  gate, a countdown ring; on Home only once the blue top has scrolled away. Tapping it grows into the Flights tab
+  (transition). Scrolling down folds the dock to one round button with the bar beside it (.folded; only when the bar
+  shows), scrolling up or near the top unfolds; the scroll listener only flips state on the dock, never on html.
+  .app bottom padding and the toast move up while the bar shows. Keep the class tabbar on the nav (haptics, in-app).
 - Header = the blue area (.hero): profile icon top left (ProfileMenu opens from the left), a greeting
   ("Good morning, <first name>"), then Ask Waypoint chat and the notification bell. On Home (HomeHero) it adds
   the next flight (first choices only: big DEP ✈ ARR, flight · day · time, "Leaves in 3h 18m" with a small ring,

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.163';
+const APP_VERSION = '2026-10-03.164';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -9159,9 +9159,8 @@ function transition(update, from, to) {
   });
   t.finished.finally(() => { if (target) target.style.viewTransitionName = ''; document.documentElement.classList.remove('vt'); });
 }
-function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) {
-  useLiveClock();
-  const now = Date.now();
+// The next flight on Home (first choices only), with Home's live status when there is one.
+function nextFlightOf(plans, status, now = Date.now()) {
   const timed = s => {
     const v = status && status[segKey(s)];
     const live = v && !v.error && !v.missing ? v : null;
@@ -9169,11 +9168,16 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
     // The server's live times already include the delay; only saved schedule times need it added.
     const dep = (live && live.depAbs) || (s.depAbs + delay * 60000);
     const arr = (live && live.arrAbs) || ((s.arrAbs || s.depAbs) + ((live && live.arrDelay) ?? delay) * 60000);
-    return { s, dep, arr, time: (live && live.est) || s.time, cancelled: /cancel/i.test(String(live && live.status || '')) };
+    return { s, dep, arr, live, time: (live && live.est) || s.time, cancelled: /cancel/i.test(String(live && live.status || '')) };
   };
-  const next = plans.flatMap(p => (p.options[0] ? p.options[0].segments : []))
+  return plans.flatMap(p => (p.options[0] ? p.options[0].segments : []))
     .filter(s => s.depAbs).map(timed).filter(x => x.arr > now)
     .sort((a, b) => a.dep - b.dep)[0];
+}
+function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) {
+  useLiveClock();
+  const now = Date.now();
+  const next = nextFlightOf(plans, status, now);
   const flying = next && next.dep <= now && !next.cancelled;
   const ring = next && !next.cancelled
     ? (flying ? (now - next.dep) / Math.max(1, next.arr - next.dep) : 1 - Math.min(1, (next.dep - now) / (24 * 3600e3)))
@@ -9224,6 +9228,183 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
         <button type="button" className="hero-act" data-haptic onClick={onRoutes}><i><Icon name="routes" /></i>Find routes</button>
         <button type="button" className="hero-act" data-haptic aria-expanded={tipsOpen} onClick={onTips}><i><Icon name="info" /></i>Tips</button>
       </div>
+    </div>
+  );
+}
+
+/* ---------- Departure dock: the tab bar (Dec 2026) ----------
+   A dark floating dock in the colours of the departures board. The tab you're on sits on a light tile that
+   glides to the next tab (the other icons glide too), and its name flips in letter by letter like a split-flap
+   board. From 24 h before your next flight until it lands, a slim flight bar rides above the dock (on Home only
+   once the blue top with the same flight has scrolled away); scrolling down folds the dock to one round button
+   with the flight bar beside it, scrolling up brings it back. Tapping the bar grows it into the flight screen. */
+const FLAP_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+function flapText(el, text) {
+  if (!el || !motionOK()) return;
+  clearInterval(el._flap);
+  const w = el.getBoundingClientRect().width;
+  el.style.width = `${w}px`;
+  let f = 0;
+  const end = 3 + text.length * 1.2;
+  el._flap = setInterval(() => {
+    f += 1;
+    el.textContent = [...text].map((c, i) => (f > 3 + i * 1.2 || c === ' ' ? c : FLAP_LETTERS[(Math.random() * 26) | 0])).join('');
+    if (f > end) { clearInterval(el._flap); el.textContent = text; el.style.width = ''; }
+  }, 36);
+}
+function boardingLead(s) {
+  const t = String((s && (s.aircraft || s.aircraftName || s.plane)) || '');
+  if (/7[4-8]7|77\d|78\d|33\d|34\d|35\d|38\d|A3[3-8]/i.test(t)) return 50;
+  if (/CRJ|E1[79]\d|E\d{3}|ERJ|CR[79]|E7|DH8|Q400|ATR/i.test(t)) return 30;
+  return 40;
+}
+function shortUntil(ms) {
+  const m = Math.max(0, Math.round(ms / 60000));
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  return h < 10 && m % 60 ? `${h}h${String(m % 60).padStart(2, '0')}` : `${h}h`;
+}
+// "HH:MM" (airport time) moved by some minutes, for display.
+function hhmmPlus(v, mins) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(v || ''));
+  if (!m) return '';
+  const t = (((+m[1] * 60 + +m[2] + mins) % 1440) + 1440) % 1440;
+  return tm(`${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`);
+}
+function Dock({ tabs, tab, onTab, plans, status, onOpenNext, badge }) {
+  useLiveClock();
+  const navRef = React.useRef(null);
+  const tileRef = React.useRef(null);
+  const rects = React.useRef(null); // where each tab and the tile were last time
+  const [folded, setFolded] = useState(false);
+  const [pastHero, setPastHero] = useState(false);
+  const now = Date.now();
+  const next = nextFlightOf(plans, status, now);
+  const soon = next && !next.cancelled && next.dep - now < 24 * 3600e3;
+  const flying = soon && next.dep <= now;
+  const showLive = Boolean(soon) && (tab !== 'plan' || pastHero);
+  const canFold = showLive;
+
+  // Remember where everything is, so the next tab switch can glide from there (FLIP).
+  const measure = () => {
+    const nav = navRef.current;
+    if (!nav) return null;
+    const out = {};
+    nav.querySelectorAll('button[data-tab]').forEach(b => { out[b.dataset.tab] = b.getBoundingClientRect(); });
+    if (tileRef.current) out.$tile = tileRef.current.getBoundingClientRect();
+    return out;
+  };
+  React.useLayoutEffect(() => {
+    const before = rects.current;
+    const nav = navRef.current;
+    if (before && nav && motionOK()) {
+      nav.querySelectorAll('button[data-tab]').forEach(b => {
+        const was = before[b.dataset.tab];
+        if (!was) return;
+        const dx = was.left - b.getBoundingClientRect().left;
+        if (Math.abs(dx) < 1) return;
+        const icon = b.querySelector('svg');
+        icon.style.transition = 'none';
+        icon.style.transform = `translateX(${dx}px)`;
+        requestAnimationFrame(() => { icon.style.transition = ''; icon.style.transform = ''; });
+      });
+      const tile = tileRef.current;
+      if (tile && before.$tile) {
+        const host = tile.parentElement.getBoundingClientRect();
+        const dx = before.$tile.left - host.left;
+        tile.style.transition = 'none';
+        tile.style.transform = `translateX(${dx}px)`;
+        tile.style.width = `${before.$tile.width}px`;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          tile.style.transition = ''; tile.style.transform = ''; tile.style.width = '';
+        }));
+      }
+      const label = nav.querySelector('button[aria-current="page"] .dock-label');
+      if (label) flapText(label, label.textContent);
+    }
+    // Measure once things have settled (after the glide), and again on resize.
+    const t = setTimeout(() => { rects.current = measure(); }, 520);
+    rects.current = rects.current || measure();
+    return () => clearTimeout(t);
+  }, [tab]);
+  useEffect(() => {
+    const again = () => { rects.current = measure(); };
+    window.addEventListener('resize', again);
+    return () => window.removeEventListener('resize', again);
+  }, []);
+  useEffect(() => { const t = setTimeout(() => { rects.current = measure(); }, 520); return () => clearTimeout(t); }, [folded, showLive]);
+
+  // Fold while scrolling down, unfold when scrolling up or near the top. Only flips a class on the dock
+  // itself (a few times per scroll), so the page never restyles while scrolling.
+  useEffect(() => {
+    let lastY = window.scrollY;
+    let ticking = false;
+    const read = () => {
+      ticking = false;
+      const y = window.scrollY;
+      const hero = document.querySelector('.hero');
+      const heroEnd = hero ? hero.offsetHeight - 40 : 260;
+      setPastHero(y > heroEnd);
+      if (y < 80) setFolded(false);
+      else if (y > lastY + 6) setFolded(true);
+      else if (y < lastY - 10) setFolded(false);
+      lastY = y;
+    };
+    const onScroll = () => { if (!ticking) { ticking = true; requestAnimationFrame(read); } };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    read();
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+  useEffect(() => { setFolded(false); }, [tab]);
+
+  const isFolded = folded && canFold;
+  const live = next && next.live;
+  const boardAbs = next && next.dep - boardingLead(next.s) * 60000;
+  // Times are the airports' own (like everywhere else in Waypoint), not the phone's.
+  const lands = next && hhmmPlus((live && live.arrEst) || next.s.arrTime, 0);
+  const boards = next && hhmmPlus(next.time, -boardingLead(next.s));
+  const gate = live && live.gate ? `Gate ${live.gate}` : '';
+  const line2 = !soon ? '' : flying
+    ? [lands && `Lands ${lands}`, live && live.baggage ? `belt ${live.baggage}` : live && live.arrGate ? `gate ${live.arrGate}` : ''].filter(Boolean).join(' · ') || 'In the air'
+    : now < boardAbs
+      ? [boards && `Boards ~${boards}`, gate].filter(Boolean).join(' · ') || `Leaves ${untilText(next.dep - now)}`
+      : ['Boarding now', gate].filter(Boolean).join(' · ');
+  const ring = !soon ? 0 : flying
+    ? (now - next.dep) / Math.max(1, next.arr - next.dep)
+    : 1 - Math.min(1, (next.dep - now) / (24 * 3600e3));
+  return (
+    <div className={`dock-wrap${isFolded ? ' folded' : ''}${showLive ? ' has-live' : ''}`}>
+      <button type="button" className="dock-live" aria-hidden={!showLive} tabIndex={showLive ? 0 : -1}
+        aria-label={soon ? `${flying ? 'In the air' : 'Next flight'} ${next.s.flight}, ${next.s.dep} to ${next.s.arr}. ${line2}. Open it.` : undefined}
+        onClick={() => soon && onOpenNext(next.s)}>
+        {soon && (<>
+          <span className="dock-pulse" aria-hidden="true" />
+          <AirlineLogo code={String(next.s.flight).slice(0, 2)} size={30} />
+          <span className="dock-live-text">
+            <b>{next.s.flight} · {next.s.dep} → {next.s.arr}</b>
+            <small>{line2}</small>
+          </span>
+          <span className="dock-ring" aria-hidden="true">
+            <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" /><circle cx="18" cy="18" r="15" pathLength="100" style={{ strokeDasharray: `${Math.max(2, Math.round(ring * 100))} 100` }} /></svg>
+            <i>{flying ? shortUntil(next.arr - now) : shortUntil(next.dep - now)}</i>
+          </span>
+          <span className="dock-live-bar" aria-hidden="true"><i style={{ width: `${Math.round(ring * 100)}%` }} /></span>
+        </>)}
+      </button>
+      <nav className="tabbar dock" aria-label="Sections" ref={navRef}>
+        {tabs.map(t => {
+          const on = tab === t.id;
+          return (
+            <button key={t.id} data-tab={t.id} aria-label={t.label} aria-current={on ? 'page' : undefined}
+              onClick={() => { if (on && isFolded) setFolded(false); if (!on) rects.current = measure(); onTab(t.id); }}>
+              {on && <span className="dock-tile" ref={tileRef} aria-hidden="true" />}
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{t.icon}</svg>
+              {on && <span className="dock-label">{t.label}</span>}
+              {t.id === 'requests' && badge > 0 && <span className="dock-badge">{badge > 9 ? '9+' : badge}</span>}
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }
@@ -9986,14 +10167,9 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       {toast && <div className="toast" role="status">{toast}</div>}
       <HomeScreenGuide open={a2hs} onClose={closeA2hs} />
       </LoadsCtx.Provider>
-      <nav className="tabbar" aria-label="Sections">
-        {TABS.filter(t => !t.hidden).map(t => (
-          <button key={t.id} aria-label={t.label} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{t.icon}</svg>
-            <span>{t.label}</span>
-          </button>
-        ))}
-      </nav>
+      <Dock tabs={TABS.filter(t => !t.hidden)} tab={tab} onTab={setTab} plans={plans} status={homeStatus}
+        badge={notes.items.filter(n => !n.read && /tab=requests/.test(n.url || '')).length}
+        onOpenNext={seg => transition(() => { setFlightRequest({ flight: seg.flight, date: seg.date, n: Date.now() }); setFlightMode('flight'); setTab('flight'); window.scrollTo(0, 0); }, lastTap, 'main.stage')} />
     </div>
   );
 }

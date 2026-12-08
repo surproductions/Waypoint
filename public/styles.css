@@ -2528,3 +2528,121 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 /* Inside the iPhone app the native screen already has the profile picture, greeting, Ask and bell. */
 .in-app .hero-bar { display: none; }
 .in-app .hero:not(.hero-home) { padding-bottom: 36px; }
+
+/* ---------- Departure dock: the tab bar (Dec 2026) ----------
+   Dock in app.jsx. A dark floating dock in the departures board's colours; the tab you're on sits on a light
+   tile that glides (FLIP in Dock) and its name flips in letter by letter. A slim flight bar rides above it
+   (has-live); scrolling down folds the dock to one round button with the bar beside it (folded). */
+.dock-wrap {
+  --dock-bg: #111318; --dock-ink: #8B909B; --dock-line: rgba(255, 255, 255, .07);
+  --dock-tile: #F2F3F5; --dock-tile-ink: #111318; --dock-live: #5BD08F;
+  --dock-spring: cubic-bezier(.3, 1.22, .42, 1); --dock-glide: .52s;
+  position: fixed; z-index: 20; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  max-width: 440px; height: 64px; margin: 0 auto; pointer-events: none;
+  animation: dock-in .7s .1s var(--dock-spring) backwards;
+}
+:root[data-theme="dark"] .dock-wrap { --dock-bg: #1A1D24; --dock-line: rgba(255, 255, 255, .1); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dock-wrap { --dock-bg: #1A1D24; --dock-line: rgba(255, 255, 255, .1); } }
+@keyframes dock-in { from { opacity: 0; transform: translateY(90px) scale(.96); } to { opacity: 1; transform: none; } }
+
+.dock-wrap .tabbar.dock {
+  position: absolute; left: 0; right: auto; bottom: 0; top: auto; z-index: 1; margin: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 0;
+  width: 100%; max-width: none; height: 64px; padding: 0 8px; overflow: hidden;
+  border: 0; border-radius: 24px; background: var(--dock-bg); pointer-events: auto;
+  -webkit-backdrop-filter: none; backdrop-filter: none; animation: none;
+  box-shadow: inset 0 0 0 1px var(--dock-line), 0 14px 34px rgba(10, 12, 18, .28), 0 2px 6px rgba(10, 12, 18, .12);
+  transition: width var(--dock-glide) var(--dock-spring), padding var(--dock-glide) var(--dock-spring);
+}
+.dock-wrap .tabbar.dock button {
+  position: relative; isolation: isolate; flex: none;
+  display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 0;
+  height: 48px; min-height: 0; min-width: 48px; max-width: 160px; padding: 0 12px; margin: 0;
+  border: 0; border-radius: 17px; background: none; color: var(--dock-ink); opacity: 1;
+  font: 600 15px/1 var(--text); letter-spacing: -.01em; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: color .28s ease, padding var(--dock-glide) var(--dock-spring), max-width var(--dock-glide) var(--dock-spring),
+    min-width var(--dock-glide) var(--dock-spring), opacity .25s ease, transform .2s var(--dock-spring);
+}
+.dock-wrap .tabbar.dock button:hover { color: #C9CDD5; }
+.dock-wrap .tabbar.dock button[aria-current="page"] { color: var(--dock-tile-ink); padding: 0 16px 0 13px; background: none; }
+.dock-wrap .tabbar.dock button:active { transform: scale(.92); }
+.dock-wrap .tabbar.dock svg {
+  width: 23px; height: 23px; flex: none; filter: none; animation: none;
+  transition: transform var(--dock-glide) var(--dock-spring);
+}
+.dock-wrap .tabbar.dock button span { max-width: none; margin: 0; opacity: 1; overflow: visible; }
+.dock-wrap .dock-tile {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 100%; z-index: -1; border-radius: 17px;
+  background: var(--dock-tile);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), 0 3px 10px rgba(0, 0, 0, .28);
+  transition: transform var(--dock-glide) var(--dock-spring), width var(--dock-glide) var(--dock-spring);
+}
+.dock-wrap .tabbar.dock .dock-label {
+  display: inline-block; margin-left: 8px !important; white-space: nowrap; overflow: hidden !important;
+  font-variant-numeric: tabular-nums; animation: dock-label .35s var(--dock-spring) backwards;
+}
+@keyframes dock-label { from { opacity: 0; transform: translateX(-6px); } }
+.dock-wrap .tabbar.dock .dock-badge {
+  position: absolute; top: 5px; right: 5px; z-index: 2; min-width: 17px; height: 17px; padding: 0 4px;
+  border-radius: 9px; background: #F05A3C; color: #fff; font: 700 10.5px/17px var(--text); text-align: center;
+  box-shadow: 0 0 0 2px var(--dock-bg); animation: dock-badge .5s var(--dock-spring) backwards;
+}
+.dock-wrap .tabbar.dock button[aria-current="page"] .dock-badge { box-shadow: 0 0 0 2px var(--dock-tile); }
+@keyframes dock-badge { from { transform: scale(0); } }
+
+/* the next-flight bar */
+.dock-live {
+  position: absolute; left: 0; right: 0; bottom: 72px; height: 54px; z-index: 2;
+  display: flex; align-items: center; gap: 10px; padding: 0 9px 0 12px; overflow: hidden;
+  border: 0; border-radius: 20px; background: var(--dock-bg); color: #F2F3F5; text-align: left;
+  font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--dock-line), 0 12px 30px rgba(10, 12, 18, .24);
+  opacity: 0; visibility: hidden; transform: translateY(22px) scale(.94); pointer-events: none;
+  transition: opacity .3s ease, visibility 0s linear .5s, transform var(--dock-glide) var(--dock-spring),
+    left var(--dock-glide) var(--dock-spring), bottom var(--dock-glide) var(--dock-spring),
+    height var(--dock-glide) var(--dock-spring), border-radius var(--dock-glide) var(--dock-spring);
+}
+.dock-wrap.has-live .dock-live {
+  opacity: 1; visibility: visible; transform: none; pointer-events: auto;
+  transition: opacity .3s ease, visibility 0s, transform var(--dock-glide) var(--dock-spring),
+    left var(--dock-glide) var(--dock-spring), bottom var(--dock-glide) var(--dock-spring),
+    height var(--dock-glide) var(--dock-spring), border-radius var(--dock-glide) var(--dock-spring);
+}
+.dock-live:active { transform: scale(.97) !important; }
+.dock-live .al-logo { flex: none; border-radius: 9px; }
+.dock-live-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dock-live-text b { font-size: 14px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-live-text small { font-size: 12.5px; color: var(--dock-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.dock-pulse { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dock-live); animation: dock-pulse 2s ease-out infinite; }
+@keyframes dock-pulse { 0% { box-shadow: 0 0 0 0 rgba(91, 208, 143, .55); } 75%, 100% { box-shadow: 0 0 0 7px rgba(91, 208, 143, 0); } }
+.dock-ring { position: relative; flex: none; width: 38px; height: 38px; }
+.dock-ring svg { width: 38px; height: 38px; transform: rotate(-90deg); }
+.dock-ring circle { fill: none; stroke-width: 3; }
+.dock-ring circle:first-child { stroke: rgba(255, 255, 255, .1); }
+.dock-ring circle + circle { stroke: var(--dock-live); stroke-linecap: round; transition: stroke-dasharray 1s var(--ease); }
+.dock-ring i { position: absolute; inset: 0; display: grid; place-items: center; font: 650 9.5px/1 var(--text); font-style: normal; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.dock-live-bar { position: absolute; left: 22px; right: 22px; bottom: 0; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, .07); }
+.dock-live-bar i { display: block; height: 100%; border-radius: 2px; background: var(--dock-live); transition: width 1s var(--ease); }
+
+/* folded: one round button, the flight bar beside it */
+.dock-wrap.folded .tabbar.dock { width: 64px; padding: 0 8px; }
+.dock-wrap.folded .tabbar.dock button:not([aria-current]) { max-width: 0; min-width: 0; padding: 0; opacity: 0; pointer-events: none; }
+.dock-wrap.folded .tabbar.dock button[aria-current="page"] { padding: 0; min-width: 48px; max-width: 48px; }
+.dock-wrap.folded .tabbar.dock .dock-label, .dock-wrap.folded .tabbar.dock .dock-badge { display: none; }
+.dock-wrap.folded .dock-live { left: 72px; bottom: 0; height: 64px; border-radius: 24px; }
+
+/* room under the page for the dock (+ the flight bar) */
+.app:has(> .dock-wrap.has-live) { padding-bottom: calc(172px + env(safe-area-inset-bottom, 0px)); }
+.app:has(.hero):has(> .dock-wrap.has-live) { padding-bottom: 0; }
+.app:has(.hero):has(> .dock-wrap.has-live) > .stage { padding-bottom: calc(172px + env(safe-area-inset-bottom, 0px)); }
+.app:has(> .dock-wrap.has-live) > .toast { bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+.in-app .dock-wrap { display: none; }
+@media print { .dock-wrap { display: none !important; } }
+@media (max-width: 350px) {
+  .dock-wrap { left: 8px; right: 8px; }
+  .dock-wrap .tabbar.dock { padding: 0 6px; }
+  .dock-wrap .tabbar.dock button { padding: 0 9px; min-width: 44px; }
+  .dock-wrap .tabbar.dock button[aria-current="page"] { padding: 0 12px 0 10px; }
+  .dock-wrap.folded .dock-live { left: 72px; }
+}
+@media (prefers-reduced-motion: reduce) { .dock-wrap .dock-tile, .dock-wrap .tabbar.dock svg { transition: none; } }
