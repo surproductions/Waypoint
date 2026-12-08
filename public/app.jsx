@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.177';
+const APP_VERSION = '2026-10-03.178';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -6922,6 +6922,7 @@ function staySearchLinks(kind, ends, from, to, city) {
   const q = (o) => new URLSearchParams(o).toString();
   if (kind === 'hotel') return [
     ['Search Expedia', `https://www.expedia.com/Hotel-Search?${q({ destination: city ? `${city} (${ends.arr})` : ends.arr, startDate: from, endDate: to, adults: '1' })}`],
+    ['Booking.com', `https://www.booking.com/searchresults.html?${q({ ss: city || ends.arr, checkin: from, checkout: to, group_adults: '1', no_rooms: '1', group_children: '0' })}`],
     ['Google Hotels', `https://www.google.com/travel/search?${q({ q: `hotels in ${city || ends.arr}`, checkin: from, checkout: to })}`],
   ];
   if (kind === 'car') return [
@@ -7108,116 +7109,161 @@ async function printTrip(plan, status = {}) {
   const dur = (x, y) => (x && y && y > x ? fmtDur(Math.round((y - x) / 60000)) : '');
   const money = n => `$${Math.round(n).toLocaleString()}`;
   const nights = (f, t) => Math.max(0, Math.round((Date.parse(t) - Date.parse(f)) / 86400e3));
+  const where = (t, g) => [t && `Terminal ${t}`, g && `Gate ${g}`].filter(Boolean).join(' · ');
   const legRow = (x, i, segs) => {
     const st = status[segKey(x)];
     const live = st && !st.error && !st.missing ? st : null;
     const depLive = live?.est && live.est !== x.time ? live.est : null;
     const arrLive = live?.arrEst && live.arrEst !== x.arrTime ? live.arrEst : null;
-    const where = (t, g) => [t && `Terminal ${t}`, g && `Gate ${g}`].filter(Boolean).join(' · ');
     const next = segs[i + 1];
     const conn = next && x.arrAbs && next.depAbs ? Math.round((next.depAbs - x.arrAbs) / 60000) : null;
+    const depWhere = live && where(live.terminal, live.gate), arrWhere = live && where(live.arrTerminal, live.arrGate);
     return `
-      <tr class="pt-leg">
-        <td class="pt-when">${e(fmtDay(x.date))}</td>
-        <td class="pt-flt"><b>${e(x.flight)}</b><span>${e(airlineName(x.airline || x.flight.slice(0, 2)))}${x.aircraft ? ` · ${e(x.aircraft)}` : ''}</span></td>
-        <td class="pt-end"><b>${e(tm(depLive || x.time) || '—')}</b>${depLive ? `<s>${e(tm(x.time))}</s>` : ''}<span><b>${e(x.dep)}</b> ${e(city(x.dep))}</span>${live && where(live.terminal, live.gate) ? `<span>${e(where(live.terminal, live.gate))}</span>` : ''}</td>
-        <td class="pt-arrow">→<span>${e(dur(x.depAbs, x.arrAbs))}</span></td>
-        <td class="pt-end"><b>${e(tm(arrLive || x.arrTime) || '—')}</b>${arrLive ? `<s>${e(tm(x.arrTime))}</s>` : ''}${x.arrDate && x.arrDate !== x.date ? '<em>+1 day</em>' : ''}<span><b>${e(x.arr)}</b> ${e(city(x.arr))}</span>${live && where(live.arrTerminal, live.arrGate) ? `<span>${e(where(live.arrTerminal, live.arrGate))}</span>` : ''}</td>
+      <tr>
+        <td class="pt-fl"><b>${e(x.flight)}</b><span>${e(airlineName(x.airline || x.flight.slice(0, 2)))}</span><span>${e(fmtDay(x.date))}${x.aircraft ? ` · ${e(x.aircraft)}` : ''}</span></td>
+        <td class="pt-pt"><b>${e(tm(depLive || x.time) || '—')}${depLive ? `<s>${e(tm(x.time))}</s>` : ''}</b><span><strong>${e(x.dep)}</strong> ${e(city(x.dep))}</span>${depWhere ? `<em>${e(depWhere)}</em>` : ''}</td>
+        <td class="pt-mid">${e(dur(x.depAbs, x.arrAbs))}<div class="pt-line"></div></td>
+        <td class="pt-pt pt-r"><b>${e(tm(arrLive || x.arrTime) || '—')}${arrLive ? `<s>${e(tm(x.arrTime))}</s>` : ''}${x.arrDate && x.arrDate !== x.date ? '<sup>+1</sup>' : ''}</b><span><strong>${e(x.arr)}</strong> ${e(city(x.arr))}</span>${arrWhere ? `<em>${e(arrWhere)}</em>` : ''}</td>
       </tr>
-      ${conn != null ? `<tr class="pt-conn"><td></td><td colspan="4">Connection in ${e(place(x.arr))}: <b>${e(fmtDur(Math.max(0, conn)))}</b>${conn < 45 ? ' · tight' : ''}</td></tr>` : ''}`;
+      ${conn != null ? `<tr class="pt-conn"><td colspan="4">Connection in ${e(place(x.arr))} · <b>${e(fmtDur(Math.max(0, conn)))}</b>${conn < 45 ? ' · <span class="pt-tight">tight</span>' : ''}</td></tr>` : ''}`;
   };
-  const option = (o, i) => `
-    <section class="pt-opt${i === 0 ? ' pt-main' : ''}">
-      <h3>${plan.options.length > 1 ? `Plan ${String.fromCharCode(65 + i)} · ${i === 0 ? 'first choice' : 'backup'}` : 'Flights'}
-        <small>${e(o.segments[0]?.dep)} → ${e(o.segments[o.segments.length - 1]?.arr)}${o.segments.length > 1 ? ` · ${o.segments.length - 1} stop${o.segments.length > 2 ? 's' : ''}` : ' · nonstop'}${o.segments[0]?.depAbs && o.segments[o.segments.length - 1]?.arrAbs ? ` · ${e(dur(o.segments[0].depAbs, o.segments[o.segments.length - 1].arrAbs))} in all` : ''}</small></h3>
-      <table>${o.segments.map((x, k) => legRow(x, k, o.segments)).join('')}</table>
-    </section>`;
+  const option = (o, i) => {
+    const s = o.segments, f = s[0], l = s[s.length - 1];
+    const stops = s.length > 1 ? `${s.length - 1} stop${s.length > 2 ? 's' : ''}` : 'Nonstop';
+    const total = f?.depAbs && l?.arrAbs ? dur(f.depAbs, l.arrAbs) : '';
+    const label = plan.options.length > 1 ? `Plan ${String.fromCharCode(65 + i)} · ${i === 0 ? 'First choice' : 'Backup'}` : 'Your flights';
+    return `
+    <div class="pt-card${i === 0 ? ' pt-first' : ''}">
+      <table class="pt-head"><tr><td><span class="pt-badge${i === 0 ? '' : ' pt-soft'}">${e(label)}</span></td>
+        <td class="pt-meta">${e(f?.dep)} → ${e(l?.arr)} · ${stops}${total ? ` · ${e(total)}` : ''}</td></tr></table>
+      <table class="pt-leg">${s.map((x, k) => legRow(x, k, s)).join('')}</table>
+    </div>`;
+  };
   const stays = plan.stays || [];
   const picked = stays.filter(x => x.status !== 'idea').sort((p, q) => String(p.from).localeCompare(String(q.from)));
   const ideas = stays.filter(x => x.status === 'idea').sort((p, q) => (p.price ?? 1e9) - (q.price ?? 1e9));
-  const stayCard = x => `
-    <div class="pt-stay">
-      <div class="pt-k">${e(STAY_KIND[x.kind] || '')}${x.status !== 'idea' ? ` <span class="pt-tag pt-${x.status}">${e(STAY_STATUS[x.status])}</span>` : ''}${x.price != null ? `<span class="pt-price">${e(money(x.price))}</span>` : ''}</div>
-      <div class="pt-n">${e(x.name || STAY_KIND[x.kind])}</div>
-      <div>${x.kind === 'flight' || x.from === x.to ? e(fmtDay(x.from)) : `${x.kind === 'hotel' ? 'Check in' : 'Pick up'} ${e(fmtDay(x.from))} · ${x.kind === 'hotel' ? 'Check out' : 'Drop off'} ${e(fmtDay(x.to))}${x.kind === 'hotel' && nights(x.from, x.to) ? ` · ${nights(x.from, x.to)} night${nights(x.from, x.to) === 1 ? '' : 's'}` : ''}`}</div>
-      ${x.address ? `<div>${e(x.address)}</div>` : ''}
-      ${x.ref ? `<div>Booking reference: <b>${e(x.ref)}</b></div>` : ''}
-      ${x.cancelBy ? `<div>Free cancellation until ${e(fmtDay(x.cancelBy))}</div>` : ''}
-      ${x.note ? `<div class="pt-m">${e(x.note)}</div>` : ''}
-      ${/^https:\/\//.test(x.link || '') ? `<div class="pt-l">${e(x.link)}</div>` : ''}
+  const kv = (label, value, cls = '') => `<td><span class="pt-lab">${e(label)}</span><span class="pt-v${cls}">${value}</span></td>`;
+  const stayCard = x => {
+    const n = nights(x.from, x.to);
+    const cells = x.kind === 'flight' || x.from === x.to
+      ? [kv('Date', e(fmtDay(x.from)))]
+      : [kv(x.kind === 'hotel' ? 'Check in' : 'Pick up', e(fmtDay(x.from))), kv(x.kind === 'hotel' ? 'Check out' : 'Drop off', e(fmtDay(x.to))),
+         n ? kv(x.kind === 'hotel' ? 'Nights' : 'Days', String(n)) : ''];
+    cells.push(kv('Confirmation', x.ref ? e(x.ref) : 'Not added yet', x.ref ? ' pt-ref' : ' pt-none'));
+    return `
+    <div class="pt-card">
+      <table class="pt-head"><tr><td><span class="pt-badge pt-soft">${e(STAY_KIND[x.kind] || '')}</span>${x.status !== 'idea' ? ` <span class="pt-st pt-${x.status}">${e(STAY_STATUS[x.status])}</span>` : ''}</td>
+        <td class="pt-meta">${x.price != null ? `<b class="pt-price">${e(money(x.price))}</b> total` : ''}</td></tr></table>
+      <div class="pt-name">${e(x.name || STAY_KIND[x.kind])}</div>
+      ${x.address ? `<div class="pt-addr">${e(x.address)}</div>` : ''}
+      <table class="pt-kv"><tr>${cells.join('')}</tr></table>
+      ${x.cancelBy || x.note ? `<div class="pt-note">${x.cancelBy ? `<b>Free cancellation until ${e(fmtDay(x.cancelBy))}</b>${x.note ? ' · ' : ''}` : ''}${e(x.note || '')}</div>` : ''}
+      ${/^https:\/\//.test(x.link || '') ? `<div class="pt-link">${e(x.link.length > 110 ? x.link.slice(0, 110) + '…' : x.link)}</div>` : ''}
     </div>`;
+  };
   const done = plan.checklist?.done || {};
   const abroad = a && z && ap(a.dep).country && ap(z.arr).country && ap(a.dep).country !== ap(z.arr).country;
   const checks = [...CHECK_DEFAULTS.filter(i => !i.abroad || abroad), ...(plan.checklist?.custom || [])];
+  const half = Math.ceil(checks.length / 2);
+  const checkCol = list => list.map(i => `<div class="pt-chk"><span class="pt-box${done[i.id] ? ' pt-on' : ''}">${done[i.id] ? '✓' : ''}</span>${e(i.text)}</div>`).join('');
   const total = picked.reduce((n, x) => n + (x.price || 0), 0);
   const chosen = k => picked.find(x => x.kind === k);
+  const made = new Date().toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: !window.__wp24 });
   const html = `
   <style>
-    #print-root { font: 11pt/1.4 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; color: #111; }
-    #print-root .pt-top { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #1F55C4; padding-bottom: 10px; margin-bottom: 14px; }
+    #print-root { font: 10pt/1.4 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; color: #14161B; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     #print-root * { box-sizing: border-box; }
-    #print-root h1, #print-root h2, #print-root h3 { font-family: inherit; text-decoration: none; border: 0; background: none; color: inherit; }
-    #print-root h1 { font-size: 26pt; margin: 0; letter-spacing: -.02em; }
-    #print-root h2, #print-root h3 { break-after: avoid; page-break-after: avoid; }
-    #print-root .pt-sub { color: #555; margin-top: 2px; }
-    #print-root .pt-brand { text-align: right; color: #1F55C4; font-weight: 700; font-size: 13pt; }
-    #print-root .pt-brand span { display: block; color: #777; font-weight: 400; font-size: 8.5pt; }
-    #print-root .pt-sum { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0 0 16px; }
-    #print-root .pt-sum div { background: #F1F4FA; border-radius: 8px; padding: 8px 10px; }
-    #print-root .pt-sum b { display: block; font-size: 12pt; }
-    #print-root .pt-sum span { color: #555; font-size: 8.5pt; text-transform: uppercase; letter-spacing: .04em; }
-    #print-root h2 { font-size: 14pt; margin: 18px 0 6px; padding-bottom: 3px; border-bottom: 1px solid #ccc !important; }
-    #print-root h3 { font-size: 10.5pt; color: #1F55C4; text-transform: uppercase; letter-spacing: .03em; margin: 12px 0 4px; }
-    #print-root h3 small { text-transform: none; letter-spacing: 0; color: #555; font-weight: 400; margin-left: 6px; }
+    #print-root h1, #print-root h2, #print-root p { margin: 0; border: 0; background: none; color: inherit; font-family: inherit; text-decoration: none; }
     #print-root table { width: 100%; border-collapse: collapse; }
-    #print-root .pt-opt { break-inside: avoid; }
-    #print-root .pt-opt.pt-main table { background: #F7F9FD; }
-    #print-root td { padding: 7px 6px; vertical-align: top; border-bottom: 1px solid #e6e6e6; }
-    #print-root td span, #print-root td em { display: block; color: #555; font-size: 9pt; font-style: normal; }
-    #print-root td.pt-when { width: 78px; color: #555; }
-    #print-root td.pt-flt { width: 150px; }
-    #print-root td.pt-end b:first-child { font-size: 13pt; }
-    #print-root td.pt-end s { color: #888; margin-left: 5px; font-size: 9pt; }
-    #print-root td.pt-arrow { width: 70px; text-align: center; color: #1F55C4; font-size: 13pt; }
-    #print-root tr.pt-conn td { border-bottom: 1px solid #e6e6e6; color: #555; font-size: 9pt; padding-top: 3px; padding-bottom: 3px; }
-    #print-root .pt-stays { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    #print-root .pt-stay { border: 1px solid #ddd; border-radius: 8px; padding: 8px 10px; break-inside: avoid; }
-    #print-root .pt-stay .pt-k { font-size: 8.5pt; color: #666; text-transform: uppercase; font-weight: 700; display: flex; gap: 6px; align-items: center; }
-    #print-root .pt-stay .pt-price { margin-left: auto; color: #111; font-size: 11pt; text-transform: none; }
-    #print-root .pt-stay .pt-n { font-size: 12pt; font-weight: 700; margin: 2px 0; }
-    #print-root .pt-tag { background: #E7EFFF; color: #1F55C4; border-radius: 4px; padding: 0 5px; }
-    #print-root .pt-tag.pt-booked { background: #E3F6E8; color: #1A7F37; }
-    #print-root .pt-m { color: #555; font-size: 9.5pt; margin-top: 3px; }
-    #print-root .pt-l { color: #1F55C4; font-size: 8pt; word-break: break-all; margin-top: 3px; }
-    #print-root ul.pt-check { columns: 2; padding: 0; list-style: none; margin: 0; }
-    #print-root ul.pt-check li { break-inside: avoid; padding: 2px 0; }
-    #print-root .pt-foot { margin-top: 18px; padding-top: 8px; border-top: 1px solid #ccc; color: #666; font-size: 8.5pt; }
+    #print-root td { padding: 0; border: 0; vertical-align: top; }
+    #print-root .pt-band { background: #111318; color: #F2F3F5; border-radius: 14px; padding: 18px 22px 16px; }
+    #print-root .pt-band td { vertical-align: bottom; }
+    #print-root .pt-eyebrow { font-size: 7.5pt; letter-spacing: .18em; text-transform: uppercase; color: #9A9EA8; font-weight: 600; }
+    #print-root .pt-band h1 { font-size: 30pt; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; margin-top: 6px; }
+    #print-root .pt-band h1 i { font-style: normal; color: #6D8EF5; margin: 0 4px; }
+    #print-root .pt-sub { color: #C9CCD3; font-size: 10.5pt; margin-top: 3px; }
+    #print-root .pt-made { text-align: right; color: #9A9EA8; font-size: 8pt; }
+    #print-root .pt-made b { display: block; color: #F2F3F5; font-size: 10pt; letter-spacing: .24em; margin-bottom: 2px; }
+    #print-root .pt-sum { margin: 14px 0 2px; }
+    #print-root .pt-sum td { width: 25%; padding: 2px 12px; border-left: 1px solid #E3E4E8; }
+    #print-root .pt-sum td:first-child { border-left: 0; padding-left: 2px; }
+    #print-root .pt-lab { display: block; font-size: 6.8pt; letter-spacing: .14em; text-transform: uppercase; color: #8A8F99; font-weight: 700; }
+    #print-root .pt-sum b { display: block; font-size: 11.5pt; margin-top: 2px; }
+    #print-root .pt-sum small { display: block; color: #6B707A; font-size: 8.5pt; }
+    #print-root h2.pt-h { font-size: 7.5pt; letter-spacing: .16em; text-transform: uppercase; color: #8A8F99; font-weight: 700; margin: 20px 0 8px; padding-bottom: 5px; border-bottom: 1px solid #E3E4E8; break-after: avoid; page-break-after: avoid; }
+    #print-root .pt-card { border: 1px solid #E3E4E8; border-radius: 12px; padding: 11px 14px; margin: 0 0 10px; break-inside: avoid; page-break-inside: avoid; }
+    #print-root .pt-card.pt-first { border: 1.5px solid #14161B; }
+    #print-root .pt-head { margin-bottom: 6px; }
+    #print-root .pt-head td { vertical-align: middle; }
+    #print-root .pt-badge { display: inline-block; background: #14161B; color: #fff; border-radius: 6px; padding: 2px 8px; font-size: 7pt; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+    #print-root .pt-badge.pt-soft { background: #EEF0F3; color: #3A3F48; }
+    #print-root .pt-st { display: inline-block; border-radius: 6px; padding: 2px 8px; font-size: 7pt; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; background: #E8EEFD; color: #2D5BE3; }
+    #print-root .pt-st.pt-booked { background: #E3F4E8; color: #1A7F37; }
+    #print-root .pt-meta { text-align: right; color: #6B707A; font-size: 8.5pt; }
+    #print-root .pt-price { color: #14161B; font-size: 13pt; }
+    #print-root .pt-leg td { padding: 8px 0; border-top: 1px solid #EEF0F3; vertical-align: middle; }
+    #print-root .pt-leg tr:first-child td { border-top: 0; }
+    #print-root .pt-fl { width: 24%; }
+    #print-root .pt-fl b { display: block; font-size: 11pt; }
+    #print-root .pt-fl span, #print-root .pt-pt em { display: block; color: #6B707A; font-size: 8pt; font-style: normal; }
+    #print-root .pt-pt { width: 27%; }
+    #print-root .pt-pt.pt-r { text-align: right; }
+    #print-root .pt-pt b { display: block; font-size: 17pt; font-weight: 800; letter-spacing: -.01em; line-height: 1.15; }
+    #print-root .pt-pt b s { color: #9A9EA8; font-size: 8pt; font-weight: 400; margin-left: 5px; }
+    #print-root .pt-pt b sup { font-size: 7pt; color: #B4261A; margin-left: 2px; }
+    #print-root .pt-pt span { display: block; font-size: 9pt; color: #3A3F48; }
+    #print-root .pt-mid { text-align: center; color: #8A8F99; font-size: 8pt; padding: 0 10px; }
+    #print-root .pt-line { border-top: 1.5px dashed #C9CCD3; margin-top: 4px; }
+    #print-root .pt-leg tr.pt-conn td { padding: 5px 0; color: #6B707A; font-size: 8.5pt; text-align: center; border-top: 1px dashed #D6D8DD; }
+    #print-root .pt-conn b { color: #14161B; }
+    #print-root .pt-tight { color: #B4261A; font-weight: 700; }
+    #print-root .pt-name { font-size: 13pt; font-weight: 700; }
+    #print-root .pt-addr { color: #6B707A; font-size: 9pt; margin-top: 1px; }
+    #print-root .pt-kv { margin-top: 8px; background: #F6F7F9; border-radius: 8px; }
+    #print-root .pt-kv td { padding: 7px 10px; }
+    #print-root .pt-v { display: block; font-weight: 600; font-size: 10pt; margin-top: 1px; }
+    #print-root .pt-v.pt-ref { font-family: ui-monospace, Menlo, monospace; font-size: 10.5pt; letter-spacing: .04em; }
+    #print-root .pt-v.pt-none { color: #9A9EA8; font-weight: 400; }
+    #print-root .pt-note { color: #3A3F48; font-size: 8.5pt; margin-top: 7px; }
+    #print-root .pt-note b { color: #1A7F37; }
+    #print-root .pt-link { color: #2D5BE3; font-size: 7.5pt; margin-top: 4px; word-break: break-all; }
+    #print-root .pt-ideas th { text-align: left; font-size: 6.8pt; letter-spacing: .14em; text-transform: uppercase; color: #8A8F99; padding: 0 8px 5px 0; }
+    #print-root .pt-ideas td { padding: 6px 8px 6px 0; border-top: 1px solid #EEF0F3; font-size: 9pt; }
+    #print-root .pt-ideas .pt-r { text-align: right; padding-right: 0; font-weight: 700; }
+    #print-root .pt-chk { padding: 3px 0; font-size: 9.5pt; break-inside: avoid; }
+    #print-root .pt-box { display: inline-block; width: 12px; height: 12px; border: 1.3px solid #8A8F99; border-radius: 3px; margin-right: 8px; vertical-align: -2px; text-align: center; font-size: 8pt; line-height: 10px; color: #fff; }
+    #print-root .pt-box.pt-on { background: #14161B; border-color: #14161B; }
+    #print-root .pt-notes { font-size: 9.5pt; white-space: pre-wrap; }
+    #print-root .pt-foot { margin-top: 20px; padding-top: 8px; border-top: 1px solid #E3E4E8; color: #8A8F99; font-size: 7.5pt; }
+    #print-root .pt-foot td:last-child { text-align: right; letter-spacing: .24em; font-weight: 700; color: #14161B; white-space: nowrap; padding-left: 16px; }
   </style>
-  <div class="pt-top">
-    <div>
-      <h1>${e(a?.dep || '')} → ${e(z?.arr || '')}</h1>
-      <div class="pt-sub">${e(city(a?.dep) || a?.dep)} to ${e(city(z?.arr) || z?.arr)} · ${e(a ? fmtDay(a.date) : '')}${z?.arrDate && z.arrDate !== a?.date ? ` – ${e(fmtDay(z.arrDate))}` : ''}</div>
-    </div>
-    <div class="pt-brand">Waypoint<span>Standby trip plan · ${e(new Date().toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: !window.__wp24 }))}</span></div>
-  </div>
-  <div class="pt-sum">
-    <div><span>First choice</span><b>${e(first.map(x => x.flight).join(' + ') || '—')}</b>${a ? `${e(tm(a.time) || '')} from ${e(a.dep)}` : ''}</div>
-    <div><span>Backups</span><b>${plan.options.length - 1 || 'None'}</b>${plan.options.length === 2 ? 'other way to get there' : plan.options.length > 2 ? 'other ways to get there' : 'add some on Home'}</div>
-    <div><span>Stay</span><b>${e(chosen('hotel')?.name || '—')}</b>${chosen('car') ? e(chosen('car').name) : 'No car chosen'}</div>
-    <div><span>Booked / chosen</span><b>${total ? e(money(total)) : '—'}</b>${picked.length} item${picked.length === 1 ? '' : 's'}</div>
-  </div>
-  <h2>Flights</h2>
+  <div class="pt-band"><table><tr>
+    <td><div class="pt-eyebrow">Trip itinerary</div>
+      <h1>${e(a?.dep || '')}<i>→</i>${e(z?.arr || '')}</h1>
+      <div class="pt-sub">${e(city(a?.dep) || a?.dep)} to ${e(city(z?.arr) || z?.arr)} · ${e(a ? fmtDay(a.date) : '')}${z?.arrDate && z.arrDate !== a?.date ? ` – ${e(fmtDay(z.arrDate))}` : ''}</div></td>
+    <td class="pt-made"><b>WAYPOINT</b>Made ${e(made)}</td>
+  </tr></table></div>
+  <table class="pt-sum"><tr>
+    <td><span class="pt-lab">First choice</span><b>${e(first.map(x => x.flight).join(' + ') || '—')}</b><small>${a ? `${e(tm(a.time) || '')} from ${e(a.dep)}` : ''}</small></td>
+    <td><span class="pt-lab">Backups</span><b>${plan.options.length - 1 || 'None'}</b><small>${plan.options.length === 2 ? 'other way there' : plan.options.length > 2 ? 'other ways there' : 'none saved'}</small></td>
+    <td><span class="pt-lab">Stay</span><b>${e(chosen('hotel')?.name || '—')}</b><small>${chosen('car') ? e(chosen('car').name) : 'No car'}</small></td>
+    <td><span class="pt-lab">Booked and chosen</span><b>${total ? e(money(total)) : '—'}</b><small>${picked.length} item${picked.length === 1 ? '' : 's'}</small></td>
+  </tr></table>
+  <h2 class="pt-h">Flights</h2>
   ${plan.options.map(option).join('')}
-  ${picked.length ? `<h2>Hotel, car and paid flights</h2><div class="pt-stays">${picked.map(stayCard).join('')}</div>` : ''}
-  ${ideas.length ? `<h2>Other options compared</h2><div class="pt-stays">${ideas.map(stayCard).join('')}</div>` : ''}
-  ${checks.length ? `<h2>Checklist</h2><ul class="pt-check">${checks.map(i => `<li>${done[i.id] ? '☑' : '☐'} ${e(i.text)}</li>`).join('')}</ul>` : ''}
-  ${plan.notes ? `<h2>Notes</h2><p>${e(plan.notes)}</p>` : ''}
-  <div class="pt-foot">Times are local to each airport. Standby travel can change at short notice: check live status and your employee travel site before you go. Live times and gates are as last seen by Waypoint when this was made.</div>`;
+  ${picked.length ? `<h2 class="pt-h">Reservations</h2>${picked.map(stayCard).join('')}` : ''}
+  ${ideas.length ? `<h2 class="pt-h">Other options compared</h2><table class="pt-ideas"><tr><th>Type</th><th>Option</th><th>Dates</th><th class="pt-r">Price</th></tr>${ideas.map(x => `<tr><td>${e(STAY_KIND[x.kind] || '')}</td><td><b>${e(x.name || '—')}</b></td><td>${e(x.from === x.to || x.kind === 'flight' ? fmtDay(x.from) : `${fmtDay(x.from)} – ${fmtDay(x.to)}`)}</td><td class="pt-r">${x.price != null ? e(money(x.price)) : '—'}</td></tr>`).join('')}</table>` : ''}
+  ${checks.length ? `<h2 class="pt-h">Checklist</h2><table><tr><td style="width:50%">${checkCol(checks.slice(0, half))}</td><td>${checkCol(checks.slice(half))}</td></tr></table>` : ''}
+  ${plan.notes ? `<h2 class="pt-h">Notes</h2><p class="pt-notes">${e(plan.notes)}</p>` : ''}
+  <table class="pt-foot"><tr><td>Times are local to each airport. Standby travel can change at short notice: check live status and your employee travel site before you go. Live times and gates are as Waypoint last saw them when this was made.</td><td>WAYPOINT</td></tr></table>`;
   let root = document.getElementById('print-root');
   if (!root) { root = document.createElement('div'); root.id = 'print-root'; document.body.appendChild(root); }
   root.innerHTML = html;
-  document.documentElement.classList.add('printing-trip');
-  const done2 = () => { document.documentElement.classList.remove('printing-trip'); root.innerHTML = ''; window.removeEventListener('afterprint', done2); };
+  const H = document.documentElement;
+  H.classList.add('printing-trip');
+  // The page colour is set by several strong rules; paper is always white.
+  H.style.setProperty('background', '#fff', 'important'); document.body.style.setProperty('background', '#fff', 'important');
+  const done2 = () => { H.classList.remove('printing-trip'); H.style.removeProperty('background'); document.body.style.removeProperty('background'); root.innerHTML = ''; window.removeEventListener('afterprint', done2); };
   window.addEventListener('afterprint', done2);
   const title = document.title;
   document.title = `Waypoint ${a?.dep || ''}-${z?.arr || ''} ${a?.date || ''}`.trim(); // the PDF's file name

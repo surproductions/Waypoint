@@ -4,10 +4,11 @@ import WebKit
 // Hotel & car for a trip (the "middle option"): search Expedia inside the app, save the options you like
 // (name, link, price), compare them, choose one (it's linked to that trip's flights), then add the booking
 // reference and cancel-by date once booked. Kept on the trip itself (plans[].stays in the synced Home
-// list), so it follows the person to the website and other phones. "Save this option" only reads what the
-// page itself publishes for sharing (its title, og:title and schema.org name/address/price) plus any text
-// the person selected, all on the phone; nothing is scraped in the background, and booking references
-// are typed in by the person.
+// list), so it follows the person to the website and other phones. "Save this option" reads the open page on
+// the phone (title, og:title, schema.org name/address/price, the visible total and terms, any selected text).
+// When a page reads like a finished booking (a confirmation or itinerary number), the browser offers to save
+// it as Booked with that number; nothing is saved without a tap and nothing is sent anywhere else. Sign-ins
+// to Expedia and Booking.com stay in the app's own browser storage on this iPhone (WKWebsiteDataStore.default).
 
 struct Stay: Identifiable, Hashable {
     enum Kind: String, CaseIterable {
@@ -171,7 +172,11 @@ struct StaysSheet: View {
     @State private var from = Date()
     @State private var to = Date().addingTimeInterval(3 * 86400)
     @State private var city = ""
+    /// The next trip on Home that leaves from where this one lands (the way back): its day ends the hotel
+    /// and car dates, its time sets the car's drop-off.
+    @State private var back: (date: String, time: String?)?
     @State private var browsing: URL?
+    @State private var signOutAsk = false
     @State private var saving: Stay?
     @State private var editing: Stay?
     @State private var deleting: Stay?
@@ -206,6 +211,12 @@ struct StaysSheet: View {
                                 .frame(maxWidth: .infinity).frame(height: 28)
                         }
                         .buttonStyle(.glassProminent)
+                        if kind == .hotel {
+                            Button { browsing = bookingURL() } label: {
+                                Label("Search Booking.com", systemImage: "building.2").frame(maxWidth: .infinity).frame(height: 26)
+                            }
+                            .buttonStyle(.glass)
+                        }
                         if kind == .flight {
                             Button { browsing = googleFlightsURL() } label: {
                                 Label("Compare on Google Flights", systemImage: "airplane").frame(maxWidth: .infinity).frame(height: 26)
@@ -214,7 +225,7 @@ struct StaysSheet: View {
                         }
                         Text(kind == .flight
                              ? "For a paid ticket (a confirmed backup, or when standby looks too tight). It opens inside Waypoint; tap **Save this option** on a fare you like."
-                             : "Expedia opens inside Waypoint. On a \(kind.noun) you like, tap **Save this option** to keep it here and compare.")
+                             : "It opens inside Waypoint with your dates\(back != nil ? " (until your flight back)" : "") filled in. Tap **Save this option** on a \(kind.noun) you like; once you book, Waypoint offers to save the booking and its confirmation number.")
                             .font(.footnote).foregroundStyle(.secondary)
                         Button { saving = Stay(kind: kind, name: "", link: "", price: nil, from: Day.iso.string(from: from), to: Day.iso.string(from: to)) } label: {
                             Label("Add one by hand", systemImage: "square.and.pencil")
@@ -234,6 +245,13 @@ struct StaysSheet: View {
                                                    choose: { Task { await choose(s) } },
                                                    edit: { editing = s },
                                                    delete: { deleting = s }) }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("You stay signed in to Expedia and Booking.com inside Waypoint. That sign-in is kept on this iPhone only.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Button("Sign out of booking sites") { signOutAsk = true }.font(.footnote.weight(.semibold))
+                    }
+                    .padding(.top, 8)
                 }
                 .padding(16)
             }
@@ -243,12 +261,16 @@ struct StaysSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task { await load() }
-            .sheet(item: Binding(get: { browsing.map { BrowserTarget(url: $0) } }, set: { browsing = $0?.url })) { t in
+            .fullScreenCover(item: Binding(get: { browsing.map { BrowserTarget(url: $0) } }, set: { browsing = $0?.url })) { t in
                 InAppBrowser(start: t.url) { clip in
                     browsing = nil
                     saving = stay(from: clip)
                 }
             }
+            .confirmationDialog("Sign out of booking sites?", isPresented: $signOutAsk, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) { Task { await BookingSites.signOut(); message = "Signed out of Expedia and Booking.com on this iPhone." } }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("Your saved options and bookings stay on the trip.") }
             .sheet(item: $saving) { s in
                 StayEditor(stay: s, isNew: true) { saved in Task { await upsert(saved, note: "Saved \(saved.name).") } }
             }
@@ -277,6 +299,42 @@ struct StaysSheet: View {
             from = d; to = d.addingTimeInterval(Double(UserDefaults.standard.object(forKey: "wp.s.nights") as? Int ?? 3) * 86400)
         }
         if let a = arrival { city = (await Airports.shared.get(a.arr))?.city ?? a.arr }
+        if let a = arrival, let raw = try? await HomeSync.plans() {
+            // Earliest other trip leaving from this trip's last airport on or after the day it lands.
+            var best: (date: String, time: String?)?
+            for p in raw where (p["key"] as? String) != plan.key {
+                guard let opt = (p["options"] as? [[String: Any]])?.first,
+                      let seg = (opt["segments"] as? [[String: Any]])?.first,
+                      (seg["dep"] as? String) == a.arr, let d = seg["date"] as? String, d >= a.date else { continue }
+                if best == nil || d < best!.date { best = (d, seg["time"] as? String) }
+            }
+            if let best, let d = Day.iso.date(from: best.date), d > from {
+                back = best
+                to = d
+            }
+        }
+    }
+
+    /// "HH:MM" plus minutes, rounded to the half hour (up, or down for a negative shift) → Expedia's "1030AM".
+    private func carTime(_ hhmm: String?, shift: Int, fallback: String = "1000AM") -> String {
+        guard let t = hhmm, t.count >= 5, let h = Int(t.prefix(2)), let m = Int(t.dropFirst(3).prefix(2)) else { return fallback }
+        var mins = h * 60 + m + shift
+        mins = shift >= 0 ? Int((Double(mins) / 30).rounded(.up)) * 30 : Int((Double(mins) / 30).rounded(.down)) * 30
+        mins = min(max(mins, 0), 23 * 60 + 30)
+        let hh = mins / 60, mm = mins % 60
+        return String(format: "%02d%02d%@", hh % 12 == 0 ? 12 : hh % 12, mm, hh < 12 ? "AM" : "PM")
+    }
+
+    /// Booking.com hotel search for the trip's city and dates.
+    private func bookingURL() -> URL? {
+        var c = URLComponents(string: "https://www.booking.com/searchresults.html")!
+        c.queryItems = [
+            .init(name: "ss", value: city.isEmpty ? (arrival?.arr ?? "") : city),
+            .init(name: "checkin", value: Day.iso.string(from: from)),
+            .init(name: "checkout", value: Day.iso.string(from: to)),
+            .init(name: "group_adults", value: "1"), .init(name: "no_rooms", value: "1"), .init(name: "group_children", value: "0"),
+        ]
+        return c.url
     }
 
     /// Expedia search links with the trip's place and dates filled in.
@@ -308,7 +366,9 @@ struct StaysSheet: View {
         c.queryItems = [
             .init(name: "locn", value: code), .init(name: "loc2", value: code),
             .init(name: "date1", value: us.string(from: from)), .init(name: "date2", value: us.string(from: to)),
-            .init(name: "time1", value: "1000AM"), .init(name: "time2", value: "1000AM"),
+            // Pick up about 45 minutes after landing; drop off 2 hours before the flight back.
+            .init(name: "time1", value: carTime(arrival?.arrTime, shift: 45)),
+            .init(name: "time2", value: carTime(back?.time, shift: -120)),
         ]
         return c.url
     }
@@ -328,6 +388,11 @@ struct StaysSheet: View {
         s.address = clip.address
         s.note = clip.details
         if let c = clip.cancelBy { s.cancelBy = c }
+        // A finished booking: its confirmation number and the dates it shows.
+        if let r = clip.ref { s.ref = r }
+        if clip.confirmed { s.status = .booked }
+        if let a = clip.start { s.from = a }
+        if let b = clip.end, b >= s.from { s.to = b }
         return s
     }
 
@@ -523,7 +588,30 @@ private struct StayEditor: View {
     }
 }
 
-/// A browser inside Waypoint (Expedia and other booking sites) with Back/Forward and "Save this option".
+/// Sign-ins to booking sites live in the app's own browser storage (cookies and site data) on this iPhone.
+enum BookingSites {
+    static let domains = ["expedia", "booking.com", "bstatic", "hotels.com", "kayak", "google"]
+    @MainActor
+    static func signOut() async {
+        let store = WKWebsiteDataStore.default()
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        let records = await store.dataRecords(ofTypes: types)
+        let mine = records.filter { r in domains.contains { r.displayName.localizedCaseInsensitiveContains($0) } }
+        await store.removeData(ofTypes: types, for: mine)
+    }
+    /// "www.expedia.com" → "Expedia".
+    static func name(_ host: String?) -> String {
+        let h = (host ?? "").lowercased()
+        if h.contains("expedia") { return "Expedia" }
+        if h.contains("booking.com") { return "Booking.com" }
+        if h.contains("google") { return "Google" }
+        if h.contains("kayak") { return "Kayak" }
+        return h.replacingOccurrences(of: "www.", with: "")
+    }
+}
+
+/// A full-screen browser inside Waypoint for Expedia, Booking.com and other booking sites: it keeps you
+/// signed in, has Back/Forward and "Save this option", and offers to save a booking once one is made.
 struct InAppBrowser: View {
     let start: URL
     let save: (PageClip) -> Void
@@ -531,31 +619,79 @@ struct InAppBrowser: View {
     @StateObject private var page = BrowserModel()
 
     var body: some View {
-        NavigationStack {
-            BrowserView(model: page, start: start)
-                .ignoresSafeArea(edges: .bottom)
-                .navigationTitle(page.title.isEmpty ? "Loading…" : page.title)
-                .navigationBarTitleDisplayMode(.inline)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    Text("Tip: select the total price on the page, then tap Save this option.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity).padding(.vertical, 6)
-                        .background(.bar)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).frame(width: 36, height: 36)
+                        .background(Theme.sunken, in: Circle())
                 }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        Button { page.web?.goBack() } label: { Image(systemName: "chevron.backward") }.disabled(!page.canGoBack)
-                        Button { page.web?.goForward() } label: { Image(systemName: "chevron.forward") }.disabled(!page.canGoForward)
-                        Spacer()
-                        Button {
-                            Task { if let c = await page.clip() { save(c) } }
-                        } label: { Label("Save this option", systemImage: "bookmark.fill").labelStyle(.titleAndIcon) }
-                        .buttonStyle(.glassProminent)
-                        .disabled(page.url == nil)
+                .accessibilityLabel("Close")
+                Spacer(minLength: 0)
+                VStack(spacing: 1) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "lock.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                        Text(BookingSites.name(page.url?.host ?? start.host)).font(.subheadline.weight(.semibold))
                     }
+                    Text(page.title.isEmpty ? "Loading…" : PageClip.tidy(page.title)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
+                .frame(maxWidth: 240)
+                Spacer(minLength: 0)
+                Button { page.web?.reload() } label: {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 36)
+                        .background(Theme.sunken, in: Circle())
+                }
+                .accessibilityLabel("Reload")
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(Theme.card)
+            ProgressView(value: page.progress).progressViewStyle(.linear).tint(Color.accentColor)
+                .opacity(page.progress > 0 && page.progress < 1 ? 1 : 0).frame(height: 2)
+
+            ZStack(alignment: .top) {
+                BrowserView(model: page, start: start)
+                if let found = page.booking {
+                    HStack(spacing: 12) {
+                        Image(systemName: "checkmark.seal.fill").font(.title2).foregroundStyle(Theme.ok)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Booking found").font(.subheadline.weight(.bold))
+                            Text(found.ref.map { "Confirmation \($0)" } ?? "Save it to this trip").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        Button("Save") { Haptic.success(); save(found) }
+                            .font(.subheadline.weight(.bold)).buttonStyle(.borderedProminent).tint(Color.accentColor)
+                        Button { page.booking = nil } label: { Image(systemName: "xmark").font(.caption.weight(.bold)) }
+                            .foregroundStyle(.secondary).accessibilityLabel("Not now")
+                    }
+                    .padding(12)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+                    .padding(12)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.wpSpring, value: page.booking?.ref)
+
+            HStack(spacing: 18) {
+                Button { page.web?.goBack() } label: { Image(systemName: "chevron.backward").font(.system(size: 18, weight: .semibold)) }
+                    .disabled(!page.canGoBack)
+                Button { page.web?.goForward() } label: { Image(systemName: "chevron.forward").font(.system(size: 18, weight: .semibold)) }
+                    .disabled(!page.canGoForward)
+                Spacer()
+                Button {
+                    Task { if let c = await page.clip() { save(c) } }
+                } label: {
+                    Label("Save this option", systemImage: "bookmark.fill").font(.subheadline.weight(.bold))
+                        .padding(.horizontal, 16).frame(height: 42)
+                        .background(Color.accentColor, in: Capsule()).foregroundStyle(.white)
+                }
+                .disabled(page.url == nil)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 4)
+            .background(Theme.card)
         }
+        .background(Theme.card.ignoresSafeArea())
     }
 }
 
@@ -565,7 +701,14 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var url: URL?
     @Published var canGoBack = false
     @Published var canGoForward = false
-    weak var web: WKWebView?
+    @Published var progress: Double = 0
+    /// A page that reads like a finished booking (confirmation number shown): offered once per number.
+    @Published var booking: PageClip?
+    private var offered: Set<String> = []
+    private var watch: NSKeyValueObservation?
+    weak var web: WKWebView? {
+        didSet { watch = web?.observe(\.estimatedProgress) { [weak self] w, _ in Task { @MainActor in self?.progress = w.estimatedProgress } } }
+    }
     /// Name, address and description seen on earlier pages (the hotel's own page), so the reserve page,
     /// which often leaves them out, still gets them. Only for this browsing session; nothing is sent anywhere.
     private var memory: [String: Any] = [:]
@@ -601,7 +744,15 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
         Task {
             // Give pages that draw themselves a moment, then note what this one says.
             try? await Task.sleep(for: .seconds(1.5))
-            remember(await read(w))
+            let d = await read(w)
+            remember(d)
+            // A confirmation page: offer to save it as booked (the person still taps Save).
+            if (d["confirmed"] as? Bool) == true, let ref = d["ref"] as? String, !ref.isEmpty, !offered.contains(ref) {
+                offered.insert(ref)
+                var full = d
+                for (k, v) in memory where ((full[k] as? String) ?? "").isEmpty { full[k] = v }
+                if let u = w.url { booking = PageClip(full, url: u, fallbackTitle: w.title ?? title) }
+            }
         }
     }
     func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) { sync(w) }
@@ -612,7 +763,12 @@ private struct BrowserView: UIViewRepresentable {
     let start: URL
 
     func makeUIView(context: Context) -> WKWebView {
-        let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let config = WKWebViewConfiguration()
+        // Persistent storage, so Expedia / Booking.com sign-ins last between visits (this iPhone only),
+        // and Safari's name in the user agent so sites serve their normal mobile pages.
+        config.websiteDataStore = .default()
+        config.applicationNameForUserAgent = "Version/26.0 Mobile/15E148 Safari/604.1"
+        let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = model
         web.allowsBackForwardNavigationGestures = true
         model.web = web
@@ -637,6 +793,10 @@ struct PageClip {
     let cancelBy: String?
     let flights: [String]   // flight numbers seen on the page (DL1234)
     let vendor: String?     // rental company
+    let ref: String?        // confirmation / itinerary number on a booking page
+    let confirmed: Bool     // the page says the booking is done
+    let start: String?      // check-in / pick-up date shown on the page (yyyy-MM-dd)
+    let end: String?        // check-out / drop-off date
 
     init(_ d: [String: Any], url: URL, fallbackTitle: String) {
         self.url = url
@@ -660,6 +820,11 @@ struct PageClip {
         // A car's pick-up place goes where a hotel's address would.
         let pickup = (d["pickup"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if address.isEmpty && !pickup.isEmpty { address = pickup }
+        let r = (d["ref"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        ref = r.isEmpty ? nil : r
+        confirmed = (d["confirmed"] as? Bool) == true && !r.isEmpty
+        start = Self.cancelDate(d["start"] as? String ?? "")
+        end = Self.cancelDate(d["end"] as? String ?? "")
     }
 
     /// "Mon, Oct 20 at 11:59pm" / "October 20, 2026" → "2026-10-20" (the next such date when no year is shown).
@@ -818,6 +983,25 @@ struct PageClip {
       out.details = picks.slice(0, 4).join(' · ');
       var c = text.match(/(?:free cancell?ation|fully refundable|cancel for free)\s+(?:until|before|by)\s+([^\n.(]{4,40})/i);
       if (c) out.cancel = c[1].trim();
+      // A finished booking: the confirmation / itinerary number and the dates it shows.
+      var refRe = /(?:itinerary|confirmation|booking|reservation|record locator)\s*(?:number|no\.?|code|#)?\s*(?:is)?\s*[:#]?\s*([A-Z0-9][A-Z0-9 .\-]{4,22}[A-Z0-9])/i;
+      for (var r = 0; r < lines.length && !out.ref; r++) {
+        var mr = lines[r].match(refRe);
+        var cand = mr ? mr[1] : null;
+        if (!cand && /^(itinerary|confirmation|booking|reservation)\s*(number|no\.?|code|#)\s*:?$/i.test(lines[r])) cand = lines[r + 1];
+        if (cand && /\d/.test(cand) && cand.replace(/[^A-Z0-9]/gi, '').length >= 5 && !/\$/.test(cand)) out.ref = cand.trim().slice(0, 24);
+      }
+      out.confirmed = !!out.ref && /(booking (is )?confirmed|reservation (is )?confirmed|you'?re all set|your (trip|booking|reservation|stay) is (booked|confirmed)|thanks?(,| for| you)[^\n]{0,40}book|booking complete|confirmation email|is confirmed)/i.test(text.slice(0, 20000));
+      var MON = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.? \d{1,2}(?:, \d{4})?/i;
+      function dateAfter(re) {
+        for (var k = 0; k < lines.length; k++) {
+          if (!re.test(lines[k])) continue;
+          for (var j = k; j < Math.min(lines.length, k + 3); j++) { var md = lines[j].match(MON); if (md) return md[0]; }
+        }
+        return null;
+      }
+      out.start = dateAfter(/^(check-?in|pick-?up)\b/i);
+      out.end = dateAfter(/^(check-?out|drop-?off)\b/i);
       return JSON.stringify(out);
     })()
     """#

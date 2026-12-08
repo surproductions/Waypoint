@@ -696,6 +696,23 @@ iPhone (often saved to the Home Screen).
   cancel on Expedia" (expedia.com/trips). Options list cheapest first; Choose = the one hotel / car linked
   to the trip's flights. Saved on the trip as plans[].stays [{id, kind, name, link, price, note, from, to,
   status, ref, cancelBy, address, added}] (kind hotel|car|flight) in the synced Home list (HomeSync keeps other fields). Delete asks first.
+- Booking browser (Dec 2026, InAppBrowser in Stays.swift): a full-screen cover that looks like an app (close, site name
+  with a lock, reload, progress line; Back / Forward / "Save this option" at the bottom). WKWebsiteDataStore.default()
+  keeps Expedia / Booking.com sign-ins on this iPhone; the UA adds Safari's "Version/26.0 Mobile/15E148 Safari/604.1".
+  "Sign out of booking sites" (BookingSites.signOut) under the saved options clears their site data. PageClip.script
+  also reads a confirmation/itinerary number (ref), confirmed (thank-you / "booking confirmed" wording + a ref) and the
+  Check-in/Pick-up and Check-out/Drop-off dates; a confirmed page shows a "Booking found" card (once per number), and
+  Save fills the editor as Booked with that number and those dates; nothing is saved without a tap. Hotels also search
+  Booking.com (searchresults.html ss/checkin/checkout). Dates: if another Home trip leaves from this trip's last airport
+  on or after it lands (the way back), its day ends the hotel/car dates; car pick-up = landing + 45 min, drop-off = that
+  flight − 2 h (half hours, Expedia "1030AM"). Gmail is not connected (see the chat of Dec 8: restricted Google scope).
+- Trip PDF (Dec 2026, printTrip on the website and TripPDF.html in the app, same design): dark #111318 header band
+  ("Trip itinerary", big DEP → ARR, cities and dates, WAYPOINT + made-at), a 4-column summary with thin dividers, a card
+  per plan (first choice outlined in ink, badge "Plan A · First choice") with boarding-pass rows (flight/airline/date,
+  big times + code + city, duration over a dashed line, +1 for next day, connection rows), Reservations cards (kind
+  badge, Booked/Chosen chip, total, name, address, a grey key-value strip with dates, nights and the confirmation
+  number in monospace), other options as a small table, checklist in two columns, footer. The website forces white
+  paper with inline styles while printing.
 - Website Hotel & car (Nov 2026): Home trip chip "Hotel & car · N" → TripStaysSheet (a portal on document.body, since
   .pane's transform animation traps fixed layers): Hotel / Rental car / Paid flight, dates from the trip (arrival + 3
   nights), search links (staySearchLinks: Expedia Hotel-Search / carsearch / Flights-Search, Google Hotels, Kayak cars,
