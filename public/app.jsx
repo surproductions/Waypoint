@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.175';
+const APP_VERSION = '2026-10-03.176';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -5728,12 +5728,15 @@ function RequestsTab({ settings, account, onRenamed, active, onOpenTravelNet, on
           Posting as {account.name}. <button type="button" className="link" onClick={() => setRenaming(true)}>Change name</button>
         </p>
       )}
-      <div className="chips" role="group" aria-label="Notifications">
-        <span className="lbl">Notify me</span>
-        {['off', 'answers', 'all'].map(m => (
-          <button type="button" key={m} className="chip" aria-pressed={d.notify === m}
-            onClick={async () => { await onPush(m); load(); }}>{NOTIFY_LABEL[m]}</button>
-        ))}
+      <div className="notify-row">
+        <span className="lbl" id="notify-label">Notify me</span>
+        <div className="segmented" role="radiogroup" aria-labelledby="notify-label">
+          {[['off', 'Off'], ['answers', 'My answers'], ['all', 'Everything']].map(([m, l]) => (
+            <button type="button" key={m} role="radio" aria-selected={d.notify === m} aria-checked={d.notify === m} title={NOTIFY_LABEL[m]}
+              onClick={async () => { await onPush(m); load(); }}>{l}</button>
+          ))}
+        </div>
+        <p className="hint">{d.notify === 'all' ? 'Answers to your requests and every new request.' : d.notify === 'answers' ? 'Only answers to your own requests.' : 'No notifications about requests.'}</p>
       </div>
       {!d.persistent && <div className="notice">The shared cache is off, so requests disappear when the server sleeps.</div>}
       <h2 className="req-head">Open requests{d.requests.length ? ` (${d.requests.length})` : ''}</h2>
@@ -8590,16 +8593,16 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
       <section className="panel">
         <h2>Appearance</h2>
         <p>System follows your phone's light or dark setting.</p>
-        <div className="theme-pick" role="group" aria-label="Appearance">
+        <div className="segmented" role="radiogroup" aria-label="Appearance">
           {[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([v, label]) => (
-            <button type="button" key={v} className="chip" aria-pressed={(settings.theme || 'system') === v}
+            <button type="button" key={v} role="radio" aria-selected={(settings.theme || 'system') === v} aria-checked={(settings.theme || 'system') === v}
               onClick={() => update({ theme: v })}>{label}</button>
           ))}
         </div>
         <span className="lbl" id="clock-label" style={{ marginTop: 14, display: 'block' }}>Time format</span>
-        <div className="theme-pick" role="group" aria-labelledby="clock-label">
-          {[['12', '12-hour (1:05 PM)'], ['24', '24-hour (13:05)']].map(([v, label]) => (
-            <button type="button" key={v} className="chip" aria-pressed={(settings.clock || '12') === v}
+        <div className="segmented" role="radiogroup" aria-labelledby="clock-label">
+          {[['12', '12-hour · 1:05 PM'], ['24', '24-hour · 13:05']].map(([v, label]) => (
+            <button type="button" key={v} role="radio" aria-selected={(settings.clock || '12') === v} aria-checked={(settings.clock || '12') === v}
               onClick={() => { update({ clock: v }); postJSON('/api/prefs', { clock: v }, 'PUT').catch(() => {}); }}>{label}</button>
           ))}
         </div>

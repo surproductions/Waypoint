@@ -3010,7 +3010,18 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .lp-backups div { background: #141519; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05); }
 .lp-note { background: rgba(28, 29, 34, .88); }
 /* Help in the landing nav is a round "?" button like the appearance switch, so it doesn't read as part of the title. */
-.land-help-link { width: 40px; height: 40px; padding: 0 !important; border-radius: 999px; display: grid; place-items: center; flex: none;
+.land-nav .land-help-link { width: 40px; height: 40px; padding: 0 !important; border-radius: 999px; display: grid; place-items: center; flex: none;
   background: color-mix(in srgb, var(--l-ink) 10%, transparent); color: var(--l-ink); opacity: 1; }
-.land-help-link svg { width: 20px; height: 20px; }
-@media (max-width: 430px) { .land-help-link { width: 36px; height: 36px; } }
+.land-nav .land-help-link svg { width: 20px; height: 20px; }
+@media (max-width: 430px) { .land-nav .land-help-link { width: 36px; height: 36px; } }
+
+/* iPhone Pro Max check (Dec 2026): the flight search arrow is a 40px square inside the box (an older 52px
+   min-height made it a clipped block), the contact form's button matches the other buttons, and the hero
+   phone's notification covers the title under it cleanly. */
+.flight-search .fs-go { min-height: 40px; height: 40px; width: 40px; min-width: 40px; padding: 0; margin: 0; box-shadow: none; }
+.ph-send { border-radius: 12px; }
+.lp-note { background: rgba(28, 29, 34, .97); }
+.notify-row { display: grid; gap: 8px; margin: 4px 0 14px; }
+.notify-row .segmented button { flex: 1 1 0; min-width: 0; white-space: nowrap; }
+.notify-row .hint { margin: 0; }
+.panel .segmented button { flex: 1 1 0; min-width: 0; white-space: nowrap; }
