@@ -47,8 +47,8 @@ struct SettingsView: View {
             HeroScreen {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Settings").font(.system(size: 32, weight: .bold))
-                        Text("Account and preferences").font(.subheadline).opacity(0.75)
+                        Text("Settings").font(.system(size: 30, weight: .semibold))
+                        Text("Account and preferences").font(.subheadline).foregroundStyle(Theme.ink2)
                     }
                     Spacer()
                     Button { dismiss() } label: {

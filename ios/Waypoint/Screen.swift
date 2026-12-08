@@ -133,34 +133,37 @@ struct ModeSwitch: View {
     let pick: (String) -> Void
     @Namespace private var pill
 
+    /// The website's segmented switch (Dec 2026 look): the full width of the panels under it, a grey track, and one
+    /// white segment that slides to the chosen item.
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(items, id: \.id) { item in
-                    Button {
-                        guard item.id != selected else { return }
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        withAnimation(.wpSpring) { pick(item.id) }
-                    } label: {
-                        Text(item.label).font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14).frame(height: 36)
-                            .foregroundStyle(item.id == selected ? Color.white : Color.primary)
-                            .background {
-                                // One blue pill that slides to the chosen item.
-                                if item.id == selected {
-                                    Capsule().fill(Color.accentColor).matchedGeometryEffect(id: "pill", in: pill)
-                                }
+        HStack(spacing: 0) {
+            ForEach(items, id: \.id) { item in
+                Button {
+                    guard item.id != selected else { return }
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    withAnimation(.wpSpring) { pick(item.id) }
+                } label: {
+                    Text(item.label).font(.subheadline.weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                        .padding(.horizontal, 4)
+                        .frame(maxWidth: .infinity).frame(height: 36)
+                        .foregroundStyle(item.id == selected ? Color.primary : Theme.ink2)
+                        .background {
+                            if item.id == selected {
+                                RoundedRectangle(cornerRadius: 8).fill(Theme.segment)
+                                    .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+                                    .matchedGeometryEffect(id: "pill", in: pill)
                             }
-                            .contentShape(.capsule)
-                    }
-                    .buttonStyle(PressStyle(scale: 0.95))
+                        }
+                        .contentShape(.rect)
                 }
+                .buttonStyle(PressStyle(scale: 0.96))
             }
-            .animation(.wpSpring, value: selected)
-            .padding(4)
-            .background(Theme.card, in: .capsule)
-            .shadow(color: Theme.shadow, radius: 10, y: 4)
         }
+        .animation(.wpSpring, value: selected)
+        .padding(3)
+        .background(Theme.sunken, in: .rect(cornerRadius: 10))
+        .frame(maxWidth: .infinity)
     }
 }
 

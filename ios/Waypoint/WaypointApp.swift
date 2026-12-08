@@ -43,6 +43,8 @@ final class AppState: ObservableObject {
 
     @Published var phase: Phase = .loading
     @Published var tab: AppTab = .home
+    /// Hides the Departure dock while Home's profile menu is open.
+    @Published var hideDock = false
     @Published var openFlight: FlightRef?
     /// Routes to search (from Ask Waypoint's "Find flights"): from, to.
     @Published var openRoute: [String: String]?
@@ -187,6 +189,10 @@ enum Theme {
     static let card = dyn(0xFFFFFF, 0x141519)
     static let sunken = dyn(0xEFEFEC, 0x1D1F25)
     static let line = dyn(0xE6E6E2, 0x24262C)
+    /// The chosen segment of a switch: white on the grey track (lighter grey in dark mode).
+    static let segment = dyn(0xFFFFFF, 0x2A2D35)
+    /// Cards have no outline in light mode and a thin one in dark mode.
+    static let cardLine = Color(uiColor: UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 0.141, green: 0.149, blue: 0.173, alpha: 1) : .clear })
     static let ink2 = dyn(0x5F636C, 0xA0A4AD)
     /// The top of each screen is now the page colour (the website's header has no blue area any more).
     static let heroA = background

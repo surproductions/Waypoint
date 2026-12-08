@@ -97,7 +97,13 @@ iPhone (often saved to the Home Screen).
   air Flight/Arrives/Lands/Lands in) + Add flight / Find routes / Tips chips. Splash, sign-in and landing hero use the
   board black #111318; theme-color #F5F5F3 / #0B0C0F. The iPhone app matches: Theme (WaypointApp.swift: card, sunken,
   line, ink2, board…; heroA/heroB = the page colour), LaunchBackground/AccentColor assets, HeroScreen without the blue
-  area or rounded sheet, HomeHero = "Today" + the board + chip shortcuts, neutral sign-in background. The notes below describe the older blue look it replaced.
+  area or rounded sheet, HomeHero = "Today" + the board + chip shortcuts, neutral sign-in background.
+  Home trips (website PlanTab .trip-panel, app TripSection + TripOptionRow): one panel per trip = "Atlanta to Los Angeles" +
+  "Today · First choice and N backups" (tap → first flight), one row per option (A dark / B, C grey badge, flights · time,
+  3-step estimate meter + Light/Moderate/Heavy, live status dot; tap opens it, hold = option menu), then Check loads /
+  Share / ••• (Update every flight, Cost, Hotel & car, Checklist, PDF, alerts, Delete). Heading "Trips" + Edit (select).
+  The app's tab bar is the Departure dock too (Dock + TabBarHider in HomeView.swift; system tab bar hidden, app.hideDock
+  while the profile menu is open); ModeSwitch is a full-width grey track with a sliding white segment. The notes below describe the older blue look it replaced.
 - Older look (Nov 2026, based on a banking-app reference the user sent): every screen starts with a blue area
   (.hero, gradient --hero-a → --hero-b, full width, also the theme-color) and the content sits on a rounded
   sheet over it (main.stage). Light mode: #F3F5F8 page, white borderless cards with a soft shadow (--shadow,

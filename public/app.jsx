@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.167';
+const APP_VERSION = '2026-10-03.168';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -4812,6 +4812,8 @@ function optionTrouble(o, status, settings) {
 function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, onEnableAlerts, onCost, onStatus }) {
   const [status, setStatus] = useState(() => (shareId ? {} : loadHomeStatus()));
   useEffect(() => { if (onStatus) onStatus(status); }, [status]);
+  const tripAirports = useAirports(plans.flatMap(p => p.options.flatMap(o => o.segments.flatMap(s => [s.dep, s.arr]))));
+  const cityOf = c => (tripAirports[c] && tripAirports[c].city) || c;
   useEffect(() => {
     if (shareId || !plans.length) return; // trips not loaded yet: keep what's saved
     saveHomeStatus(status, new Set(plans.flatMap(p => p.options.flatMap(o => o.segments.map(segKey)))));
@@ -5095,8 +5097,8 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
         <div className={`select-bar${selecting ? ' on' : ''}`}>
           {!selecting ? (
             <>
-              <b className="sec-title">Your trips</b>
-              <button type="button" className="link" onClick={() => setSelecting(true)}>Select to delete</button>
+              <b className="sec-title">Trips</b>
+              <button type="button" className="link" onClick={() => setSelecting(true)}>Edit</button>
             </>
           ) : (
             <>
@@ -5114,122 +5116,122 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onShare, onAlerts,
       <div className="trips-grid">
       {plans.map((p, pi) => { const w = tripWhen(p); const backups = p.options.length - 1; return (
         <section className="plan-trip" key={p.key}>
-          <div className="trip-head">
-            {selecting && (
-              <input type="checkbox" className="pick-box" aria-label={`Select ${p.title}`} checked={p.options.every(o => picked.has(optId(p, o)))}
-                onChange={() => toggle(p.options.map(o => optId(p, o)))} />
-            )}
-            {w && (
-              <span className="trip-date" aria-hidden="true">
-                <small>{w.month}</small>
-                <b>{w.day}</b>
-              </span>
-            )}
-            <div className="trip-title">
-              <h2 aria-label={p.title}>{w ? <>{w.dep}<span className="trip-arrow" aria-hidden="true">→</span>{w.arr}</> : p.title}</h2>
-              {w && <p>{w.weekday}{backups > 0 ? ` · ${backups} backup${backups === 1 ? '' : 's'}` : ''}</p>}
+          {/* One panel per trip (Dec 2026, the user's mock-up): the route in words, one row per option (A, B, C:
+              flight · time, the standby estimate meter, live status), then Check loads, Share, •••. Tap a row to
+              open the flight; press and hold (or •••) for its menu. */}
+          <div className="trip-panel">
+            <div className="tp-head">
+              {selecting && (
+                <input type="checkbox" className="pick-box" aria-label={`Select ${p.title}`} checked={p.options.every(o => picked.has(optId(p, o)))}
+                  onChange={() => toggle(p.options.map(o => optId(p, o)))} />
+              )}
+              <button type="button" className="tp-title" disabled={selecting || !onOpenFlight}
+                onClick={() => onOpenFlight && p.options[0] && onOpenFlight(p.options[0].segments[0])}>
+                <h2 aria-label={p.title}>{w ? `${cityOf(w.dep)} to ${cityOf(w.arr)}` : p.title}</h2>
+                <p>{w ? w.weekday : ''}{w ? ' · ' : ''}{backups > 0 ? `First choice and ${backups} backup${backups === 1 ? '' : 's'}` : 'First choice only'}</p>
+                {!selecting && onOpenFlight && <svg className="tp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+              </button>
             </div>
+            <ol className="tp-rows">
+              {p.options.map((o, oi) => {
+                const f = o.segments[0];
+                const lv = status[segKey(f)];
+                const live = lv && !lv.error && !lv.missing ? lv : null;
+                const last = o.segments[o.segments.length - 1];
+                const st2 = live ? flightStatus({ status: live.status, depAbs: f.depAbs, arrAbs: last.arrAbs, depDelay: live.delay, arrDelay: live.arrDelay, live: true, schedArrAbs: live.schedArrAbs })
+                  : flightStatus({ depAbs: f.depAbs, arrAbs: last.arrAbs });
+                const est0 = String(segEstimate(f) || '');
+                const est = est0 ? est0[0].toUpperCase() + est0.slice(1).toLowerCase() : 'Moderate';
+                const bars = est === 'Light' ? 3 : est === 'Moderate' ? 2 : 1;
+                const tone = est === 'Light' ? 'ok' : est === 'Moderate' ? 'warn' : 'bad';
+                const isPicked = selecting && picked.has(optId(p, o));
+                return (
+                  <li key={o.segments.map(segKey).join('>')}>
+                    <Hold className="tp-hold" onHold={readOnly || selecting ? null : () => optionMenu(pi, oi, o)}>
+                      <button type="button" className={`tp-row${isPicked ? ' picked' : ''}`}
+                        onClick={selecting ? () => toggle([optId(p, o)]) : onOpenFlight ? () => onOpenFlight(f) : undefined}
+                        aria-label={`${oi === 0 ? 'First choice' : `Backup ${oi}`}: ${flightsIn(o)}, ${st2.label}`}>
+                        {selecting ? <span className={`tp-tick${isPicked ? ' on' : ''}`} aria-hidden="true" />
+                          : <span className={`tp-idx${oi === 0 ? ' first' : ''}`}>{String.fromCharCode(65 + oi)}</span>}
+                        <span className="tp-main">
+                          <b>{o.segments.map(x => x.flight).join(' + ')}{f.time ? ` · ${tm(f.time)}` : ''}</b>
+                          <span className="tp-est">
+                            <span className={`tp-meter t-${tone}`} aria-hidden="true">{[0, 1, 2].map(k => <i key={k} className={k < bars ? 'on' : ''} />)}</span>
+                            {est}{o.segments.length > 1 ? ` · ${o.segments.length - 1} stop${o.segments.length > 2 ? 's' : ''}` : ''}
+                            {onFlew && isFlown(o.segments) ? ' · ✓ Flown' : ''}
+                          </span>
+                        </span>
+                        <span className={`tp-status t-${st2.tone}`}>{st2.label}</span>
+                      </button>
+                    </Hold>
+                    {o.segments.map(s => {
+                      // Delay rescue: does a late flight break the next connection?
+                      const st = status[segKey(s)];
+                      const k = o.segments.indexOf(s);
+                      const next = o.segments[k + 1];
+                      if (!st || !st.delay || !next || !s.arrAbs || !next.depAbs) return null;
+                      const spare = (next.depAbs - (s.arrAbs + st.delay * 60000)) / 60000;
+                      if (spare >= (settings.minConnect || 45)) return null;
+                      const rest = o.segments.slice(k + 1);
+                      return (
+                        <div className="rescue" key={segKey(s)}>
+                          <span className="warn-text">
+                            {spare < 0 ? 'Connection will be missed' : `Only ${Math.round(spare)} minutes to connect`} in {s.arr}.
+                          </span>
+                          {!readOnly && (
+                            <button type="button" className="loads-btn compact"
+                              onClick={() => onLoads({ segments: [{ ...rest[0], dep: s.arr }, ...rest.slice(1)], view: 'backups' })}>
+                              Other ways from {s.arr}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {!readOnly && !selecting && (() => {
+                      const t = optionTrouble(o, status, settings);
+                      if (!t) return null;
+                      const rest = o.segments.slice(t.from);
+                      const segs = t.at ? [{ ...rest[0], dep: t.at }, ...rest.slice(1)] : rest;
+                      const hasBackup = oi < p.options.length - 1;
+                      return (
+                        <div className={t.soft ? 'plan-b soft' : 'plan-b'}>
+                          <b>Plan B</b>
+                          <span>{t.why[0].toUpperCase() + t.why.slice(1)}.{hasBackup ? ` Your Backup ${oi + 1} is below, or see` : ' See'} the next ways to {last.arr}.</span>
+                          <button type="button" className="loads-btn compact" data-haptic onClick={() => onLoads({ segments: segs, view: 'backups' })}>
+                            Next flights to {last.arr}
+                          </button>
+                        </div>
+                      );
+                    })()}
+                  </li>
+                );
+              })}
+            </ol>
+            {!selecting && (
+              <div className="tp-actions">
+                {readOnly ? (
+                  <button type="button" className="secondary" disabled={busy === p.key} onClick={() => refresh(p)}>
+                    {busy === p.key ? 'Updating…' : 'Refresh'}
+                  </button>
+                ) : (
+                  <>
+                    <button type="button" className="primary" data-haptic onClick={() => onLoads({ segments: p.options[0].segments })}>Check loads</button>
+                    <button type="button" className="secondary" onClick={() => onShare(p)}>{p.share ? 'Copy link' : 'Share'}</button>
+                    <button type="button" className="secondary tp-more" aria-label={`More for the ${w ? `${w.dep} to ${w.arr}` : ''} trip`}
+                      onClick={() => askActions(p.title, [
+                        { label: busy === p.key ? 'Updating…' : 'Update every flight now', run: () => refresh(p) },
+                        onCost && { label: 'Estimate cost', run: () => onCost(p) },
+                        { label: `Hotel & car${(p.stays || []).length ? ` · ${p.stays.length}` : ''}`, run: () => setStaysFor(p.key) },
+                        { label: more === p.key ? 'Hide checklist and companions' : 'Checklist and travel companions', run: () => setMore(more === p.key ? '' : p.key) },
+                        { label: 'Save as PDF', run: () => printTrip(p, status) },
+                        !p.watch && onEnableAlerts && { label: 'Turn on phone alerts', run: onEnableAlerts },
+                        { label: 'Delete trip', danger: true, run: () => removePlan(pi) },
+                      ])}>•••</button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
-          <ol className="plan-opts">
-            {p.options.map((o, oi) => (
-              <li key={o.segments.map(segKey).join('>')}>
-                {(p.options.length > 1 || selecting) && <div className="plan-opt-head">
-                  {selecting && (
-                    <input type="checkbox" className="pick-box" aria-label={`Select ${flightsIn(o)}`}
-                      checked={picked.has(optId(p, o))} onChange={() => toggle([optId(p, o)])} />
-                  )}
-                  <span className="plan-letter">{String.fromCharCode(65 + oi)}</span>
-                  <b>{oi === 0 ? 'First choice' : `Backup ${oi}`}</b>
-                  {o.segments.length > 1 && <span className="meta-line">{o.segments.length - 1} stop{o.segments.length > 2 ? 's' : ''}</span>}
-                </div>}
-                <div className="plan-body">
-                  {o.segments.map(s => {
-                    const st = status[segKey(s)];
-                    return (
-                      <Hold key={segKey(s)} className="plan-seg" onHold={readOnly || selecting ? null : () => optionMenu(pi, oi, o)}>
-                        <PlanFlightCard s={s} st={st} wx={wxFor(s)} tripDate={w?.date} mark={marks[segKey(s)]} picked={selecting && picked.has(optId(p, o))}
-                          onOpen={selecting ? () => toggle([optId(p, o)]) : onOpenFlight ? () => onOpenFlight(s) : null} />
-                        {(() => {
-                          // Delay rescue: does a late flight break the next connection?
-                          const k = o.segments.indexOf(s);
-                          const next = o.segments[k + 1];
-                          if (!st || !st.delay || !next || !s.arrAbs || !next.depAbs) return null;
-                          const spare = (next.depAbs - (s.arrAbs + st.delay * 60000)) / 60000;
-                          if (spare >= (settings.minConnect || 45)) return null;
-                          const rest = o.segments.slice(k + 1);
-                          return (
-                            <div className="rescue">
-                              <span className="warn-text">
-                                {spare < 0 ? 'Connection will be missed' : `Only ${Math.round(spare)} minutes to connect`} in {s.arr}.
-                              </span>
-                              {!readOnly && (
-                                <button type="button" className="loads-btn compact"
-                                  onClick={() => onLoads({ segments: [{ ...rest[0], dep: s.arr }, ...rest.slice(1)], view: 'backups' })}>
-                                  Other ways from {s.arr}
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })()}
-                      </Hold>
-                    );
-                  })}
-                  {!readOnly && !selecting && (() => {
-                    const t = optionTrouble(o, status, settings);
-                    if (!t) return null;
-                    const rest = o.segments.slice(t.from);
-                    const segs = t.at ? [{ ...rest[0], dep: t.at }, ...rest.slice(1)] : rest;
-                    const last = o.segments[o.segments.length - 1];
-                    const hasBackup = oi < p.options.length - 1;
-                    return (
-                      <div className={t.soft ? 'plan-b soft' : 'plan-b'}>
-                        <b>Plan B</b>
-                        <span>{t.why[0].toUpperCase() + t.why.slice(1)}.{hasBackup ? ` Your Backup ${oi + 1} is below, or see` : ' See'} the next ways to {last.arr}.</span>
-                        <button type="button" className="loads-btn compact" data-haptic onClick={() => onLoads({ segments: segs, view: 'backups' })}>
-                          Next flights to {last.arr}
-                        </button>
-                      </div>
-                    );
-                  })()}
-                  {!readOnly && !selecting && (() => {
-                    const id = optId(p, o);
-                    return (
-                      <div className="plan-actions">
-                        <button type="button" className="loads-btn compact" onClick={() => onLoads({ segments: o.segments })}>Loads</button>
-                        {onFlew && isFlown(o.segments) && <span className="ok-text flew-tag">✓ Flown</span>}
-                        <button type="button" className="more-dots" aria-label={`More for ${flightsIn(o)}`} data-haptic
-                          onClick={() => optionMenu(pi, oi, o)}>•••</button>
-                      </div>
-                    );
-                  })()}
-                </div>
-              </li>
-            ))}
-          </ol>
-          {!selecting && (
-            <div className="trip-tools">
-              {readOnly && (
-                <button type="button" className="chip" disabled={busy === p.key} onClick={() => refresh(p)}>
-                  {busy === p.key ? 'Updating…' : 'Refresh'}
-                </button>
-              )}
-              {busy === p.key && !readOnly && <span className="meta-line">Updating…</span>}
-              {!readOnly && <button type="button" className="chip" onClick={() => onShare(p)}>{p.share ? 'Copy family link' : 'Share with family'}</button>}
-              {!readOnly && onCost && <button type="button" className="chip" onClick={() => onCost(p)}>Cost</button>}
-              {!readOnly && <button type="button" className="chip" onClick={() => setStaysFor(p.key)}>
-                Hotel &amp; car{(p.stays || []).length ? ` · ${p.stays.length}` : ''}</button>}
-              {!readOnly && (
-                <button type="button" className={`chip${more === p.key ? ' on' : ''}`} aria-label={`More for the ${w ? `${w.dep} to ${w.arr}` : ''} trip`}
-                  onClick={() => askActions(p.title, [
-                    { label: 'Update every flight now', run: () => refresh(p) },
-                    { label: more === p.key ? 'Hide checklist and companions' : 'Checklist and travel companions', run: () => setMore(more === p.key ? '' : p.key) },
-                    { label: 'Save as PDF', run: () => printTrip(p, status) },
-                    !p.watch && onEnableAlerts && { label: 'Turn on phone alerts', run: onEnableAlerts },
-                    { label: 'Delete trip', danger: true, run: () => removePlan(pi) },
-                  ])}>More •••</button>
-              )}
-            </div>
-          )}
           {staysFor === p.key && (
             <TripStaysSheet plan={p} onClose={() => setStaysFor('')}
               onChange={np => setPlans(ps => ps.map(x => (x.key === p.key ? np : x)))} />

@@ -129,7 +129,20 @@ struct OptionMenu: View {
     private var option: TripOption { plan.options[index] }
 
     var body: some View {
-        Menu {
+        Menu { items } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "ellipsis")
+                Text(note ?? "More").lineLimit(1)
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 14).frame(height: 36)
+            .background(Color.secondary.opacity(0.1), in: .capsule)
+        }
+        .foregroundStyle(.primary)
+    }
+
+    /// The menu's choices, also used as a row's press-and-hold menu on Home.
+    @ViewBuilder var items: some View {
             Button { Task { await flew() } } label: { Label("I flew this", systemImage: "checkmark.seal") }
             Menu {
                 ForEach(option.segments, id: \.self) { s in
@@ -156,16 +169,6 @@ struct OptionMenu: View {
             }
             Divider()
             Button(role: .destructive, action: onRemove) { Label("Remove", systemImage: "trash") }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "ellipsis")
-                Text(note ?? "More").lineLimit(1)
-            }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 14).frame(height: 36)
-            .background(Color.secondary.opacity(0.1), in: .capsule)
-        }
-        .foregroundStyle(.primary)
     }
 
     private var flights: [String] { option.segments.map(\.flight) }

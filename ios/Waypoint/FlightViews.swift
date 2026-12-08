@@ -19,8 +19,8 @@ struct FlightsView: View {
             HeroScreen {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Flights").font(.system(size: 32, weight: .bold))
-                        Text("Flights, departures and arrivals").font(.subheadline).opacity(0.75)
+                        Text("Flights").font(.system(size: 30, weight: .semibold))
+                        Text("Flights, departures and arrivals").font(.subheadline).foregroundStyle(Theme.ink2)
                     }
                     Spacer()
                     AskButton()

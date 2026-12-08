@@ -42,8 +42,8 @@ struct RoutesView: View {
             HeroScreen {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Routes").font(.system(size: 32, weight: .bold))
-                        Text("Find routes and connections").font(.subheadline).opacity(0.75)
+                        Text("Routes").font(.system(size: 30, weight: .semibold))
+                        Text("Find routes and connections").font(.subheadline).foregroundStyle(Theme.ink2)
                     }
                     Spacer()
                     AskButton()

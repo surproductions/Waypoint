@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The native tab bar (Liquid Glass on iOS 26+). Every tab is native; the website's extra pages (Settings,
+/// The tabs, switched by the Departure dock (the website's dark tab bar) instead of the system tab bar. Every tab is native; the website's extra pages (Settings,
 /// Explore, Anywhere / Shared loads / Cost) open inside the app as WebTab.
 struct MainView: View {
     @EnvironmentObject private var app: AppState
@@ -8,17 +8,23 @@ struct MainView: View {
 
     var body: some View {
         TabView(selection: $app.tab) {
-            Tab("Home", systemImage: "house.fill", value: AppTab.home) { HomeView() }
+            Tab("Home", systemImage: "house.fill", value: AppTab.home) { HomeView().toolbar(.hidden, for: .tabBar) }
             Tab("Routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill", value: AppTab.routes) {
-                RoutesView()
+                RoutesView().toolbar(.hidden, for: .tabBar)
             }
-            Tab("Flights", systemImage: "airplane", value: AppTab.flights) { FlightsView() }
-            Tab("Map", systemImage: "map.fill", value: AppTab.map) { MyMapView() }
+            Tab("Flights", systemImage: "airplane", value: AppTab.flights) { FlightsView().toolbar(.hidden, for: .tabBar) }
+            Tab("Map", systemImage: "map.fill", value: AppTab.map) { MyMapView().toolbar(.hidden, for: .tabBar) }
             Tab("Requests", systemImage: "bubble.left.and.bubble.right.fill", value: AppTab.requests) {
-                RequestsView()
+                RequestsView().toolbar(.hidden, for: .tabBar)
             }
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
+        // The Departure dock (the website's tab bar) instead of the system one: room for it under every screen,
+        // the dock itself stays at the bottom (the keyboard covers it rather than pushing it up).
+        .background(TabBarHider())
+        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 66) }
+        .overlay(alignment: .bottom) {
+            if !app.hideDock { Dock(tab: $app.tab).ignoresSafeArea(.keyboard).transition(.move(edge: .bottom).combined(with: .opacity)) }
+        }
         .sheet(isPresented: $askNotifications) { NotificationPrompt() }
         // Feature counts: the tab that's showing (named like the website's tabs).
         .onChange(of: app.tab, initial: true) { _, t in
@@ -33,6 +39,77 @@ struct MainView: View {
                 try? await Task.sleep(for: .seconds(1))
                 askNotifications = true
             }
+        }
+    }
+}
+
+/// The website's Departure dock: a dark floating bar; the tab you're on sits on a light tile with its name, and
+/// the tile glides to the next tab.
+struct Dock: View {
+    @Binding var tab: AppTab
+    @Namespace private var ns
+    private let items: [(tab: AppTab, label: String, icon: String)] = [
+        (.home, "Home", "house.fill"),
+        (.routes, "Routes", "point.topleft.down.to.point.bottomright.curvepath.fill"),
+        (.flights, "Flights", "airplane"),
+        (.map, "Map", "map.fill"),
+        (.requests, "Requests", "bubble.left.and.bubble.right.fill"),
+    ]
+    private let tile = Color(red: 0.949, green: 0.953, blue: 0.961)
+    private let ink = Color(red: 0.067, green: 0.075, blue: 0.094)
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(items, id: \.tab) { item in
+                let on = item.tab == tab
+                Button {
+                    guard !on else { return }
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { tab = item.tab }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: item.icon).font(.system(size: 17, weight: .semibold))
+                        if on {
+                            Text(item.label).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
+                                .transition(.opacity.combined(with: .offset(x: -6)))
+                        }
+                    }
+                    .foregroundStyle(on ? ink : Color(white: 0.6))
+                    .padding(.horizontal, on ? 16 : 0)
+                    .frame(maxWidth: on ? nil : .infinity).frame(height: 50)
+                    .background {
+                        if on { RoundedRectangle(cornerRadius: 16).fill(tile).matchedGeometryEffect(id: "tile", in: ns) }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(PressStyle(scale: 0.92))
+                .accessibilityLabel(item.label)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(6)
+        .background(Theme.board, in: .rect(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.06)))
+        .shadow(color: .black.opacity(0.22), radius: 16, y: 8)
+        .frame(maxWidth: 440)
+        .padding(.horizontal, 12).padding(.bottom, 2)
+    }
+}
+
+/// Hides the system tab bar (the dock replaces it); checked again on every layout, since iPhone can bring it back.
+private struct TabBarHider: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView { HiderView() }
+    func updateUIView(_ v: UIView, context: Context) { (v as? HiderView)?.hide() }
+    final class HiderView: UIView {
+        override func didMoveToWindow() { super.didMoveToWindow(); hide(); DispatchQueue.main.async { self.hide() } }
+        override func layoutSubviews() { super.layoutSubviews(); hide() }
+        func hide() {
+            guard let root = window?.rootViewController else { return }
+            func walk(_ vc: UIViewController) {
+                if let t = vc as? UITabBarController, !t.tabBar.isHidden { t.tabBar.isHidden = true }
+                vc.children.forEach(walk)
+            }
+            walk(root)
         }
     }
 }
@@ -147,9 +224,9 @@ struct HomeView: View {
                         EmptyHome().riseIn()
                     } else {
                         HStack {
-                            Text("Your trips").font(.title3.weight(.bold))
+                            Text("Trips").font(.system(size: 22, weight: .semibold))
                             Spacer()
-                            Button("Select") { selecting = true }.font(.subheadline.weight(.semibold))
+                            Button("Edit") { selecting = true }.font(.subheadline.weight(.semibold))
                         }
                     }
                     ForEach(Array(upcoming.enumerated()), id: \.element.id) { i, plan in
@@ -190,7 +267,8 @@ struct HomeView: View {
                 }
                 .animation(.spring(response: 0.45, dampingFraction: 0.86), value: showProfile)
             }
-            .toolbar(showProfile ? .hidden : .visible, for: .tabBar)
+            .toolbar(.hidden, for: .tabBar)
+            .onChange(of: showProfile) { _, v in withAnimation(.wpSpring) { app.hideDock = v } }
             .sheet(item: $app.helpOpen) { start in HelpView(start: start) }
             .sheet(item: $app.betaSheet) { s in
                 switch s {
@@ -457,71 +535,63 @@ private struct TripSection: View {
         let option: Int? // nil = the whole trip
     }
 
+    @State private var cities: [String: String] = [:]
+
+    /// The trip as one panel (Dec 2026, the user's mock-up): the route in words and how many backups, then one row
+    /// per option (A, B, C: flight · time, the standby estimate meter, live status), then Check loads, Share, •••.
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(heading).font(.title2.weight(.bold))
-                Spacer()
-                Text(Day.pretty(plan.firstDate)).font(.subheadline).foregroundStyle(.secondary)
-                Menu {
-                    Button { Task { await shareLink() } } label: { Label("Share with family", systemImage: "person.2.fill") }
-                    Button { Task { await sharePDF() } } label: { Label("Save as PDF", systemImage: "doc.richtext") }
-                    Button { estimateCost() } label: { Label("Estimate cost", systemImage: "dollarsign.circle") }
-                    Button { tools = true } label: { Label("Checklist, companions and alerts", systemImage: "checklist") }
-                    Button { Task { await refreshAll() } } label: { Label("Update every flight now", systemImage: "arrow.clockwise") }
-                    Divider()
-                    ForEach(Array(plan.options.enumerated()), id: \.offset) { i, o in
-                        Button(role: .destructive) {
-                            pending = Pending(title: "Remove \(label(o))\(plan.options.count > 1 ? " (Plan \(letter(i)))" : "") from Home?", option: i)
-                        } label: { Label("Remove \(label(o))", systemImage: "minus.circle") }
+            VStack(spacing: 0) {
+                Button { if let s = plan.options.first?.segments.first { open(s.ref) } } label: {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(cityHeading).font(.system(size: 19, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                            Text(subtitle).font(.subheadline).foregroundStyle(Theme.ink2)
+                        }
+                        Spacer(minLength: 6)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     }
-                    if plan.options.count > 1 {
-                        Button(role: .destructive) {
-                            pending = Pending(title: "Delete the whole \(heading) trip from Home?", option: nil)
-                        } label: { Label("Delete whole trip", systemImage: "trash") }
-                    }
-                } label: {
-                    if busy { ProgressView() } else {
-                        Image(systemName: "ellipsis.circle").font(.title3).foregroundStyle(.secondary)
-                    }
+                    .padding(.horizontal, 16).padding(.vertical, 14)
+                    .contentShape(.rect)
                 }
-                .disabled(busy)
+                .buttonStyle(.plain)
+                ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
+                    Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
+                    TripOptionRow(option: option, index: i) { if let s = option.segments.first { open(s.ref) } }
+                        .contextMenu {
+                            OptionMenu(plan: plan, index: i, changed: changed,
+                                       onRemove: { pending = Pending(title: "Remove \(label(option)) from Home?", option: i) }, onOpen: open).items
+                        }
+                }
+                Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
+                HStack(spacing: 8) {
+                    Button { if let s = plan.options.first?.segments.first { open(s.ref) } } label: {
+                        Text("Check loads").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).frame(height: 44)
+                            .background(Color.accentColor, in: .rect(cornerRadius: 10))
+                    }
+                    .buttonStyle(PressStyle(scale: 0.97))
+                    Button { Task { await shareLink() } } label: {
+                        Text("Share").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                            .padding(.horizontal, 18).frame(height: 44)
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
+                    }
+                    .buttonStyle(PressStyle(scale: 0.95))
+                    tripMenu
+                }
+                .padding(14)
             }
+            .background(Theme.card, in: .rect(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.cardLine))
+            .shadow(color: Theme.shadow, radius: 8, y: 3)
             if let error { Text(error).font(.footnote).foregroundStyle(Theme.bad) }
             PlanBBox(plan: plan)
-            ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
-                if plan.options.count > 1 {
-                    Text("PLAN \(String(UnicodeScalar(UInt8(65 + min(i, 25)))))\(i == 0 ? " · FIRST CHOICE" : " · BACKUP")")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(i == 0 ? Color.accentColor : .secondary)
-                        .padding(.top, i == 0 ? 0 : 6)
-                }
-                ForEach(option.segments, id: \.self) { seg in
-                    NavigationLink(value: seg.ref) { PlanFlightCard(seg: seg, weather: weatherFor(seg)) }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button { Task { _ = try? await Flown.add(option.segments); Haptic.success() } } label: { Label("I flew this", systemImage: "checkmark.seal") }
-                            Button { open(seg.ref) } label: { Label("Open flight details", systemImage: "airplane") }
-                            Button(role: .destructive) {
-                                pending = Pending(title: "Remove \(label(option)) from Home?", option: i)
-                            } label: { Label("Remove from Home", systemImage: "trash") }
-                        }
-                }
-                HStack(spacing: 8) {
-                    if let s = option.segments.first {
-                        Button { open(s.ref) } label: {
-                            Label("Loads", systemImage: "person.3.fill").font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 14).frame(height: 36)
-                                .background(Color.accentColor.opacity(0.12), in: .capsule)
-                        }
-                        .buttonStyle(PressStyle(scale: 0.95))
-                    }
-                    OptionMenu(plan: plan, index: i, changed: changed,
-                               onRemove: { pending = Pending(title: "Remove \(label(option)) from Home?", option: i) }, onOpen: open)
-                    Spacer()
-                }
-            }
             TripStays(plan: plan)
+        }
+        .task(id: plan.key) {
+            for c in Set(plan.options.flatMap { $0.segments.flatMap { [$0.dep, $0.arr] } }) {
+                if let a = await Airports.shared.get(c), !a.city.isEmpty { cities[c] = a.city }
+            }
         }
         .confirmationDialog(pending?.title ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
                             titleVisibility: .visible, presenting: pending) { p in
@@ -530,6 +600,47 @@ private struct TripSection: View {
         }
         .sheet(item: $sharing) { s in ActivityView(items: s.items).presentationDetents([.medium, .large]) }
         .sheet(isPresented: $tools) { TripMoreSheet(plan: plan, changed: changed) }
+    }
+
+    private var tripMenu: some View {
+        Menu {
+            Button { Task { await shareLink() } } label: { Label("Share with family", systemImage: "person.2.fill") }
+            Button { Task { await sharePDF() } } label: { Label("Save as PDF", systemImage: "doc.richtext") }
+            Button { estimateCost() } label: { Label("Estimate cost", systemImage: "dollarsign.circle") }
+            Button { tools = true } label: { Label("Checklist, companions and alerts", systemImage: "checklist") }
+            Button { Task { await refreshAll() } } label: { Label("Update every flight now", systemImage: "arrow.clockwise") }
+            Divider()
+            ForEach(Array(plan.options.enumerated()), id: \.offset) { i, o in
+                Button(role: .destructive) {
+                    pending = Pending(title: "Remove \(label(o))\(plan.options.count > 1 ? " (Plan \(letter(i)))" : "") from Home?", option: i)
+                } label: { Label("Remove \(label(o))", systemImage: "minus.circle") }
+            }
+            if plan.options.count > 1 {
+                Button(role: .destructive) {
+                    pending = Pending(title: "Delete the whole \(heading) trip from Home?", option: nil)
+                } label: { Label("Delete whole trip", systemImage: "trash") }
+            }
+        } label: {
+            Group {
+                if busy { ProgressView() } else { Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold)) }
+            }
+            .foregroundStyle(.primary)
+            .frame(width: 48, height: 44)
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
+        }
+        .disabled(busy)
+        .accessibilityLabel("More for this trip")
+    }
+
+    private var cityHeading: String {
+        guard let segs = plan.options.first?.segments, let a = segs.first, let b = segs.last else { return plan.title ?? "Trip" }
+        return "\(cities[a.dep] ?? a.dep) to \(cities[b.arr] ?? b.arr)"
+    }
+
+    private var subtitle: String {
+        let day = plan.firstDate == Day.today ? "Today" : Day.pretty(plan.firstDate)
+        let n = plan.options.count - 1
+        return "\(day) · " + (n == 0 ? "First choice only" : "First choice and \(n) backup\(n == 1 ? "" : "s")")
     }
 
     /// Routes → Cost, filled with this trip's first choice (the website's Cost chip).
@@ -603,6 +714,75 @@ private struct TripSection: View {
     private func weatherFor(_ s: Segment) -> TripWx? {
         guard let a = s.arrAbs else { return nil }
         return weather["\(s.arr)@\(Int((a / 3600e3).rounded() * 3600e3))"]
+    }
+}
+
+/// One option in a trip panel: A/B/C badge, flights and time, the standby estimate as a 3-step meter, and the
+/// live status (fetched only in the live window, through the same 5-minute FlightCache as before).
+private struct TripOptionRow: View {
+    let option: TripOption
+    let index: Int
+    let onTap: () -> Void
+    @State private var leg: Leg?
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        let s = option.segments.first
+        let depAbs = leg?.depAbs ?? s?.depAbs
+        let arrAbs = leg?.arrAbs ?? option.segments.last?.arrAbs
+        let status = leg?.status2 ?? FlightStatus.of(status: nil, depAbs: depAbs, arrAbs: arrAbs, depDelay: nil, arrDelay: nil, live: false)
+        let odds = s.flatMap { Odds.estimate(date: $0.date, time: $0.time, aircraft: nil) }
+        Button(action: onTap) {
+            TimelineView(.periodic(from: .now, by: 15)) { _ in
+                HStack(spacing: 12) {
+                    Text(String(UnicodeScalar(UInt8(65 + min(index, 25)))))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(index == 0 ? Theme.background : Theme.ink2)
+                        .frame(width: 28, height: 28)
+                        .background(index == 0 ? Color.primary : Theme.sunken, in: .rect(cornerRadius: 7))
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(([option.segments.map(\.flight).joined(separator: " + ")] + [s?.time.map { Clock.show($0) }].compactMap { $0 }).joined(separator: " · "))
+                            .font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                        if let odds {
+                            HStack(spacing: 6) {
+                                HStack(spacing: 3) {
+                                    ForEach(0..<3, id: \.self) { k in
+                                        Capsule().fill(k < filled(odds) ? odds.color : Theme.line).frame(width: 14, height: 4)
+                                    }
+                                }
+                                Text(odds.level.rawValue).font(.subheadline).foregroundStyle(Theme.ink2)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("Standby estimate \(odds.level.rawValue)")
+                        }
+                    }
+                    Spacer(minLength: 6)
+                    HStack(spacing: 6) {
+                        Circle().fill(status.color).frame(width: 7, height: 7)
+                        Text(status.label).font(.subheadline.weight(.medium)).foregroundStyle(status.color).lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .contentShape(.rect)
+            }
+        }
+        .buttonStyle(.plain)
+        .task(id: s) {
+            guard let s, s.inLiveWindow else { return }
+            leg = try? await FlightCache.shared.leg(s.ref)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(300))
+                if let l = try? await FlightCache.shared.leg(s.ref) { leg = l }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, let s, s.inLiveWindow else { return }
+            Task { if let l = try? await FlightCache.shared.leg(s.ref) { leg = l } }
+        }
+    }
+
+    private func filled(_ o: Odds) -> Int {
+        switch o.level { case .light: return 3; case .moderate: return 2; case .heavy: return 1 }
     }
 }
 
