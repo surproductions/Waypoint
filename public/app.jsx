@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.172';
+const APP_VERSION = '2026-10-03.173';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -10714,7 +10714,9 @@ function Landing({ onSignIn }) {
       <header className="land-nav">
         <a className="land-brand" href="#top" aria-label="Waypoint"><AppIcon size={34} /><span>WAYPOINT</span></a>
         <div className="land-nav-r">
-          <button type="button" className="land-help-link" onClick={scrollToHelp}>Help</button>
+          <button type="button" className="land-help-link" onClick={scrollToHelp} aria-label="Help" title="Help">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.9" /><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.6" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" /><circle cx="12" cy="17" r="1.15" fill="currentColor" /></svg>
+          </button>
           <div className="land-theme" role="group" aria-label="Appearance">
             {LAND_THEMES.map(([id, label, icon]) => (
               <button type="button" key={id} aria-pressed={look.theme === id} aria-label={label} title={label} onClick={() => look.pick(id)}>{icon}</button>

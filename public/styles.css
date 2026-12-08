@@ -3009,3 +3009,8 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .lp-card { background: #17181D; box-shadow: 0 12px 30px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(255, 255, 255, .06); }
 .lp-backups div { background: #141519; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05); }
 .lp-note { background: rgba(28, 29, 34, .88); }
+/* Help in the landing nav is a round "?" button like the appearance switch, so it doesn't read as part of the title. */
+.land-help-link { width: 40px; height: 40px; padding: 0 !important; border-radius: 999px; display: grid; place-items: center; flex: none;
+  background: color-mix(in srgb, var(--l-ink) 10%, transparent); color: var(--l-ink); opacity: 1; }
+.land-help-link svg { width: 20px; height: 20px; }
+@media (max-width: 430px) { .land-help-link { width: 36px; height: 36px; } }
