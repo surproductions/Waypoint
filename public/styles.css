@@ -3036,3 +3036,19 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .cost-choice .segmented { margin: 0; }
 .cost-choice .meta-line { margin: 2px 0 0; }
 .cost-total span small { display: block; font-weight: 400; font-size: 13px; color: var(--ink-2); margin-top: 2px; }
+
+/* "I'm listing on this flight" (ListingBar): one full-width row under a flight's quick actions. A count of other
+   Waypoint travelers listing, never who. */
+.listing-bar {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; margin-top: 8px; padding: 10px 14px;
+  border-radius: 18px; border: 1px solid var(--rule); background: var(--card); color: var(--ink);
+  font: inherit; text-align: left; cursor: pointer; transition: transform .12s ease, background-color .2s ease;
+}
+.listing-bar .inline-icon { width: 22px; height: 22px; margin: 0; flex: none; color: var(--airway); }
+.listing-bar.on .inline-icon { color: var(--ok); }
+.listing-bar .lb-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.listing-bar b { font-size: 15px; font-weight: 600; }
+.listing-bar small { font-size: 13px; color: var(--ink-2); }
+.listing-bar:active { transform: scale(.98); }
+.listing-bar:disabled { cursor: default; }
+@media (prefers-reduced-motion: reduce) { .listing-bar:active { transform: none; } }

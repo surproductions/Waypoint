@@ -177,6 +177,9 @@ iPhone (often saved to the Home Screen).
   (AppState, also pushes its own if missing) and PUTs from SettingsView (airport after it's checked, airline at 2
   letters or cleared). Routes (website useOnChange; app RoutesView/BoardView/others .onChange of the AppStorage) follow
   a change at once.
+  Also in prefs (Dec 2026): lastCall (false = no last-call alert; website Settings → Phone alerts checkbox, app
+  Notifications toggle) and commutes (cleanCommutes: max 6 × { id, from, to, days 0–6 with Sunday 0, after HH:MM or "",
+  label ≤30 }; only the app shows them so far).
 - Sign-in: focusing a box adds html.auth-typing (room under the form)
   and scrolls the box to ~38% of the visible screen (visualViewport), so the keyboard never covers it.
 - Saved first: flight lookups (Flights tab, FlightSheet) show the phone's last copy at once via peekCached (up to
@@ -379,6 +382,11 @@ iPhone (often saved to the Home Screen).
   Chance colors come from open seats minus the standby list (green ≥5, yellow 0–4, red <0).
   LoadsBoard's "Waiting for loads" choice (f.waiting) is shaped like Sort by beside it (small label, then a 50px
   box, .check.box-check "Show them"), so the two boxes line up instead of a two-line check pill.
+- "I'm listing on this flight" (Dec 2026; lib/listing.js, GET /api/listing?f=FL|DATE,… → { "FL|DATE": { mine, others } },
+  POST /api/listing { flight, date, on, depAbs }, 60 changes an hour each): a count of other Waypoint users listing on a
+  flight, never who. Upstash ls:<flight>:<date> = { ids (sha256 of account + flight + date, so nobody can be followed
+  across flights), exp = departure + 2 h }. No loads, no history. Website ListingBar under a flight's quick actions
+  (Flights lookup and the flight sheet); app ListingChip (Listing.swift: flight screen, FlightPeekSheet). Future flights only.
 - lib/engine.js: routes (AirLabs weekly patterns), codeshare dedupe onto the
   operating flight (regional carriers shown under their mainline brand via
   REGIONAL_BRANDS), connection search up to 3 stops with Pareto pruning.
@@ -428,6 +436,12 @@ iPhone (often saved to the Home Screen).
   their bell, tr:<id> 60 days, ?trip=<id> opens openSharedTrip; plan.companions [{id,name}];
   /api/companions/notify "got on / didn't get on", 30 per hour). alerts.run also pushes tight/missed
   connections (next flight in the same option; spare < 40 min; once per level).
+  Backup cascade (alerts.js cascade, Dec 2026): before Plan A's first flight leaves, if Plan A is cancelled, a connection
+  will be missed, or it is 15+ min late so a later backup now leaves first, one "Switch to Plan B?" alert names the
+  backup (time, gate, "in N min"); once per reason + backup (w.last.__cascade), only statuses the run already has.
+  Last call (alerts.js lastCall): 30–55 min before Plan A leaves, once per flight (w.last.__lastCall), "Last call: check
+  loads for DL1234" + the backup; url /?flight=&date=&loads=1 (website: a toast pointing to Check loads; app AppState.open
+  opens the flight, then TravelSite.open with the number copied). Skipped when prefs lastCall === false.
 - Fare watch (lib/farewatch.js, fw:all; GET/POST/DELETE /api/farewatch): "Alert me if it drops" under a
   live price; max 5 per person; alerts.run checks ~15 due watches per run, each about once a day, via
   livePrice (serpapi limit applies); drop of $10+ or target reached → bell + that phone's push. Settings →
@@ -733,6 +747,43 @@ iPhone (often saved to the Home Screen).
   Booking.com hp_hotel_name / pp-header__title); hotels prefer JSON-LD name, then pageName; pages with one address are
   remembered for the checkout page. The PDF header h1 sets its own light colour (UIMarkupTextPrintFormatter didn't
   inherit it).
+- Round 4 (Dec 2026, "add all the changes you proposed"), app unless noted:
+  Motion (Motion.swift): FlapText (split-flap letters for gates and times: board cells, GateChip, NowStrip), copyOnTap
+  ("Copied" bubble + haptic on gates and flight numbers), rollingNumber (numericText on costs and totals), pulseRing (a
+  green pulse + light haptic when a flight on Home lands, once per flight: LandedMoments, UserDefaults wp.landedSeen),
+  GlidingArc (Components.swift: the plane glides along the arc), the dock flight bar's ring moves smoothly and turns amber
+  15 min before boarding, rows animate out when removed (stable ids). Pull to refresh = .pullToRefresh { } (environment
+  pullRefresh read by HeroScreen; a small plane flies along a line, then an "Updating" pill), not .refreshable (InboxView
+  keeps .refreshable). Home's refresh fetches fresh status for the live-window flights (max 10, in parallel) and posts
+  Notification.Name.wpLiveRefreshed so PlanFlightCard / TripOptionRow / NowStrip re-read FlightCache. EmptyState(icon,
+  title, text, action, secondary) for empty Home, Requests, My map, My flights: one next step.
+  Home (HomeView): HomeHero's board adds NowStrip (HomeToday.swift) when the next first choice leaves within 12 h: the
+  countdown Boarding in → Boarding now · doors close in → Doors closing · leaves in (amber within 15 min of boarding),
+  the gate, the newest shared loads for it (LoadsFeed), the next backup. Trips are grouped This week (first date within
+  7 days) / commute cards / Later / Recently flown (every flight landed 1 h+ ago, folded). "Get me home": the board's third
+  chip when the last first choice landed (UserDefaults wp.lastLanded "CODE|ms", set on load) away from wp.homeAirport
+  within 4 days and the next flight isn't from there → Routes to home, Best chance, up to 1 stop.
+  Options have stable identities: OptionSig (HomeMove.swift) = "FLIGHT@DATE>FLIGHT@DATE…" (the same flight on two dates
+  differs: Plan C for tomorrow), Plan.optionIDs adds #n for repeats; OptionOrder.reorder(key, ids) saves an order,
+  OptionOrder.move uses it. TripSection keeps an optimistic order while saving. Swipe right on a backup = make it Plan A
+  (MovableOptionRow canLead/onLead); swipe left = Remove (asks).
+  HomeToday.swift: Commute + Commutes (GET/PUT /api/prefs commutes, 5-min reload), CommuteCard (next 3 nonstops for the
+  commute's next day: maxStops 0, wp.homeAirline, after, hideDeparted today; 30-min memory; "Every flight …" → Routes),
+  CommuteEditor, CommutesPanel (Settings → Commutes), Routes' "Save as a commute"; OvernightCard (trip day after 3 PM,
+  last flights leaving within 2 h: tomorrow's flights, "Add as Plan X" appends an option, "Hotels near CODE tonight" →
+  Expedia); BagCheckNote ("Carry-on only?" for trips within 3 days with backups or a connection under 60 min; "Got it" →
+  wp.bagTipSeen: "backups" once for all trips, "conn:<trip>" per trip); Packing (tips from /api/trip-weather at the
+  landing time: coat < 35°F, layer < 55°F, sun ≥ 85°F, storms, rain ≥ 40%) in TripMoreSheet's "Pack for it", Add → a
+  custom checklist item. Itin.homeSegments = the website's segment fields.
+  StandbyDay.swift: StandbyRank (first leg's estimate 0 Light / 1 Moderate / 2 Heavy) and StandbyDayChart above Routes
+  results (Swift Charts, 3+ results at 2+ hours): one bar per departure hour at its best estimate, height 3 − rank, y axis
+  labelled Light / Moderate / Heavy, touch a column (chartXSelection) for its flights. Fills were checked with the dataviz
+  validator (the app's status colours fail colour-blind separation as chart fills): light #17794D / #D9A21B / #BE3A1E,
+  dark #2C9061 / #C69434 / #D2402E; pills keep Theme.ok/warn/bad. Routes' Sort by has "Best chance" (rank, then time);
+  takeRoute also reads date, stops (0–3 = up to N) and sort.
+  Feature counts added to lib/beta.js: listing:set, commute:save, commute:open, home:gethome, home:overnight, home:planA,
+  pack:add. Help articles: travel-day, move-options, tonight, get-home, commutes, packing, standby-chart, listing,
+  backup-alerts (titles say "(iPhone app)" when the website doesn't have it).
 - No system menus in the app (Dec 2026, from the user's screenshots: iOS 26 draws Menu, contextMenu,
   confirmationDialog, alert, Stepper, Toggle and .searchable in Liquid Glass). WPControls.swift: WPAction (+ .divider,
   .header) and WPActionSheet (a bottom sheet on Theme.card, grouped rows, Cancel; presentationBackground removes the

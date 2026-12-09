@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.186';
+const APP_VERSION = '2026-10-03.187';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -3798,6 +3798,7 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
                   </a>
                 )}
                 </div>
+                <ListingBar flight={d.flight} date={d.date} depAbs={segs[0].depAbs} />
               </div>
             );
           })()}
@@ -4627,6 +4628,7 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
           <a className="quick-act" href={reminderUrl(seg, 3, 'Check loads')}><InlineIcon name="clock" /><span>Remind me</span></a>
         )}
       </div>
+      {future && <ListingBar flight={seg.flight} date={seg.date} depAbs={seg.depAbs} />}
     </div>
   );
   return (
@@ -4647,6 +4649,48 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
         {e && <LegDetail e={e} flight={d.flight} checked={d.adbCheck?.found === true} actions={actions} settings={settings} />}
       </div>
     </div>
+  );
+}
+
+/* "I'm listing on this flight" (lib/listing.js, same as the iPhone app's ListingChip): tap it on a flight you'll try
+   standby on and see how many other Waypoint travelers are listing too. A count only, never who; it's gone once the
+   flight leaves, and nothing about loads is kept. */
+function ListingBar({ flight, date, depAbs }) {
+  const key = `${flight}|${date}`;
+  const [s, setS] = useState({ loaded: false, mine: false, others: 0 });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    let alive = true;
+    setS({ loaded: false, mine: false, others: 0 }); setErr('');
+    api('/api/listing', { f: key })
+      .then(r => alive && setS({ loaded: true, mine: !!r[key]?.mine, others: r[key]?.others || 0 }))
+      .catch(() => alive && setS(x => ({ ...x, loaded: true })));
+    return () => { alive = false; };
+  }, [key]);
+  if (!flight || !date || (depAbs && depAbs < Date.now())) return null;
+  const toggle = async () => {
+    setBusy(true); setErr('');
+    try {
+      const r = await postJSON('/api/listing', { flight, date, on: !s.mine, ...(depAbs ? { depAbs } : {}) });
+      setS({ loaded: true, mine: !!r.mine, others: r.others || 0 });
+      track('listing:set');
+    } catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  const line = !s.loaded ? 'Counting…'
+    : s.others === 0 ? (s.mine ? 'No one else on Waypoint yet. Others see a count, never who.' : 'Tell other Waypoint travelers (a count, never who)')
+    : `${s.others} other Waypoint traveler${s.others === 1 ? ' is' : 's are'} listing`;
+  return (
+    <>
+      <button type="button" className={`listing-bar${s.mine ? ' on' : ''}`} onClick={toggle} disabled={busy || !s.loaded}
+        aria-pressed={s.mine} data-haptic>
+        <InlineIcon name={s.mine ? 'check' : 'person'} />
+        <span className="lb-text"><b>{s.mine ? `You're listing on ${flight}` : `I'm listing on ${flight}`}</b><small>{line}</small></span>
+        {busy && <span className="spinner" aria-hidden="true" />}
+      </button>
+      {err && <p className="meta-line warn-text" role="alert">{err}</p>}
+    </>
   );
 }
 
@@ -8773,7 +8817,12 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
           <input type="checkbox" checked={settings.autoAlerts !== false} onChange={e => update({ autoAlerts: e.target.checked })} />
           <span>Alerts for every flight on Home (delays, gate changes, cancellations)</span>
         </label>
-        <p className="hint">For a flight that isn't on Home, look it up in Flights and tap "Alert me about this flight".</p>
+        <label className="check">
+          <input type="checkbox" checked={settings.lastCall !== false}
+            onChange={e => { const v = e.target.checked; update({ lastCall: v }); postJSON('/api/prefs', { lastCall: v }, 'PUT').catch(() => {}); }} />
+          <span>Last call to check loads, about 45 minutes before your first choice leaves</span>
+        </label>
+        <p className="hint">For a flight that isn't on Home, look it up in Flights and tap "Alert me about this flight". If your first choice is cancelled, late or will miss its connection, the alert also says which backup to try.</p>
         <p>The test checks this phone, your notification permission and the server, then sends a test notification.</p>
         <div className="actions">
           <button type="button" className="secondary" disabled={alertMsg === 'Checking…'}
@@ -9433,6 +9482,7 @@ const ICON = {
   ),
   plus: <path d="M12 4.5v15M4.5 12h15" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />,
   clock: <path fillRule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19Zm-1.1 4.6v5.6l4.3 2.6 1.1-1.85-3.2-1.9V7.1Z" />,
+  person: <path d="M12 3.2a4.2 4.2 0 1 1 0 8.4 4.2 4.2 0 0 1 0-8.4ZM3.8 19.4c0-3.5 3.7-6.1 8.2-6.1s8.2 2.6 8.2 6.1c0 .75-.6 1.4-1.35 1.4H5.15c-.75 0-1.35-.65-1.35-1.4Z" />,
   check: <path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />,
 };
 const Icon = ({ name }) => <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{ICON[name]}</svg>;
@@ -9897,6 +9947,8 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     else if (qs.get('flight') && qs.get('date')) {
       setFlightRequest({ flight: qs.get('flight'), date: qs.get('date'), n: Date.now() });
       setTab('flight'); setFlightMode('flight');
+      // "Last call to check loads": a browser can't open the travel site by itself, so point at the button.
+      if (qs.get('loads') === '1') setToast(`Last call for ${qs.get('flight')}: tap Check loads to open your employee travel site.`);
     }
     window.scrollTo(0, 0);
   };
@@ -9987,6 +10039,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     if (qs.get('flight') && qs.get('date')) {
       setFlightRequest({ flight: qs.get('flight'), date: qs.get('date'), n: Date.now() });
       setTab('flight'); setFlightMode('flight');
+      if (qs.get('loads') === '1') setToast(`Last call for ${qs.get('flight')}: tap Check loads to open your employee travel site.`);
       history.replaceState(null, '', '/');
     }
     if (qs.get('trip')) { openSharedTrip(qs.get('trip')); history.replaceState(null, '', '/'); }
@@ -10343,6 +10396,8 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       // Home airport and usual airline follow the account (set here, on another device or in the app).
       if (typeof p.homeAirport === 'string') patch.homeAirport = p.homeAirport;
       if (typeof p.homeAirline === 'string') patch.homeAirline = p.homeAirline;
+      // "Last call to check loads" is on unless turned off (here or in the iPhone app).
+      if (typeof p.lastCall === 'boolean') patch.lastCall = p.lastCall;
       const missing = {};
       if (p.homeAirport === undefined && stored.homeAirport) missing.homeAirport = stored.homeAirport;
       if (p.homeAirline === undefined && stored.homeAirline !== undefined) missing.homeAirline = stored.homeAirline || '';
