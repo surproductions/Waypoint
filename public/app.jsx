@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.183';
+const APP_VERSION = '2026-10-03.184';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -970,7 +970,11 @@ function CostView({ settings, request }) {
             </div>
             <div className="pair cost-pair">
               <CodeField kind="airport" label="From" value={l.from} onChange={v => setLeg(i, { from: v })} placeholder="ATL" />
-              <span className="cost-arrow" aria-hidden="true">→</span>
+              <button type="button" className="swap" aria-label="Swap From and To" onClick={() => setLeg(i, { from: l.to, to: l.from })}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M7 4 3 8l4 4" /><path d="M3 8h14" /><path d="m17 20 4-4-4-4" /><path d="M21 16H7" />
+                </svg>
+              </button>
               <CodeField kind="airport" label="To" value={l.to} onChange={v => { setLeg(i, { to: v }); if (legs[i + 1] && !legs[i + 1].from) setLeg(i + 1, { from: v }); }} placeholder="LHR" />
             </div>
             {mode === 'zed' && (

@@ -1014,7 +1014,19 @@ struct CostView: View {
                         }
                         HStack(spacing: 8) {
                             CodeBox(title: "From", text: $l.from)
-                            Image(systemName: "arrow.right").foregroundStyle(.secondary).padding(.top, 18)
+                            Button {
+                                UISelectionFeedbackGenerator().selectionChanged()
+                                withAnimation(.wpSpring) { (l.from, l.to) = (l.to, l.from) }
+                            } label: {
+                                Image(systemName: "arrow.left.arrow.right").font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(width: 40, height: 40)
+                                    .background(Theme.sunken, in: .circle)
+                                    .overlay(Circle().strokeBorder(Theme.line))
+                            }
+                            .buttonStyle(PressStyle(scale: 0.9))
+                            .padding(.top, 18)
+                            .accessibilityLabel("Swap From and To")
                             CodeBox(title: "To", text: $l.to, placeholder: "LHR")
                         }
                         if mode == "zed" {

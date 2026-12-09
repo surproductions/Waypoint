@@ -114,7 +114,8 @@ iPhone (often saved to the Home Screen).
   Employee travel site / Flight lookups today, Help and feedback / Privacy, red Sign out, version); rows jump to
   the panels below. The app's dock carries the flight bar too (DockFlightBar, AppState.nextSeg published by Home;
   24 h before the next first-choice flight until it lands, on every tab except Home).
-  App clean-up (Dec 2026, from the user's screenshots): the dock and flight bar hide while the keyboard is up (MainView
+  App clean-up (Dec 2026, from the user's screenshots): Home's content is a plain VStack (not Lazy) with a spacer at
+  the end, so the last card scrolls clear of the dock; the dock and flight bar hide while the keyboard is up (MainView
   keyboardUp), HeroScreen paints the page colour under the clock so scrolled titles don't hit the status bar. The
   flight screen's card ends with two main buttons side by side, "Check loads" (filled blue) and "Add to trips" (blue
   tint + edge, "In your trips" with a tick once added; the app's name for adding a flight to Home, also in Routes'
@@ -733,8 +734,8 @@ iPhone (often saved to the Home Screen).
   (short lists), WPToggleStyle (set on the root in WaypointApp), WPStepper, WPSearchField (Help), WPPromptSheet (one text
   box). Use these, never the system ones. Date pickers are still the system's.
   Costs say which kind they are: Routes → "Non-rev cost" (Non-rev cost estimate, "Your non-rev cost · taxes and fees, not
-  a ticket price"; one labelled segmented switch per choice: Flying on / Trip / Cabin / ZED level) on the website and in
-  the app; Google Flights prices are "Paid ticket price" / "Check ticket price" / "Ticket price watches".
+  a ticket price"; one labelled segmented switch per choice: Flying on / Trip / Cabin / ZED level; a round swap button
+  between each flight's From and To) on the website and in the app; Google Flights prices are "Paid ticket price" / "Check ticket price" / "Ticket price watches".
 - Paid so far (Dec 2026): what a trip's booked stays (status booked = bought) add up to, by kind (Hotel / Rental car /
   Flights), plus chosen-not-booked as "Plus $N chosen … in all" and a note for bookings without a price. Website
   stayTotals + StayTotal (TripStaysSheet, SharedStays, printTrip's .pt-paid table and the "Paid so far" summary cell);

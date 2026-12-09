@@ -236,7 +236,9 @@ struct HomeView: View {
                              onAdd: { app.tab = .flights }, onRoutes: { app.tab = .routes }, onRequests: { app.tab = .requests })
                 }
             } content: {
-                LazyVStack(alignment: .leading, spacing: 22) {
+                // A plain VStack (a few trips at most): the lazy one measured trips before their hotel and total cards
+                // loaded, so the page stopped short and the last card stayed under the dock.
+                VStack(alignment: .leading, spacing: 22) {
                     if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad) }
                     if showSurveyCard {
                         SurveyCard(onOpen: { app.betaSheet = .survey },
@@ -266,6 +268,8 @@ struct HomeView: View {
                         }
                     }
                     if loaded { EstimateCheck() }
+                    // Room to scroll the last card clear of the dock and flight bar.
+                    Color.clear.frame(height: 40)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
