@@ -10,6 +10,7 @@ struct WaypointApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(app)
+                .toggleStyle(WPToggleStyle())
                 .tint(Color.accentColor)
         }
     }

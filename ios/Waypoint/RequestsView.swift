@@ -84,10 +84,8 @@ struct RequestsView: View {
             }
             .sheet(isPresented: $asking) { AskSheet { await load(); sent += 1 } }
             .sheet(item: $answering) { r in AnswerSheet(item: r) { await load(); sent += 1 } }
-            .confirmationDialog(removing?.title ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                                titleVisibility: .visible, presenting: removing) { x in
-                Button("Delete", role: .destructive) { Task { await remove(x) } }
-                Button("Cancel", role: .cancel) {}
+            .wpActions(item: $removing, title: { $0.title }) { x in
+                [WPAction("Delete", icon: "trash", destructive: true) { Task { await remove(x) } }]
             }
             .sensoryFeedback(.success, trigger: sent)
         }

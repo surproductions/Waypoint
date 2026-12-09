@@ -3030,3 +3030,9 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .notify-row .segmented button { flex: 1 1 0; min-width: 0; white-space: nowrap; }
 .notify-row .hint { margin: 0; }
 .panel .segmented button { flex: 1 1 0; min-width: 0; white-space: nowrap; }
+
+/* Non-rev cost choices (Dec 2026): one labelled switch per choice, the same spacing for each. */
+.cost-choice { display: grid; gap: 6px; margin: 12px 0 0; }
+.cost-choice .segmented { margin: 0; }
+.cost-choice .meta-line { margin: 2px 0 0; }
+.cost-total span small { display: block; font-weight: 400; font-size: 13px; color: var(--ink-2); margin-top: 2px; }

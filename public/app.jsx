@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.182';
+const APP_VERSION = '2026-10-03.183';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -949,15 +949,19 @@ function CostView({ settings, request }) {
   return (
     <>
       <section className="panel">
-        <h2>Cost estimate</h2>
-        <p className="meta-line">{mode === 'delta' ? 'Delta non-rev: you pay taxes only on the flights coming back into the US.' : 'ZED on another airline: a fare for each flight plus its taxes.'}</p>
-        <div className="chips">
-          {[['delta', 'Delta non-rev'], ['zed', 'ZED (other airline)']].map(([v, l]) => <button key={v} type="button" className="chip" aria-pressed={mode === v} onClick={() => setMode(v)}>{l}</button>)}
-        </div>
-        <div className="chips">
-          {[['oneway', 'One way'], ['round', 'Round trip'], ['multi', 'Multi-city']].map(([v, l]) => <button key={v} type="button" className="chip" aria-pressed={trip === v} onClick={() => setTrip(v)}>{l}</button>)}
-          {[['economy', 'Economy'], ['business', 'Business']].map(([v, l]) => <button key={v} type="button" className="chip" aria-pressed={cabin === v} onClick={() => setCabin(v)}>{l}</button>)}
-        </div>
+        <h2>Non-rev cost estimate</h2>
+        <p className="meta-line">What flying standby on your employee pass costs you: taxes and fees (plus the ZED fare on other airlines). It isn't the price of a paid ticket.</p>
+        {[['Flying on', mode, setMode, [['delta', 'Delta non-rev'], ['zed', 'ZED (other airline)']]],
+          ['Trip', trip, setTrip, [['oneway', 'One way'], ['round', 'Round trip'], ['multi', 'Multi-city']]],
+          ['Cabin', cabin, setCabin, [['economy', 'Economy'], ['business', 'Business']]]].map(([label, val, set, opts]) => (
+          <div key={label} className="cost-choice">
+            <span className="lbl">{label}</span>
+            <div className="segmented" role="tablist">
+              {opts.map(([v, l]) => <button key={v} type="button" role="tab" aria-selected={val === v} onClick={() => set(v)}>{l}</button>)}
+            </div>
+            {label === 'Flying on' && <p className="meta-line">{mode === 'delta' ? 'Delta non-rev: you pay taxes only on the flights coming back into the US.' : 'ZED on another airline: a pass fare for each flight plus its taxes.'}</p>}
+          </div>
+        ))}
         {legs.map((l, i) => (
           <div key={i} className="cost-leg">
             <div className="cost-leg-head">
@@ -991,7 +995,7 @@ function CostView({ settings, request }) {
       </section>
       {est && (
         <section className="panel cost-result">
-          <div className="cost-total"><span>Estimated total</span><b>{money(est.total)}</b></div>
+          <div className="cost-total"><span>Your non-rev cost<small>Taxes and fees{mode === 'zed' ? ' plus ZED fares' : ''}, not a ticket price</small></span><b>{money(est.total)}</b></div>
           {mode === 'zed' && <p className="meta-line">ZED fares {money(est.fares)} + taxes and fees {money(est.taxes)}</p>}
           {est.legs.map((l, i) => (
             <details key={i} className="cost-line" open={est.legs.length <= 2}>
@@ -1367,7 +1371,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
       <div className="segmented mode-switch" role="tablist">
         <button type="button" role="tab" aria-selected={mode === 'routes'} onClick={() => setMode('routes')}>Routes</button>
         <button type="button" role="tab" aria-selected={mode === 'anywhere'} onClick={() => setMode('anywhere')}>Anywhere</button>
-        <button type="button" role="tab" aria-selected={mode === 'cost'} onClick={() => setMode('cost')}>Cost</button>
+        <button type="button" role="tab" aria-selected={mode === 'cost'} onClick={() => setMode('cost')}>Non-rev cost</button>
         <button type="button" role="tab" aria-selected={mode === 'loads'} onClick={() => setMode('loads')}>Shared loads</button>
       </div>
       {mode === 'cost' ? <CostView settings={settings} request={costRequest} />
@@ -4134,7 +4138,7 @@ function LivePrice({ dep, arr, date, flights, settings, compact }) {
   if (st.status === 'idle' || st.status === 'loading') {
     return (
       <button type="button" className={compact ? 'link live-btn' : 'secondary live-btn'} disabled={st.status === 'loading'} onClick={check} data-haptic>
-        {st.status === 'loading' ? 'Checking Google Flights…' : 'Check live price'}
+        {st.status === 'loading' ? 'Checking Google Flights…' : 'Check ticket price'}
       </button>
     );
   }
@@ -4144,14 +4148,14 @@ function LivePrice({ dep, arr, date, flights, settings, compact }) {
   return (
     <div className={compact ? 'live-price compact' : 'live-price'}>
       {d.price != null
-        ? <p><span className="live-big">${d.price}</span> one way for {flights.length > 1 ? 'these flights' : flights[0]}, right now</p>
+        ? <p><span className="lbl">Paid ticket price</span><br /><span className="live-big">${d.price}</span> one way for {flights.length > 1 ? 'these flights' : flights[0]}, right now</p>
         : <p>{d.count ? `${flights.join(' + ')} isn't listed on Google Flights for this day.` : 'Google Flights has no prices for this route and day.'}
             {d.cheapest != null ? ` Cheapest on the route: $${d.cheapest}.` : ''}</p>}
       {d.price != null && d.cheapest != null && d.cheapest < d.price && (
         <p className="meta-line">Cheapest on this route: ${d.cheapest}{d.cheapestNonstop != null && d.cheapestNonstop !== d.cheapest ? ` · nonstop from $${d.cheapestNonstop}` : ''}</p>
       )}
       {d.insights?.level && <p className="meta-line">{PRICE_LEVEL[d.insights.level] || ''}{d.insights.typical ? ` (usually $${d.insights.typical[0]}–${d.insights.typical[1]})` : ''}.</p>}
-      <p className="hint">Live from Google Flights{mins ? `, ${mins} min ago` : ''}. Economy, one adult; the price at booking can differ.
+      <p className="hint">What a regular ticket costs on Google Flights{mins ? `, ${mins} min ago` : ''}, not your non-rev cost. Economy, one adult; the price at booking can differ.
         {d.link && <> <a href={d.link} target="_blank" rel="noopener">Open in Google Flights</a></>}</p>
       <FareWatchButton dep={dep} arr={arr} date={date} flights={flights} price={d.price ?? d.cheapest} />
     </div>
@@ -4171,7 +4175,7 @@ function FareWatchButton({ dep, arr, date, flights, price }) {
       setSt('done');
     } catch (e) { setSt(e.message); }
   };
-  if (st === 'done') return <p className="meta-line ok-text">Watching this price. Waypoint checks about once a day and tells you if it drops. Manage in Settings → Price watches.</p>;
+  if (st === 'done') return <p className="meta-line ok-text">Watching this price. Waypoint checks about once a day and tells you if it drops. Manage in Settings → Ticket price watches.</p>;
   return (
     <>
       <button type="button" className="link" disabled={st === 'saving'} onClick={go} data-haptic><InlineIcon name="bell" />Alert me if it drops</button>
@@ -4187,8 +4191,8 @@ function PriceWatches({ settings }) {
   if (!settings.hasLive || !list) return null;
   return (
     <section className="panel">
-      <h2>Price watches</h2>
-      {list.length === 0 ? <p className="meta-line">None yet. After "Check live price" on a flight, tap "Alert me if it drops".</p> : (
+      <h2>Ticket price watches</h2>
+      {list.length === 0 ? <p className="meta-line">None yet. After "Check ticket price" on a flight, tap "Alert me if it drops".</p> : (
         <ul className="device-list">
           {list.map(w => (
             <li key={w.id}>
@@ -5408,7 +5412,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
                         { label: p.share ? 'Copy family link' : 'Share with family', run: () => onShare(p) },
                         { label: 'Loads and standby for these flights', run: () => onLoads({ segments: p.options[0].segments }) },
                         { label: busy === p.key ? 'Updating…' : 'Update every flight now', run: () => refresh(p) },
-                        onCost && { label: 'Estimate cost', run: () => onCost(p) },
+                        onCost && { label: 'Estimate non-rev cost', run: () => onCost(p) },
                         { label: `Hotel & car${(p.stays || []).length ? ` · ${p.stays.length}` : ''}`, run: () => setStaysFor(p.key) },
                         { label: more === p.key ? 'Hide checklist and companions' : 'Checklist and travel companions', run: () => setMore(more === p.key ? '' : p.key) },
                         { label: 'Save as PDF', run: () => printTrip(p, status) },
@@ -6646,7 +6650,7 @@ const KEY_INFO = [
   ['adb', 'AeroDataBox (departure boards, schedule checks)', 'Optional. rapidapi.com → AeroDataBox → free Basic plan → copy the X-RapidAPI-Key. 600 units a month.'],
   ['tp', 'Travelpayouts (prices)', 'Optional. travelpayouts.com → Aviasales program → Tools → API → copy the token.'],
   ['flightaware', 'FlightAware (live flight status)', 'Optional. flightaware.com/aeroapi → sign up for the Personal plan (about $5 of free use a month, roughly 1,000 flight lookups; set a monthly spending limit so it never charges) → API keys → copy the key. Used first for live status, gates and delays; AirLabs and AeroDataBox take over when it runs out. Plane positions in the air come from the OpenSky Network, free with no key.'],
-  ['serpapi', 'SerpApi (Google Flights)', 'Optional. serpapi.com → sign up (free plan: 250 searches a month) → Dashboard → copy your API key. Turns on "Check live price" (Google Flights prices), and route searches use Google Flights when AirLabs runs out for the month. Each new route and day uses one search; repeats within 45 minutes are free. Set its monthly limit in Flight data limits.'],
+  ['serpapi', 'SerpApi (Google Flights)', 'Optional. serpapi.com → sign up (free plan: 250 searches a month) → Dashboard → copy your API key. Turns on "Check ticket price" (Google Flights prices), and route searches use Google Flights when AirLabs runs out for the month. Each new route and day uses one search; repeats within 45 minutes are free. Set its monthly limit in Flight data limits.'],
   ['claude', 'Claude (trip planner)', 'Optional. console.anthropic.com → API keys → create a key. With it, Ask Waypoint plans trips with Claude; without it, it uses the built-in guide. Each plan costs a few cents.'],
 ];
 
@@ -8918,9 +8922,9 @@ const HELP = [
   { k: ['plan', 'b', 'backup', 'cancelled', 'misconnect'], a: 'When a flight on Home is cancelled, 30+ minutes late, will miss its connection or looks Heavy, a Plan B box appears on the trip with the next flights to your destination. Phone alerts also warn you about tight connections.' },
   { k: ['checklist', 'list', 'reminder', 'remind'], a: 'Each trip on Home has a Checklist: list for the flight, check in, dress code, passport for trips abroad, leave for the airport. Tick them off, add any to your calendar, or add your own.' },
   { k: ['companion', 'companions', 'together', 'friend', 'family'], a: 'On a trip, tap "Send to a travel companion" and enter their Waypoint email. It lands in their bell and one tap adds it to their Home. Then "I got on" or "Didn\u2019t get on" tells everyone on the trip.' },
-  { k: ['price', 'fare', 'watch', 'drop', 'cheap'], a: 'Tap "Check live price" on a flight for today\u2019s Google Flights price, then "Alert me if it drops" to watch it. Waypoint checks about once a day. Manage watches in Settings → Price watches.' },
+  { k: ['price', 'fare', 'watch', 'drop', 'cheap'], a: 'Tap "Check ticket price" on a flight for today\u2019s Google Flights price for a paid ticket, then "Alert me if it drops" to watch it. Waypoint checks about once a day. Manage watches in Settings → Price watches.' },
   { k: ['anywhere', 'where', 'go', 'destinations', 'spontaneous'], a: 'Routes → Anywhere shows every nonstop from your airport on a day, the best standby chances first. Tap a city to see its flights.' },
-  { k: ['tax', 'taxes', 'zed', 'cost', 'fees'], a: 'Routes → Cost estimates what you pay: Delta non-rev (taxes only on flights coming back into the US) or ZED on another airline (a fare per flight by distance zone and the airline\u2019s Low/Medium/High level, plus taxes). One way, round trip or multi-city. On Home, "Estimate cost" fills it in from a trip.' },
+  { k: ['tax', 'taxes', 'zed', 'cost', 'fees'], a: 'Routes → Non-rev cost estimates what you pay to fly on your pass: Delta non-rev (taxes only on flights coming back into the US) or ZED on another airline (a fare per flight by distance zone and the airline\u2019s Low/Medium/High level, plus taxes). One way, round trip or multi-city. On Home, "Estimate cost" fills it in from a trip.' },
   { k: ['year', 'review', 'stats', 'miles'], a: 'Flights → My flights → Year shows your year in flights: miles, hours, airports, countries, your longest flight and favorite plane. Share it as a picture.' },
   { k: ['screen', 'install', 'homescreen', 'icon', 'add'], a: 'To use Waypoint like an app on iPhone: in Safari tap Share (the square with an up arrow), then Add to Home Screen, then Add. Open it from the new icon. Settings → Add to Home Screen shows the steps with pictures.' },
   { k: ['lookups', 'limit', 'paused', 'quota', 'lookup'], a: 'Flight data is shared by everyone and has a monthly allowance. Each person gets a number of live lookups a day (searches, status, boards that need fresh data); results someone looked up recently are free. If the month\u2019s data runs out, live lookups pause until the 1st, but saved results and Home keep working. Settings shows your lookups left today.' },
@@ -10929,7 +10933,7 @@ function Landing({ onSignIn }) {
             ['Hotel and car', 'Search with your dates filled in, then keep the options and what you booked on the trip.'],
             ['Trip PDF', 'A clean printout of every plan, hotel and booking reference.'],
             ['Where can I go?', 'Every nonstop from your airport today, best standby chances first.'],
-            ['Cost estimates', 'Taxes and fees on your own airline, ZED fares on others.'],
+            ['Non-rev cost estimates', 'Taxes and fees on your own airline, ZED fares on others.'],
             ['My flights', 'A logbook of where you have been: miles, aircraft and a map.'],
             ['Flight time', 'Wheels up to wheels down, compared with what was planned.'],
             ['Works offline', 'Your trips and gates stay on your phone with no signal.']].map(([t, b], k) => (

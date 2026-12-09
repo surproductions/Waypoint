@@ -15,6 +15,9 @@ struct MyMapView: View {
     @State private var note: String?
     @State private var selected: String?
     @State private var editingHome = false
+    /// The ⋯ menu's pages (pushed on this screen's navigation stack).
+    enum MapPage: Hashable { case explore, saved }
+    @State private var mapPage: MapPage?
     @State private var homeDraft = ""
     @State private var camera: MapCameraPosition = .automatic
     @State private var removing: Place?
@@ -58,30 +61,28 @@ struct MyMapView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { AskButton(onBlue: false) }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        NavigationLink { ExploreNativeView() } label: {
-                            Label("Explore trending places", systemImage: "sparkles")
-                        }
-                        NavigationLink { SavedTripsView() } label: {
-                            Label("Saved trips", systemImage: "bookmark")
-                        }
-                    } label: { Image(systemName: "ellipsis") }
+                    WPMenu(actions: {[
+                        WPAction("Explore trending places", icon: "sparkles") { mapPage = .explore },
+                        WPAction("Saved trips", icon: "bookmark") { mapPage = .saved },
+                    ]}) { Image(systemName: "ellipsis") }
                 }.sharedBackgroundVisibility(.hidden)
             }
             .task { await load() }
             .refreshable { await load() }
             .onChange(of: homeCode) { _, _ in Task { await loadHome() } }
-            .confirmationDialog(removing.map { "Remove \($0.city) (\($0.code)) from your map?" } ?? "",
-                                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                                titleVisibility: .visible, presenting: removing) { p in
-                Button("Remove", role: .destructive) { Task { await remove(p.code) } }
-                Button("Cancel", role: .cancel) {}
+            .navigationDestination(item: $mapPage) { page in
+                switch page {
+                case .explore: ExploreNativeView()
+                case .saved: SavedTripsView()
+                }
             }
-            .alert("Home airport", isPresented: $editingHome) {
-                TextField("ATL", text: $homeDraft).textInputAutocapitalization(.characters)
-                Button("Save") { Task { await saveHome() } }
-                Button("Cancel", role: .cancel) {}
-            } message: { Text("The airport you usually fly from. Lines on the map start there.") }
+            .wpActions(item: $removing, title: { "Remove \($0.city) (\($0.code)) from your map?" }) { p in
+                [WPAction("Remove", icon: "trash", destructive: true) { Task { await remove(p.code) } }]
+            }
+            .sheet(isPresented: $editingHome) {
+                WPPromptSheet(title: "Home airport", message: "The airport you usually fly from. Lines on the map start there.",
+                              placeholder: "ATL", text: $homeDraft) { Task { await saveHome() } }
+            }
         }
     }
 
@@ -380,13 +381,12 @@ private struct PlaceChips: View {
     }
 
     private func chip(_ p: MyMapView.Place) -> some View {
-        Button { onSelect(p) } label: { label(p) }
-            .buttonStyle(PressStyle())
+        label(p)
             .foregroundStyle(.primary)
-            .contextMenu {
-                Button { onSelect(p) } label: { Label("Show on the map", systemImage: "map") }
-                Button(role: .destructive) { onRemove(p) } label: { Label("Remove from my map", systemImage: "trash") }
-            }
+            .wpTapHold("\(p.city) (\(p.code))", tap: { onSelect(p) }) {[
+                WPAction("Show on the map", icon: "map") { onSelect(p) },
+                WPAction("Remove from my map", icon: "trash", destructive: true) { onRemove(p) },
+            ]}
             .accessibilityLabel("\(p.city), \(p.code)")
             .accessibilityHint("Shows it on the map. Press and hold to remove it.")
     }

@@ -192,15 +192,14 @@ struct HomeView: View {
                 Text(HomeHero.greeting(app.user?.name)).font(.caption).lineLimit(1).frame(width: 1, height: 1).opacity(0)
                     .accessibilityHidden(false)
                 if beta.on {
-                    Menu {
-                        Button { app.betaSheet = .feedback } label: { Label("Send feedback", systemImage: "text.bubble") }
+                    WPMenu("Waypoint beta", actions: {
+                        var a = [WPAction("Send feedback", icon: "text.bubble") { app.betaSheet = .feedback }]
                         if beta.surveyOpen {
-                            Button { app.betaSheet = .survey } label: {
-                                Label(beta.answered ? "Change your survey answers" : "Take the survey", systemImage: "checklist")
-                            }
+                            a.append(WPAction(beta.answered ? "Change your survey answers" : "Take the survey", icon: "checklist") { app.betaSheet = .survey })
                         }
-                        Button { app.betaSheet = .welcome } label: { Label("Show the welcome again", systemImage: "info.circle") }
-                    } label: {
+                        a.append(WPAction("Show the welcome again", icon: "info.circle") { app.betaSheet = .welcome })
+                        return a
+                    }) {
                         Text("BETA").font(.system(size: 10, weight: .bold)).tracking(0.9).foregroundStyle(Theme.ink2)
                             .padding(.horizontal, 7).frame(height: 18)
                             .background(Theme.sunken, in: .capsule)
@@ -323,9 +322,8 @@ struct HomeView: View {
             .sheet(isPresented: $showNotifications) { NotificationSettingsView() }
             .sheet(isPresented: $selecting) { SelectDeleteSheet(plans: upcoming) { await load() } }
             .sheet(item: $app.tripInvite) { t in SharedTripSheet(id: t.id).onDisappear { Task { await load() } } }
-            .confirmationDialog("Sign out of Waypoint on this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                Button("Sign out", role: .destructive) { Task { await app.signOut() } }
-                Button("Cancel", role: .cancel) {}
+            .wpActions("Sign out of Waypoint on this iPhone?", isPresented: $confirmSignOut) {
+                [WPAction("Sign out", icon: "rectangle.portrait.and.arrow.right", destructive: true) { Task { await app.signOut() } }]
             }
             .sheet(isPresented: $showBell, onDismiss: { Task { if let r: InboxReply = try? await API.shared.get("api/inbox") { unread = r.unread ?? 0 } } }) {
                 InboxView()
@@ -603,24 +601,26 @@ private struct TripSection: View {
                     if expanded {
                         // Details view: every flight as its full card (times, gates, status, landing weather).
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(plan.options.count > 1 ? "PLAN \(letter(i)) · \(i == 0 ? "FIRST CHOICE" : "BACKUP")" : "YOUR FLIGHTS")
-                                .font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Theme.ink2)
+                            HStack {
+                                Text(plan.options.count > 1 ? "PLAN \(letter(i)) · \(i == 0 ? "FIRST CHOICE" : "BACKUP")" : "YOUR FLIGHTS")
+                                    .font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Theme.ink2)
+                                Spacer()
+                                WPMenu(label(option), actions: { optionActions(i) }) {
+                                    Image(systemName: "ellipsis").font(.system(size: 14, weight: .bold)).foregroundStyle(.primary)
+                                        .frame(width: 34, height: 28).background(Theme.sunken, in: .capsule)
+                                }
+                                .accessibilityLabel("More for \(label(option))")
+                            }
                             ForEach(Array(option.segments.enumerated()), id: \.offset) { _, s in
                                 Button { open(s.ref) } label: { PlanFlightCard(seg: s, weather: weatherFor(s)) }
                                     .buttonStyle(PressStyle(scale: 0.98))
                             }
                         }
                         .padding(12)
-                        .contextMenu {
-                            OptionMenu(plan: plan, index: i, changed: changed,
-                                       onRemove: { pending = Pending(title: "Remove \(label(option)) from Home?", option: i) }, onOpen: open).items
-                        }
                     } else {
-                    TripOptionRow(option: option, index: i) { if let s = option.segments.first { peek = PeekItem(seg: s) } }
-                        .contextMenu {
-                            OptionMenu(plan: plan, index: i, changed: changed,
-                                       onRemove: { pending = Pending(title: "Remove \(label(option)) from Home?", option: i) }, onOpen: open).items
-                        }
+                    TripOptionRow(option: option, index: i, menuTitle: label(option), menu: { optionActions(i) }) {
+                        if let s = option.segments.first { peek = PeekItem(seg: s) }
+                    }
                     }
                 }
                 Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
@@ -659,10 +659,8 @@ private struct TripSection: View {
                 if let a = await Airports.shared.get(c), !a.city.isEmpty { cities[c] = a.city }
             }
         }
-        .confirmationDialog(pending?.title ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-                            titleVisibility: .visible, presenting: pending) { p in
-            Button(p.option == nil ? "Delete trip" : "Remove", role: .destructive) { Task { await remove(p) } }
-            Button("Cancel", role: .cancel) {}
+        .wpActions(item: $pending, title: { $0.title }) { p in
+            [WPAction(p.option == nil ? "Delete trip" : "Remove", icon: "trash", destructive: true) { Task { await remove(p) } }]
         }
         .sheet(item: $sharing) { s in ActivityView(items: s.items).presentationDetents([.medium, .large]) }
         .sheet(isPresented: $tools) { TripMoreSheet(plan: plan, changed: changed) }
@@ -680,18 +678,35 @@ private struct TripSection: View {
         }
     }
 
+    /// Press-and-hold menu for one option row (the same choices as its ••• menu).
+    private func optionActions(_ i: Int) -> [WPAction] {
+        let option = plan.options[i]
+        return OptionMenu(plan: plan, index: i, changed: changed,
+                          onRemove: { pending = Pending(title: "Remove \(label(option)) from Home?", option: i) }, onOpen: open).actions
+    }
+
     private var tripMenu: some View {
-        Menu {
-            Button { Task { await shareLink() } } label: { Label("Share with family", systemImage: "person.2.fill") }
-            Button { Task { await sharePDF() } } label: { Label("Save as PDF", systemImage: "doc.richtext") }
-            Button { estimateCost() } label: { Label("Estimate cost", systemImage: "dollarsign.circle") }
-            Button { tools = true } label: { Label("Checklist, companions and alerts", systemImage: "checklist") }
-            Button { Task { await refreshAll() } } label: { Label("Update every flight now", systemImage: "arrow.clockwise") }
-            Divider()
-            ForEach(Array(plan.options.enumerated()), id: \.offset) { i, o in
-                Button(role: .destructive) {
+        WPMenu(cityHeading, actions: {
+            var a: [WPAction] = [
+                WPAction("Share with family", icon: "person.2.fill") { Task { await shareLink() } },
+                WPAction("Save as PDF", icon: "doc.richtext") { Task { await sharePDF() } },
+                WPAction("Estimate non-rev cost", icon: "dollarsign.circle") { estimateCost() },
+                WPAction("Checklist, companions and alerts", icon: "checklist") { tools = true },
+                WPAction("Update every flight now", icon: "arrow.clockwise") { Task { await refreshAll() } },
+                .divider,
+            ]
+            for (i, o) in plan.options.enumerated() {
+                a.append(WPAction("Remove \(label(o))", icon: "minus.circle", destructive: true) {
                     pending = Pending(title: "Remove \(label(o))\(plan.options.count > 1 ? " (Plan \(letter(i)))" : "") from Home?", option: i)
-                } label: { Label("Remove \(label(o))", systemImage: "minus.circle") }
+                })
+            }
+            if plan.options.count > 1 {
+                a.append(WPAction("Delete whole trip", icon: "trash", destructive: true) {
+                    pending = Pending(title: "Delete the whole \(heading) trip from Home?", option: nil)
+                })
+            }
+            return a
+        }) { Label("Remove \(label(o))", systemImage: "minus.circle") }
             }
             if plan.options.count > 1 {
                 Button(role: .destructive) {
@@ -800,6 +815,8 @@ private struct TripSection: View {
 private struct TripOptionRow: View {
     let option: TripOption
     let index: Int
+    var menuTitle: String? = nil
+    var menu: () -> [WPAction] = { [] }
     let onTap: () -> Void
     @State private var leg: Leg?
     @Environment(\.scenePhase) private var scenePhase
@@ -810,7 +827,7 @@ private struct TripOptionRow: View {
         let arrAbs = leg?.arrAbs ?? option.segments.last?.arrAbs
         let status = leg?.status2 ?? FlightStatus.of(status: nil, depAbs: depAbs, arrAbs: arrAbs, depDelay: nil, arrDelay: nil, live: false)
         let odds = s.flatMap { Odds.estimate(date: $0.date, time: $0.time, aircraft: nil) }
-        Button(action: onTap) {
+        Group {
             TimelineView(.periodic(from: .now, by: 15)) { _ in
                 HStack(spacing: 12) {
                     Text(String(UnicodeScalar(UInt8(65 + min(index, 25)))))
@@ -844,7 +861,7 @@ private struct TripOptionRow: View {
                 .contentShape(.rect)
             }
         }
-        .buttonStyle(.plain)
+        .wpTapHold(menuTitle, tap: onTap, actions: menu)
         .task(id: s) {
             guard let s, s.inLiveWindow else { return }
             leg = try? await FlightCache.shared.leg(s.ref)
@@ -1009,31 +1026,28 @@ struct InboxView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("Mark all as read") {
+                    WPMenu("Notifications", actions: {[
+                        WPAction("Mark all as read", icon: "envelope.open") {
                             Task { let _: Empty? = try? await API.shared.send("api/inbox/read", body: ["id": "all"]); await load() }
-                        }
-                        Button("Clear all", role: .destructive) { confirmClear = true }
-                    } label: { Image(systemName: "ellipsis") }
+                        },
+                        WPAction("Clear all", icon: "trash", destructive: true) { confirmClear = true },
+                    ]}) { Image(systemName: "ellipsis") }
                 }.sharedBackgroundVisibility(.hidden)
             }
             .task { await load() }
             .refreshable { await load() }
-            .confirmationDialog("Delete this notification?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                                titleVisibility: .visible, presenting: deleting) { n in
-                Button("Delete", role: .destructive) {
+            .wpActions(item: $deleting, title: { _ in "Delete this notification?" }) { n in
+                [WPAction("Delete", icon: "trash", destructive: true) {
                     Task {
                         let _: Empty? = try? await API.shared.send("api/inbox/\(n.id)", method: "DELETE")
                         withAnimation(.wpSpring) { items.removeAll { $0.id == n.id } }
                     }
-                }
-                Button("Cancel", role: .cancel) {}
+                }]
             }
-            .confirmationDialog("Clear all notifications?", isPresented: $confirmClear, titleVisibility: .visible) {
-                Button("Clear all", role: .destructive) {
+            .wpActions("Clear all notifications?", isPresented: $confirmClear) {
+                [WPAction("Clear all", icon: "trash", destructive: true) {
                     Task { let _: Empty? = try? await API.shared.send("api/inbox/all", method: "DELETE"); await load() }
-                }
-                Button("Cancel", role: .cancel) {}
+                }]
             }
         }
     }
@@ -1060,13 +1074,7 @@ struct InboxView: View {
 
     private func row(_ n: InboxItem) -> some View {
         let look = Self.look(n)
-        return Button {
-            Task {
-                let _: Empty? = try? await API.shared.send("api/inbox/read", body: ["id": n.id])
-                dismiss()
-                app.open(n.url)
-            }
-        } label: {
+        return Group {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: look.icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(look.tint)
                     .frame(width: 38, height: 38).background(look.tint.opacity(0.14), in: .rect(cornerRadius: 11))
@@ -1085,10 +1093,13 @@ struct InboxView: View {
             .padding(.horizontal, 14).padding(.vertical, 12)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button(role: .destructive) { deleting = n } label: { Label("Delete", systemImage: "trash") }
-        }
+        .wpTapHold(n.title, tap: {
+            Task {
+                let _: Empty? = try? await API.shared.send("api/inbox/read", body: ["id": n.id])
+                dismiss()
+                app.open(n.url)
+            }
+        }, actions: { [WPAction("Delete", icon: "trash", destructive: true) { deleting = n }] })
     }
 
     /// An icon and colour for what the notification is about, read from its kind and words.

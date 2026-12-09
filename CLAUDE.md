@@ -725,6 +725,16 @@ iPhone (often saved to the Home Screen).
   Booking.com hp_hotel_name / pp-header__title); hotels prefer JSON-LD name, then pageName; pages with one address are
   remembered for the checkout page. The PDF header h1 sets its own light colour (UIMarkupTextPrintFormatter didn't
   inherit it).
+- No system menus in the app (Dec 2026, from the user's screenshots: iOS 26 draws Menu, contextMenu,
+  confirmationDialog, alert, Stepper, Toggle and .searchable in Liquid Glass). WPControls.swift: WPAction (+ .divider,
+  .header) and WPActionSheet (a bottom sheet on Theme.card, grouped rows, Cancel; presentationBackground removes the
+  glass), .wpActions(title, message, isPresented:) / .wpActions(item:) for every "Are you sure?", WPMenu for ⋯ buttons,
+  .wpTapHold(tap:) for tap + press-and-hold rows (trip option rows, route results, inbox, My map chips), WPPicker
+  (short lists), WPToggleStyle (set on the root in WaypointApp), WPStepper, WPSearchField (Help), WPPromptSheet (one text
+  box). Use these, never the system ones. Date pickers are still the system's.
+  Costs say which kind they are: Routes → "Non-rev cost" (Non-rev cost estimate, "Your non-rev cost · taxes and fees, not
+  a ticket price"; one labelled segmented switch per choice: Flying on / Trip / Cabin / ZED level) on the website and in
+  the app; Google Flights prices are "Paid ticket price" / "Check ticket price" / "Ticket price watches".
 - Paid so far (Dec 2026): what a trip's booked stays (status booked = bought) add up to, by kind (Hotel / Rental car /
   Flights), plus chosen-not-booked as "Plus $N chosen … in all" and a note for bookings without a price. Website
   stayTotals + StayTotal (TripStaysSheet, SharedStays, printTrip's .pt-paid table and the "Paid so far" summary cell);

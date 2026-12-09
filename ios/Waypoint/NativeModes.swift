@@ -504,12 +504,10 @@ struct MyFlightsView: View {
             }
         }
         .task { await load() }
-        .confirmationDialog(removing.map { "Remove \(s($0, "flight")) \(s($0, "dep")) → \(s($0, "arr")) on \(Day.pretty(s($0, "date"))) from My flights?" } ?? "",
-                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
-            Button("Remove", role: .destructive) {
-                if let r = removing { let k = id(r); flown.removeAll { id($0) == k }; Haptic.removed(); Task { await save() } }
-                removing = nil
-            }
+        .wpActions(item: $removing, title: { "Remove \(s($0, "flight")) \(s($0, "dep")) → \(s($0, "arr")) on \(Day.pretty(s($0, "date"))) from My flights?" }) { r in
+            [WPAction("Remove", icon: "trash", destructive: true) {
+                let k = id(r); flown.removeAll { id($0) == k }; Haptic.removed(); Task { await save() }
+            }]
         }
     }
 
@@ -538,12 +536,10 @@ struct MyFlightsView: View {
                         .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer()
-                Menu {
-                    Button { open(FlightRef(flight: s(d, "flight"), date: s(d, "date"), dep: s(d, "dep"))) } label: {
-                        Label("Open flight details", systemImage: "airplane")
-                    }
-                    Button(role: .destructive) { removing = d } label: { Label("Remove", systemImage: "trash") }
-                } label: {
+                WPMenu(s(d, "flight"), actions: {[
+                    WPAction("Open flight details", icon: "airplane") { open(FlightRef(flight: s(d, "flight"), date: s(d, "date"), dep: s(d, "dep"))) },
+                    WPAction("Remove", icon: "trash", destructive: true) { removing = d },
+                ]}) {
                     Image(systemName: "ellipsis").font(.headline).frame(width: 36, height: 36)
                         .background(Color.secondary.opacity(0.1), in: .circle)
                 }
@@ -994,21 +990,19 @@ struct CostView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Panel(title: "Cost estimate") {
-                Text(mode == "delta" ? "Delta non-rev: you pay taxes only on the flights coming back into the US." : "ZED on another airline: a fare for each flight plus its taxes.")
+            Panel(title: "Non-rev cost estimate") {
+                Text("What flying standby on your employee pass costs you: taxes and fees (plus the ZED fare on other airlines). It isn't the price of a paid ticket.")
                     .font(.footnote).foregroundStyle(.secondary)
-                HStack(spacing: 6) {
-                    Chip(title: "Delta non-rev", on: mode == "delta") { mode = "delta" }
-                    Chip(title: "ZED (other airline)", on: mode == "zed") { mode = "zed" }
+                costRow("Flying on") {
+                    WPSegmented(selection: $mode, items: [("delta", "Delta non-rev"), ("zed", "ZED (other airline)")])
                 }
-                FlowLayout(spacing: 6) {
-                    Group {
-                        Chip(title: "One way", on: trip == "oneway") { trip = "oneway" }
-                        Chip(title: "Round trip", on: trip == "round") { trip = "round" }
-                        Chip(title: "Multi-city", on: trip == "multi") { trip = "multi" }
-                        Chip(title: "Economy", on: cabin == "economy") { cabin = "economy" }
-                        Chip(title: "Business", on: cabin == "business") { cabin = "business" }
-                    }
+                Text(mode == "delta" ? "Delta non-rev: you pay taxes only on the flights coming back into the US." : "ZED on another airline: a pass fare for each flight plus its taxes.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                costRow("Trip") {
+                    WPSegmented(selection: $trip, items: [("oneway", "One way"), ("round", "Round trip"), ("multi", "Multi-city")])
+                }
+                costRow("Cabin") {
+                    WPSegmented(selection: $cabin, items: [("economy", "Economy"), ("business", "Business")])
                 }
                 ForEach($legs) { $l in
                     let i = legs.firstIndex { $0.id == l.id } ?? 0
@@ -1028,11 +1022,8 @@ struct CostView: View {
                                 CodeBox(title: "Airline", text: $l.airline, placeholder: "EY", length: 2).frame(width: 100)
                                 VStack(alignment: .leading, spacing: 4) {
                                     fieldLabel("ZED level")
-                                    HStack(spacing: 4) {
-                                        ForEach(["L", "M", "H"], id: \.self) { v in
-                                            Chip(title: Self.levelName[v] ?? v, on: level(of: l) == v) { l.level = v }
-                                        }
-                                    }
+                                    WPSegmented(selection: Binding(get: { level(of: l) }, set: { l.level = $0 }),
+                                                items: ["L", "M", "H"].map { ($0, Self.levelName[$0] ?? $0) })
                                 }
                             }
                         }
@@ -1061,6 +1052,14 @@ struct CostView: View {
         }
     }
 
+    /// One labelled switch row (the same spacing for every choice on this screen).
+    private func costRow<V: View>(_ label: String, @ViewBuilder _ v: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            v()
+        }
+    }
+
     private func level(of l: LegIn) -> String {
         if !l.level.isEmpty { return l.level }
         if let t, let v = jdict(t["levels"])[l.airline] as? String { return v }
@@ -1070,7 +1069,10 @@ struct CostView: View {
     @ViewBuilder private func result(_ est: (lines: [Line], fares: Double, taxes: Double, total: Double)) -> some View {
         Panel {
             HStack {
-                Text("Estimated total").font(.headline)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Your non-rev cost").font(.headline)
+                    Text("Taxes and fees\(mode == "zed" ? " plus ZED fares" : ""), not a ticket price").font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Text(usd(est.total)).font(.title.weight(.bold))
             }
@@ -1096,7 +1098,7 @@ struct CostView: View {
                 Text("ZED fares are estimated from real myIDTravel prices (Low fares match well; Medium and High are rougher). Each airline charges in its own currency, so the dollar amount can differ a little.")
                     .font(.footnote).foregroundStyle(Theme.warn)
             }
-            Text("An estimate in US dollars from Waypoint's cost tables (updated \((t?["updated"] as? String) ?? "")). The real amount is on your employee travel site when you list or pay. Airlines can add their own service charges.")
+            Text("A non-rev estimate in US dollars from Waypoint's cost tables (updated \((t?["updated"] as? String) ?? "")). The real amount is on your employee travel site when you list or pay. Airlines can add their own service charges. A paid ticket costs much more: for that, use Check ticket price on a flight.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -1116,8 +1118,8 @@ struct CostView: View {
     private func realQuote(_ l: Line) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
-            Text("Know the real price?").font(.headline)
-            Text("Type the total your employee travel site showed for \(l.from) → \(l.to). It improves this estimate for everyone.")
+            Text("Know the real non-rev cost?").font(.headline)
+            Text("Type the non-rev total (taxes and fees) your employee travel site showed for \(l.from) → \(l.to). It improves this estimate for everyone.")
                 .font(.footnote).foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 TextField("Total in $", text: $quote).keyboardType(.decimalPad).fieldBox()
@@ -1291,24 +1293,24 @@ struct SearchSettingsPanel: View {
         Panel(title: "Connections") {
             Text("Used by route searches.").font(.footnote).foregroundStyle(.secondary)
             Toggle("Save requests: limit searches to 1 stop and skip schedule checks", isOn: $saver)
-            Stepper("Minimum connection: \(minConnect) min", value: $minConnect, in: 15...360, step: 5)
-            Stepper("Maximum layover: \(maxLayover) h", value: $maxLayover, in: 1...36)
-            Picker("Connecting between airlines", selection: $connect) {
-                Text("Same airline only").tag("airline")
-                Text("Same alliance and partners").tag("alliance")
-                Text("Any airlines").tag("any")
+            WPStepper("Minimum connection: \(minConnect) min", value: $minConnect, in: 15...360, step: 5)
+            WPStepper("Maximum layover: \(maxLayover) h", value: $maxLayover, in: 1...36)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Connecting between airlines").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                WPPicker(title: "Connecting between airlines", selection: $connect,
+                         items: [("airline", "Same airline only"), ("alliance", "Same alliance and partners"), ("any", "Any airlines")], compact: true)
             }
             Text("Same airline counts regional partners, like Delta Connection on Delta.").font(.caption).foregroundStyle(.secondary)
-            Stepper("Hide schedules not updated in \(maxAgeDays) days", value: $maxAgeDays, in: 0...3650, step: 10)
+            WPStepper("Hide schedules not updated in \(maxAgeDays) days", value: $maxAgeDays, in: 0...3650, step: 10)
             Text("Schedules that haven't been refreshed recently are often flights the airline has retimed or dropped. 0 shows everything.")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("Hide flights that have already left when searching today", isOn: $hideDeparted)
             Toggle("Check route results against the airline's schedule", isOn: $verify)
-            Stepper("Max total trip: \(maxHours) h", value: $maxHours, in: 1...48)
-            Stepper("Connecting airports to check: \(breadth)", value: $breadth, in: 2...40)
+            WPStepper("Max total trip: \(maxHours) h", value: $maxHours, in: 1...48)
+            WPStepper("Connecting airports to check: \(breadth)", value: $breadth, in: 2...40)
             Text("For 2+ stops. Higher finds more options but uses more flight-data requests.").font(.caption).foregroundStyle(.secondary)
             Divider()
-            Stepper("Hotel nights to check: \(nights)", value: $nights, in: 1...14)
+            WPStepper("Hotel nights to check: \(nights)", value: $nights, in: 1...14)
         }
     }
 }

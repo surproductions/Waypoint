@@ -59,7 +59,7 @@ struct RoutesView: View {
             } content: {
                 VStack(alignment: .leading, spacing: 16) {
                     // Same switch as the website; every view opens right here, under it.
-                    ModeSwitch(items: [("routes", "Routes"), ("anywhere", "Anywhere"), ("cost", "Cost"), ("loads", "Shared loads")],
+                    ModeSwitch(items: [("routes", "Routes"), ("anywhere", "Anywhere"), ("cost", "Non-rev cost"), ("loads", "Shared loads")],
                                selected: mode) { m in mode = m }
                     VStack(alignment: .leading, spacing: 16) {
                     switch mode {
@@ -196,23 +196,8 @@ struct RoutesView: View {
                         }
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Sort by").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                            Menu {
-                                Picker("Sort by", selection: $sort) {
-                                    Text("Earliest departure").tag("depart")
-                                    Text("Shortest trip").tag("duration")
-                                    Text("Fewest stops").tag("stops")
-                                }
-                            } label: {
-                                HStack {
-                                    Text(["depart": "Earliest", "duration": "Shortest", "stops": "Fewest stops"][sort] ?? "Earliest")
-                                    Spacer()
-                                    Image(systemName: "chevron.up.chevron.down").font(.caption)
-                                }
-                                .font(.body.weight(.semibold)).foregroundStyle(.primary)
-                                .padding(.horizontal, 14).frame(height: 46)
-                                .background(Theme.card, in: .rect(cornerRadius: 12))
-                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
-                            }
+                            WPPicker(title: "Sort by", selection: $sort,
+                                     items: [("depart", "Earliest"), ("duration", "Shortest"), ("stops", "Fewest stops")], compact: true)
                         }
                     }
                     Text("\(SearchPrefs.saver ? "Saving requests: searches stop at 1 stop. " : "")3+ searches up to 3 connections, \(SearchPrefs.int("maxHours", 48)) hours max. \(SearchPrefs.connect == "airline" ? "Connections stay on one airline." : SearchPrefs.connect == "alliance" ? "Connections stay within one alliance and its partners." : "Connections can mix any airlines.") Change this in Settings → Connections.")
@@ -342,14 +327,11 @@ struct RoutesView: View {
                 Text("\(list.count) WAY\(list.count == 1 ? "" : "S") · TAP FOR DETAILS, HOLD TO ADD TO HOME")
                     .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4)
                 ForEach(list) { it in
-                    Button { open(it) } label: { ItinRow(it: it) }
-                        .buttonStyle(PressStyle(scale: 0.98))
-                        .contextMenu {
-                            Button { Task { await addToHome(it) } } label: { Label("Add to trips", systemImage: "plus") }
-                            ForEach(it.legs, id: \.flight) { l in
-                                Button { path.append(FlightRef(flight: l.flight, date: l.depDate, dep: l.dep)) } label: {
-                                    Label("Open \(l.flight)", systemImage: "airplane")
-                                }
+                    ItinRow(it: it)
+                        .wpTapHold(it.legs.map(\.flight).joined(separator: " + "), tap: { open(it) }) {
+                            [WPAction("Add to trips", icon: "plus") { Task { await addToHome(it) } }]
+                            + it.legs.map { l in
+                                WPAction("Open \(l.flight)", icon: "airplane") { path.append(FlightRef(flight: l.flight, date: l.depDate, dep: l.dep)) }
                             }
                         }
                 }
@@ -363,10 +345,9 @@ struct RoutesView: View {
             Text(b.itineraries.isEmpty ? "NO FLIGHTS BACK THAT DAY" : "THE WAY BACK · \(b.itineraries.count)")
                 .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4).padding(.top, 8)
             ForEach(shown(b.itineraries, dest: "")) { it in
-                Button { open(it) } label: { ItinRow(it: it) }
-                    .buttonStyle(PressStyle(scale: 0.98))
-                    .contextMenu {
-                        Button { Task { await addToHome(it) } } label: { Label("Add to trips", systemImage: "plus") }
+                ItinRow(it: it)
+                    .wpTapHold(it.legs.map(\.flight).joined(separator: " + "), tap: { open(it) }) {
+                        [WPAction("Add to trips", icon: "plus") { Task { await addToHome(it) } }]
                     }
             }
         }
@@ -590,7 +571,7 @@ private struct ItinRow: View {
     private var extraLine: String? {
         var parts: [String] = []
         if let op = it.legs.compactMap(\.operatedBy).first { parts.append("Operated by \(op)") }
-        if let p = it.price { parts.append("from $\(Int(p.rounded()))") }
+        if let p = it.price { parts.append("paid ticket from $\(Int(p.rounded()))") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }

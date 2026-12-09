@@ -323,23 +323,20 @@ struct StaysSheet: View {
                     saving = stay(from: clip)
                 }
             }
-            .confirmationDialog("Sign out of booking sites?", isPresented: $signOutAsk, titleVisibility: .visible) {
-                Button("Sign out", role: .destructive) { Task { await BookingSites.signOut(); message = "Signed out of Expedia and Booking.com on this iPhone." } }
-                Button("Cancel", role: .cancel) {}
-            } message: { Text("Your saved options and bookings stay on the trip.") }
+            .wpActions("Sign out of booking sites?", message: "Your saved options and bookings stay on the trip.", isPresented: $signOutAsk) {
+                [WPAction("Sign out", icon: "rectangle.portrait.and.arrow.right", destructive: true) {
+                    Task { await BookingSites.signOut(); message = "Signed out of Expedia and Booking.com on this iPhone." }
+                }]
+            }
             .sheet(item: $saving) { s in
                 StayEditor(stay: s, isNew: true) { saved in Task { await upsert(saved, note: "Saved \(saved.name).") } }
             }
             .sheet(item: $editing) { s in
                 StayEditor(stay: s, isNew: false) { saved in Task { await upsert(saved, note: "Updated \(saved.name).") } }
             }
-            .confirmationDialog(deleting.map { "Delete \($0.name.isEmpty ? "this option" : $0.name)?" } ?? "",
-                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                                titleVisibility: .visible, presenting: deleting) { s in
-                Button("Delete", role: .destructive) { Task { await remove(s) } }
-                Button("Cancel", role: .cancel) {}
-            } message: { s in
-                Text(s.status == .booked ? "This only removes it from Waypoint. To cancel the booking itself, open it and cancel on Expedia first." : "It's removed from this trip.")
+            .wpActions(item: $deleting, title: { "Delete \($0.name.isEmpty ? "this option" : $0.name)?" },
+                       message: { $0.status == .booked ? "This only removes it from Waypoint. To cancel the booking itself, open it and cancel on Expedia first." : "It's removed from this trip." }) { s in
+                [WPAction("Delete", icon: "trash", destructive: true) { Task { await remove(s) } }]
             }
         }
     }
@@ -597,11 +594,9 @@ private struct StayEditor: View {
                     Text("Type the total price shown on the booking site so you can compare options.")
                 }
                 Section("Booking") {
-                    Picker("Status", selection: $stay.status) {
-                        Text("Just an option").tag(Stay.Status.idea)
-                        Text("Chosen for this trip").tag(Stay.Status.chosen)
-                        Text("Booked").tag(Stay.Status.booked)
-                    }
+                    WPPicker(title: "Status", selection: $stay.status,
+                             items: [(Stay.Status.idea, "Just an option"), (.chosen, "Chosen for this trip"), (.booked, "Booked (paid)")])
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
                     if stay.status == .booked {
                         TextField(stay.kind == .flight ? "Confirmation code / ticket number" : "Booking reference / itinerary number", text: $stay.ref)
                             .textInputAutocapitalization(.characters)

@@ -186,6 +186,11 @@ struct HelpView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                Section {
+                    WPSearchField(prompt: "Search help", text: $query)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                        .listRowBackground(Color.clear)
+                }
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
                     Section {
                         NavigationLink(value: HelpRoute.support) {
@@ -228,7 +233,6 @@ struct HelpView: View {
                     }
                 }
             }
-            .searchable(text: $query, prompt: "Search help")
             .refreshable { await store.load(force: true) }
             .navigationTitle("Help")
             .navigationBarTitleDisplayMode(.inline)

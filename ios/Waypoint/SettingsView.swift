@@ -76,7 +76,7 @@ struct SettingsView: View {
                         Text("For a flight that isn't on Home, open it and tap Alert me.").font(.caption).foregroundStyle(.secondary)
                         Divider()
                         NavigationLink { PriceWatchesView() } label: {
-                            CardRow(icon: "dollarsign.circle", title: "Price watches") {}.allowsHitTesting(false)
+                            CardRow(icon: "dollarsign.circle", title: "Ticket price watches") {}.allowsHitTesting(false)
                         }
                         .buttonStyle(.plain)
                     }
@@ -123,18 +123,14 @@ struct SettingsView: View {
             .sheet(isPresented: $showFeedback) { FeedbackSheet(page: "Settings") }
             .sheet(isPresented: $showSurvey) { SurveySheet() }
             .sheet(item: $showHelp) { start in HelpView(start: start) }
-            .confirmationDialog("Sign out of Waypoint on this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                Button("Sign out", role: .destructive) { Task { dismiss(); await app.signOut() } }
-                Button("Cancel", role: .cancel) {}
+            .wpActions("Sign out of Waypoint on this iPhone?", isPresented: $confirmSignOut) {
+                [WPAction("Sign out", icon: "rectangle.portrait.and.arrow.right", destructive: true) { Task { dismiss(); await app.signOut() } }]
             }
-            .confirmationDialog("Sign out all your other devices? You stay signed in here.", isPresented: $confirmOthers, titleVisibility: .visible) {
-                Button("Sign out others", role: .destructive) { Task { await signOutDevice("others") } }
-                Button("Cancel", role: .cancel) {}
+            .wpActions("Sign out all your other devices?", message: "You stay signed in here.", isPresented: $confirmOthers) {
+                [WPAction("Sign out others", icon: "iphone.slash", destructive: true) { Task { await signOutDevice("others") } }]
             }
-            .confirmationDialog(signingOut.map { "Sign out \($0.name)?" } ?? "", isPresented: Binding(get: { signingOut != nil }, set: { if !$0 { signingOut = nil } }),
-                                titleVisibility: .visible, presenting: signingOut) { d in
-                Button("Sign out", role: .destructive) { Task { await signOutDevice(d.id) } }
-                Button("Cancel", role: .cancel) {}
+            .wpActions(item: $signingOut, title: { "Sign out \($0.name)?" }) { d in
+                [WPAction("Sign out", icon: "rectangle.portrait.and.arrow.right", destructive: true) { Task { await signOutDevice(d.id) } }]
             }
         }
     }

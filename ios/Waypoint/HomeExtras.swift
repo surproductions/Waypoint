@@ -129,7 +129,7 @@ struct OptionMenu: View {
     private var option: TripOption { plan.options[index] }
 
     var body: some View {
-        Menu { items } label: {
+        WPMenu(flights.joined(separator: " + "), actions: { actions }) {
             HStack(spacing: 6) {
                 Image(systemName: "ellipsis")
                 Text(note ?? "More").lineLimit(1)
@@ -142,33 +142,33 @@ struct OptionMenu: View {
     }
 
     /// The menu's choices, also used as a row's press-and-hold menu on Home.
-    @ViewBuilder var items: some View {
-            Button { Task { await flew() } } label: { Label("I flew this", systemImage: "checkmark.seal") }
-            Menu {
-                ForEach(option.segments, id: \.self) { s in
-                    Button { Marks.set(s, Marks.get(s) == "on" ? nil : "on") } label: {
-                        Label("Got on \(s.flight)", systemImage: Marks.get(s) == "on" ? "checkmark.circle.fill" : "circle")
-                    }
-                    Button { Marks.set(s, Marks.get(s) == "off" ? nil : "off") } label: {
-                        Label("Didn't get on \(s.flight)", systemImage: Marks.get(s) == "off" ? "xmark.circle.fill" : "circle")
-                    }
-                }
-            } label: { Label("Estimate check (only on this iPhone)", systemImage: "chart.bar") }
-            if let s = option.segments.first {
-                Button { onOpen(s.ref) } label: { Label("Open flight details", systemImage: "airplane") }
+    var actions: [WPAction] {
+        var a: [WPAction] = [WPAction("I flew this", icon: "checkmark.seal") { Task { await flew() } }]
+        if let s = option.segments.first {
+            a.append(WPAction("Open flight details", icon: "airplane") { onOpen(s.ref) })
+        }
+        if plan.options.count > 1 {
+            a.append(.divider)
+            if index > 0 {
+                a.append(WPAction("Make first choice", icon: "star") { Task { await move(to: 0) } })
+                a.append(WPAction("Move up", icon: "arrow.up") { Task { await move(to: index - 1) } })
             }
-            if plan.options.count > 1 {
-                Divider()
-                if index > 0 {
-                    Button { Task { await move(to: 0) } } label: { Label("Make first choice", systemImage: "star") }
-                    Button { Task { await move(to: index - 1) } } label: { Label("Move up", systemImage: "arrow.up") }
-                }
-                if index < plan.options.count - 1 {
-                    Button { Task { await move(to: index + 1) } } label: { Label("Move down", systemImage: "arrow.down") }
-                }
+            if index < plan.options.count - 1 {
+                a.append(WPAction("Move down", icon: "arrow.down") { Task { await move(to: index + 1) } })
             }
-            Divider()
-            Button(role: .destructive, action: onRemove) { Label("Remove", systemImage: "trash") }
+        }
+        a.append(.header("Estimate check · only on this iPhone"))
+        for s in option.segments {
+            a.append(WPAction("Got on \(s.flight)", icon: "checkmark.circle", checked: Marks.get(s) == "on") {
+                Marks.set(s, Marks.get(s) == "on" ? nil : "on")
+            })
+            a.append(WPAction("Didn't get on \(s.flight)", icon: "xmark.circle", checked: Marks.get(s) == "off") {
+                Marks.set(s, Marks.get(s) == "off" ? nil : "off")
+            })
+        }
+        a.append(.divider)
+        a.append(WPAction("Remove", icon: "trash", destructive: true, run: onRemove))
+        return a
     }
 
     private var flights: [String] { option.segments.map(\.flight) }
@@ -352,11 +352,11 @@ struct TripMoreSheet: View {
             .navigationTitle("Trip tools")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }.sharedBackgroundVisibility(.hidden) }
-            .alert(tellWhat == "on" ? "Which flight did you get on?" : "Which flight didn't you get on?",
-                   isPresented: Binding(get: { tellWhat != nil }, set: { if !$0 { tellWhat = nil } })) {
-                TextField("Flight", text: $tellFlight).textInputAutocapitalization(.characters)
-                Button("Tell them") { let w = tellWhat ?? "on"; Task { await tell(w) } }
-                Button("Cancel", role: .cancel) {}
+            .sheet(isPresented: Binding(get: { tellWhat != nil }, set: { if !$0 { tellWhat = nil } })) {
+                let w = tellWhat ?? "on"
+                WPPromptSheet(title: w == "on" ? "Which flight did you get on?" : "Which flight didn't you get on?",
+                              message: "Your travel companions get a note in Waypoint.", placeholder: "Flight",
+                              text: $tellFlight, saveTitle: "Tell them") { Task { await tell(w) } }
             }
             .task { await load() }
         }
@@ -451,12 +451,19 @@ struct SelectDeleteSheet: View {
                         picked = picked.count == plans.count ? [] : Set(plans.map(\.key))
                     }
                 }.sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .bottomBar) {
-                    Button("Delete \(picked.count)", role: .destructive) { confirm = true }.disabled(picked.isEmpty)
-                }.sharedBackgroundVisibility(.hidden)
             }
-            .confirmationDialog("Delete what you picked from Home?", isPresented: $confirm, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { Task { await delete() } }
+            .safeAreaInset(edge: .bottom) {
+                Button { confirm = true } label: {
+                    Text(picked.isEmpty ? "Pick what to delete" : "Delete \(picked.count)").font(.body.weight(.semibold)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).frame(height: 50)
+                        .background(picked.isEmpty ? Color.secondary.opacity(0.4) : Theme.bad, in: .rect(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(PressStyle(scale: 0.98))
+                .disabled(picked.isEmpty)
+                .padding(.horizontal, 16).padding(.bottom, 8)
+            }
+            .wpActions("Delete what you picked from Home?", isPresented: $confirm) {
+                [WPAction("Delete", icon: "trash", destructive: true) { Task { await delete() } }]
             }
         }
     }
@@ -618,16 +625,18 @@ struct FlightExtras: View {
                 } else {
                     chip(flown ? "Flown" : "I flew this", flown ? "checkmark.seal.fill" : "checkmark.seal", on: flown) { Task { await flew() } }
                 }
-                Menu {
+                WPMenu(actions: {
+                    var a: [WPAction] = []
                     if future {
-                        Button { Task { await flew() } } label: { Label(flown ? "In My flights" : "I flew this", systemImage: "checkmark.seal") }
-                        if onAdd != nil { Button { remind() } label: { Label("Remind me (calendar)", systemImage: "calendar.badge.plus") } }
-                        if let seatMap { Button(action: seatMap) { Label("See the seat map", systemImage: "square.grid.3x3") } }
-                        Button { Task { await checkPrice() } } label: { Label("Check live price", systemImage: "dollarsign.circle") }
+                        a.append(WPAction(flown ? "In My flights" : "I flew this", icon: "checkmark.seal") { Task { await flew() } })
+                        if onAdd != nil { a.append(WPAction("Remind me (calendar)", icon: "calendar.badge.plus") { remind() }) }
+                        if let seatMap { a.append(WPAction("See the seat map", icon: "square.grid.3x3", run: seatMap)) }
+                        a.append(WPAction("Check the ticket price (paid fare)", icon: "dollarsign.circle") { Task { await checkPrice() } })
                     } else {
-                        Button { remind() } label: { Label("Remind me (calendar)", systemImage: "calendar.badge.plus") }
+                        a.append(WPAction("Remind me (calendar)", icon: "calendar.badge.plus") { remind() })
                     }
-                } label: {
+                    return a
+                }) {
                     chipFace("More", "ellipsis", on: false)
                 }
                 .buttonStyle(PressStyle(scale: 0.95))
@@ -714,14 +723,17 @@ struct FlightExtras: View {
         let cheap = (p["cheapest"] as? NSNumber)?.doubleValue
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(mine.map { "$\(Int($0))" } ?? "No price for this flight").font(.title3.weight(.bold))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("PAID TICKET PRICE").font(.system(size: 11, weight: .bold)).tracking(1.1).foregroundStyle(Theme.ink2)
+                    Text(mine.map { "$\(Int($0))" } ?? "No price for this flight").font(.title3.weight(.bold))
+                }
                 Spacer()
                 if let lvl = (p["insights"] as? [String: Any])?["level"] as? String {
                     Text("Prices are \(lvl)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
             }
-            if let cheap { Text("Cheapest that day: $\(Int(cheap))").font(.footnote).foregroundStyle(.secondary) }
-            Text("A paid ticket price from Google Flights, not a standby fare.").font(.caption).foregroundStyle(.secondary)
+            if let cheap { Text("Cheapest paid ticket that day: $\(Int(cheap))").font(.footnote).foregroundStyle(.secondary) }
+            Text("What a regular ticket costs on Google Flights, not your non-rev cost.").font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 if let l = p["link"] as? String, let u = URL(string: l) {
                     Button("Open Google Flights") { UIApplication.shared.open(u) }.buttonStyle(.wp)
@@ -738,7 +750,7 @@ struct FlightExtras: View {
             if let last { body["last"] = last }
             let _: Empty = try await API.shared.send("api/farewatch", body: body)
             watching = true
-            note = "We'll tell you if the price drops $10 or more (Settings → Price watches)."
+            note = "We'll tell you if the price drops $10 or more (Settings → Ticket price watches)."
         } catch { note = error.localizedDescription }
     }
 }
@@ -759,7 +771,7 @@ struct PriceWatchesView: View {
     var body: some View {
         List {
             if loaded && list.isEmpty {
-                Text("No price watches. On a flight, tap Check live price, then Alert me if it drops.").foregroundStyle(.secondary)
+                Text("No price watches. On a flight, tap More → Check the ticket price, then Alert me if it drops.").foregroundStyle(.secondary)
             }
             ForEach(Array(list.enumerated()), id: \.offset) { _, w in
                 VStack(alignment: .leading, spacing: 3) {
@@ -773,7 +785,7 @@ struct PriceWatchesView: View {
                 }
             }
         }
-        .navigationTitle("Price watches")
+        .navigationTitle("Ticket price watches")
         .task { await load() }
     }
     private func load() async {
@@ -907,14 +919,14 @@ struct SavedTripsView: View {
         .navigationTitle("Saved trips")
         .navigationBarTitleDisplayMode(.inline)
         .task { list = (try? await SyncEdit.list("itineraries")) ?? []; loaded = true }
-        .confirmationDialog("Delete this saved trip?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                let id = deleting?["id"] as? String
+        .wpActions(item: $deleting, title: { _ in "Delete this saved trip?" }) { d in
+            [WPAction("Delete", icon: "trash", destructive: true) {
+                let id = d["id"] as? String
                 list.removeAll { ($0["id"] as? String) == id }
                 let l = list
                 Task { try? await SyncEdit.save("itineraries", l) }
                 Haptic.removed()
-            }
+            }]
         }
     }
 
