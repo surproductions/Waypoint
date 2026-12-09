@@ -27,7 +27,7 @@ struct NowStrip: View {
                     Spacer(minLength: 6)
                     gate
                 }
-                line("person.2", loads ?? "No loads shared for \(seg.flight) yet", tint: loads == nil ? Theme.boardDim : Theme.boardInk)
+                line("bubble.left.and.bubble.right", loads ?? "No loads shared for \(seg.flight) yet", tint: loads == nil ? Theme.boardDim : Theme.boardInk)
                 if let b = backup {
                     line("arrow.triangle.branch", "Backup \(b.flight)" + (b.time.map { " leaves \(Clock.show($0))" } ?? ""), tint: Theme.boardDim)
                 }
@@ -40,7 +40,9 @@ struct NowStrip: View {
     private func line(_ icon: String, _ text: String, tint: Color) -> some View {
         HStack(spacing: 8) {
             Image(systemName: icon).font(.system(size: 13, weight: .semibold)).frame(width: 18)
-            Text(text).font(.system(size: 14.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+            // Two lines rather than "…": the countdown and the loads line are never cut off.
+            Text(text).font(.system(size: 14.5, weight: .medium)).lineLimit(2).minimumScaleFactor(0.85)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(tint)
     }
@@ -216,8 +218,7 @@ struct CommuteCard: View {
                     [WPAction("Edit days and time", icon: "calendar") { editing = true },
                      WPAction("Remove this commute", icon: "trash", destructive: true) { removing = true }]
                 }) {
-                    Image(systemName: "ellipsis").font(.system(size: 14, weight: .bold)).foregroundStyle(.primary)
-                        .frame(width: 34, height: 30).background(Theme.sunken, in: .capsule)
+                    MoreDots()
                 }
                 .accessibilityLabel("More for this commute")
             }

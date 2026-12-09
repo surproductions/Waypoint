@@ -71,13 +71,13 @@ struct SettingsView: View {
                     if shows("help") { help.id("help") }
                     if shows("notifications") {
                     Panel(title: "Notifications") {
-                        CardRow(icon: "bell.badge", title: "Notifications on this iPhone") { showNotifications = true }
+                        CardRow(icon: "bell", title: "Notifications on this iPhone") { showNotifications = true }
                         Divider()
                         Toggle("Alerts for every flight on Home (delays, gate changes, cancellations)", isOn: $autoAlerts)
                         Text("For a flight that isn't on Home, open it and tap Alert me.").font(.caption).foregroundStyle(.secondary)
                         Divider()
                         NavigationLink { PriceWatchesView() } label: {
-                            CardRow(icon: "dollarsign.circle", title: "Ticket price watches") {}.allowsHitTesting(false)
+                            CardRow(icon: "ticket", title: "Ticket price watches") {}.allowsHitTesting(false)
                         }
                         .buttonStyle(.plain)
                     }
@@ -175,17 +175,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private func index(_ proxy: ScrollViewProxy) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search settings", text: $query)
-                .autocorrectionDisabled().textInputAutocapitalization(.never)
-            if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
-                    .buttonStyle(.plain).accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 14).frame(height: 46)
-        .background(Theme.sunken, in: .rect(cornerRadius: 12))
+        WPSearchField(prompt: "Search settings", text: $query)
         if query.isEmpty {
             Button { jump("account", proxy) } label: {
                 HStack(spacing: 14) {
@@ -515,7 +505,7 @@ struct ProfileSheet: View {
                     Task { let _: Empty? = try? await API.shared.send("api/prefs", method: "PUT", body: ["clock": c]) }
                 }
                 Panel {
-                    CardRow(icon: "bell.badge", title: "Notifications", action: onNotifications)
+                    CardRow(icon: "bell", title: "Notifications", action: onNotifications)
                     Divider()
                     CardRow(icon: "gearshape", title: "All settings") { later { app.showSettings = true } }
                     Divider()

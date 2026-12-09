@@ -283,7 +283,8 @@ private struct Tiles: View {
                 .foregroundStyle(color ?? (highlight ? Color.cyan : Color.white))
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 5)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .frame(maxWidth: .infinity)
         .background(.white.opacity(0.12), in: .rect(cornerRadius: 10))
     }
 }

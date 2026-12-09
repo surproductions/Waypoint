@@ -272,11 +272,12 @@ struct SurveySheet: View {
                 }
             } header: { Text("2. Which would you miss most if it went away?") } footer: { Text("Pick up to three.") }
             Section {
-                HStack(spacing: 4) {
+                // Two rows (0–5, 6–10), so each number has room inside its box.
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
                     ForEach(0...10, id: \.self) { n in
                         Button { nps = nps == n ? nil : n } label: {
                             Text("\(n)").font(.subheadline.weight(.bold)).monospacedDigit()
-                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .frame(maxWidth: .infinity, minHeight: 40)
                                 .background(nps == n ? Color.accentColor : Color.secondary.opacity(0.12), in: .rect(cornerRadius: 9))
                                 .foregroundStyle(nps == n ? Color.white : Color.primary)
                         }
@@ -408,7 +409,7 @@ struct BetaWelcome: View {
                 }
                 VStack(alignment: .leading, spacing: 16) {
                     step("plus", "Add your next flight", "Tap Add flight on Home, or add one from Flights or Routes. Put backups in the same trip, so Plan B is one tap away.")
-                    step("bell.badge", "Alerts and your Lock Screen", "Flights on Home send delay and gate alerts. On a flight's screen, tap Lock Screen to follow it live there and on your Watch.")
+                    step("bell", "Alerts and your Lock Screen", "Flights on Home send delay and gate alerts. On a flight's screen, tap Lock Screen to follow it live there and on your Watch.")
                     step("bubble.left.and.bubble.right", "Share loads", "In Requests, ask the group about a flight, or share what you saw on your employee travel site.")
                     step("text.bubble", "Tell us what you think", "Tap BETA under the greeting on Home, or your profile picture → Send feedback.")
                 }

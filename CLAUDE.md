@@ -794,6 +794,18 @@ iPhone (often saved to the Home Screen).
   Costs say which kind they are: Routes → "Non-rev cost" (Non-rev cost estimate, "Your non-rev cost · taxes and fees, not
   a ticket price"; one labelled segmented switch per choice: Flying on / Trip / Cabin / ZED level; a round swap button
   between each flight's From and To) on the website and in the app; Google Flights prices are "Paid ticket price" / "Check ticket price" / "Ticket price watches".
+- Same thing, same look (Dec 2026, from the user's My map screenshot; app): shared controls in Screen.swift, use them
+  rather than drawing a new one: HeaderIcon (plain icon at the top of a screen or sheet, 40 pt, regular weight, no
+  circle), AskButton (HeaderIcon "ellipsis.bubble"; no variants), the bell = HeaderIcon("bell"), HeaderMore (⋯ at the top
+  = WPMenu + HeaderIcon), MoreDots (⋯ in a card or row: grey capsule 36×30), CloseCircle (✕: grey circle 36). Every tab
+  header is HeroScreen with title + grey line + AskButton on the right (My map adds HeaderMore). Icon words: notifications
+  "bell" (bell.fill only on Settings index tiles), shared loads "bubble.left.and.bubble.right", Share with family
+  "person.2.fill", Check loads and any outside website "arrow.up.right", remove "trash", move "arrow.up" / "arrow.down",
+  Make first choice / Plan A "arrow.up.to.line", paid ticket price "ticket", non-rev cost "dollarsign.circle".
+  Room inside bubbles: at least 8 pt between text and the edge of its chip, pill, tile or button (12 for tiles and full
+  buttons). When words may not fit, pick shorter words (ViewThatFits: My map's "Farthest: Johannesburg" → "Farthest: JNB",
+  Home's chips "Find routes" / "Get me home" → "Routes" / "Get home") or wrap to two lines (NowStrip), not "…" or a
+  squeezed edge; the survey's 0–10 scale is a 6-column grid.
 - Paid so far (Dec 2026): what a trip's booked stays (status booked = bought) add up to, by kind (Hotel / Rental car /
   Flights), plus chosen-not-booked as "Plus $N chosen … in all" and a note for bookings without a price. Website
   stayTotals + StayTotal (TripStaysSheet, SharedStays, printTrip's .pt-paid table and the "Paid so far" summary cell);

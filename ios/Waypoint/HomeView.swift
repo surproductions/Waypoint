@@ -251,7 +251,7 @@ struct HomeView: View {
                         return a
                     }) {
                         Text("BETA").font(.system(size: 10, weight: .bold)).tracking(0.9).foregroundStyle(Theme.ink2)
-                            .padding(.horizontal, 7).frame(height: 18)
+                            .padding(.horizontal, 8).frame(height: 18)
                             .background(Theme.sunken, in: .capsule)
                     }
                     .accessibilityLabel("Waypoint beta: send feedback or take the survey")
@@ -260,14 +260,11 @@ struct HomeView: View {
             Spacer(minLength: 8)
             AskButton()
             Button { showBell = true } label: {
-                Image(systemName: "bell")
-                    .font(.system(size: 19, weight: .regular))
-                    .frame(width: 40, height: 40)
-                    .foregroundStyle(.primary)
+                HeaderIcon("bell")
                     .overlay(alignment: .topTrailing) {
                         if unread > 0 {
                             Text("\(min(unread, 99))").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                                .padding(.horizontal, 4).frame(minWidth: 18, minHeight: 18)
+                                .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
                                 .background(Theme.bad, in: .capsule).offset(x: 3, y: -3)
                         }
                     }
@@ -558,19 +555,28 @@ private struct HomeHero: View {
             }
             .padding(.top, 18)
             .riseIn()
-            HStack(spacing: 8) {
-                HeroAction(title: "Add flight", icon: "plus", main: true, action: onAdd)
-                HeroAction(title: "Find routes", icon: "point.topleft.down.to.point.bottomright.curvepath.fill", action: onRoutes)
-                if let away = awayAt {
-                    HeroAction(title: "Get me home", icon: "house.fill", action: onGetHome)
-                        .accessibilityHint("Today's flights from \(away) to your home airport, best standby chance first")
-                        .transition(.opacity)
-                } else {
-                    HeroAction(title: "Requests", icon: "bubble.left.and.bubble.right.fill", action: onRequests)
-                }
+            // Full names when they fit; on narrower phones shorter ones ("Routes", "Get home"), so no word is cut off
+            // and every chip keeps its room inside.
+            ViewThatFits(in: .horizontal) {
+                shortcuts(short: false)
+                shortcuts(short: true)
             }
             .padding(.top, 14)
             .riseIn(1)
+        }
+    }
+
+    private func shortcuts(short: Bool) -> some View {
+        HStack(spacing: 8) {
+            HeroAction(title: "Add flight", icon: "plus", main: true, action: onAdd)
+            HeroAction(title: short ? "Routes" : "Find routes", icon: "point.topleft.down.to.point.bottomright.curvepath.fill", action: onRoutes)
+            if let away = awayAt {
+                HeroAction(title: short ? "Get home" : "Get me home", icon: "house.fill", action: onGetHome)
+                    .accessibilityHint("Today's flights from \(away) to your home airport, best standby chance first")
+                    .transition(.opacity)
+            } else {
+                HeroAction(title: "Requests", icon: "bubble.left.and.bubble.right.fill", action: onRequests)
+            }
         }
     }
 
@@ -663,7 +669,7 @@ private struct HeroAction: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 13, weight: .semibold))
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
             }
             .foregroundStyle(main ? Color.white : Color.primary)
             .padding(.horizontal, 12).frame(height: 38)
@@ -790,8 +796,7 @@ private struct TripSection: View {
                                     .font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Theme.ink2)
                                 Spacer()
                                 WPMenu(label(option), actions: { optionActions(r.planIndex) }) {
-                                    Image(systemName: "ellipsis").font(.system(size: 14, weight: .bold)).foregroundStyle(.primary)
-                                        .frame(width: 34, height: 28).background(Theme.sunken, in: .capsule)
+                                    MoreDots()
                                 }
                                 .accessibilityLabel("More for \(label(option))")
                             }
@@ -821,7 +826,9 @@ private struct TripSection: View {
                     // Check loads goes straight to the employee travel site (flight number copied); Details opens
                     // Waypoint's own flight screen with everything else.
                     Button { if let s = TravelSite.next(in: plan) { TravelSite.open(s); copied = s.flight } } label: {
-                        Label("Check loads", systemImage: "arrow.up.right.square").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                        Label("Check loads", systemImage: "arrow.up.right").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                            .lineLimit(1).minimumScaleFactor(0.85)
+                            .padding(.horizontal, 12)
                             .frame(maxWidth: .infinity).frame(height: 44)
                             .background(Color.accentColor, in: .rect(cornerRadius: 10))
                     }
@@ -895,7 +902,7 @@ private struct TripSection: View {
                 .divider,
             ]
             for (i, o) in plan.options.enumerated() {
-                a.append(WPAction("Remove \(label(o))", icon: "minus.circle", destructive: true) {
+                a.append(WPAction("Remove \(label(o))", icon: "trash", destructive: true) {
                     pending = Pending(title: "Remove \(label(o))\(plan.options.count > 1 ? " (Plan \(letter(i)))" : "") from Home?", option: i)
                 })
             }
@@ -1280,12 +1287,12 @@ struct InboxView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarTrailing) {
-                    WPMenu("Notifications", actions: {[
+                    HeaderMore(title: "Notifications") {[
                         WPAction("Mark all as read", icon: "envelope.open") {
                             Task { let _: Empty? = try? await API.shared.send("api/inbox/read", body: ["id": "all"]); await load() }
                         },
                         WPAction("Clear all", icon: "trash", destructive: true) { confirmClear = true },
-                    ]}) { Image(systemName: "ellipsis") }
+                    ]}
                 }.sharedBackgroundVisibility(.hidden)
             }
             .task { await load() }
@@ -1438,8 +1445,7 @@ private struct TripAllSheet: View {
                     }
                     Spacer()
                     Button { dismiss() } label: {
-                        Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(.primary)
-                            .frame(width: 34, height: 34).background(Theme.sunken, in: Circle())
+                        CloseCircle()
                     }
                     .accessibilityLabel("Close")
                 }
@@ -1453,14 +1459,14 @@ private struct TripAllSheet: View {
                             if plan.options.count > 1 {
                                 // Move this plan up or down: it becomes Plan A, B, C… by its place.
                                 HStack(spacing: 0) {
-                                    arrow("chevron.up", "Move Plan \(letter(i)) up", enabled: i > 0) { await move(i, i - 1) }
+                                    arrow("arrow.up", "Move Plan \(letter(i)) up", enabled: i > 0) { await move(i, i - 1) }
                                     Rectangle().fill(Theme.line).frame(width: 1, height: 18)
-                                    arrow("chevron.down", "Move Plan \(letter(i)) down", enabled: i < plan.options.count - 1) { await move(i, i + 1) }
+                                    arrow("arrow.down", "Move Plan \(letter(i)) down", enabled: i < plan.options.count - 1) { await move(i, i + 1) }
                                 }
                                 .background(Theme.sunken, in: .capsule)
                             }
                             if let s = option.segments.first {
-                                Button("Check loads") { TravelSite.open(s) }.buttonStyle(.wp)
+                                Button { TravelSite.open(s) } label: { Label("Check loads", systemImage: "arrow.up.right") }.buttonStyle(.wp)
                             }
                         }
                         ForEach(Array(option.segments.enumerated()), id: \.offset) { _, s in

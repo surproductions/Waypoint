@@ -264,7 +264,7 @@ struct SeatChip: View {
             Text(count.map(String.init) ?? "?").font(.title3.weight(.bold)).foregroundStyle(tint)
             Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
         }
-        .frame(minWidth: 64).padding(.vertical, 8).padding(.horizontal, 6)
+        .frame(minWidth: 64).padding(.vertical, 8).padding(.horizontal, 10)
         .background(Color.secondary.opacity(0.12), in: .rect(cornerRadius: 12))
     }
 }

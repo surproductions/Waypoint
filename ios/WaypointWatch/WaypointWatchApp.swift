@@ -98,7 +98,7 @@ private struct StatusPill: View {
     var body: some View {
         Text(status.label)
             .font(.caption2.weight(.bold))
-            .padding(.horizontal, 6).padding(.vertical, 2)
+            .padding(.horizontal, 8).padding(.vertical, 2)
             .background(status.color.opacity(0.25), in: Capsule())
             .foregroundStyle(status.color)
             .lineLimit(1)

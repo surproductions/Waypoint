@@ -128,20 +128,62 @@ enum Haptic {
     @MainActor static func removed() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
 }
 
+/// The plain icons at the top of a screen (Ask Waypoint, the bell, ⋯): one size, weight and colour on every screen
+/// and sheet, so the same thing always looks the same. No tinted circle behind them.
+struct HeaderIcon: View {
+    let systemName: String
+    var size: CGFloat = 19
+
+    init(_ systemName: String, size: CGFloat = 19) { self.systemName = systemName; self.size = size }
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: size, weight: .regular))
+            .foregroundStyle(.primary)
+            .frame(width: 40, height: 40)
+            .contentShape(.rect)
+    }
+}
+
+/// ✕ that closes a sheet, a page or a card: one look everywhere.
+struct CloseCircle: View {
+    var body: some View {
+        Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(.primary)
+            .frame(width: 36, height: 36).background(Theme.sunken, in: Circle())
+            .contentShape(Circle())
+    }
+}
+
+/// ⋯ inside a card or row (a plan, a commute, a flight in My flights): one look everywhere.
+struct MoreDots: View {
+    var body: some View {
+        Image(systemName: "ellipsis").font(.system(size: 14, weight: .bold)).foregroundStyle(.primary)
+            .frame(width: 36, height: 30).background(Theme.sunken, in: .capsule)
+            .contentShape(.rect)
+    }
+}
+
+/// ⋯ at the top of a screen or sheet: the same HeaderIcon on every screen.
+struct HeaderMore: View {
+    var title: String? = nil
+    let actions: () -> [WPAction]
+    var body: some View {
+        WPMenu(title, actions: actions) { HeaderIcon("ellipsis", size: 18) }
+            .buttonStyle(PressStyle(scale: 0.9))
+            .accessibilityLabel("More")
+    }
+}
+
 /// Ask Waypoint, in the same spot as on the website (the chat bubble at the top of each screen). It opens the
-/// website's Ask Waypoint (the same rule-based helper and trip planner) in a sheet.
+/// website's Ask Waypoint (the same rule-based helper and trip planner) in a sheet. Every screen uses this one
+/// button, so the bubble looks the same everywhere.
 struct AskButton: View {
-    var onBlue = true
     @EnvironmentObject private var app: AppState
     @State private var open = false
 
     var body: some View {
         Button { open = true } label: {
-            Image(systemName: "ellipsis.bubble")
-                .font(.system(size: 18, weight: .regular))
-                .foregroundStyle(onBlue ? Color.primary : Color.accentColor)
-                .frame(width: 40, height: 40)
-                .background(onBlue ? Color.clear : Color.accentColor.opacity(0.12), in: .circle)
+            HeaderIcon("ellipsis.bubble", size: 18)
         }
         .buttonStyle(PressStyle(scale: 0.9))
         .accessibilityLabel("Ask Waypoint")
@@ -185,7 +227,7 @@ struct ModeSwitch: View {
                 } label: {
                     Text(item.label).font(.subheadline.weight(.semibold))
                         .lineLimit(1).minimumScaleFactor(0.75)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 8)
                         .frame(maxWidth: .infinity).frame(height: 36)
                         .foregroundStyle(item.id == selected ? Color.primary : Theme.ink2)
                         .background {

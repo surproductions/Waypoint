@@ -435,7 +435,7 @@ struct BoardView: View {
             Text(k).font(.caption2).foregroundStyle(.secondary)
             Text(v).font(.caption.weight(.bold)).foregroundStyle(v == "TBD" ? Color.secondary : Color.primary)
         }
-        .padding(.horizontal, 7).padding(.vertical, 3)
+        .padding(.horizontal, 8).padding(.vertical, 3)
         .background(Color.secondary.opacity(0.12), in: .rect(cornerRadius: 7))
     }
 }
@@ -513,10 +513,11 @@ struct MyFlightsView: View {
 
     private func stat(_ v: String, _ l: String) -> some View {
         VStack(spacing: 2) {
-            Text(v).font(.title2.weight(.bold))
-            Text(l).font(.caption).foregroundStyle(.secondary)
+            Text(v).font(.title2.weight(.bold)).lineLimit(1).minimumScaleFactor(0.7)
+            Text(l).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 14)
+        .padding(.horizontal, 12).padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
         .background(Theme.card, in: .rect(cornerRadius: 18))
         .shadow(color: Theme.shadow, radius: 10, y: 4)
     }
@@ -540,8 +541,7 @@ struct MyFlightsView: View {
                     WPAction("Open flight details", icon: "airplane") { open(FlightRef(flight: s(d, "flight"), date: s(d, "date"), dep: s(d, "dep"))) },
                     WPAction("Remove", icon: "trash", destructive: true) { removing = d },
                 ]}) {
-                    Image(systemName: "ellipsis").font(.headline).frame(width: 36, height: 36)
-                        .background(Color.secondary.opacity(0.1), in: .circle)
+                    MoreDots()
                 }
             }
         }
@@ -936,7 +936,7 @@ struct SharedLoadsView: View {
             Text("\(v)").font(.subheadline.weight(.bold))
             Text(k).font(.caption2).foregroundStyle(.secondary)
         }
-        .frame(minWidth: 56).padding(.vertical, 5)
+        .padding(.horizontal, 10).frame(minWidth: 56).padding(.vertical, 5)
         .background(Color.secondary.opacity(0.1), in: .rect(cornerRadius: 10))
     }
 }

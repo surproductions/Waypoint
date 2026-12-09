@@ -405,8 +405,8 @@ struct AboutWaypoint: View {
     @Environment(\.dismiss) private var dismiss
     private let features: [(String, String, String)] = [
         ("list.number", "Plan A, B and C", "Search any route and line up backups for the same day. Each flight gets a standby estimate from the day, season, time and plane size."),
-        ("bell.badge", "Live, gate to gate", "Delays, gate changes, wheels up, the real landing time and your bag belt, with alerts on your iPhone and the Lock Screen."),
-        ("person.2", "Shared loads", "Ask, and another member shares the open seats and standby list they see. Deleted the day after the flight."),
+        ("bell", "Live, gate to gate", "Delays, gate changes, wheels up, the real landing time and your bag belt, with alerts on your iPhone and the Lock Screen."),
+        ("bubble.left.and.bubble.right", "Shared loads", "Ask, and another member shares the open seats and standby list they see. Deleted the day after the flight."),
         ("person.3", "Family link", "One link shows your flights and live times, with no sign-in for them."),
         ("bed.double", "Hotel and car", "Search with your dates filled in and keep what you booked on the trip, then save it all as a PDF."),
         ("airplane.circle", "My flights", "A logbook of where you've been: miles, aircraft and a map."),

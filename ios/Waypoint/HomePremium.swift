@@ -93,7 +93,7 @@ struct FlightPeekSheet: View {
             ListingChip(flight: seg.flight, date: seg.date, depAbs: depAbs, dark: true).padding(.top, 18)
             HStack(spacing: 10) {
                 Button { TravelSite.open(seg) } label: {
-                    Text("Check loads").font(.headline).foregroundStyle(.white)
+                    Label("Check loads", systemImage: "arrow.up.right").font(.headline).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).frame(height: 52)
                         .background(Color(red: 0.176, green: 0.357, blue: 0.890), in: .rect(cornerRadius: 12))
                 }
@@ -308,8 +308,8 @@ struct DockFlightBar: View {
                     Image(systemName: "airplane").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 32, height: 32).background(Color.accentColor, in: .circle)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(seg.flight) · \(seg.dep) → \(seg.arr)").font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(line(flying: flying, gate: gate)).font(.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                        Text("\(seg.flight) · \(seg.dep) → \(seg.arr)").font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                        Text(line(flying: flying, gate: gate)).font(.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.85)
                     }
                     Spacer(minLength: 6)
                     ZStack {

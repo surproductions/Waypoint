@@ -249,6 +249,7 @@ struct FlightDetailView: View {
                             Label("Check loads", systemImage: "arrow.up.right")
                                 .font(.headline).lineLimit(1).minimumScaleFactor(0.85)
                                 .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
                                 .frame(maxWidth: .infinity).frame(height: 50)
                                 .background(Color.accentColor, in: .rect(cornerRadius: 12))
                         }
@@ -257,6 +258,7 @@ struct FlightDetailView: View {
                             Label(onTrips ? "In your trips" : "Add to trips", systemImage: onTrips ? "checkmark" : "plus")
                                 .font(.headline).lineLimit(1).minimumScaleFactor(0.85)
                                 .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 12)
                                 .frame(maxWidth: .infinity).frame(height: 50)
                                 .background(Color.accentColor.opacity(0.14), in: .rect(cornerRadius: 12))
                                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1.5))
@@ -571,7 +573,7 @@ private struct WeatherSide: View {
             HStack {
                 Text(code).font(.headline)
                 if let cat = side?.now?.category {
-                    Text(cat).font(.caption.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2)
+                    Text(cat).font(.caption.weight(.bold)).padding(.horizontal, 9).padding(.vertical, 2)
                         .foregroundStyle(catColor(cat)).background(catColor(cat).opacity(0.16), in: .capsule)
                 }
                 Spacer()

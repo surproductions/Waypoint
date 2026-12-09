@@ -603,10 +603,10 @@ private struct StayEditor: View {
                         Toggle(stay.kind == .flight ? "Refundable until" : "Free cancellation until", isOn: $hasCancel)
                         if hasCancel { DatePicker("Cancel by", selection: $cancelDate, displayedComponents: .date) }
                         Link(destination: URL(string: "https://www.expedia.com/trips")!) {
-                            Label("Manage or cancel on Expedia", systemImage: "arrow.up.right.square")
+                            Label("Manage or cancel on Expedia", systemImage: "arrow.up.right")
                         }
                         if stay.kind == .flight, let u = URL(string: stay.link), !stay.link.isEmpty {
-                            Link(destination: u) { Label("Open the booking page", systemImage: "arrow.up.right.square") }
+                            Link(destination: u) { Label("Open the booking page", systemImage: "arrow.up.right") }
                         }
                     }
                 }
@@ -674,8 +674,7 @@ struct InAppBrowser: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).frame(width: 36, height: 36)
-                        .background(Theme.sunken, in: Circle())
+                    CloseCircle()
                 }
                 .accessibilityLabel("Close")
                 Spacer(minLength: 0)

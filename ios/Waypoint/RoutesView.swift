@@ -172,6 +172,7 @@ struct RoutesView: View {
                             Button { withAnimation(.wpSpring) { stops = Set(0...v) } } label: {
                                 Text(["Nonstop", "1", "2", "3+"][v]).font(.subheadline.weight(.semibold))
                                     .lineLimit(1).minimumScaleFactor(0.8)
+                                    .padding(.horizontal, 10)
                                     .frame(maxWidth: .infinity).frame(height: 44)
                                     .foregroundStyle(on ? Color.primary : Theme.ink2)
                                     .background { if on { RoundedRectangle(cornerRadius: 8).fill(Theme.segment).shadow(color: .black.opacity(0.08), radius: 2, y: 1) } }

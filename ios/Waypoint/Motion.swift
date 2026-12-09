@@ -275,6 +275,7 @@ struct EmptyState: View {
             if let action {
                 Button(action: run) {
                     Text(action).font(.headline).foregroundStyle(.white)
+                        .padding(.horizontal, 16)
                         .frame(maxWidth: .infinity).frame(height: 50)
                         .background(Color.accentColor, in: .rect(cornerRadius: 12))
                 }

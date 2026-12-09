@@ -34,40 +34,49 @@ struct MyMapView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            // The same header as Routes, Flights and Requests: title, a grey line, the Ask bubble (and ⋯) on the right.
+            HeroScreen {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("My map").font(.system(size: 30, weight: .semibold))
+                        Text("Places you've been").font(.subheadline).foregroundStyle(Theme.ink2)
+                    }
+                    Spacer()
+                    HStack(spacing: 2) {
+                        AskButton()
+                        HeaderMore(title: "Map") {[
+                            WPAction("Explore trending places", icon: "sparkles") { mapPage = .explore },
+                            WPAction("Saved trips", icon: "bookmark") { mapPage = .saved },
+                        ]}
+                    }
+                }
+                .padding(.top, 8)
+            } content: {
                 VStack(alignment: .leading, spacing: 16) {
                     map
                     if let sel = selectedPlace {
-                        HStack {
+                        HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(sel.city).font(.headline)
                                 Text("\(sel.code) · \(countryName(sel.country))\(milesText(sel))").font(.subheadline).foregroundStyle(.secondary)
                             }
-                            Spacer()
-                            Button { selected = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            Spacer(minLength: 0)
+                            Button { selected = nil } label: {
+                                CloseCircle()
+                            }
+                            .accessibilityLabel("Close")
                         }
-                        .padding(14).background(Theme.card, in: .rect(cornerRadius: 18))
+                        .padding(.horizontal, 16).padding(.vertical, 14)
+                        .background(Theme.card, in: .rect(cornerRadius: 18))
                     }
                     stats
                     addBox
                     if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
                     list
                 }
-                .padding(16)
             }
-            .dockFollowsScroll()
-            .screen()
+            .toolbar(.hidden, for: .navigationBar)
             .keyboardDone()
-            .navigationTitle("My map")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { AskButton(onBlue: false) }.sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .topBarTrailing) {
-                    WPMenu(actions: {[
-                        WPAction("Explore trending places", icon: "sparkles") { mapPage = .explore },
-                        WPAction("Saved trips", icon: "bookmark") { mapPage = .saved },
-                    ]}) { Image(systemName: "ellipsis") }
-                }.sharedBackgroundVisibility(.hidden)
-            }
             .task { await load() }
             .refreshable { await load() }
             .onChange(of: homeCode) { _, _ in Task { await loadHome() } }
@@ -122,7 +131,8 @@ struct MyMapView: View {
             stat("\(places.count)", "Places")
             stat("\(countries.count)", "Countries")
             if let home, let far = places.max(by: { miles(home.coordinate, $0.coordinate) < miles(home.coordinate, $1.coordinate) }) {
-                stat("\(Int(miles(home.coordinate, far.coordinate)).formatted()) mi", "Farthest: \(far.city)")
+                // The city when it fits ("Farthest: Lima"), else its airport code ("Farthest: JNB"): never cut off.
+                stat("\(Int(miles(home.coordinate, far.coordinate)).formatted()) mi", "Farthest: \(far.city)", short: "Farthest: \(far.code)")
             } else {
                 Button { homeDraft = homeCode; editingHome = true } label: { stat(homeCode.isEmpty ? "Set" : homeCode, "Home airport") }
                     .buttonStyle(.plain)
@@ -130,12 +140,19 @@ struct MyMapView: View {
         }
     }
 
-    private func stat(_ big: String, _ small: String) -> some View {
+    /// One stat tile, with room between the words and its edges. `short` replaces the line when it wouldn't fit.
+    private func stat(_ big: String, _ small: String, short: String? = nil) -> some View {
         VStack(spacing: 2) {
             Text(big).font(.title3.weight(.bold)).lineLimit(1).minimumScaleFactor(0.7)
-            Text(small).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            ViewThatFits(in: .horizontal) {
+                Text(small).fixedSize()
+                if let short { Text(short).fixedSize() }
+                Text(short ?? small).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .font(.caption).foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 12)
+        .padding(.horizontal, 12).padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
         .background(Theme.card, in: .rect(cornerRadius: 18))
     }
 

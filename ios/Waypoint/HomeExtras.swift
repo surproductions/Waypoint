@@ -150,7 +150,7 @@ struct OptionMenu: View {
         if plan.options.count > 1 {
             a.append(.divider)
             if index > 0 {
-                a.append(WPAction("Make first choice", icon: "star") { Task { await move(to: 0) } })
+                a.append(WPAction("Make first choice", icon: "arrow.up.to.line") { Task { await move(to: 0) } })
                 a.append(WPAction("Move up", icon: "arrow.up") { Task { await move(to: index - 1) } })
             }
             if index < plan.options.count - 1 {
@@ -486,6 +486,7 @@ struct SelectDeleteSheet: View {
             .safeAreaInset(edge: .bottom) {
                 Button { confirm = true } label: {
                     Text(picked.isEmpty ? "Pick what to delete" : "Delete \(picked.count)").font(.body.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 16)
                         .frame(maxWidth: .infinity).frame(height: 50)
                         .background(picked.isEmpty ? Color.secondary.opacity(0.4) : Theme.bad, in: .rect(cornerRadius: 14, style: .continuous))
                 }
@@ -662,7 +663,7 @@ struct FlightExtras: View {
                         a.append(WPAction(flown ? "In My flights" : "I flew this", icon: "checkmark.seal") { Task { await flew() } })
                         if onAdd != nil { a.append(WPAction("Remind me (calendar)", icon: "calendar.badge.plus") { remind() }) }
                         if let seatMap { a.append(WPAction("See the seat map", icon: "square.grid.3x3", run: seatMap)) }
-                        a.append(WPAction("Check the ticket price (paid fare)", icon: "dollarsign.circle") { Task { await checkPrice() } })
+                        a.append(WPAction("Check the ticket price (paid fare)", icon: "ticket") { Task { await checkPrice() } })
                     } else {
                         a.append(WPAction("Remind me (calendar)", icon: "calendar.badge.plus") { remind() })
                     }
@@ -690,6 +691,7 @@ struct FlightExtras: View {
             Text(t).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
         }
         .foregroundStyle(on ? Color.white : Color.primary)
+        .padding(.horizontal, 8)
         .frame(maxWidth: .infinity).frame(height: 56)
         .background(on ? Color.accentColor : Theme.sunken, in: .rect(cornerRadius: 12))
         .contentShape(.rect)

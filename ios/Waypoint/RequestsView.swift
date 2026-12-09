@@ -158,7 +158,7 @@ private struct RequestCard: View {
                                 Text(chip.value).font(.headline.monospacedDigit())
                                 Text(chip.label).font(.caption2).foregroundStyle(.secondary)
                             }
-                            .frame(minWidth: 54).padding(.vertical, 6)
+                            .padding(.horizontal, 10).frame(minWidth: 54).padding(.vertical, 6)
                             .background(Theme.background, in: .rect(cornerRadius: 10))
                         }
                     }
