@@ -244,6 +244,7 @@ struct CommuteCard: View {
                 } label: {
                     Text("Every flight \(day.label == "Today" ? "today" : day.label == "Tomorrow" ? "tomorrow" : "on \(day.label)")")
                         .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.wp)
             }
@@ -449,7 +450,7 @@ struct CommutesPanel: View {
                         .accessibilityLabel("Remove \(c.from) to \(c.to)")
                 }
             }
-            Button { adding = true } label: { Label("Add a commute", systemImage: "plus") }.buttonStyle(.wp)
+            Button { adding = true } label: { Label("Add a commute", systemImage: "plus").frame(maxWidth: .infinity) }.buttonStyle(.wp)
         }
         .task { await store.load() }
         .sheet(item: $editing) { c in CommuteEditor(start: c, isNew: false) { await store.upsert($0) } }
@@ -531,6 +532,7 @@ struct OvernightCard: View {
                     if let message { Text(message).font(.footnote).foregroundStyle(Theme.ink2) }
                     Button { openHotels() } label: {
                         Label("Hotels near \(from) tonight", systemImage: "bed.double.fill").font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.wp)
                     Text("Adding a flight keeps your other plans. Hotels open on Expedia.").font(.caption).foregroundStyle(.secondary)

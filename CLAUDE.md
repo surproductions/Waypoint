@@ -771,7 +771,8 @@ iPhone (often saved to the Home Screen).
   (MovableOptionRow canLead/onLead); swipe left = Remove (asks).
   HomeToday.swift: Commute + Commutes (GET/PUT /api/prefs commutes, 5-min reload), CommuteCard (next 3 nonstops for the
   commute's next day: maxStops 0, wp.homeAirline, after, hideDeparted today; 30-min memory; "Every flight …" → Routes),
-  CommuteEditor, CommutesPanel (Settings → Commutes), Routes' "Save as a commute"; OvernightCard (trip day after 3 PM,
+  CommuteEditor, CommutesPanel (Settings → Commutes), Routes' "Save ATL → LAX as a commute" (a full-width row after the results,
+  saying what it does; "… is one of your commutes" + its days once saved); OvernightCard (trip day after 3 PM,
   last flights leaving within 2 h: tomorrow's flights, "Add as Plan X" appends an option, "Hotels near CODE tonight" →
   Expedia); BagCheckNote ("Carry-on only?" for trips within 3 days with backups or a connection under 60 min; "Got it" →
   wp.bagTipSeen: "backups" once for all trips, "conn:<trip>" per trip); Packing (tips from /api/trip-weather at the
@@ -808,6 +809,11 @@ iPhone (often saved to the Home Screen).
   buttons). When words may not fit, pick shorter words (ViewThatFits: My map's "Farthest: Johannesburg" → "Farthest: JNB",
   Home's chips "Find routes" / "Get me home" → "Routes" / "Get home") or wrap to two lines (NowStrip), not "…" or a
   squeezed edge; the survey's 0–10 scale is a 6-column grid.
+  No lone button pushed to one side (Dec 2026, the user's Routes screenshot): a button alone in a card or under a list
+  spans the full width (commute card's "Every flight today", "Add a commute", "Hotels near … tonight", Plan B's "Find
+  other flights", Help's links as rows with the arrow on the right); two buttons share the row at equal widths, or sit
+  one above the other when their words don't fit (ViewThatFits: the paid ticket price's Open Google Flights / Alert me
+  if it drops). A header with a trailing action (title left, button right) is fine.
 - Paid so far (Dec 2026): what a trip's booked stays (status booked = bought) add up to, by kind (Hotel / Rental car /
   Flights), plus chosen-not-booked as "Plus $N chosen … in all" and a note for bookings without a price. Website
   stayTotals + StayTotal (TripStaysSheet, SharedStays, printTrip's .pt-paid table and the "Paid so far" summary cell);

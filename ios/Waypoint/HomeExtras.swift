@@ -210,6 +210,7 @@ struct PlanBBox: View {
                         Button { app.openRoute = ["from": at ?? plan.options.first?.segments.first?.dep ?? "", "to": last]; app.tab = .routes } label: {
                             Label("Find other flights \(at ?? plan.options.first?.segments.first?.dep ?? "") → \(last)", systemImage: "magnifyingglass")
                                 .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.wp)
                     }
@@ -767,14 +768,25 @@ struct FlightExtras: View {
             }
             if let cheap { Text("Cheapest paid ticket that day: $\(Int(cheap))").font(.footnote).foregroundStyle(.secondary) }
             Text("What a regular ticket costs on Google Flights, not your non-rev cost.").font(.caption).foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                if let l = p["link"] as? String, let u = URL(string: l) {
-                    Button("Open Google Flights") { UIApplication.shared.open(u) }.buttonStyle(.wp)
-                }
-                Button(watching ? "Watching the price" : "Alert me if it drops") { Task { await watchPrice(mine ?? cheap) } }
-                    .buttonStyle(.wp).disabled(watching)
+            // Two equal buttons across the card, or one above the other when their words don't fit side by side.
+            let link = (p["link"] as? String).flatMap { URL(string: $0) }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { priceButtons(link, last: mine ?? cheap) }
+                VStack(spacing: 8) { priceButtons(link, last: mine ?? cheap) }
             }
+            .padding(.top, 4)
         }
+    }
+
+    @ViewBuilder private func priceButtons(_ link: URL?, last: Double?) -> some View {
+        if let link {
+            Button { UIApplication.shared.open(link) } label: { Text("Open Google Flights").frame(maxWidth: .infinity) }
+                .buttonStyle(.wp)
+        }
+        Button { Task { await watchPrice(last) } } label: {
+            Text(watching ? "Watching the price" : "Alert me if it drops").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.wp).disabled(watching)
     }
 
     private func watchPrice(_ last: Double?) async {

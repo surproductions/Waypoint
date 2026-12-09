@@ -83,6 +83,7 @@ struct RoutesView: View {
                         if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad).padding(.horizontal, 4) }
                         results
                         backResults
+                        if !outs.isEmpty { commuteRow }
                     }
                     }
                     // The old view goes at once and the new one fades up quickly (no slow cross-fade of two pages).
@@ -344,7 +345,6 @@ struct RoutesView: View {
                 Text("No flights found for that day with these stops. Try allowing more stops, another airline, or another day.")
                     .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
             } else {
-                commuteButton
                 if StandbyDayChart.worthShowing(list) { StandbyDayChart(list: list) }
                 Text("\(list.count) WAY\(list.count == 1 ? "" : "S") · TAP FOR DETAILS, HOLD TO ADD TO HOME")
                     .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4)
@@ -365,20 +365,37 @@ struct RoutesView: View {
         }
     }
 
-    /// Save the route searched as a commute (Home then shows its next flights on the days chosen), or edit it.
-    @ViewBuilder private var commuteButton: some View {
+    /// Save the route searched as a commute (Home then shows its next nonstops on the days chosen), or change it.
+    /// A full-width row after the results that says what it does (Dec 2026: the lone button beside the form looked
+    /// like it was floating).
+    @ViewBuilder private var commuteRow: some View {
         if searchedFrom.count == 3, searchedTo.count == 3 {
             let saved = commutes.matching(from: searchedFrom, to: searchedTo)
-            HStack {
-                Spacer()
-                Button {
-                    commuteDraft = saved ?? Commute(from: searchedFrom, to: searchedTo, days: [1, 2, 3, 4, 5])
-                } label: {
-                    Label(saved == nil ? "Save as a commute" : "Your commute · edit", systemImage: saved == nil ? "star" : "star.fill")
-                        .font(.subheadline.weight(.semibold))
+            Button {
+                commuteDraft = saved ?? Commute(from: searchedFrom, to: searchedTo, days: [1, 2, 3, 4, 5])
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: saved == nil ? "star" : "star.fill")
+                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.accentColor)
+                        .frame(width: 36, height: 36).background(Color.accentColor.opacity(0.12), in: .rect(cornerRadius: 10))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(saved == nil ? "Save \(searchedFrom) → \(searchedTo) as a commute" : "\(searchedFrom) → \(searchedTo) is one of your commutes")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                        Text(saved.map { "\($0.daysText) · tap to change" } ?? "Home then shows its next nonstops on the days you pick")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.leading)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                 }
-                .buttonStyle(.wp)
+                .padding(.horizontal, 16).padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.card, in: .rect(cornerRadius: 20))
+                .shadow(color: Theme.shadow, radius: 10, y: 4)
+                .contentShape(.rect)
             }
+            .buttonStyle(PressStyle(scale: 0.98))
+            .padding(.top, 4)
         }
     }
 

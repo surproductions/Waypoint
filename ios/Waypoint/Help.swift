@@ -292,8 +292,15 @@ struct HelpArticleView: View {
                 if !links.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(links, id: \.self) { g in
-                            Button { onGo(g[1]) } label: { Label(g[0], systemImage: "arrow.up.right") }
-                                .buttonStyle(.wp)
+                            Button { onGo(g[1]) } label: {
+                                HStack(spacing: 8) {
+                                    Text(g[0]).multilineTextAlignment(.leading)
+                                    Spacer(minLength: 8)
+                                    Image(systemName: "arrow.up.right")
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.wp)
                         }
                     }
                     .padding(.top, 4)
