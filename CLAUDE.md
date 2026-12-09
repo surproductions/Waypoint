@@ -629,7 +629,11 @@ iPhone (often saved to the Home Screen).
   and uploads Waypoint-unsigned.ipa, also published as a plain download: release ios-latest (main) or
   ios-preview (other branches) .../releases/download/<tag>/Waypoint-unsigned.ipa (unsigned until the
   Apple Developer account exists). Can't be built
-  in this Linux container: push the branch and read the Actions run.
+  in this Linux container: push the branch and read the Actions run. One build per branch at a time (concurrency
+  group: a newer run cancels an older one). When GitHub has no Apple-chip Mac free (the job fails after ~15 min with
+  "not acquired by Runner … capacity constraints"), run the workflow by hand on an Intel Mac (same macOS 26 and
+  Xcode 26): gh api -X POST repos/surproductions/Waypoint/actions/workflows/ios.yml/dispatches -f ref=<branch>
+  -f 'inputs[runner]=macos-26-intel'.
 - Native screens mirror the website's look and data (Components.swift: Pill, GateChip, RouteArc with
   PlaneShape, FlightCard = FlightHero/PlanFlightCard, WaypointMark, Panel; FlightKit.swift: FlightStatus =
   flightStatus, timeColor = timeTone, Odds = legOdds incl. holidays, LoadsFeed, Lounges, TripWx, inbox).

@@ -6,11 +6,24 @@ on:
   push:
     paths: ['ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Which Mac builds it (macos-26-intel when GitHub has no Apple-chip Mac free)
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
 permissions:
   contents: write
+# One build per branch at a time: a newer one cancels an older one, so an old .ipa never replaces a newer one.
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-26
+    # Pushes use an Apple-chip Mac. When GitHub has none free (the job fails with "not acquired by Runner …
+    # capacity constraints"), run this workflow by hand with runner macos-26-intel: an Intel Mac with the same
+    # macOS 26 and Xcode 26, which still builds the app for iPhones.
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
