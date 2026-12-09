@@ -55,6 +55,7 @@ struct MyMapView: View {
                 }
                 .padding(16)
             }
+            .dockFollowsScroll()
             .screen()
             .keyboardDone()
             .navigationTitle("My map")

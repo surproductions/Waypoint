@@ -198,6 +198,7 @@ struct FlightDetailView: View {
             .padding(16)
             .frame(maxWidth: .infinity)
         }
+        .dockFollowsScroll()
         .screen()
         .navigationTitle(ref.flight)
         .navigationBarTitleDisplayMode(.inline)

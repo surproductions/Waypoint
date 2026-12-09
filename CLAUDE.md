@@ -116,7 +116,9 @@ iPhone (often saved to the Home Screen).
   24 h before the next first-choice flight until it lands, on every tab except Home).
   App clean-up (Dec 2026, from the user's screenshots): Home's content is a plain VStack (not Lazy) with a spacer at
   the end, so the last card scrolls clear of the dock; the dock and flight bar hide while the keyboard is up (MainView
-  keyboardUp), HeroScreen paints the page colour under the clock so scrolled titles don't hit the status bar. The
+  keyboardUp), and tuck away while scrolling down, back on scrolling up or near the top (dockFollowsScroll in
+  Screen.swift on HeroScreen, My map and the flight screen → environment dockScroll → MainView scrolledAway; the bottom room
+  stays so the end of a page never jumps), HeroScreen paints the page colour under the clock so scrolled titles don't hit the status bar. The
   flight screen's card ends with two main buttons side by side, "Check loads" (filled blue) and "Add to trips" (blue
   tint + edge, "In your trips" with a tick once added; the app's name for adding a flight to Home, also in Routes'
   hold menu), then one row of chips (FlightExtras: Lock Screen, Alert me, Remind me, More menu = I flew this, seat

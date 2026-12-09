@@ -47,6 +47,7 @@ struct HeroScreen<Hero: View, Content: View>: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .dockFollowsScroll()
         // A page-coloured strip under the clock, so scrolled content never runs into the status bar.
         .safeAreaInset(edge: .top, spacing: 0) {
             Color.clear.frame(height: 0).background(Theme.background)
@@ -56,6 +57,38 @@ struct HeroScreen<Hero: View, Content: View>: View {
         .containerBackground(Theme.background, for: .navigation)
         .toolbarBackground(.hidden, for: .navigationBar)
     }
+}
+
+/// Scrolling down tucks the dock and flight bar away so the whole page shows; scrolling up (or reaching the top)
+/// brings them back. MainView sets the action; screens outside the tabs get a no-op.
+struct DockScrollKey: EnvironmentKey { static let defaultValue: (Bool) -> Void = { _ in } }
+extension EnvironmentValues {
+    var dockScroll: (Bool) -> Void {
+        get { self[DockScrollKey.self] }
+        set { self[DockScrollKey.self] = newValue }
+    }
+}
+
+private struct DockFollowsScroll: ViewModifier {
+    @Environment(\.dockScroll) private var report
+    @State private var turn: CGFloat = 0 // where the current scroll direction began
+
+    func body(content: Content) -> some View {
+        content.onScrollGeometryChange(for: CGFloat.self) { g in g.contentOffset.y + g.contentInsets.top } action: { old, y in
+            if y < 30 { report(false); turn = y; return }
+            if y > old {
+                if turn > y { turn = old } // changed direction: start counting again
+                if y - turn > 24 { report(true) }
+            } else if y < old {
+                if turn < y { turn = old }
+                if turn - y > 24 { report(false) }
+            }
+        }
+    }
+}
+
+extension View {
+    func dockFollowsScroll() -> some View { modifier(DockFollowsScroll()) }
 }
 
 /// Buttons and cards shrink a little while pressed, then spring back.

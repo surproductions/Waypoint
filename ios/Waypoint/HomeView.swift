@@ -7,6 +7,8 @@ struct MainView: View {
     @State private var askNotifications = false
     /// The dock and flight bar step aside while the keyboard is up, so they never sit on top of a search box.
     @State private var keyboardUp = false
+    /// Tucked away while scrolling down (dockFollowsScroll in Screen.swift), back when scrolling up.
+    @State private var scrolledAway = false
 
     /// The flight bar shows from 24 h before Home's next first-choice flight until it lands, on every tab but Home.
     private var barSeg: Segment? {
@@ -30,9 +32,14 @@ struct MainView: View {
         // The Departure dock (the website's tab bar) instead of the system one: room for it under every screen,
         // the dock itself stays at the bottom (the keyboard covers it rather than pushing it up).
         .background(TabBarHider())
+        .environment(\.dockScroll) { away in
+            guard away != scrolledAway else { return }
+            withAnimation(.wpSpring) { scrolledAway = away }
+        }
+        .onChange(of: app.tab) { _, _ in withAnimation(.wpSpring) { scrolledAway = false } }
         .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: keyboardUp ? 0 : barSeg == nil ? 66 : 124) }
         .overlay(alignment: .bottom) {
-            if !app.hideDock && !keyboardUp {
+            if !app.hideDock && !keyboardUp && !scrolledAway {
                 VStack(spacing: 8) {
                     if let s = barSeg {
                         DockFlightBar(seg: s) { app.openFlight = s.ref; app.tab = .flights }
