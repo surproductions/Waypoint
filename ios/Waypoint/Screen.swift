@@ -87,10 +87,14 @@ private struct DockFollowsScroll: ViewModifier {
                 if turn - y > 24 { report(false) }
             }
         }
+        // Opening another page, or going back, always brings the dock back (the next page starts at its top).
+        .onDisappear { report(false) }
     }
 }
 
 extension View {
+    /// Put this on the ScrollView of every page shown above the dock (HeroScreen already has it). Sheets and
+    /// full-screen covers don't need it: they cover the dock.
     func dockFollowsScroll() -> some View { modifier(DockFollowsScroll()) }
 }
 
@@ -126,6 +130,11 @@ extension View {
 enum Haptic {
     @MainActor static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
     @MainActor static func removed() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+    /// The tick for switches (ModeSwitch, Stops). One generator, kept ready: a new one per tap made the first taps
+    /// after opening the app wait for the haptic engine.
+    @MainActor private static let selector = UISelectionFeedbackGenerator()
+    @MainActor static func select() { selector.selectionChanged(); selector.prepare() }
+    @MainActor static func warmUp() { selector.prepare() }
 }
 
 /// The plain icons at the top of a screen (Ask Waypoint, the bell, ⋯): one size, weight and colour on every screen
@@ -212,26 +221,46 @@ struct AskButton: View {
 struct ModeSwitch: View {
     let items: [(id: String, label: String)]
     let selected: String
+    /// Segment height: 36, or 44 beside a 50 pt box (Routes' Stops beside Date).
+    var height: CGFloat = 36
+    /// Equal segments (false), or each as wide as its words need with the spare room shared out (true: labels of
+    /// very different lengths, like Nonstop / 1 / 2 / 3+).
+    var fit = false
     let pick: (String) -> Void
     @Namespace private var pill
+    /// Where the white segment is. It moves the moment a choice is tapped, in its own quick animation, so it never
+    /// waits for the page under the switch (which is built without an animation: see swapIn()).
+    @State private var shown: String
+
+    init(items: [(id: String, label: String)], selected: String, height: CGFloat = 36, fit: Bool = false,
+         pick: @escaping (String) -> Void) {
+        self.items = items
+        self.selected = selected
+        self.height = height
+        self.fit = fit
+        self.pick = pick
+        _shown = State(initialValue: selected)
+    }
 
     /// The website's segmented switch (Dec 2026 look): the full width of the panels under it, a grey track, and one
     /// white segment that slides to the chosen item.
     var body: some View {
-        HStack(spacing: 0) {
+        let layout = fit ? AnyLayout(FitSegments()) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
             ForEach(items, id: \.id) { item in
                 Button {
-                    guard item.id != selected else { return }
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    withAnimation(.wpSpring) { pick(item.id) }
+                    guard item.id != shown else { return }
+                    Haptic.select()
+                    withAnimation(.wpSnappy) { shown = item.id }
+                    pick(item.id)
                 } label: {
                     Text(item.label).font(.subheadline.weight(.semibold))
                         .lineLimit(1).minimumScaleFactor(0.75)
                         .padding(.horizontal, 8)
-                        .frame(maxWidth: .infinity).frame(height: 36)
-                        .foregroundStyle(item.id == selected ? Color.primary : Theme.ink2)
+                        .frame(maxWidth: .infinity).frame(height: height)
+                        .foregroundStyle(item.id == shown ? Color.primary : Theme.ink2)
                         .background {
-                            if item.id == selected {
+                            if item.id == shown {
                                 RoundedRectangle(cornerRadius: 8).fill(Theme.segment)
                                     .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
                                     .matchedGeometryEffect(id: "pill", in: pill)
@@ -242,10 +271,39 @@ struct ModeSwitch: View {
                 .buttonStyle(PressStyle(scale: 0.96))
             }
         }
-        .animation(.wpSpring, value: selected)
         .padding(3)
         .background(Theme.sunken, in: .rect(cornerRadius: 10))
         .frame(maxWidth: .infinity)
+        // The screen changed it (a link, "Find flights" from Anywhere…): slide there too.
+        .onChange(of: selected) { _, s in
+            if s != shown { withAnimation(.wpSnappy) { shown = s } }
+        }
+        .onAppear { Haptic.warmUp() }
+    }
+}
+
+/// Segments side by side, each at least as wide as its label needs (words + their padding), with the spare room
+/// shared out evenly; only when even that doesn't fit do they all shrink in proportion. A long label ("Nonstop")
+/// can't squeeze the short ones ("1", "2", "3+") down to nothing, as flexible frames in an HStack did.
+struct FitSegments: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let ideal = sizes.reduce(0) { $0 + $1.width }
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? ideal
+        return CGSize(width: width, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let ideals = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let total = ideals.reduce(0, +)
+        let spare = bounds.width - total
+        var x = bounds.minX
+        for (i, view) in subviews.enumerated() {
+            let w = spare >= 0 ? ideals[i] + spare / CGFloat(subviews.count) : bounds.width * ideals[i] / max(total, 1)
+            view.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: w, height: bounds.height))
+            x += w
+        }
     }
 }
 
@@ -287,7 +345,7 @@ struct WPSegmented<T: Hashable>: View {
     var body: some View {
         ModeSwitch(items: items.enumerated().map { (id: String($0.offset), label: $0.element.1) },
                    selected: String(items.firstIndex { $0.0 == selection } ?? 0)) { id in
-            if let i = Int(id), items.indices.contains(i) { selection = items[i].0 }
+            if let i = Int(id), items.indices.contains(i) { withAnimation(.wpQuick) { selection = items[i].0 } }
         }
     }
 }
@@ -329,11 +387,24 @@ extension View {
 extension Animation {
     /// The app's one spring: quick, smooth and without a wobble (the website's --spring).
     static let wpSpring = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    /// Switches (the sliding white segment, Stops): quicker than wpSpring, still no wobble.
+    static let wpSnappy = Animation.spring(response: 0.28, dampingFraction: 0.9)
+    /// What changes under a switch: a short fade.
+    static let wpQuick = Animation.easeOut(duration: 0.18)
 }
 
-extension AnyTransition {
-    /// Content that changes under a switch: fades and rises in, fades out.
-    static let wpSwap = AnyTransition.asymmetric(
-        insertion: .opacity.combined(with: .offset(y: 14)).combined(with: .scale(scale: 0.98, anchor: .top)),
-        removal: .opacity)
+/// The page under a switch: the old one goes at once (no cross-fade of two whole pages), the new one fades up
+/// quickly by itself. Use as .swapIn().id(mode): the id has to come after it, so every mode gets a fresh fade.
+private struct SwapIn: ViewModifier {
+    @State private var on = false
+    func body(content: Content) -> some View {
+        content
+            .opacity(on ? 1 : 0)
+            .offset(y: on ? 0 : 6)
+            .onAppear { withAnimation(.wpQuick) { on = true } }
+    }
+}
+
+extension View {
+    func swapIn() -> some View { modifier(SwapIn()) }
 }

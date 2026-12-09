@@ -39,8 +39,8 @@ struct FlightsView: View {
                         default: lookupPanel
                         }
                     }
+                    .swapIn()
                     .id(mode)
-                    .transition(.wpSwap)
                 }
             }
             .keyboardDone(mode == "flight" ? "Find flight" : nil) { lookUp() }

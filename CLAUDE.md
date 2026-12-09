@@ -117,8 +117,10 @@ iPhone (often saved to the Home Screen).
   App clean-up (Dec 2026, from the user's screenshots): Home's content is a plain VStack (not Lazy) with a spacer at
   the end, so the last card scrolls clear of the dock; the dock and flight bar hide while the keyboard is up (MainView
   keyboardUp), and tuck away while scrolling down, back on scrolling up or near the top (dockFollowsScroll in
-  Screen.swift on HeroScreen, My map and the flight screen → environment dockScroll → MainView scrolledAway; the bottom room
-  stays so the end of a page never jumps), HeroScreen paints the page colour under the clock so scrolled titles don't hit the status bar. The
+  Screen.swift → environment dockScroll → MainView scrolledAway; the bottom room stays so the end of a page never jumps).
+  Every page shown above the dock needs it: HeroScreen has it (all tab pages, My map, Settings), and so do the flight
+  screen, Map → Explore and Saved trips; put .dockFollowsScroll() on the ScrollView of any new pushed page (sheets and
+  covers don't need it). Leaving a page (push or back) brings the dock back (onDisappear), HeroScreen paints the page colour under the clock so scrolled titles don't hit the status bar. The
   flight screen's card ends with two main buttons side by side, "Check loads" (filled blue) and "Add to trips" (blue
   tint + edge, "In your trips" with a tick once added; the app's name for adding a flight to Home, also in Routes'
   hold menu), then one row of chips (FlightExtras: Lock Screen, Alert me, Remind me, More menu = I flew this, seat
@@ -900,8 +902,14 @@ iPhone (often saved to the Home Screen).
   Settings → More settings (Face ID/passkeys can't work in the app, admin tools).
 - App feel (Nov 2026, from the user's screenshots): tab order Home, Routes, Flights, Map, Requests (like the website).
   Chip rows inside panels wrap (FlowLayout) instead of scrolling off the edge. Motion: one spring (Animation.wpSpring,
-  response 0.42, damping 0.86) everywhere; ModeSwitch slides one blue pill between choices (matchedGeometryEffect) with a
-  selection tick, and the view under a switch swaps with AnyTransition.wpSwap (fade + rise). The profile menu drops down
+  response 0.42, damping 0.86) for most things. Switches are quicker (Dec 2026, the user found the first taps after opening
+  the app slow): ModeSwitch keeps its own `shown`, so the white segment (matchedGeometryEffect) slides at once with
+  Animation.wpSnappy (response 0.28, damping 0.9) and a tick from one prepared generator (Haptic.select / warmUp); pick()
+  runs without an animation, and the page under the switch uses .swapIn().id(mode) (the old page goes at once, the new
+  one fades up in 0.18 s, Animation.wpQuick) instead of cross-fading two whole pages. WPSegmented applies its value with
+  wpQuick (rolling numbers). ModeSwitch(height:, fit:): fit = FitSegments layout (each segment as wide as its words need,
+  spare room shared evenly), used by Routes' Stops (Nonstop / 1 / 2 / 3+, height 44 beside the 50 pt Date box); Date and
+  Stops sit side by side when both fit (ViewThatFits, the date box as wide as its date), else one above the other. The profile menu drops down
   from the top (HomeView overlay, ProfileSheet with onClose; dim backdrop or swipe up closes; tab bar hidden while open).
 - Notifications in the app: NotificationPrompt shows once after sign-in (wp.notifyAsked) before iPhone's
   own question; profile picture → Notifications (NotificationSettingsView): on/off for this iPhone (off =

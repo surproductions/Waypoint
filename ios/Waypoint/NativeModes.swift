@@ -493,14 +493,18 @@ struct MyFlightsView: View {
             }
             if !flown.isEmpty {
                 ModeSwitch(items: [("flights", "Flights"), ("places", "Places"), ("aircraft", "Aircraft"), ("year", "Year")], selected: view) { v in
-                    withAnimation(.wpSpring) { view = v }
+                    view = v
                 }
-                switch view {
-                case "places": places
-                case "aircraft": aircraft
-                case "year": yearView
-                default: ForEach(sorted.map { id($0) }, id: \.self) { k in if let d = flown.first(where: { id($0) == k }) { flightRow(d) } }
+                VStack(alignment: .leading, spacing: 16) {
+                    switch view {
+                    case "places": places
+                    case "aircraft": aircraft
+                    case "year": yearView
+                    default: ForEach(sorted.map { id($0) }, id: \.self) { k in if let d = flown.first(where: { id($0) == k }) { flightRow(d) } }
+                    }
                 }
+                .swapIn()
+                .id(view)
             }
         }
         .task { await load() }

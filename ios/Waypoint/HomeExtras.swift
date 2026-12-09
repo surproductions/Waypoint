@@ -850,16 +850,21 @@ struct ExploreNativeView: View {
                 if data == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
                 let block = (data?[tab] as? [String: Any]) ?? [:]
                 let list = (block["list"] as? [[String: Any]]) ?? []
-                if let src = block["source"] as? String { Text(src).font(.footnote).foregroundStyle(.secondary) }
-                ForEach(Array(list.enumerated()), id: \.offset) { i, p in
-                    Button { open = p } label: { card(p, i + 1) }.buttonStyle(PressStyle(scale: 0.98))
+                VStack(alignment: .leading, spacing: 14) {
+                    if let src = block["source"] as? String { Text(src).font(.footnote).foregroundStyle(.secondary) }
+                    ForEach(Array(list.enumerated()), id: \.offset) { i, p in
+                        Button { open = p } label: { card(p, i + 1) }.buttonStyle(PressStyle(scale: 0.98))
+                    }
                 }
+                .swapIn()
+                .id(tab)
                 if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
                 Text("Nobody publishes current visitor numbers, so trending measures travel interest (most-read travel guides). Photos and text from Wikipedia (CC BY-SA).")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(16)
         }
+        .dockFollowsScroll()
         .screen()
         .navigationTitle("Explore")
         .navigationBarTitleDisplayMode(.inline)
@@ -948,6 +953,7 @@ struct SavedTripsView: View {
             }
             .padding(16)
         }
+        .dockFollowsScroll()
         .screen()
         .navigationTitle("Saved trips")
         .navigationBarTitleDisplayMode(.inline)

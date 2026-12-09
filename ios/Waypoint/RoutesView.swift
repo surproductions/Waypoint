@@ -71,7 +71,7 @@ struct RoutesView: View {
                     case "anywhere":
                         AnywhereView { f, t, d in
                             from = f; to = t; date = d; stops = [0]; roundTrip = false
-                            withAnimation(.wpSpring) { mode = "routes" }
+                            mode = "routes"
                             Task { await search() }
                         }
                     case "cost": CostView(request: costLegs)
@@ -85,8 +85,9 @@ struct RoutesView: View {
                         backResults
                     }
                     }
+                    // The old view goes at once and the new one fades up quickly (no slow cross-fade of two pages).
+                    .swapIn()
                     .id(mode)
-                    .transition(.wpSwap)
                 }
             }
             .keyboardDone(mode == "routes" ? "Search" : nil) { Task { await search() } }
@@ -116,7 +117,7 @@ struct RoutesView: View {
         guard let r, !r.isEmpty else { return }
         app.costRequest = nil
         costLegs = r; path = []
-        withAnimation(.wpSpring) { mode = "cost" }
+        mode = "cost"
     }
 
     /// A route handed over by Ask Waypoint ("Find flights"), Home ("Get me home", a commute, Plan B): fill it in and
@@ -136,6 +137,30 @@ struct RoutesView: View {
 
     // MARK: form
 
+    private var dateField: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Date").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            DatePicker("Date", selection: $date, displayedComponents: .date)
+                .labelsHidden().datePickerStyle(.compact)
+                .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                .padding(.horizontal, 8)
+                .background(Theme.card, in: .rect(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+        }
+    }
+
+    /// The same switch as everywhere else (sliding white segment), sized so "Nonstop" never squeezes "1", "2", "3+".
+    private var stopsField: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Stops").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            ModeSwitch(items: [("0", "Nonstop"), ("1", "1"), ("2", "2"), ("3", "3+")],
+                       selected: String(stops.max() ?? 0), height: 44, fit: true) { v in
+                withAnimation(.wpSnappy) { stops = Set(0...(Int(v) ?? 0)) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
     /// The website's Dec 2026 form: From / To, Date and Stops up front, everything else under More options.
     private var form: some View {
         Panel {
@@ -154,38 +179,17 @@ struct RoutesView: View {
                 .padding(.top, 18)
                 codeBox("To", text: $to, field: .to)
             }
-            HStack(alignment: .bottom, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Date").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    DatePicker("Date", selection: $date, displayedComponents: .date)
-                        .labelsHidden().datePickerStyle(.compact)
-                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                        .padding(.horizontal, 8)
-                        .background(Theme.card, in: .rect(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+            // Date and Stops side by side when both fit (the date box as wide as its date, Stops gets the rest), else
+            // one above the other (a narrow phone, bigger text): every Stops choice always shows its words.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .bottom, spacing: 10) {
+                    dateField.fixedSize(horizontal: true, vertical: false)
+                    stopsField
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Stops").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    HStack(spacing: 0) {
-                        ForEach([0, 1, 2, 3], id: \.self) { v in
-                            let on = (stops.max() ?? 0) == v
-                            Button { withAnimation(.wpSpring) { stops = Set(0...v) } } label: {
-                                Text(["Nonstop", "1", "2", "3+"][v]).font(.subheadline.weight(.semibold))
-                                    .lineLimit(1).minimumScaleFactor(0.8)
-                                    .padding(.horizontal, 10)
-                                    .frame(maxWidth: .infinity).frame(height: 44)
-                                    .foregroundStyle(on ? Color.primary : Theme.ink2)
-                                    .background { if on { RoundedRectangle(cornerRadius: 8).fill(Theme.segment).shadow(color: .black.opacity(0.08), radius: 2, y: 1) } }
-                                    .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .layoutPriority(v == 0 ? 1 : 0)
-                        }
-                    }
-                    .padding(3)
-                    .background(Theme.sunken, in: .rect(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 12) {
+                    dateField
+                    stopsField
                 }
-                .frame(maxWidth: .infinity)
             }
             DisclosureGroup(isExpanded: $moreOpen.animation(.wpSpring)) {
                 VStack(alignment: .leading, spacing: 12) {
