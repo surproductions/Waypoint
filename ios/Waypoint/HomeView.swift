@@ -29,15 +29,16 @@ struct MainView: View {
                 RequestsView().toolbar(.hidden, for: .tabBar)
             }
         }
-        // The Departure dock (the website's tab bar) instead of the system one: room for it under every screen,
+        // The Departure dock (the website's tab bar) instead of the system one: room for it at the end of every page
+        // (dockRoom, added by each page's ScrollView: a safeAreaInset here doesn't reach the pages inside the tabs),
         // the dock itself stays at the bottom (the keyboard covers it rather than pushing it up).
         .background(TabBarHider())
         .environment(\.dockScroll) { away in
             guard away != scrolledAway else { return }
             withAnimation(.wpSpring) { scrolledAway = away }
         }
+        .environment(\.dockRoom, keyboardUp ? 0 : barSeg == nil ? 66 : 124)
         .onChange(of: app.tab) { _, _ in withAnimation(.wpSpring) { scrolledAway = false } }
-        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: keyboardUp ? 0 : barSeg == nil ? 66 : 124) }
         .overlay(alignment: .bottom) {
             if !app.hideDock && !keyboardUp && !scrolledAway {
                 VStack(spacing: 8) {
@@ -322,8 +323,6 @@ struct HomeView: View {
                         }
                         EstimateCheck()
                     }
-                    // Room to scroll the last card clear of the dock and flight bar.
-                    Color.clear.frame(height: 40)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -339,7 +338,7 @@ struct HomeView: View {
                 }
             }
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
-            .sheet(isPresented: $app.showSettings) { SettingsView() }
+            .sheet(isPresented: $app.showSettings) { SettingsView().awayFromDock() }
             // The profile menu drops down from the profile picture at the top (like the website's ProfileMenu).
             .overlay(alignment: .top) {
                 ZStack(alignment: .top) {

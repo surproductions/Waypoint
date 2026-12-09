@@ -114,13 +114,16 @@ iPhone (often saved to the Home Screen).
   Employee travel site / Flight lookups today, Help and feedback / Privacy, red Sign out, version); rows jump to
   the panels below. The app's dock carries the flight bar too (DockFlightBar, AppState.nextSeg published by Home;
   24 h before the next first-choice flight until it lands, on every tab except Home).
-  App clean-up (Dec 2026, from the user's screenshots): Home's content is a plain VStack (not Lazy) with a spacer at
-  the end, so the last card scrolls clear of the dock; the dock and flight bar hide while the keyboard is up (MainView
-  keyboardUp), and tuck away while scrolling down, back on scrolling up or near the top (dockFollowsScroll in
-  Screen.swift → environment dockScroll → MainView scrolledAway; the bottom room stays so the end of a page never jumps).
-  Every page shown above the dock needs it: HeroScreen has it (all tab pages, My map, Settings), and so do the flight
+  App clean-up (Dec 2026, from the user's screenshots): Home's content is a plain VStack (not Lazy); the dock and flight
+  bar hide while the keyboard is up (MainView keyboardUp), and tuck away while scrolling down, back on scrolling up or
+  near the top (dockFollowsScroll in Screen.swift → environment dockScroll → MainView scrolledAway). dockFollowsScroll
+  also leaves room for the dock at the end of the page (safeAreaPadding of environment dockRoom from MainView: 66, 124
+  with the flight bar, 0 with the keyboard up; kept while the dock is away, so the end never jumps and the dock never
+  covers the last card; a safeAreaInset on the TabView doesn't reach the pages inside the tabs), and ignores scrolling
+  past the end (a fast flick's overshoot and spring-back is not a scroll up, so it doesn't bring the dock back).
+  Every page shown above the dock needs it: HeroScreen has it (all tab pages, My map), and so do the flight
   screen, Map → Explore and Saved trips; put .dockFollowsScroll() on the ScrollView of any new pushed page (sheets and
-  covers don't need it). Leaving a page (push or back) brings the dock back (onDisappear), HeroScreen paints the page colour under the clock so scrolled titles don't hit the status bar. The
+  covers don't need it; one that reuses HeroScreen, like Settings, adds .awayFromDock()). Leaving a page (push or back) brings the dock back (onDisappear), HeroScreen paints the page colour under the clock so scrolled titles don't hit the status bar. The
   flight screen's card ends with two main buttons side by side, "Check loads" (filled blue) and "Add to trips" (blue
   tint + edge, "In your trips" with a tick once added; the app's name for adding a flight to Home, also in Routes'
   hold menu), then one row of chips (FlightExtras: Lock Screen, Alert me, Remind me, More menu = I flew this, seat

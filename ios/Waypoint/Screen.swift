@@ -65,37 +65,64 @@ struct HeroScreen<Hero: View, Content: View>: View {
 /// Scrolling down tucks the dock and flight bar away so the whole page shows; scrolling up (or reaching the top)
 /// brings them back. MainView sets the action; screens outside the tabs get a no-op.
 struct DockScrollKey: EnvironmentKey { static let defaultValue: (Bool) -> Void = { _ in } }
+/// Room at the end of a page for the dock (and the flight bar above it), set by MainView. A safeAreaInset on the
+/// TabView doesn't reach the pages inside the tabs, so each page's ScrollView adds it itself (dockFollowsScroll).
+struct DockRoomKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 extension EnvironmentValues {
     var dockScroll: (Bool) -> Void {
         get { self[DockScrollKey.self] }
         set { self[DockScrollKey.self] = newValue }
     }
+    var dockRoom: CGFloat {
+        get { self[DockRoomKey.self] }
+        set { self[DockRoomKey.self] = newValue }
+    }
 }
 
 private struct DockFollowsScroll: ViewModifier {
     @Environment(\.dockScroll) private var report
+    @Environment(\.dockRoom) private var room
     @State private var turn: CGFloat = 0 // where the current scroll direction began
 
+    /// How far down the page is (0 at the top) and the farthest it can go.
+    private struct Spot: Equatable { var y: CGFloat; var end: CGFloat }
+
     func body(content: Content) -> some View {
-        content.onScrollGeometryChange(for: CGFloat.self) { g in g.contentOffset.y + g.contentInsets.top } action: { old, y in
-            if y < 30 { report(false); turn = y; return }
-            if y > old {
-                if turn > y { turn = old } // changed direction: start counting again
-                if y - turn > 24 { report(true) }
-            } else if y < old {
-                if turn < y { turn = old }
-                if turn - y > 24 { report(false) }
+        content
+            // Room under the last card for the dock, kept while the dock is tucked away, so the end of a page never
+            // jumps and the dock never covers it when it comes back.
+            .safeAreaPadding(.bottom, room)
+            .onScrollGeometryChange(for: Spot.self) { g in
+                Spot(y: g.contentOffset.y + g.contentInsets.top,
+                     end: max(0, g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom - g.containerSize.height))
+            } action: { old, new in
+                let y = new.y
+                if y < 30 { report(false); turn = y; return }
+                // Past the end: a fast flick overshoots and springs back. That isn't the person scrolling up, so it
+                // doesn't bring the dock back (or count toward it).
+                if y > new.end + 1 || old.y > old.end + 1 { return }
+                if y > old.y {
+                    if turn > y { turn = old.y } // changed direction: start counting again
+                    if y - turn > 24 { report(true) }
+                } else if y < old.y {
+                    if turn < y { turn = old.y }
+                    if turn - y > 24 { report(false) }
+                }
             }
-        }
-        // Opening another page, or going back, always brings the dock back (the next page starts at its top).
-        .onDisappear { report(false) }
+            // Opening another page, or going back, always brings the dock back (the next page starts at its top).
+            .onDisappear { report(false) }
     }
 }
 
 extension View {
-    /// Put this on the ScrollView of every page shown above the dock (HeroScreen already has it). Sheets and
-    /// full-screen covers don't need it: they cover the dock.
+    /// Put this on the ScrollView of every page shown above the dock (HeroScreen already has it): it hides the dock
+    /// while scrolling down and leaves room for it at the end. Sheets and full-screen covers don't need it: they
+    /// cover the dock. One that reuses HeroScreen adds .awayFromDock().
     func dockFollowsScroll() -> some View { modifier(DockFollowsScroll()) }
+
+    /// For a sheet or cover that reuses a page layout (HeroScreen): it covers the dock, so no room for it at the end
+    /// and no hiding it from in here.
+    func awayFromDock() -> some View { environment(\.dockRoom, 0).environment(\.dockScroll) { _ in } }
 }
 
 /// Buttons and cards shrink a little while pressed, then spring back.
