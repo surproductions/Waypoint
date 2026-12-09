@@ -2,8 +2,9 @@ import SwiftUI
 
 /// Routes tab, native: from / to / date / stops → the same /api/search as the website (AirLabs routes checked
 /// against the airline's dated schedule, or Google Flights when AirLabs is used up). Tap a result for the
-/// flight; long-press to add the whole trip to Home. The switch on top opens the other Routes views (Anywhere,
-/// Cost, Shared loads) right here, natively (NativeModes.swift).
+/// flight; its round + adds the whole trip to your trips on Home (press and hold for the same and each flight).
+/// The switch on top opens the other Routes views (Anywhere, Cost, Shared loads) right here, natively
+/// (NativeModes.swift).
 struct RoutesView: View {
     @EnvironmentObject private var app: AppState
     @AppStorage("wp.homeAirport") private var homeCode = ""
@@ -24,6 +25,11 @@ struct RoutesView: View {
     @State private var error: String?
     @State private var note: String?
     @State private var added = 0
+    @State private var addFailed = 0
+    /// Results already in your trips on Home (OptionSig "FLIGHT@DATE>…", read after each search and on coming back
+    /// to Routes), and the ones being added right now.
+    @State private var inTrips: Set<String> = []
+    @State private var adding: Set<String> = []
     @State private var mode = "routes"
     @State private var costLegs: [[String: String]]?
     // The website's extra search options.
@@ -95,11 +101,14 @@ struct RoutesView: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
             .sensoryFeedback(.success, trigger: added)
+            .sensoryFeedback(.error, trigger: addFailed)
             .onAppear {
                 if from.isEmpty { from = homeCode }
                 if to.isEmpty { to = lastTo }
                 if airline.isEmpty && reply == nil { airline = homeAirline }
                 takeRoute(app.openRoute)
+                // Back from Home or a flight screen (trips may have been added or removed there): keep the ticks true.
+                if !outs.isEmpty { Task { await loadInTrips() } }
             }
             .onChange(of: app.openRoute) { _, r in takeRoute(r) }
             // Follow Settings: a new home airport fills From, a new usual airline fills Airline.
@@ -346,21 +355,18 @@ struct RoutesView: View {
                     .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
             } else {
                 if StandbyDayChart.worthShowing(list) { StandbyDayChart(list: list) }
-                Text("\(list.count) WAY\(list.count == 1 ? "" : "S") · TAP FOR DETAILS, HOLD TO ADD TO HOME")
-                    .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4)
+                let ways = "\(list.count) WAY\(list.count == 1 ? "" : "S")"
+                ViewThatFits(in: .horizontal) {
+                    Text("\(ways) · TAP FOR DETAILS, + TO ADD TO YOUR TRIPS")
+                    Text("\(ways) · TAP FOR DETAILS, + TO ADD TO TRIPS")
+                    Text("\(ways) · + ADDS TO YOUR TRIPS")
+                }
+                .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4)
                 if sort == "chance" {
                     Text("Best chance first: Waypoint's standby estimate for the first flight (season, day, time and plane size), not real loads.")
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
                 }
-                ForEach(list) { it in
-                    ItinRow(it: it)
-                        .wpTapHold(it.legs.map(\.flight).joined(separator: " + "), tap: { open(it) }) {
-                            [WPAction("Add to trips", icon: "plus") { Task { await addToHome(it) } }]
-                            + it.legs.map { l in
-                                WPAction("Open \(l.flight)", icon: "airplane") { path.append(FlightRef(flight: l.flight, date: l.depDate, dep: l.dep)) }
-                            }
-                        }
-                }
+                ForEach(list) { it in resultRow(it) }
             }
         }
     }
@@ -404,13 +410,22 @@ struct RoutesView: View {
         if let b = back {
             Text(b.itineraries.isEmpty ? "NO FLIGHTS BACK THAT DAY" : "THE WAY BACK · \(b.itineraries.count)")
                 .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4).padding(.top, 8)
-            ForEach(shown(b.itineraries, dest: "")) { it in
-                ItinRow(it: it)
-                    .wpTapHold(it.legs.map(\.flight).joined(separator: " + "), tap: { open(it) }) {
-                        [WPAction("Add to trips", icon: "plus") { Task { await addToHome(it) } }]
-                    }
-            }
+            ForEach(shown(b.itineraries, dest: "")) { it in resultRow(it) }
         }
+    }
+
+    /// A result: tap for its first flight, + adds it to your trips on Home (a tick once it's there), press and
+    /// hold for the same and each of its flights.
+    private func resultRow(_ it: Itin) -> some View {
+        let s = OptionSig.of(it), on = inTrips.contains(s)
+        return ItinRow(it: it, inTrips: on, adding: adding.contains(s), onAdd: { Task { await addToHome(it) } })
+            .wpTapHold(it.legs.map(\.flight).joined(separator: " + "), tap: { open(it) }) {
+                var a: [WPAction] = on ? [] : [WPAction("Add to trips", icon: "plus") { Task { await addToHome(it) } }]
+                a += it.legs.map { l in
+                    WPAction("Open \(l.flight)", icon: "airplane") { path.append(FlightRef(flight: l.flight, date: l.depDate, dep: l.dep)) }
+                }
+                return a
+            }
     }
 
     /// The chosen stops, destination and sort (the website's ResultList).
@@ -472,6 +487,7 @@ struct RoutesView: View {
                 }
             }
             withAnimation(.wpSpring) { reply = r; outs = all; destFilter = "" }
+            Task { await loadInTrips() }
             if let n = r.quotaNotice { note = n }
             back = nil
             if roundTrip {
@@ -481,29 +497,51 @@ struct RoutesView: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    /// The whole trip (all its flights) as one option on Home, in the synced list the website uses.
+    /// Which results are already in your trips on Home (an option with the same flights on the same days, in any
+    /// trip), so their + shows a tick. One read of the synced list, no flight lookups.
+    private func loadInTrips() async {
+        let gen = added
+        guard let plans = try? await HomeSync.plans() else { return }
+        var s = Set<String>()
+        for p in plans { for o in (p["options"] as? [[String: Any]]) ?? [] { s.insert(OptionSig.of(raw: o)) } }
+        // A trip added while this read was on its way may be missing from it: keep the ticks shown since.
+        if added != gen { s.formUnion(inTrips) }
+        if s != inTrips { withAnimation(.wpSpring) { inTrips = s } }
+    }
+
+    /// The whole trip (all its flights) as one option on Home, in the synced list the website uses. The result's +
+    /// turns into a tick, with a success tap; no note above the results (it would push the list down under the finger).
     private func addToHome(_ it: Itin) async {
         guard let first = it.legs.first, let last = it.legs.last else { return }
+        let s = OptionSig.of(it)
+        guard !adding.contains(s) else { return }
+        adding.insert(s)
+        defer { adding.remove(s) }
+        let flights = it.legs.map(\.flight)
         do {
             var plans = try await HomeSync.plans()
+            // Already there (added on the website, from a flight screen or a moment ago): just show the tick.
+            if plans.contains(where: { (($0["options"] as? [[String: Any]]) ?? []).contains { OptionSig.of(raw: $0) == s } }) {
+                withAnimation(.wpSpring) { _ = inTrips.insert(s) }
+                return
+            }
             let segs = it.homeSegments
             let key = "\(first.dep)|\(last.arr)|\(first.depDate)"
-            let flights = it.legs.map(\.flight)
             if let i = plans.firstIndex(where: { ($0["key"] as? String) == key }) {
                 var options = plans[i]["options"] as? [[String: Any]] ?? []
-                if options.contains(where: { (($0["segments"] as? [[String: Any]]) ?? []).map { $0["flight"] as? String ?? "" } == flights }) {
-                    note = "\(flights.joined(separator: " + ")) is already in your trips on Home."; return
-                }
                 options.append(["segments": segs])
                 plans[i]["options"] = options
             } else {
                 plans.append(["key": key, "title": "\(first.dep) to \(last.arr), \(Day.pretty(first.depDate))", "options": [["segments": segs]]])
             }
             let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": plans])
-            note = "Added \(flights.joined(separator: " + ")) to your trips on Home."
+            withAnimation(.wpSpring) { _ = inTrips.insert(s) }
             Usage.track("home:add")
             added += 1
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            self.error = "Couldn't add \(flights.joined(separator: " + ")) to your trips: \(error.localizedDescription)"
+            addFailed += 1
+        }
     }
 }
 
@@ -563,22 +601,29 @@ struct ItinLeg: Decodable {
     }
 }
 
-/// One way to get there: times, flights, stops, length and the standby estimate for the first flight.
+/// One way to get there: times, flights, stops, length, the standby estimate for the first flight and the round +
+/// that adds it to your trips on Home.
 private struct ItinRow: View {
     let it: Itin
+    var inTrips = false
+    var adding = false
+    var onAdd: (() -> Void)? = nil
 
     var body: some View {
         let first = it.legs.first, last = it.legs.last
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 AirlineLogo(code: first?.airline ?? String(first?.flight.prefix(2) ?? ""), size: 30)
-                Text(it.legs.map(\.flight).joined(separator: " + ")).font(.headline).lineLimit(1)
+                // Two lines rather than "…" when three flights and the + don't fit on one.
+                Text(it.legs.map(\.flight).joined(separator: " + ")).font(.headline).lineLimit(2)
                 Spacer()
                 if let o = Odds.estimate(date: first?.depDate ?? "", time: first?.depTime, aircraft: first?.aircraft) {
                     Text(o.level.rawValue).font(.caption.weight(.bold))
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(o.color.opacity(0.16), in: .capsule).foregroundStyle(o.color)
+                        .fixedSize()
                 }
+                if let onAdd { AddToTripsButton(inTrips: inTrips, busy: adding, action: onAdd) }
             }
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -628,5 +673,37 @@ private struct ItinRow: View {
         if let op = it.legs.compactMap(\.operatedBy).first { parts.append("Operated by \(op)") }
         if let p = it.price { parts.append("paid ticket from $\(Int(p.rounded()))") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+/// The round + on a result (the website's .plus-btn): a filled blue circle with a white +, a spinner while it saves,
+/// then a pale blue circle with a blue tick once the trip is on Home. The circle is 34 pt; the touch area 44.
+private struct AddToTripsButton: View {
+    let inTrips: Bool
+    let busy: Bool
+    let action: () -> Void
+
+    var body: some View {
+        // Never disabled: a disabled button would pass the tap on to the card and open the flight instead.
+        Button { if !inTrips && !busy { action() } } label: {
+            ZStack {
+                if busy {
+                    ProgressView().controlSize(.small).tint(.white)
+                } else {
+                    Image(systemName: inTrips ? "checkmark" : "plus")
+                        .font(.system(size: 15, weight: .bold))
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            }
+            .foregroundStyle(inTrips ? Color.accentColor : Color.white)
+            .frame(width: 34, height: 34)
+            .background(inTrips ? Color.accentColor.opacity(0.14) : Color.accentColor, in: .circle)
+            .padding(5)
+            .contentShape(.rect)
+        }
+        .buttonStyle(PressStyle(scale: inTrips ? 1 : 0.88))
+        .padding(-5)
+        .accessibilityLabel(inTrips ? "In your trips" : "Add to trips")
+        .accessibilityHint(inTrips ? "" : "Adds these flights to your trips on Home")
     }
 }

@@ -125,8 +125,8 @@ iPhone (often saved to the Home Screen).
   screen, Map → Explore and Saved trips; put .dockFollowsScroll() on the ScrollView of any new pushed page (sheets and
   covers don't need it; one that reuses HeroScreen, like Settings, adds .awayFromDock()). Leaving a page (push or back) brings the dock back (onDisappear), HeroScreen paints the page colour under the clock so scrolled titles don't hit the status bar. The
   flight screen's card ends with two main buttons side by side, "Check loads" (filled blue) and "Add to trips" (blue
-  tint + edge, "In your trips" with a tick once added; the app's name for adding a flight to Home, also in Routes'
-  hold menu), then one row of chips (FlightExtras: Lock Screen, Alert me, Remind me, More menu = I flew this, seat
+  tint + edge, "In your trips" with a tick once added; the app's name for adding a flight to Home, also Routes' round +
+  on each result and its hold menu), then one row of chips (FlightExtras: Lock Screen, Alert me, Remind me, More menu = I flew this, seat
   map, Check live price). InboxView is Waypoint-styled: title
   + "N new", New / Earlier cards, an icon per kind (gate, delay, landed, cancelled, answer, news…), short times, hold
   to delete (InboxItem.kind).
@@ -685,9 +685,13 @@ iPhone (often saved to the Home Screen).
   code with the iPhone target). Read-only: adding and deleting stay on the phone.
 - Routes tab is native: RoutesView (From/To with swap, date, Nonstop/1/2 stops → GET /api/search; Google
   backup note when source 'google'; ItinRow: flights, Clock times, length, stops/via, Odds for the first flight,
-  operated by, price; tap opens the first flight, hold for Add to Home (the whole trip as one option, raw JSON via
-  HomeSync.plans) or each flight; success haptic). ⋯ menu opens the website's Routes (Anywhere, Shared loads, Cost)
-  in a WebTab.
+  operated by, price; tap opens the first flight; a round + top right on each result (AddToTripsButton, like the
+  website's .plus-btn: blue with a white +, a spinner while saving, then a pale circle with a blue tick "In your
+  trips") adds the whole trip as one option (raw JSON via HomeSync.plans; success haptic, error haptic + red line on
+  failure; no note above the results, it would push the list down under the finger); hold for Add to trips (hidden
+  once added) or each flight. Ticks: OptionSig.of(Itin) against every option on Home, one read of the synced plans
+  after each search and when Routes appears again (back from Home or a flight screen), no flight lookups. ⋯ menu
+  opens the website's Routes (Anywhere, Shared loads, Cost) in a WebTab.
 - Requests tab is native: RequestsView (GET /api/requests every minute while open, pull to refresh; All / My
   requests; RequestCard with seat chips and the chance pill per answer, Share loads → AnswerSheet → POST
   /api/requests/:id/answers, Flight, delete own request/answer with confirmation; AskSheet finds the flight by number

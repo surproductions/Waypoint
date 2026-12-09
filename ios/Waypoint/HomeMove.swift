@@ -14,6 +14,8 @@ enum OptionSig {
         ((o["segments"] as? [[String: Any]]) ?? []).map { "\($0["flight"] as? String ?? "")@\($0["date"] as? String ?? "")" }
             .joined(separator: ">")
     }
+    /// A Routes result as it would be once added (Itin.homeSegments' date is each flight's departure date).
+    static func of(_ it: Itin) -> String { it.legs.map { "\($0.flight)@\($0.depDate)" }.joined(separator: ">") }
 }
 
 extension Plan {
