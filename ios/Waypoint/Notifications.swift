@@ -125,7 +125,7 @@ struct NotificationPrompt: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: "bell.badge.fill")
+            Image(systemName: "bell.fill")
                 .font(.system(size: 44)).foregroundStyle(Color.accentColor)
                 .padding(.top, 28)
             Text("Turn on notifications?").font(.title2.weight(.bold))

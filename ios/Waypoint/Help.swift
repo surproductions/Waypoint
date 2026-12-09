@@ -200,7 +200,7 @@ struct HelpView: View {
                                     Text("Can't find it here? Write to the admin and get an answer in Waypoint.")
                                         .font(.subheadline).foregroundStyle(.secondary)
                                 }
-                            } icon: { Image(systemName: "envelope.fill").foregroundStyle(Color.accentColor) }
+                            } icon: { Image(systemName: "envelope").foregroundStyle(Color.accentColor) }
                         }
                     }
                     if store.failed {
@@ -292,7 +292,7 @@ struct HelpArticleView: View {
                 if !links.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(links, id: \.self) { g in
-                            Button { onGo(g[1]) } label: { Label(g[0], systemImage: "arrow.up.forward") }
+                            Button { onGo(g[1]) } label: { Label(g[0], systemImage: "arrow.up.right") }
                                 .buttonStyle(.wp)
                         }
                     }

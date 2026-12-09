@@ -711,8 +711,8 @@ struct InAppBrowser: View {
                         Spacer(minLength: 0)
                         Button("Save") { Haptic.success(); save(found) }
                             .font(.subheadline.weight(.bold)).buttonStyle(.wpProminent).tint(Color.accentColor)
-                        Button { page.booking = nil } label: { Image(systemName: "xmark").font(.caption.weight(.bold)) }
-                            .foregroundStyle(.secondary).accessibilityLabel("Not now")
+                        Button { page.booking = nil } label: { CloseCircle() }
+                            .accessibilityLabel("Not now")
                     }
                     .padding(12)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

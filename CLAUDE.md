@@ -797,9 +797,9 @@ iPhone (often saved to the Home Screen).
 - Same thing, same look (Dec 2026, from the user's My map screenshot; app): shared controls in Screen.swift, use them
   rather than drawing a new one: HeaderIcon (plain icon at the top of a screen or sheet, 40 pt, regular weight, no
   circle), AskButton (HeaderIcon "ellipsis.bubble"; no variants), the bell = HeaderIcon("bell"), HeaderMore (⋯ at the top
-  = WPMenu + HeaderIcon), MoreDots (⋯ in a card or row: grey capsule 36×30), CloseCircle (✕: grey circle 36). Every tab
+  = WPMenu + HeaderIcon), MoreDots (⋯ in a card or row: grey capsule 36×30), CloseCircle (✕: grey circle 36; also on cards like My map's place and "Booking found"). Every tab
   header is HeroScreen with title + grey line + AskButton on the right (My map adds HeaderMore). Icon words: notifications
-  "bell" (bell.fill only on Settings index tiles), shared loads "bubble.left.and.bubble.right", Share with family
+  "bell" (bell.fill only on Settings index tiles and the notification prompt's picture), shared loads "bubble.left.and.bubble.right", Share with family
   "person.2.fill", Check loads and any outside website "arrow.up.right", remove "trash", move "arrow.up" / "arrow.down",
   Make first choice / Plan A "arrow.up.to.line", paid ticket price "ticket", non-rev cost "dollarsign.circle".
   Room inside bubbles: at least 8 pt between text and the edge of its chip, pill, tile or button (12 for tiles and full
