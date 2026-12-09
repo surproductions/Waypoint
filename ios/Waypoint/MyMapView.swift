@@ -52,27 +52,30 @@ struct MyMapView: View {
                 }
                 .padding(.top, 8)
             } content: {
-                VStack(alignment: .leading, spacing: 16) {
-                    map
-                    if let sel = selectedPlace {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(sel.city).font(.headline)
-                                Text("\(sel.code) · \(countryName(sel.country))\(milesText(sel))").font(.subheadline).foregroundStyle(.secondary)
+                // A place tapped in "Your places" (further down) brings the page back up to the map (show).
+                ScrollViewReader { proxy in
+                    VStack(alignment: .leading, spacing: 16) {
+                        map.id("map")
+                        if let sel = selectedPlace {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(sel.city).font(.headline)
+                                    Text("\(sel.code) · \(countryName(sel.country))\(milesText(sel))").font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                                Button { selected = nil } label: {
+                                    CloseCircle()
+                                }
+                                .accessibilityLabel("Close")
                             }
-                            Spacer(minLength: 0)
-                            Button { selected = nil } label: {
-                                CloseCircle()
-                            }
-                            .accessibilityLabel("Close")
+                            .padding(.horizontal, 16).padding(.vertical, 14)
+                            .background(Theme.card, in: .rect(cornerRadius: 18))
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 14)
-                        .background(Theme.card, in: .rect(cornerRadius: 18))
+                        stats
+                        addBox
+                        if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
+                        list { show($0, proxy) }
                     }
-                    stats
-                    addBox
-                    if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
-                    list
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -111,8 +114,16 @@ struct MyMapView: View {
                 .tag(home.code)
             }
             ForEach(places) { p in
-                Annotation(p.code, coordinate: p.coordinate) {
-                    Circle().fill(Color.accentColor).frame(width: 11, height: 11).overlay(Circle().stroke(.white, lineWidth: 2))
+                // Centred on the place (not sitting on it), so the dot doesn't jump up when it grows.
+                Annotation(p.code, coordinate: p.coordinate, anchor: .center) {
+                    // The place being shown is bigger, with a soft ring, so it stands out from places nearby.
+                    ZStack {
+                        if p.code == selected { Circle().fill(Color.accentColor.opacity(0.22)).frame(width: 34, height: 34) }
+                        Circle().fill(Color.accentColor)
+                            .frame(width: p.code == selected ? 16 : 11, height: p.code == selected ? 16 : 11)
+                            .overlay(Circle().stroke(.white, lineWidth: p.code == selected ? 2.5 : 2))
+                    }
+                    .animation(.wpSpring, value: selected)
                 }
                 .tag(p.code)
             }
@@ -177,7 +188,20 @@ struct MyMapView: View {
         }
     }
 
-    @ViewBuilder private var list: some View {
+    /// A place tapped in "Your places", far below the map: back up to the map first, then fly there once it's in
+    /// view (so the move is seen) and mark it; the card under the map names it.
+    private func show(_ p: Place, _ proxy: ScrollViewProxy) {
+        selected = p.code
+        withAnimation(.wpSpring) { proxy.scrollTo("map", anchor: .center) }
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            withAnimation(.easeInOut(duration: 0.8)) {
+                camera = .region(MKCoordinateRegion(center: p.coordinate, latitudinalMeters: 900_000, longitudinalMeters: 900_000))
+            }
+        }
+    }
+
+    @ViewBuilder private func list(show: @escaping (Place) -> Void) -> some View {
         if loaded && places.isEmpty {
             EmptyState(icon: "map", title: "No places yet",
                        text: "Type the code of an airport you've flown to in the box above and tap Add. It shows on your map with a line from home.")
@@ -195,10 +219,7 @@ struct MyMapView: View {
                                 Text("\(places.filter { $0.country == cc }.count)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                             }
                             PlaceChips(places: places.filter { $0.country == cc }.sorted { $0.city < $1.city },
-                                       onSelect: { p in
-                                           selected = p.code
-                                           camera = .region(MKCoordinateRegion(center: p.coordinate, latitudinalMeters: 900_000, longitudinalMeters: 900_000))
-                                       },
+                                       onSelect: show,
                                        onRemove: { p in removing = p })
                         }
                     }

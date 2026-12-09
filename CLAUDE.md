@@ -332,7 +332,8 @@ iPhone (often saved to the Home Screen).
   Your places: each country's cities take one line (OneLineChips: a hidden copy measures every chip, so as many
   as fit plus "+N more"; tap for all, "Show less" folds back; re-fits on resize). The app's MyMapView does the
   same (PlaceChips + FlowLayout in Components.swift): one "Your places" card, flag + country + count, tap a city to
-  show it on the map, press and hold to remove it (asks first).
+  show it on the map (the page scrolls back up to the map first, then the map flies there; the shown place's dot is
+  bigger with a soft ring, ScrollViewReader + map.id("map") in MyMapView.show), press and hold to remove it (asks first).
 - Explore (Map tab → Explore, ExploreView; server lib/explore.js, GET /api/explore): "Trending cities"
   and "Trending countries" = the most-read Wikivoyage city/country guides over the last 14 days
   (Wikimedia pageviews top endpoint, one request per day; cities matched to served airports, countries
