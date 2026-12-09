@@ -716,7 +716,12 @@ iPhone (often saved to the Home Screen).
 - Round 3 (Dec 2026, from the user's screenshots): Home trip panels = Check loads (straight to the employee travel site,
   flight number copied: TravelSite.open / openTravelNet, the first trip flight not yet left) + Details (Waypoint's flight
   screen) + ••• (Share with family moved in there; the website's menu also has "Loads and standby for these flights" =
-  the old loads sheet). FlightPeekSheet has Check loads (site) + Details. App: tapping a trip's heading (city names + arrow) opens TripAllSheet (HomeView.swift) with every option (Plan A first choice, backups) as full PlanFlightCards and Check loads per option. App only: Trips header "Details" / "Compact"
+  the old loads sheet). FlightPeekSheet has Check loads (site) + Details. App: tapping a trip's heading (city names + arrow) opens TripAllSheet (HomeView.swift) with every option (Plan A first choice, backups) as full PlanFlightCards and Check loads per option. Moving and removing (Dec 2026, HomeMove.swift): swipe an option row left
+  → red Remove (a long fast swipe goes straight to the confirmation; still asks first); press and hold then drag a row
+  up/down to make it Plan A/B/C (other rows make room, haptic ticks; hold and let go = the option menu), saved with
+  OptionOrder.move (raw JSON); TripAllSheet has up/down arrows per plan. UIKit recognizers (SidewaysPan only starts on
+  sideways movement, HoldDrag = long press) so Home still scrolls. TripHeading = codes small in blue + the two cities in
+  bold with a plane between (trip panel and TripAllSheet). App only: Trips header "Details" / "Compact"
   (wp.tripsExpanded) opens every trip with each flight as its full PlanFlightCard. The hero board says "Nothing else
   leaving soon" when trips exist but no first choice is still to fly. No Liquid Glass in the app: WPButtonStyle
   (.wp quiet grey tile / .wpProminent filled blue, Screen.swift) replaces .glass/.glassProminent/.bordered, WPSegmented

@@ -580,6 +580,12 @@ private struct TripSection: View {
     @State private var cities: [String: String] = [:]
     @State private var peek: PeekItem?
     struct PeekItem: Identifiable { let id = UUID(); let seg: Segment }
+    // Swipe to remove and hold-and-drag to reorder (HomeMove.swift).
+    @State private var openRow: Int?
+    @State private var drag: OptionDrag?
+    @State private var rowHeight: CGFloat = 64
+    @State private var menuFor: MenuItem?
+    struct MenuItem: Identifiable { let id = UUID(); let index: Int }
 
     /// The trip as one panel (Dec 2026, the user's mock-up): the route in words and how many backups, then one row
     /// per option (A, B, C: flight · time, the standby estimate meter, live status), then Check loads, Share, •••.
@@ -589,20 +595,22 @@ private struct TripSection: View {
                 // The heading opens the whole trip: every option (first choice and backups) with each flight.
                 Button { showAll = true } label: {
                     HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(cityHeading).font(.system(size: 19, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                        VStack(alignment: .leading, spacing: 4) {
+                            TripHeading(from: fromCity, to: toCity, codes: codes, size: 21)
                             Text(subtitle).font(.subheadline).foregroundStyle(Theme.ink2)
                         }
                         Spacer(minLength: 6)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(.primary)
+                            .frame(width: 32, height: 32).background(Theme.sunken, in: Circle())
+                            .accessibilityHidden(true)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 14)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
-                    Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
                     if expanded {
+                        Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
                         // Details view: every flight as its full card (times, gates, status, landing weather).
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
@@ -622,9 +630,16 @@ private struct TripSection: View {
                         }
                         .padding(12)
                     } else {
-                    TripOptionRow(option: option, index: i, menuTitle: label(option), menu: { optionActions(i) }) {
-                        if let s = option.segments.first { peek = PeekItem(seg: s) }
-                    }
+                        MovableOptionRow(index: i, count: plan.options.count, openRow: $openRow, drag: $drag, rowHeight: $rowHeight,
+                                         onTap: { if let s = option.segments.first { peek = PeekItem(seg: s) } },
+                                         onMenu: { menuFor = MenuItem(index: i) },
+                                         onRemove: { pending = Pending(title: "Remove \(label(option)) from Home?", option: i) },
+                                         onDrop: { to in Task { await moveOption(i, to: to) } }) {
+                            VStack(spacing: 0) {
+                                Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
+                                TripOptionRow(option: option, index: i, onTap: {})
+                            }
+                        }
                     }
                 }
                 Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
@@ -651,6 +666,9 @@ private struct TripSection: View {
                         .font(.footnote).foregroundStyle(Theme.ink2).padding(.horizontal, 16).padding(.bottom, 12)
                 }
             }
+            .wpActions(item: $menuFor, title: { m in plan.options.indices.contains(m.index) ? label(plan.options[m.index]) : nil }) { m in
+                plan.options.indices.contains(m.index) ? optionActions(m.index) : []
+            }
             .background(Theme.card, in: .rect(cornerRadius: 18))
             .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.cardLine))
             .shadow(color: Theme.shadow, radius: 8, y: 3)
@@ -669,7 +687,8 @@ private struct TripSection: View {
         .sheet(item: $sharing) { s in ActivityView(items: s.items).presentationDetents([.medium, .large]) }
         .sheet(isPresented: $tools) { TripMoreSheet(plan: plan, changed: changed) }
         .sheet(isPresented: $showAll) {
-            TripAllSheet(plan: plan, title: cityHeading, subtitle: subtitle, weather: weatherFor) { ref in
+            TripAllSheet(plan: plan, from: fromCity, to: toCity, codes: codes, subtitle: subtitle, weather: weatherFor,
+                         move: { i, to in await moveOption(i, to: to) }) { ref in
                 showAll = false
                 Task { try? await Task.sleep(for: .milliseconds(350)); open(ref) }
             }
@@ -720,6 +739,26 @@ private struct TripSection: View {
         }
         .disabled(busy)
         .accessibilityLabel("More for this trip")
+    }
+
+    private var fromCity: String { plan.options.first?.segments.first.map { cities[$0.dep] ?? $0.dep } ?? (plan.title ?? "Trip") }
+    private var toCity: String { plan.options.first?.segments.last.map { cities[$0.arr] ?? $0.arr } ?? "" }
+    private var codes: String {
+        guard let segs = plan.options.first?.segments, let a = segs.first, let b = segs.last else { return "" }
+        return "\(a.dep) → \(b.arr)"
+    }
+
+    /// Makes option `i` Plan A, B, C… by where it was dropped (or by the arrows in the whole-trip sheet).
+    private func moveOption(_ i: Int, to j: Int) async {
+        guard plan.options.indices.contains(i), i != j else { drag = nil; return }
+        do {
+            try await OptionOrder.move(plan.key, flights: plan.options[i].segments.map(\.flight), to: j)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            error = nil
+            await changed()
+        } catch { self.error = "Couldn't move it: \(error.localizedDescription)" }
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) { drag = nil }
     }
 
     private var cityHeading: String {
@@ -858,7 +897,7 @@ private struct TripOptionRow: View {
                 .contentShape(.rect)
             }
         }
-        .wpTapHold(menuTitle, tap: onTap, actions: menu)
+        // Tap, swipe and hold are handled by MovableOptionRow around it.
         .task(id: s) {
             guard let s, s.inLiveWindow else { return }
             leg = try? await FlightCache.shared.leg(s.ref)
@@ -1155,18 +1194,22 @@ struct AirlineLogo: View {
 /// Tap a card for the flight screen; Check loads per option goes to the employee travel site.
 private struct TripAllSheet: View {
     let plan: Plan
-    let title: String
+    let from: String
+    let to: String
+    let codes: String
     let subtitle: String
     let weather: (Segment) -> TripWx?
+    let move: (Int, Int) async -> Void
     let open: (FlightRef) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var moving = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(title).font(.system(size: 24, weight: .semibold)).lineLimit(2)
+                        TripHeading(from: from, to: to, codes: codes, size: 25, lines: 2)
                         Text(subtitle).font(.subheadline).foregroundStyle(Theme.ink2)
                     }
                     Spacer()
@@ -1182,6 +1225,15 @@ private struct TripAllSheet: View {
                             Text(plan.options.count > 1 ? "PLAN \(String(UnicodeScalar(UInt8(65 + min(i, 25))))) · \(i == 0 ? "FIRST CHOICE" : "BACKUP")" : "YOUR FLIGHTS")
                                 .font(.system(size: 11.5, weight: .bold)).tracking(1.2).foregroundStyle(Theme.ink2)
                             Spacer()
+                            if plan.options.count > 1 {
+                                // Move this plan up or down: it becomes Plan A, B, C… by its place.
+                                HStack(spacing: 0) {
+                                    arrow("chevron.up", "Move Plan \(letter(i)) up", enabled: i > 0) { await move(i, i - 1) }
+                                    Rectangle().fill(Theme.line).frame(width: 1, height: 18)
+                                    arrow("chevron.down", "Move Plan \(letter(i)) down", enabled: i < plan.options.count - 1) { await move(i, i + 1) }
+                                }
+                                .background(Theme.sunken, in: .capsule)
+                            }
                             if let s = option.segments.first {
                                 Button("Check loads") { TravelSite.open(s) }.buttonStyle(.wp)
                             }
@@ -1192,7 +1244,9 @@ private struct TripAllSheet: View {
                         }
                     }
                 }
-                Text("Check loads copies the flight number and opens your employee travel site. Tap a flight for all its details.")
+                Text(plan.options.count > 1
+                     ? "Use the arrows to change which flight is Plan A and which are backups. Check loads copies the flight number and opens your employee travel site. Tap a flight for all its details."
+                     : "Check loads copies the flight number and opens your employee travel site. Tap a flight for all its details.")
                     .font(.footnote).foregroundStyle(Theme.ink2)
             }
             .padding(18)
@@ -1200,5 +1254,46 @@ private struct TripAllSheet: View {
         .background(Theme.background.ignoresSafeArea())
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+        .animation(.wpSpring, value: plan.options.map { $0.segments.map(\.flight) })
+    }
+
+    private func letter(_ i: Int) -> String { String(UnicodeScalar(UInt8(65 + min(i, 25)))) }
+
+    private func arrow(_ icon: String, _ label: String, enabled: Bool, run: @escaping () async -> Void) -> some View {
+        Button {
+            guard !moving else { return }
+            moving = true
+            Task { await run(); moving = false }
+        } label: {
+            Image(systemName: icon).font(.system(size: 13, weight: .bold))
+                .frame(width: 38, height: 34)
+                .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.35))
+        }
+        .buttonStyle(PressStyle(scale: 0.9))
+        .disabled(!enabled || moving)
+        .accessibilityLabel(label)
+    }
+}
+
+/// A trip's heading: the two cities in bold with a plane between them, the airport codes small above.
+struct TripHeading: View {
+    let from: String
+    let to: String
+    let codes: String
+    var size: CGFloat = 21
+    var lines = 1
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if !codes.isEmpty {
+                Text(codes).font(.system(size: 11.5, weight: .bold)).tracking(1.4).foregroundStyle(Color.accentColor)
+            }
+            Text("\(Text(from))  \(Text(Image(systemName: "airplane")).font(.system(size: size * 0.62, weight: .semibold)).foregroundStyle(Theme.ink2))  \(Text(to))")
+                .font(.system(size: size, weight: .bold))
+                .tracking(-0.3)
+                .lineLimit(lines).minimumScaleFactor(0.7)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(from) to \(to)")
     }
 }
