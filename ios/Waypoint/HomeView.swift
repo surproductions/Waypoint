@@ -706,14 +706,7 @@ private struct TripSection: View {
                 })
             }
             return a
-        }) { Label("Remove \(label(o))", systemImage: "minus.circle") }
-            }
-            if plan.options.count > 1 {
-                Button(role: .destructive) {
-                    pending = Pending(title: "Delete the whole \(heading) trip from Home?", option: nil)
-                } label: { Label("Delete whole trip", systemImage: "trash") }
-            }
-        } label: {
+        }) {
             Group {
                 if busy { ProgressView() } else { Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold)) }
             }
