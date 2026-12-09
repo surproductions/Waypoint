@@ -224,9 +224,12 @@ struct AskButton: View {
         .buttonStyle(PressStyle(scale: 0.9))
         .accessibilityLabel("Ask Waypoint")
         .sheet(isPresented: $open) {
+            // The chat has its own title, line and ✕ (which closes this sheet), so no second title bar or Done here;
+            // a little room on top keeps its title clear of the grab handle.
             NavigationStack {
                 WebTab(page: "plan", title: "Ask Waypoint", query: ["ask": "1"])
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = false } }.sharedBackgroundVisibility(.hidden) }
+                    .safeAreaPadding(.top, 14)
+                    .toolbar(.hidden, for: .navigationBar)
             }
             .presentationDragIndicator(.visible)
         }

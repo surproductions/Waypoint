@@ -875,7 +875,8 @@ iPhone (often saved to the Home Screen).
 - App look = the website's, not stock iOS (Nov 2026): SettingsView is HeroScreen + Panels (ModeSwitch pill switches
   for Appearance / Time format, fieldBox() inputs, CardRow rows); Home's profile picture opens ProfileSheet (not a
   system Menu). AskButton (chat bubble, Screen.swift) sits in every tab's blue top like the website and opens the
-  website's Ask Waypoint in a sheet (WebTab ?ask=1). Routes and Flights start with the website's switches
+  website's Ask Waypoint in a sheet (WebTab ?ask=1; no title bar or Done of its own, since the chat's header has the
+  title and ✕; 14 pt on top clears the grab handle). Routes and Flights start with the website's switches
   (ModeSwitch: Routes / Anywhere / Cost / Shared loads; Flight / Departures / Arrivals / My flights). Every mode is
   native and opens in place under the switch, no pushed web page (NativeModes.swift: BoardView = /api/departures|arrivals
   with time chips, after/before, filter, "Show N earlier", boardStatus pills, gates, standby tag; MyFlightsView = the
