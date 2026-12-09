@@ -162,8 +162,8 @@ struct MyMapView: View {
 
     @ViewBuilder private var list: some View {
         if loaded && places.isEmpty {
-            Text("No places yet. Add airports you've flown to and they'll show on your map.")
-                .font(.subheadline).foregroundStyle(.secondary)
+            EmptyState(icon: "map", title: "No places yet",
+                       text: "Type the code of an airport you've flown to in the box above and tap Add. It shows on your map with a line from home.")
         }
         // One card for all places (like the website): each country's cities take one line, "+N more" shows the rest.
         if !places.isEmpty {

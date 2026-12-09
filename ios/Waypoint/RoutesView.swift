@@ -36,6 +36,11 @@ struct RoutesView: View {
     @State private var back: SearchReply?
     @State private var moreOpen = false
     @State private var cityNames: [String: String] = [:]
+    // The last search, for "Save as a commute".
+    @State private var searchedFrom = ""
+    @State private var searchedTo = ""
+    @State private var commuteDraft: Commute?
+    @ObservedObject private var commutes = Commutes.shared
     @FocusState private var focus: Field?
     enum Field { case from, to }
     private var homeCity: String { cityNames[homeCode.uppercased()] ?? "" }
@@ -100,6 +105,10 @@ struct RoutesView: View {
             .onChange(of: homeAirline) { _, a in airline = a.uppercased() }
             .onChange(of: app.costRequest) { _, r in takeCost(r) }
             .task { takeCost(app.costRequest) }
+            .task { await commutes.load() }
+            .sheet(item: $commuteDraft) { c in
+                CommuteEditor(start: c, isNew: !commutes.list.contains { $0.id == c.id }) { await commutes.upsert($0) }
+            }
         }
     }
 
@@ -110,12 +119,18 @@ struct RoutesView: View {
         withAnimation(.wpSpring) { mode = "cost" }
     }
 
-    /// A route handed over by Ask Waypoint ("Find flights"): fill it in and search.
+    /// A route handed over by Ask Waypoint ("Find flights"), Home ("Get me home", a commute, Plan B): fill it in and
+    /// search. Optional keys: date (YYYY-MM-DD, today or later), stops (most stops, 0–3), sort (depart, duration,
+    /// stops, chance).
     private func takeRoute(_ r: [String: String]?) {
         guard let r, let t = r["to"] else { return }
         app.openRoute = nil
         if let f = r["from"], f.count == 3 { from = f } else if from.isEmpty { from = homeCode }
-        to = t; date = Date(); stops = [0]; roundTrip = false; mode = "routes"; path = []
+        to = t; roundTrip = false; mode = "routes"; path = []
+        let today = Calendar.current.startOfDay(for: Date())
+        if let d = r["date"].flatMap({ Day.iso.date(from: $0) }), d >= today { date = d } else { date = Date() }
+        stops = Set(0...max(0, min(3, Int(r["stops"] ?? "") ?? 0)))
+        if let so = r["sort"], ["depart", "duration", "stops", "chance"].contains(so) { sort = so }
         Task { await search() }
     }
 
@@ -197,7 +212,7 @@ struct RoutesView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Sort by").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             WPPicker(title: "Sort by", selection: $sort,
-                                     items: [("depart", "Earliest"), ("duration", "Shortest"), ("stops", "Fewest stops")], compact: true)
+                                     items: [("depart", "Earliest"), ("duration", "Shortest"), ("stops", "Fewest stops"), ("chance", "Best chance")], compact: true)
                         }
                     }
                     Text("\(SearchPrefs.saver ? "Saving requests: searches stop at 1 stop. " : "")3+ searches up to 3 connections, \(SearchPrefs.int("maxHours", 48)) hours max. \(SearchPrefs.connect == "airline" ? "Connections stay on one airline." : SearchPrefs.connect == "alliance" ? "Connections stay within one alliance and its partners." : "Connections can mix any airlines.") Change this in Settings → Connections.")
@@ -324,8 +339,14 @@ struct RoutesView: View {
                 Text("No flights found for that day with these stops. Try allowing more stops, another airline, or another day.")
                     .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
             } else {
+                commuteButton
+                if StandbyDayChart.worthShowing(list) { StandbyDayChart(list: list) }
                 Text("\(list.count) WAY\(list.count == 1 ? "" : "S") · TAP FOR DETAILS, HOLD TO ADD TO HOME")
                     .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4)
+                if sort == "chance" {
+                    Text("Best chance first: Waypoint's standby estimate for the first flight (season, day, time and plane size), not real loads.")
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
+                }
                 ForEach(list) { it in
                     ItinRow(it: it)
                         .wpTapHold(it.legs.map(\.flight).joined(separator: " + "), tap: { open(it) }) {
@@ -335,6 +356,23 @@ struct RoutesView: View {
                             }
                         }
                 }
+            }
+        }
+    }
+
+    /// Save the route searched as a commute (Home then shows its next flights on the days chosen), or edit it.
+    @ViewBuilder private var commuteButton: some View {
+        if searchedFrom.count == 3, searchedTo.count == 3 {
+            let saved = commutes.matching(from: searchedFrom, to: searchedTo)
+            HStack {
+                Spacer()
+                Button {
+                    commuteDraft = saved ?? Commute(from: searchedFrom, to: searchedTo, days: [1, 2, 3, 4, 5])
+                } label: {
+                    Label(saved == nil ? "Save as a commute" : "Your commute · edit", systemImage: saved == nil ? "star" : "star.fill")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.wp)
             }
         }
     }
@@ -358,6 +396,8 @@ struct RoutesView: View {
         let f = list.filter { stops.contains(min($0.stops, 3)) && (dest.isEmpty || $0.dest == dest) }
         switch sort {
         case "stops": return f.sorted { ($0.stops, $0.totalMin) < ($1.stops, $1.totalMin) }
+        case "chance":
+            return f.sorted { (StandbyRank.of($0), $0.legs.first?.depAbs ?? 0) < (StandbyRank.of($1), $1.legs.first?.depAbs ?? 0) }
         case "duration": return f.sorted { $0.totalMin < $1.totalMin }
         default: return f.sorted { ($0.legs.first?.depAbs ?? 0) < ($1.legs.first?.depAbs ?? 0) }
         }
@@ -385,6 +425,7 @@ struct RoutesView: View {
         busy = true; error = nil; note = nil
         defer { busy = false }
         lastTo = t
+        searchedFrom = f; searchedTo = t
         let iso = Day.iso.string(from: date)
         RecentRoutes.save(from: f, to: t, stops: stops.max() ?? 0, date: iso)
         let maxStops = String(SearchPrefs.saver ? min(stops.max() ?? 0, 1) : (stops.max() ?? 0))
@@ -423,15 +464,7 @@ struct RoutesView: View {
         guard let first = it.legs.first, let last = it.legs.last else { return }
         do {
             var plans = try await HomeSync.plans()
-            let segs: [[String: Any]] = it.legs.map { l in
-                var s: [String: Any] = ["flight": l.flight, "airline": l.airline ?? String(l.flight.prefix(2)), "dep": l.dep, "arr": l.arr,
-                                        "date": l.depDate, "time": l.depTime, "arrTime": l.arrTime]
-                if let v = l.depAbs { s["depAbs"] = v }
-                if let v = l.arrAbs { s["arrAbs"] = v }
-                if let d = l.arrDate { s["arrDate"] = d }
-                if let a = l.aircraft { s["aircraft"] = a }
-                return s
-            }
+            let segs = it.homeSegments
             let key = "\(first.dep)|\(last.arr)|\(first.depDate)"
             let flights = it.legs.map(\.flight)
             if let i = plans.firstIndex(where: { ($0["key"] as? String) == key }) {

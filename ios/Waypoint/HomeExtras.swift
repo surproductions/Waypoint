@@ -183,15 +183,8 @@ struct OptionMenu: View {
 
     private func move(to j: Int) async {
         do {
-            try await SyncEdit.trip(plan.key) { p in
-                var o = (p["options"] as? [[String: Any]]) ?? []
-                guard let i = o.firstIndex(where: { (($0["segments"] as? [[String: Any]]) ?? []).map { $0["flight"] as? String ?? "" } == flights }),
-                      o.indices.contains(j) else { return true }
-                let item = o.remove(at: i)
-                o.insert(item, at: j)
-                p["options"] = o
-                return true
-            }
+            try await OptionOrder.move(plan, from: index, to: j)
+            if j == 0 { Usage.track("home:planA") }
             await changed()
         } catch { note = "Couldn't move" }
     }
@@ -262,6 +255,7 @@ struct TripMoreSheet: View {
     @State private var abroad = false
     @State private var tellWhat: String?
     @State private var tellFlight = ""
+    @State private var landWx: TripWx?
     @AppStorage("wp.autoAlerts") private var autoAlerts = true
 
     private static let defaults: [(id: String, text: String, hours: Double, abroad: Bool)] = [
@@ -317,6 +311,27 @@ struct TripMoreSheet: View {
                                 Task { await saveChecklist() }
                             }
                             .buttonStyle(.wp)
+                        }
+                    }
+
+                    // Pack for it: the forecast where the trip lands (one cached request), as items to add to the checklist.
+                    if let w = landWx, let last = plan.options.first?.segments.last {
+                        Panel(title: "Pack for it") {
+                            Text(Packing.line(w, at: last.arr)).font(.footnote).foregroundStyle(.secondary)
+                            let tips = Packing.tips(w)
+                            if tips.isEmpty {
+                                Text("Nothing extra to pack for the weather.").font(.subheadline)
+                            }
+                            ForEach(tips, id: \.self) { t in
+                                let added = custom.contains { ($0["text"] as? String) == t }
+                                HStack(spacing: 10) {
+                                    Image(systemName: added ? "checkmark.circle.fill" : "sun.max")
+                                        .foregroundStyle(added ? Theme.ok : Theme.ink2)
+                                    Text(t).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 6)
+                                    if !added { Button("Add") { addTip(t) }.buttonStyle(.wp) }
+                                }
+                            }
                         }
                     }
 
@@ -381,6 +396,22 @@ struct TripMoreSheet: View {
            let x = await Airports.shared.get(a), let y = await Airports.shared.get(b) {
             abroad = !x.country.isEmpty && !y.country.isEmpty && x.country != y.country
         }
+        // The forecast where the first choice lands, at its landing hour (the server caches it an hour).
+        if let s = plan.options.first?.segments.last, let a = s.arrAbs {
+            let now = Date().timeIntervalSince1970 * 1000
+            guard a > now - 3600e3, a < now + 15 * 86400e3 else { return }
+            let key = "\(s.arr)@\(Int((a / 3600e3).rounded() * 3600e3))"
+            if let wx: [String: Lossy<TripWx>] = try? await API.shared.get("api/trip-weather", ["at": key]) {
+                withAnimation(.wpSpring) { landWx = wx[key]?.value }
+            }
+        }
+    }
+
+    private func addTip(_ t: String) {
+        custom.append(["id": "c" + String(Int(Date().timeIntervalSince1970 * 1000), radix: 36), "text": String(t.prefix(80)), "custom": true])
+        Usage.track("pack:add")
+        Haptic.success()
+        Task { await saveChecklist() }
     }
 
     private func saveChecklist() async {
@@ -485,10 +516,10 @@ struct SelectDeleteSheet: View {
             for p in plans {
                 guard let i = raw.firstIndex(where: { ($0["key"] as? String) == p.key }) else { continue }
                 if picked.contains(p.key) { raw.remove(at: i); continue }
-                let drop = p.options.indices.filter { picked.contains("\(p.key)#\($0)") }.map { p.options[$0].segments.map(\.flight) }
+                let drop = Set(p.options.indices.filter { picked.contains("\(p.key)#\($0)") }.map { OptionSig.of(p.options[$0]) })
                 guard !drop.isEmpty else { continue }
                 var o = (raw[i]["options"] as? [[String: Any]]) ?? []
-                o.removeAll { opt in drop.contains((opt["segments"] as? [[String: Any]] ?? []).map { $0["flight"] as? String ?? "" }) }
+                o.removeAll { drop.contains(OptionSig.of(raw: $0)) }
                 if o.isEmpty { raw.remove(at: i) } else { raw[i]["options"] = o }
             }
             try await SyncEdit.save("plans", raw)

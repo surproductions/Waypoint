@@ -182,6 +182,7 @@ struct FlightDetailView: View {
                             .clipShape(.rect(cornerRadius: 24))
                     }
                     hero(leg)
+                    ListingChip(flight: ref.flight, date: ref.date, depAbs: leg.depAbs)
                     if let n = reply?.liveNote { Text(n).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
                     if let note { Text(note).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
                     SharedLoadsPanel(ref: ref, leg: leg)
@@ -290,7 +291,7 @@ struct FlightDetailView: View {
             Text("Terminal").font(.subheadline).foregroundStyle(.secondary)
             GateChip(value: terminal)
             Text("Gate").font(.subheadline).foregroundStyle(.secondary)
-            GateChip(value: gate, strong: true)
+            GateChip(value: gate, strong: true).copyOnTap(gate)
             if let bags {
                 Text("Bags").font(.subheadline).foregroundStyle(.secondary)
                 GateChip(value: bags, strong: true)

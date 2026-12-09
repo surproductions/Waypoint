@@ -488,8 +488,8 @@ struct MyFlightsView: View {
             }
             if let note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4) }
             if loaded && flown.isEmpty {
-                Text("No flights yet. Save one with \"I flew this\" on a flight, or add it here.")
-                    .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
+                EmptyState(icon: "airplane", title: "No flights yet",
+                           text: "Tap \"I flew this\" on a flight screen, or add one here with the button above. Your miles, places and planes add up here.")
             }
             if !flown.isEmpty {
                 ModeSwitch(items: [("flights", "Flights"), ("places", "Places"), ("aircraft", "Aircraft"), ("year", "Year")], selected: view) { v in
@@ -1086,7 +1086,7 @@ struct CostView: View {
                     Text("Taxes and fees\(mode == "zed" ? " plus ZED fares" : ""), not a ticket price").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text(usd(est.total)).font(.title.weight(.bold))
+                Text(usd(est.total)).font(.title.weight(.bold)).rollingNumber(est.total)
             }
             if mode == "zed" { Text("ZED fares \(usd(est.fares)) + taxes and fees \(usd(est.taxes))").font(.footnote).foregroundStyle(.secondary) }
             ForEach(est.lines.indices, id: \.self) { i in
@@ -1098,7 +1098,7 @@ struct CostView: View {
                         Text((l.mi > 0 ? "\(l.mi.formatted()) mi" : "") + (mode == "zed" && l.zone != nil ? " · Zone \(l.zone!) · ZED \(Self.levelName[l.level ?? "L"] ?? "")" : ""))
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
-                        Text(l.free ? "No charge" : usd(l.total)).font(.headline)
+                        Text(l.free ? "No charge" : usd(l.total)).font(.headline).rollingNumber(l.total)
                     }
                     if mode == "zed" { costItem("ZED fare\(cabin == "business" ? " (business)" : "")", l.fare, nil) }
                     ForEach(l.items.indices, id: \.self) { j in costItem(l.items[j].0, l.items[j].1, l.items[j].2) }

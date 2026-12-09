@@ -167,6 +167,9 @@ struct NotificationSettingsView: View {
     @State private var on = Notifications.shared.wanted
     @State private var message: String?
     @State private var busy = false
+    /// "Last call to check loads" about 45 minutes before a first choice leaves (saved on the account, on unless off).
+    @State private var lastCall = true
+    private struct Prefs: Decodable { let lastCall: Bool? }
 
     private var blocked: Bool { system == .denied }
     private var allowed: Bool { system == .authorized || system == .provisional || system == .ephemeral }
@@ -193,7 +196,18 @@ struct NotificationSettingsView: View {
                         }
                     }
                 } footer: {
-                    Text("Delays, gate changes and cancellations for flights on Home, answers to your load requests, and tight connections.")
+                    Text("Delays, gate changes and cancellations for flights on Home, answers to your load requests, and tight connections. If your first choice is cancelled, late or its connection will be missed, you also hear which backup to try.")
+                }
+                Section {
+                    Toggle("Last call to check loads", isOn: Binding(get: { lastCall }, set: { v in
+                        lastCall = v
+                        Task {
+                            let r: Prefs? = try? await API.shared.send("api/prefs", method: "PUT", body: ["lastCall": v])
+                            if r == nil { lastCall = !v; message = "Couldn't save that. Try again." }
+                        }
+                    }))
+                } footer: {
+                    Text("About 45 minutes before your first choice leaves, a reminder to check loads one more time. Tapping it opens your employee travel site with the flight number copied.")
                 }
                 Section {
                     Button {
@@ -219,5 +233,6 @@ struct NotificationSettingsView: View {
     private func refresh() async {
         system = await Notifications.shared.status()
         on = Notifications.shared.wanted
+        if let p: Prefs = try? await API.shared.get("api/prefs") { lastCall = p.lastCall ?? true }
     }
 }

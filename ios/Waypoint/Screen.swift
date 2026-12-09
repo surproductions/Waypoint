@@ -33,6 +33,8 @@ func hideKeyboard() {
 struct HeroScreen<Hero: View, Content: View>: View {
     @ViewBuilder let hero: () -> Hero
     @ViewBuilder let content: () -> Content
+    /// Set with .pullToRefresh: pull down for the plane (Motion.swift) instead of the system spinner.
+    @Environment(\.pullRefresh) private var pull
 
     var body: some View {
         ScrollView {
@@ -46,6 +48,7 @@ struct HeroScreen<Hero: View, Content: View>: View {
                     .frame(maxWidth: .infinity, minHeight: 560, alignment: .top)
             }
         }
+        .modifier(PullToRefresh(action: pull))
         .scrollDismissesKeyboard(.interactively)
         .dockFollowsScroll()
         // A page-coloured strip under the clock, so scrolled content never runs into the status bar.

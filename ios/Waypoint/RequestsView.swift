@@ -52,9 +52,12 @@ struct RequestsView: View {
                     if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad) }
 
                     if feed != nil && shown.isEmpty {
-                        Text(show == .mine ? "You haven't asked about any flights. Tap Ask for loads to start."
-                             : "No open requests right now. When someone asks for loads, it shows here.")
-                            .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
+                        EmptyState(icon: "bubble.left.and.bubble.right",
+                                   title: show == .mine ? "You haven't asked yet" : "No open requests",
+                                   text: show == .mine ? "Ask other Waypoint travelers to look up loads on a flight you want to list for."
+                                       : "When someone asks for loads, it shows here. Ask about a flight you're listing for.",
+                                   action: "Ask for loads", run: { asking = true })
+                            .transition(.opacity)
                     }
                     ForEach(shown) { r in
                         RequestCard(item: r,

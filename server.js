@@ -36,6 +36,7 @@ const accounts = require('./lib/accounts');
 const keys = require('./lib/keys');
 const crypto = require('crypto');
 const quota = require('./lib/quota');
+const listing = require('./lib/listing');
 adb.onRequest(key => quota.gate('adb', key));
 adb.onFull(() => quota.providerFull('adb'));
 quota.setKeyLookup(service => keys.get(service === 'fa' ? 'flightaware' : service));
@@ -239,7 +240,9 @@ app.get('/api/prefs', wrap(async (req, res) => {
 app.put('/api/prefs', wrap(async (req, res) => {
   if (!req.auth) throw new HttpError('Please sign in.', 401);
   const b = req.body || {};
-  try { res.json(await prefs.set(req.auth.user.id, { clock: b.clock, homeAirport: b.homeAirport, homeAirline: b.homeAirline })); } catch (e) { throw new HttpError(e.message, e.status || 400); }
+  try {
+    res.json(await prefs.set(req.auth.user.id, { clock: b.clock, homeAirport: b.homeAirport, homeAirline: b.homeAirline, lastCall: b.lastCall, commutes: b.commutes }));
+  } catch (e) { throw new HttpError(e.message, e.status || 400); }
 }));
 
 /* ---------- beta tools: label, feedback, feature counts, survey (lib/beta.js) ---------- */
@@ -247,6 +250,23 @@ const meOf = req => {
   if (!req.auth?.user) throw new HttpError('Please sign in.', 401);
   return req.auth.user;
 };
+
+/* ---------- "I'm listing on this flight" (lib/listing.js): a count of other Waypoint users, never who ---------- */
+const listingHits = new Map(); // account id -> recent change times (60 an hour)
+app.get('/api/listing', wrap(async (req, res) => {
+  const me = meOf(req);
+  const list = String(req.query.f || '').split(',').map(x => x.split('|')).filter(x => x.length === 2);
+  res.json(await listing.counts(me.id, list));
+}));
+app.post('/api/listing', wrap(async (req, res) => {
+  const me = meOf(req);
+  const now = Date.now();
+  const hits = (listingHits.get(me.id) || []).filter(t => now - t < 3600e3);
+  if (hits.length >= 60) throw new HttpError('Too many changes for now. Try again in a little while.', 429);
+  hits.push(now);
+  listingHits.set(me.id, hits);
+  try { res.json(await listing.set(me.id, req.body || {})); } catch (e) { throw new HttpError(e.message, e.status || 400); }
+}));
 app.get('/api/beta', wrap(async (req, res) => {
   const me = meOf(req);
   const s = await beta.settings();

@@ -118,6 +118,8 @@ final class AppState: ObservableObject {
         if let f = q["flight"], let d = q["date"] {
             tab = .flights
             openFlight = FlightRef(flight: f, date: d)
+            // "Last call to check loads": the employee travel site too, with the flight number copied.
+            if q["loads"] == "1" { present { _ in TravelSite.open(flight: f) } }
         } else if let t = q["trip"], !t.isEmpty {
             tab = .home; present { $0.tripInvite = TripInvite(id: t) }
         } else if q["survey"] != nil {

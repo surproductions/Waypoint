@@ -162,7 +162,12 @@ struct HomeView: View {
     @State private var showProfile = false
     @State private var path: [FlightRef] = []
     @State private var selecting = false
+    @State private var showFlown = false
     @ObservedObject private var beta = Beta.shared
+    @ObservedObject private var commutes = Commutes.shared
+    @AppStorage("wp.homeAirport") private var homeAirport = ""
+    /// The newest first choice that landed ("ATL|<ms>"), kept on this iPhone for "Get me home" (landed trips leave Home).
+    @AppStorage("wp.lastLanded") private var lastLanded = ""
     @AppStorage(Beta.welcomeKey) private var welcomeSeen = false
     @AppStorage(Beta.surveyLaterKey) private var surveyLater: Double = 0
     @AppStorage(Notifications.askedKey) private var notifyAsked = false
@@ -183,6 +188,44 @@ struct HomeView: View {
         return upcoming.compactMap { $0.options.first }.flatMap(\.segments)
             .filter { s in s.depAbs.map { (s.arrAbs ?? $0) > now } ?? false }
             .min { ($0.depAbs ?? 0) < ($1.depAbs ?? 0) }
+    }
+
+    /// This week (leaving in the next 7 days), Later, and Recently flown (every flight in the trip landed over an hour ago).
+    private var groups: (week: [Plan], later: [Plan], flown: [Plan]) {
+        let now = Date().timeIntervalSince1970 * 1000
+        let weekEnd = Day.iso.string(from: Date().addingTimeInterval(7 * 86400))
+        var week: [Plan] = [], later: [Plan] = [], flown: [Plan] = []
+        for p in upcoming {
+            if Self.flown(p, now: now) { flown.append(p) } else if p.firstDate < weekEnd { week.append(p) } else { later.append(p) }
+        }
+        return (week, later, flown.reversed())
+    }
+
+    static func flown(_ p: Plan, now: Double) -> Bool {
+        let segs = p.options.flatMap(\.segments)
+        return !segs.isEmpty && segs.allSatisfy { s in
+            if let a = s.arrAbs ?? s.depAbs.map({ $0 + 3 * 3600e3 }) { return a + 3600e3 < now }
+            return s.date < Day.today
+        }
+    }
+
+    /// Where you flew to, if it isn't home: the last first choice that landed in the past 4 days, unless a flight
+    /// from there is already planned. Home's third chip becomes "Get me home".
+    private var awayAt: String? {
+        let home = homeAirport.uppercased()
+        let p = lastLanded.split(separator: "|")
+        guard home.count == 3, p.count == 2, let at = Double(p[1]) else { return nil }
+        let code = String(p[0]), now = Date().timeIntervalSince1970 * 1000
+        guard code != home, now > at, now - at < 4 * 86400e3 else { return nil }
+        if let n = nextFlight, n.dep == code { return nil }
+        return code
+    }
+
+    /// The backup named under the board: the first backup of the next flight's trip that hasn't left yet.
+    private func backupFor(_ s: Segment?) -> Segment? {
+        guard let s, let p = upcoming.first(where: { $0.options.first?.segments.contains(s) == true }) else { return nil }
+        let now = Date().timeIntervalSince1970 * 1000
+        return p.options.dropFirst().compactMap(\.segments.first).first { ($0.depAbs ?? 0) > now }
     }
 
     /// Profile circle (menu), greeting and the bell, drawn on the blue itself as plain circles.
@@ -239,8 +282,11 @@ struct HomeView: View {
             HeroScreen {
                 VStack(spacing: 0) {
                     topRow
-                    HomeHero(next: nextFlight, loaded: loaded, trips: upcoming.count,
-                             onAdd: { app.tab = .flights }, onRoutes: { app.tab = .routes }, onRequests: { app.tab = .requests })
+                    let g = groups
+                    HomeHero(next: nextFlight, loaded: loaded, trips: g.week.count + g.later.count,
+                             backup: backupFor(nextFlight), awayAt: awayAt,
+                             onAdd: { app.tab = .flights }, onRoutes: { app.tab = .routes }, onRequests: { app.tab = .requests },
+                             onGetHome: { if let a = awayAt { getHome(a) } })
                 }
             } content: {
                 // A plain VStack (a few trips at most): the lazy one measured trips before their hotel and total cards
@@ -254,34 +300,40 @@ struct HomeView: View {
                     }
                     if !loaded {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
-                    } else if upcoming.isEmpty {
-                        EmptyHome().riseIn()
                     } else {
-                        HStack {
-                            Text("Trips").font(.system(size: 22, weight: .semibold))
-                            Spacer()
-                            // Details: every trip open, with each flight's full card, on one page.
-                            Button(tripsExpanded ? "Compact" : "Details") { withAnimation(.wpSpring) { tripsExpanded.toggle() } }
-                                .font(.subheadline.weight(.semibold)).padding(.trailing, 14)
-                            Button("Edit") { selecting = true }.font(.subheadline.weight(.semibold))
+                        let g = groups
+                        if g.week.isEmpty && g.later.isEmpty {
+                            EmptyState(icon: "airplane.departure", title: g.flown.isEmpty ? "No trips yet" : "No trips coming up",
+                                       text: "Find a flight and add it to your trips. It shows up here with live times, gates and your backups.",
+                                       action: "Find a flight", run: { app.tab = .routes },
+                                       secondary: "Or look up a flight number", runSecondary: { app.tab = .flights })
+                                .riseIn()
                         }
-                    }
-                    ForEach(Array(upcoming.enumerated()), id: \.element.id) { i, plan in
-                        // Later trips fold to one line (the mock-up); tap one to open its full panel.
-                        if i > 0 && !openTrips.contains(plan.key) && !tripsExpanded {
-                            CompactTrip(plan: plan) { withAnimation(.wpSpring) { _ = openTrips.insert(plan.key) } }.riseIn(min(i, 5))
-                        } else {
-                            TripSection(plan: plan, weather: weather, open: { path.append($0) }, changed: { await load() }, expanded: tripsExpanded).riseIn(min(i, 5))
+                        if !g.week.isEmpty {
+                            tripsHeader("This week", tools: true)
+                            tripList(g.week, start: 0)
                         }
+                        // Commutes: the next flights on routes flown again and again (not trips; nothing is added).
+                        ForEach(commutes.list) { c in CommuteCard(commute: c) { path.append($0) }.riseIn(1) }
+                        if !g.later.isEmpty {
+                            tripsHeader("Later", tools: g.week.isEmpty)
+                            tripList(g.later, start: g.week.count)
+                        }
+                        if !g.flown.isEmpty {
+                            flownHeader(g.flown.count, tools: g.week.isEmpty && g.later.isEmpty)
+                            if showFlown { tripList(g.flown, start: 1) }
+                        }
+                        EstimateCheck()
                     }
-                    if loaded { EstimateCheck() }
                     // Room to scroll the last card clear of the dock and flight bar.
                     Color.clear.frame(height: 40)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .refreshable { await load() }
+            // Pull down: a little plane flies along the line, then fresh live status (HeroScreen's PullToRefresh).
+            .pullToRefresh { await refresh() }
             .task { await load() }
+            .task { await commutes.load() }
             .task {
                 // The bell, checked once a minute while Home is showing (like the website).
                 while !Task.isCancelled {
@@ -344,6 +396,80 @@ struct HomeView: View {
 
     private func closeProfile() { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { showProfile = false } }
 
+    private func tripsHeader(_ title: String, tools: Bool) -> some View {
+        HStack {
+            Text(title).font(.system(size: 22, weight: .semibold))
+            Spacer()
+            if tools {
+                // Details: every trip open, with each flight's full card, on one page.
+                Button(tripsExpanded ? "Compact" : "Details") { withAnimation(.wpSpring) { tripsExpanded.toggle() } }
+                    .font(.subheadline.weight(.semibold)).padding(.trailing, 14)
+                Button("Edit") { selecting = true }.font(.subheadline.weight(.semibold))
+            }
+        }
+    }
+
+    /// The first trip on Home is open; the others fold to one line (the mock-up) until tapped.
+    @ViewBuilder private func tripList(_ list: [Plan], start: Int) -> some View {
+        ForEach(Array(list.enumerated()), id: \.element.id) { k, plan in
+            let i = start + k
+            if i > 0 && !openTrips.contains(plan.key) && !tripsExpanded {
+                CompactTrip(plan: plan) { withAnimation(.wpSpring) { _ = openTrips.insert(plan.key) } }.riseIn(min(i, 5))
+            } else {
+                TripSection(plan: plan, weather: weather, open: { path.append($0) }, changed: { await load() }, expanded: tripsExpanded)
+                    .riseIn(min(i, 5))
+            }
+        }
+    }
+
+    /// "Recently flown" stays folded until tapped.
+    private func flownHeader(_ n: Int, tools: Bool) -> some View {
+        HStack(spacing: 8) {
+            Button { withAnimation(.wpSpring) { showFlown.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Text("Recently flown").font(.system(size: 22, weight: .semibold))
+                    Text("\(n)").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink2)
+                        .padding(.horizontal, 8).frame(height: 22).background(Theme.sunken, in: .capsule)
+                    Image(systemName: "chevron.down").font(.footnote.weight(.bold)).foregroundStyle(Theme.ink2)
+                        .rotationEffect(.degrees(showFlown ? 180 : 0))
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain).foregroundStyle(.primary)
+            .accessibilityLabel(showFlown ? "Hide recently flown trips" : "Show \(n) recently flown trip\(n == 1 ? "" : "s")")
+            Spacer()
+            if tools { Button("Edit") { selecting = true }.font(.subheadline.weight(.semibold)) }
+        }
+    }
+
+    /// Routes from where you are to your home airport today, best standby chance first.
+    private func getHome(_ from: String) {
+        Usage.track("home:gethome")
+        app.openRoute = ["from": from, "to": homeAirport.uppercased(), "sort": "chance", "stops": "1"]
+        app.tab = .routes
+    }
+
+    /// Remembers the newest first choice that has landed (for "Get me home").
+    private func rememberLanded() {
+        let now = Date().timeIntervalSince1970 * 1000
+        guard let s = plans.compactMap({ $0.options.first?.segments.last }).filter({ ($0.arrAbs ?? .infinity) < now })
+            .max(by: { ($0.arrAbs ?? 0) < ($1.arrAbs ?? 0) }), let a = s.arrAbs else { return }
+        let old = Double(lastLanded.split(separator: "|").last ?? "") ?? 0
+        if a > old { lastLanded = "\(s.arr)|\(Int(a))" }
+    }
+
+    /// Pull down: fresh live status for flights in the live window only (like the website), then everything else.
+    private func refresh() async {
+        var seen = Set<String>()
+        let live = upcoming.flatMap(\.options).flatMap(\.segments).filter { $0.inLiveWindow && seen.insert($0.ref.id).inserted }
+        await withTaskGroup(of: Void.self) { g in
+            for s in live.prefix(10) { g.addTask { _ = try? await FlightCache.shared.reply(s.ref, fresh: true) } }
+        }
+        if !live.isEmpty { NotificationCenter.default.post(name: .wpLiveRefreshed, object: nil) }
+        await commutes.load(force: true)
+        await load()
+    }
+
     /// Open something a moment after a sheet closes.
     private func after(_ f: @escaping () -> Void) {
         Task { try? await Task.sleep(for: .milliseconds(600)); f() }
@@ -352,8 +478,10 @@ struct HomeView: View {
     private func load() async {
         do {
             let r: SyncReply = try await API.shared.get("api/sync", ["have": ""])
-            plans = r.plans
+            // Animated, so a removed trip or option closes up instead of vanishing.
+            withAnimation(.wpSpring) { plans = r.plans }
             error = nil
+            rememberLanded()
             await loadWeather()
             Task { await TripAlerts.sync(upcoming) }
         } catch {
@@ -383,9 +511,14 @@ private struct HomeHero: View {
     let next: Segment?
     let loaded: Bool
     var trips = 0
+    /// The next flight's first backup still to leave (named under the board on travel day).
+    var backup: Segment? = nil
+    /// Where you flew to when it isn't home: the third chip becomes "Get me home".
+    var awayAt: String? = nil
     let onAdd: () -> Void
     let onRoutes: () -> Void
     let onRequests: () -> Void
+    var onGetHome: () -> Void = {}
 
     static func greeting(_ name: String?) -> String {
         let h = Calendar.current.component(.hour, from: Date())
@@ -428,7 +561,13 @@ private struct HomeHero: View {
             HStack(spacing: 8) {
                 HeroAction(title: "Add flight", icon: "plus", main: true, action: onAdd)
                 HeroAction(title: "Find routes", icon: "point.topleft.down.to.point.bottomright.curvepath.fill", action: onRoutes)
-                HeroAction(title: "Requests", icon: "bubble.left.and.bubble.right.fill", action: onRequests)
+                if let away = awayAt {
+                    HeroAction(title: "Get me home", icon: "house.fill", action: onGetHome)
+                        .accessibilityHint("Today's flights from \(away) to your home airport, best standby chance first")
+                        .transition(.opacity)
+                } else {
+                    HeroAction(title: "Requests", icon: "bubble.left.and.bubble.right.fill", action: onRequests)
+                }
             }
             .padding(.top, 14)
             .riseIn(1)
@@ -440,6 +579,8 @@ private struct HomeHero: View {
         let dep = s.depAbs.map { Date(timeIntervalSince1970: $0 / 1000) }
         let arr = s.arrAbs.map { Date(timeIntervalSince1970: $0 / 1000) }
         let flying = dep.map { $0 <= now } ?? false
+        // Travel day: from 12 hours before it leaves, the board adds boarding, gate, loads and the backup.
+        let soon = !flying && (dep.map { $0.timeIntervalSince(now) < 12 * 3600 } ?? false)
         let day = s.date == Day.today ? nil : Day.pretty(s.date)
         // Boarding in the airport's own time: the timetable "HH:MM" minus the usual lead (like the website).
         let boards: String? = s.time.flatMap { t -> String? in
@@ -462,14 +603,14 @@ private struct HomeHero: View {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(s.dep).font(.system(size: 38, weight: .semibold)).monospacedDigit()
-                    Text(s.time.map { Clock.show($0) } ?? " ").font(.footnote).foregroundStyle(Theme.boardDim)
+                    FlapText(s.time.map { Clock.show($0) } ?? " ").font(.footnote).foregroundStyle(Theme.boardDim)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "airplane").font(.system(size: 16, weight: .semibold))
                 Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 3) {
                     Text(s.arr).font(.system(size: 38, weight: .semibold)).monospacedDigit()
-                    Text(s.arrTime.map { Clock.show($0) } ?? " ").font(.footnote).foregroundStyle(Theme.boardDim)
+                    FlapText(s.arrTime.map { Clock.show($0) } ?? " ").font(.footnote).foregroundStyle(Theme.boardDim)
                 }
             }
             .padding(.vertical, 14)
@@ -489,6 +630,10 @@ private struct HomeHero: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.top, 12)
+            if soon {
+                Rectangle().fill(Theme.boardLine).frame(height: 1).padding(.top, 14)
+                NowStrip(seg: s, backup: backup).padding(.top, 12)
+            }
         }
         .foregroundStyle(Theme.boardInk)
         .padding(.horizontal, 18).padding(.vertical, 16)
@@ -500,7 +645,8 @@ private struct HomeHero: View {
     private func cell(_ k: String, _ v: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
-            Text(v).font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            // Split-flap: a new value riffles in letter by letter, like the departures board.
+            FlapText(v).font(.system(size: 15, weight: .semibold))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -593,6 +739,23 @@ private struct TripSection: View {
     @State private var rowHeight: CGFloat = 64
     @State private var menuFor: MenuItem?
     struct MenuItem: Identifiable { let id = UUID(); let index: Int }
+    /// The new order shown at once after a drop or a swipe to Plan A, while it's saved (then the saved list takes over).
+    @State private var order: [String]?
+
+    /// One row: where it shows (A, B, C…) and which option of the saved trip it is.
+    struct RowItem: Identifiable {
+        let id: String
+        let shown: Int
+        let planIndex: Int
+        let option: TripOption
+    }
+
+    private var rowItems: [RowItem] {
+        let ids = plan.optionIDs
+        var idx = Array(plan.options.indices)
+        if let order, order.count == ids.count, Set(order) == Set(ids) { idx = order.compactMap { ids.firstIndex(of: $0) } }
+        return idx.enumerated().map { RowItem(id: ids[$0.element], shown: $0.offset, planIndex: $0.element, option: plan.options[$0.element]) }
+    }
 
     /// The trip as one panel (Dec 2026, the user's mock-up): the route in words and how many backups, then one row
     /// per option (A, B, C: flight · time, the standby estimate meter, live status), then Check loads, Share, •••.
@@ -615,7 +778,9 @@ private struct TripSection: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
+                // Rows keep their identity by flights and days, so a move slides them and a removed one closes up.
+                ForEach(rowItems) { r in
+                    let i = r.shown, option = r.option
                     if expanded {
                         Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
                         // Details view: every flight as its full card (times, gates, status, landing weather).
@@ -624,7 +789,7 @@ private struct TripSection: View {
                                 Text(plan.options.count > 1 ? "PLAN \(letter(i)) · \(i == 0 ? "FIRST CHOICE" : "BACKUP")" : "YOUR FLIGHTS")
                                     .font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Theme.ink2)
                                 Spacer()
-                                WPMenu(label(option), actions: { optionActions(i) }) {
+                                WPMenu(label(option), actions: { optionActions(r.planIndex) }) {
                                     Image(systemName: "ellipsis").font(.system(size: 14, weight: .bold)).foregroundStyle(.primary)
                                         .frame(width: 34, height: 28).background(Theme.sunken, in: .capsule)
                                 }
@@ -638,15 +803,17 @@ private struct TripSection: View {
                         .padding(12)
                     } else {
                         MovableOptionRow(index: i, count: plan.options.count, openRow: $openRow, drag: $drag, rowHeight: $rowHeight,
+                                         canLead: i > 0, onLead: { promote(r) },
                                          onTap: { if let s = option.segments.first { peek = PeekItem(seg: s) } },
-                                         onMenu: { menuFor = MenuItem(index: i) },
-                                         onRemove: { pending = Pending(title: "Remove \(label(option)) from Home?", option: i) },
-                                         onDrop: { to in Task { await moveOption(i, to: to) } }) {
+                                         onMenu: { menuFor = MenuItem(index: r.planIndex) },
+                                         onRemove: { pending = Pending(title: "Remove \(label(option)) from Home?", option: r.planIndex) },
+                                         onDrop: { to in drop(r, to: to) }) {
                             VStack(spacing: 0) {
                                 Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
                                 TripOptionRow(option: option, index: i, onTap: {})
                             }
                         }
+                        .transition(.opacity)
                     }
                 }
                 Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
@@ -681,6 +848,8 @@ private struct TripSection: View {
             .shadow(color: Theme.shadow, radius: 8, y: 3)
             if let error { Text(error).font(.footnote).foregroundStyle(Theme.bad) }
             PlanBBox(plan: plan)
+            if OvernightCard.shows(plan) { OvernightCard(plan: plan, changed: changed) }
+            BagCheckNote(plan: plan)
             TripStays(plan: plan)
         }
         .task(id: plan.key) {
@@ -755,17 +924,58 @@ private struct TripSection: View {
         return "\(a.dep) → \(b.arr)"
     }
 
-    /// Makes option `i` Plan A, B, C… by where it was dropped (or by the arrows in the whole-trip sheet).
+    /// Makes option `i` Plan A, B, C… (the arrows in the whole-trip sheet).
     private func moveOption(_ i: Int, to j: Int) async {
-        guard plan.options.indices.contains(i), i != j else { drag = nil; return }
+        guard plan.options.indices.contains(i), i != j else { return }
         do {
-            try await OptionOrder.move(plan.key, flights: plan.options[i].segments.map(\.flight), to: j)
+            try await OptionOrder.move(plan, from: i, to: j)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            if j == 0 { Usage.track("home:planA") }
             error = nil
             await changed()
         } catch { self.error = "Couldn't move it: \(error.localizedDescription)" }
-        var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { drag = nil }
+    }
+
+    /// A row carried to place `j`: once it has snapped there, the new order shows straight away (every row is
+    /// already where it lands, so nothing jumps), then it's saved.
+    private func drop(_ r: RowItem, to j: Int) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(320))
+            var ids = rowItems.map(\.id)
+            guard ids.indices.contains(r.shown) else { drag = nil; return }
+            ids.remove(at: r.shown)
+            ids.insert(r.id, at: max(0, min(j, ids.count)))
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { order = ids; drag = nil }
+            if j == 0 { Usage.track("home:planA") }
+            await persist(ids)
+        }
+    }
+
+    /// Swipe right on a backup: it becomes Plan A and the others move down one (the letters flip over).
+    private func promote(_ r: RowItem) {
+        guard r.shown > 0 else { return }
+        var ids = rowItems.map(\.id)
+        ids.remove(at: r.shown)
+        ids.insert(r.id, at: 0)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.wpSpring) { order = ids; openRow = nil }
+        Usage.track("home:planA")
+        Task { await persist(ids) }
+    }
+
+    private func persist(_ ids: [String]) async {
+        do {
+            try await OptionOrder.reorder(plan.key, ids)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            error = nil
+            await changed()
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { order = nil }
+        } catch {
+            self.error = "Couldn't move it: \(error.localizedDescription)"
+            withAnimation(.wpSpring) { order = nil }
+        }
     }
 
     private var cityHeading: String {
@@ -790,6 +1000,7 @@ private struct TripSection: View {
     private func refreshAll() async {
         busy = true; defer { busy = false }
         for s in plan.options.flatMap(\.segments) where s.inLiveWindow { _ = try? await FlightCache.shared.reply(s.ref, fresh: true) }
+        NotificationCenter.default.post(name: .wpLiveRefreshed, object: nil)
         await changed()
     }
 
@@ -828,9 +1039,10 @@ private struct TripSection: View {
             var plans = (((raw?["lists"] as? [String: Any])?["plans"] as? [String: Any])?["v"] as? [[String: Any]]) ?? []
             guard let i = plans.firstIndex(where: { ($0["key"] as? String) == plan.key }) else { await changed(); return }
             if let o = p.option, plan.options.indices.contains(o) {
-                let flights = plan.options[o].segments.map(\.flight)
+                // Only this option (its flights on its days): the same flight on another day stays.
+                let sig = OptionSig.of(plan.options[o])
                 var options = plans[i]["options"] as? [[String: Any]] ?? []
-                options.removeAll { (($0["segments"] as? [[String: Any]]) ?? []).map { $0["flight"] as? String ?? "" } == flights }
+                if let k = options.firstIndex(where: { OptionSig.of(raw: $0) == sig }) { options.remove(at: k) }
                 if options.isEmpty { plans.remove(at: i) } else { plans[i]["options"] = options }
             } else {
                 plans.remove(at: i)
@@ -862,6 +1074,7 @@ private struct TripOptionRow: View {
     var menu: () -> [WPAction] = { [] }
     let onTap: () -> Void
     @State private var leg: Leg?
+    @State private var pulse = 0
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -873,7 +1086,8 @@ private struct TripOptionRow: View {
         Group {
             TimelineView(.periodic(from: .now, by: 15)) { _ in
                 HStack(spacing: 12) {
-                    Text(String(UnicodeScalar(UInt8(65 + min(index, 25)))))
+                    // The letter flips over when the option moves (B becomes A).
+                    FlapText(String(UnicodeScalar(UInt8(65 + min(index, 25)))))
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(index == 0 ? Theme.background : Theme.ink2)
                         .frame(width: 28, height: 28)
@@ -896,7 +1110,7 @@ private struct TripOptionRow: View {
                     }
                     Spacer(minLength: 6)
                     HStack(spacing: 6) {
-                        Circle().fill(status.color).frame(width: 7, height: 7)
+                        Circle().fill(status.color).frame(width: 7, height: 7).pulseRing(pulse, color: Theme.ok)
                         Text(status.label).font(.subheadline.weight(.medium)).foregroundStyle(status.color).lineLimit(1)
                     }
                 }
@@ -916,6 +1130,17 @@ private struct TripOptionRow: View {
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active, let s, s.inLiveWindow else { return }
             Task { if let l = try? await FlightCache.shared.leg(s.ref) { leg = l } }
+        }
+        // Pulled down or "Update every flight now": show what was just fetched.
+        .onReceive(NotificationCenter.default.publisher(for: .wpLiveRefreshed)) { _ in
+            guard let s, s.inLiveWindow else { return }
+            Task { if let l = try? await FlightCache.shared.leg(s.ref) { leg = l } }
+        }
+        // The landed moment: one green pulse and a light tap, once per flight on this iPhone.
+        .onChange(of: leg?.phase) { _, phase in
+            guard phase == "landed", let s, LandedMoments.first("\(s.flight)|\(s.date)") else { return }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            pulse += 1
         }
     }
 
@@ -956,7 +1181,7 @@ struct PlanFlightCard: View {
                         if let g = leg?.gates, g.depGate != nil || g.depTerminal != nil {
                             Text("Departs \(seg.dep)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             if let t = g.depTerminal { GateChip(value: t) }
-                            GateChip(value: g.depGate, strong: true)
+                            GateChip(value: g.depGate, strong: true).copyOnTap(g.depGate)
                         }
                         Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
                     }
@@ -983,6 +1208,10 @@ struct PlanFlightCard: View {
             guard phase == .active, seg.inLiveWindow else { return }
             Task { if let l = try? await FlightCache.shared.leg(seg.ref) { leg = l } }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .wpLiveRefreshed)) { _ in
+            guard seg.inLiveWindow else { return }
+            Task { if let l = try? await FlightCache.shared.leg(seg.ref) { leg = l } }
+        }
     }
 
     private func clockProgress(_ d: Double?, _ a: Double?) -> Double {
@@ -997,24 +1226,6 @@ struct PlanFlightCard: View {
         if let c = w.condition { s += ", \(c.lowercased())" }
         if let p = w.precipChance, p >= 40 { s += " (\(Int(p))% chance of rain)" }
         return s
-    }
-}
-
-private struct EmptyHome: View {
-    @EnvironmentObject private var app: AppState
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("No trips yet").font(.title2.weight(.bold))
-            Text("Find a flight and add it here. Your trips show your first choice and backups for each travel day, with live times and gates.")
-                .foregroundStyle(.secondary)
-            Button { app.tab = .routes } label: { Text("Find routes").frame(maxWidth: .infinity) }
-                .buttonStyle(.wpProminent).controlSize(.large)
-            Button { app.tab = .flights } label: { Text("Look up a flight").frame(maxWidth: .infinity) }
-                .buttonStyle(.wp).controlSize(.large)
-        }
-        .padding(20)
-        .background(Theme.card, in: .rect(cornerRadius: 24))
-        .shadow(color: Theme.shadow, radius: 14, y: 6)
     }
 }
 
@@ -1211,6 +1422,12 @@ private struct TripAllSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var moving = false
 
+    /// Each plan by its flights and days, so the arrows slide it instead of redrawing the list.
+    private struct Slot: Identifiable { let id: String; let index: Int; let option: TripOption }
+    private var slots: [Slot] {
+        zip(plan.optionIDs, plan.options).enumerated().map { Slot(id: $0.element.0, index: $0.offset, option: $0.element.1) }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -1226,7 +1443,8 @@ private struct TripAllSheet: View {
                     }
                     .accessibilityLabel("Close")
                 }
-                ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
+                ForEach(slots) { slot in
+                    let i = slot.index, option = slot.option
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text(plan.options.count > 1 ? "PLAN \(String(UnicodeScalar(UInt8(65 + min(i, 25))))) · \(i == 0 ? "FIRST CHOICE" : "BACKUP")" : "YOUR FLIGHTS")

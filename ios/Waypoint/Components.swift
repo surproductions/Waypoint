@@ -21,7 +21,7 @@ struct GateChip: View {
     let value: String?
     var strong = false
     var body: some View {
-        Text(value ?? "TBD")
+        FlapText(value ?? "TBD")
             .font(.subheadline.weight(.bold))
             .padding(.horizontal, 8).padding(.vertical, 3)
             .foregroundStyle(value == nil ? Color.secondary : strong ? Color.accentColor : Color.primary)
@@ -29,9 +29,14 @@ struct GateChip: View {
     }
 }
 
-/// The curved route: solid behind the plane, dashed ahead of it, with the plane on the curve.
-struct RouteArc: View {
-    let progress: Double
+/// The curved route: solid behind the plane, dashed ahead of it, with the plane on the curve. Animatable, so the
+/// plane glides along the curve instead of jumping (GlidingArc).
+struct RouteArc: View, Animatable {
+    var progress: Double
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
 
     var body: some View {
         Canvas { ctx, size in
@@ -60,6 +65,24 @@ struct RouteArc: View {
         }
         .frame(height: 54)
         .accessibilityHidden(true)
+    }
+}
+
+/// The arc with its plane gliding to where the flight is: from the start when the card first shows, then smoothly
+/// on every update (a live position, or the clock every 15 seconds).
+struct GlidingArc: View {
+    let progress: Double
+    @State private var shown: Double = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        RouteArc(progress: shown)
+            .onAppear {
+                if reduceMotion { shown = progress } else { withAnimation(.easeOut(duration: 1.1).delay(0.15)) { shown = progress } }
+            }
+            .onChange(of: progress) { _, p in
+                if reduceMotion { shown = p } else { withAnimation(.easeInOut(duration: 1.2)) { shown = p } }
+            }
     }
 }
 
@@ -96,7 +119,7 @@ struct RouteEnd: View {
         VStack(alignment: trailing ? .trailing : .leading, spacing: 2) {
             Text(code).font(.system(size: 34, weight: .bold, design: .rounded))
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text((best ?? sched).map { Clock.show($0) } ?? "—")
+                FlapText((best ?? sched).map { Clock.show($0) } ?? "—")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(timeColor(best: best, sched: sched, delay: delay))
                 if plus > 0 { Text("+\(plus)").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
@@ -137,7 +160,7 @@ struct FlightCard<Footer: View>: View {
             HStack(spacing: 10) {
                 AirlineLogo(code: airline, size: 32)
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(flight).font(.headline)
+                    Text(flight).font(.headline).copyOnTap(flight)
                     if let name = AirlineNames.name(airline) {
                         Text(name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -148,7 +171,7 @@ struct FlightCard<Footer: View>: View {
             HStack(alignment: .top, spacing: 6) {
                 RouteEnd(code: dep, city: depCity, best: depBest, sched: depSched, delay: depDelay)
                 VStack(spacing: 2) {
-                    RouteArc(progress: progress).frame(width: 110)
+                    GlidingArc(progress: progress).frame(width: 110)
                     if let minutes, minutes > 0 {
                         Text(fmtDuration(minutes)).font(.caption).foregroundStyle(.secondary)
                     }

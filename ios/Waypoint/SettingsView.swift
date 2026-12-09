@@ -67,6 +67,7 @@ struct SettingsView: View {
                     if shows("account") { account.id("account") }
                     if shows("appearance") { appearance.id("appearance") }
                     if shows("travel") { travel.id("travel") }
+                    if shows("commutes") { CommutesPanel().id("commutes") }
                     if shows("help") { help.id("help") }
                     if shows("notifications") {
                     Panel(title: "Notifications") {
@@ -141,8 +142,9 @@ struct SettingsView: View {
         "account": "account name email sign in profile",
         "appearance": "appearance theme dark light mode time format clock 12 24 hour",
         "travel": "travel home airport airline usual employee site loads",
+        "commutes": "commute commuting route routes regular days",
         "help": "help feedback support survey privacy",
-        "notifications": "notifications alerts phone push price watches",
+        "notifications": "notifications alerts phone push price watches last call backup",
         "connections": "connections search stops layover saver",
         "counts": "lookups today credits counts limits",
         "devices": "devices signed in sign out iphone",

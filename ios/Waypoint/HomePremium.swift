@@ -20,7 +20,7 @@ struct FlightPeekSheet: View {
                 arrCity = await Airports.shared.get(seg.arr)?.city ?? ""
                 if seg.inLiveWindow { leg = try? await FlightCache.shared.leg(seg.ref) }
             }
-            .presentationDetents([.height(500)])
+            .presentationDetents([.height(580)])
             .presentationDragIndicator(.visible)
             .presentationBackground(Theme.board)
             .presentationCornerRadius(28)
@@ -47,7 +47,7 @@ struct FlightPeekSheet: View {
                 AirlineLogo(code: seg.airlineCode, size: 34)
                     .frame(width: 40, height: 40).background(.white.opacity(0.08), in: .rect(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(seg.flight).font(.system(size: 20, weight: .semibold))
+                    Text(seg.flight).font(.system(size: 20, weight: .semibold)).copyOnTap(seg.flight)
                     if !sub.isEmpty { Text(sub.joined(separator: " · ")).font(.subheadline).foregroundStyle(dim).lineLimit(1) }
                 }
                 Spacer(minLength: 6)
@@ -60,7 +60,7 @@ struct FlightPeekSheet: View {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(seg.dep).font(.system(size: 44, weight: .semibold))
-                    Text(depTime.map { Clock.show($0) } ?? " ").font(.subheadline).foregroundStyle(dim)
+                    FlapText(depTime.map { Clock.show($0) } ?? " ").font(.subheadline).foregroundStyle(dim)
                 }
                 ArcLine().stroke(dim, style: StrokeStyle(lineWidth: 1.6, dash: [4, 5]))
                     .frame(height: 40).padding(.horizontal, 6).padding(.bottom, 26)
@@ -68,7 +68,7 @@ struct FlightPeekSheet: View {
                     .overlay(alignment: .bottomTrailing) { Circle().fill(ink).frame(width: 9, height: 9).padding(.bottom, 22).padding(.trailing, 2) }
                 VStack(alignment: .trailing, spacing: 4) {
                     Text(seg.arr).font(.system(size: 44, weight: .semibold))
-                    Text(arrTime.map { Clock.show($0) } ?? " ").font(.subheadline).foregroundStyle(dim)
+                    FlapText(arrTime.map { Clock.show($0) } ?? " ").font(.subheadline).foregroundStyle(dim)
                 }
             }
             .padding(.top, 22)
@@ -78,7 +78,7 @@ struct FlightPeekSheet: View {
             .font(.footnote).foregroundStyle(dim).padding(.top, 2)
             Rectangle().fill(Theme.boardLine).frame(height: 1).padding(.top, 16)
             HStack(alignment: .top, spacing: 0) {
-                cell("GATE", leg?.gates?.depGate ?? "—")
+                cell("GATE", leg?.gates?.depGate ?? "—").copyOnTap(leg?.gates?.depGate)
                 cell("BOARDS", depTime.flatMap { boardsTime($0, lead) }.map { "~\($0)" } ?? "—")
                 VStack(alignment: .leading, spacing: 4) {
                     Text("STANDBY").font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(dim)
@@ -90,6 +90,7 @@ struct FlightPeekSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.top, 14)
+            ListingChip(flight: seg.flight, date: seg.date, depAbs: depAbs, dark: true).padding(.top, 18)
             HStack(spacing: 10) {
                 Button { TravelSite.open(seg) } label: {
                     Text("Check loads").font(.headline).foregroundStyle(.white)
@@ -104,7 +105,7 @@ struct FlightPeekSheet: View {
                 }
                 .buttonStyle(PressStyle(scale: 0.97))
             }
-            .padding(.top, 22)
+            .padding(.top, 14)
             Text("Check loads copies \(seg.flight) and opens your employee travel site.")
                 .font(.footnote).foregroundStyle(dim).padding(.top, 8)
         }
@@ -116,7 +117,7 @@ struct FlightPeekSheet: View {
     private func cell(_ k: String, _ v: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(dim)
-            Text(v).font(.system(size: 19, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            FlapText(v).font(.system(size: 19, weight: .semibold))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -136,9 +137,11 @@ struct FlightPeekSheet: View {
 /// where they search the route and day. Waypoint never reads that site.
 enum TravelSite {
     @MainActor
-    static func open(_ s: Segment) {
+    static func open(_ s: Segment) { open(flight: s.flight) }
+    @MainActor
+    static func open(flight: String) {
         Usage.track("loads:check")
-        UIPasteboard.general.string = s.flight
+        UIPasteboard.general.string = flight
         let saved = UserDefaults.standard.string(forKey: "wp.loadsUrl") ?? ""
         if let url = URL(string: saved.isEmpty ? "https://travelnet.delta.com/user" : saved) { UIApplication.shared.open(url) }
     }
@@ -214,7 +217,8 @@ struct CompactTrip: View {
     private var until: String {
         guard let d = date, let t = Day.iso.date(from: Day.today) else { return "" }
         let n = Int((d.timeIntervalSince(t) / 86400).rounded())
-        return n <= 0 ? "Today" : n == 1 ? "Tomorrow" : "\(n) days"
+        if n < 0 { return n == -1 ? "Yesterday" : "\(-n) days ago" }
+        return n == 0 ? "Today" : n == 1 ? "Tomorrow" : "\(n) days"
     }
 }
 
@@ -292,8 +296,12 @@ struct DockFlightBar: View {
             let flying = now >= dep
             let target = flying ? arr : dep
             let mins = max(0, Int((target - now) / 60000))
+            // The ring drains: the time left of the last 24 hours before take-off, then of the flight itself.
             let span = flying ? max(1, arr - dep) : 24 * 3600 * 1000
-            let frac = min(1, max(0, flying ? (now - dep) / span : 1 - (dep - now) / span))
+            let left = min(1, max(0, (target - now) / span))
+            // Amber from 15 minutes before boarding until take-off.
+            let boardAt = dep - Double(boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name)) * 60000
+            let soon = !flying && now >= boardAt - 15 * 60000
             let gate = leg?.gates?.depGate
             Button(action: onOpen) {
                 HStack(spacing: 12) {
@@ -306,9 +314,15 @@ struct DockFlightBar: View {
                     Spacer(minLength: 6)
                     ZStack {
                         Circle().stroke(Theme.line, lineWidth: 3)
-                        Circle().trim(from: 0, to: frac).stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        Circle().trim(from: 0, to: left).stroke(soon ? Theme.warn : Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                             .rotationEffect(.degrees(-90))
+                            // Each 15-second tick drains smoothly into the next one.
+                            .animation(.linear(duration: 15), value: left)
+                            .animation(.easeInOut(duration: 0.6), value: soon)
                         Text(mins >= 60 ? "\(mins / 60)h" : "\(mins)m").font(.system(size: 11, weight: .bold)).monospacedDigit()
+                            .foregroundStyle(soon ? Theme.warn : Color.primary)
+                            .contentTransition(.numericText(countsDown: true))
+                            .animation(.wpSpring, value: mins)
                     }
                     .frame(width: 36, height: 36)
                 }

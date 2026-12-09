@@ -95,7 +95,7 @@ struct StayTotalCard: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("PAID SO FAR").font(.system(size: 11.5, weight: .bold)).tracking(1.2).foregroundStyle(Theme.ink2)
                 Spacer()
-                Text(StayTotals.money(totals.paid)).font(.system(size: 22, weight: .bold)).monospacedDigit()
+                Text(StayTotals.money(totals.paid)).font(.system(size: 22, weight: .bold)).monospacedDigit().rollingNumber(totals.paid)
             }
             if totals.parts.count > 1 || (totals.parts.count == 1 && totals.chosen > 0) {
                 ForEach(totals.parts, id: \.kind) { p in
