@@ -826,6 +826,12 @@ iPhone (often saved to the Home Screen).
   other flights", Help's links as rows with the arrow on the right); two buttons share the row at equal widths, or sit
   one above the other when their words don't fit (ViewThatFits: the paid ticket price's Open Google Flights / Alert me
   if it drops). A header with a trailing action (title left, button right) is fine.
+  A row of chips under a card spans the card's full width, both edges lined up with it (Dec 2026, the user's empty
+  Home screenshot): FillRow in Screen.swift (equal widths when every chip's words fit; else a chip that needs more keeps
+  its words' width and the rest share what's left; the chips stretch with .frame(maxWidth: .infinity)). Used by Home's
+  Add flight / Find routes / Requests (or Get me home) under the board, which go one above the other with very large
+  text; the website's .hero-act does the same with flex: 1 1 0 and min-width: max-content (a chip that wraps alone
+  spans the row).
 - Paid so far (Dec 2026): what a trip's booked stays (status booked = bought) add up to, by kind (Hotel / Rental car /
   Flights), plus chosen-not-booked as "Plus $N chosen … in all" and a note for bookings without a price. Website
   stayTotals + StayTotal (TripStaysSheet, SharedStays, printTrip's .pt-paid table and the "Paid so far" summary cell);

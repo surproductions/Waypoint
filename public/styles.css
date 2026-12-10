@@ -2740,9 +2740,12 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 .nd-empty b { font: 650 22px var(--display); }
 .nd-empty small { font-size: 14px; color: var(--board-2); }
 @media (max-width: 360px) { .nd-end b { font-size: 32px; } .nd-cells b { font-size: 14px; } }
+/* The chips span the row, edges lined up with the board above (Dec 2026): equal widths when the words fit, else a
+   wider one keeps its words' width and the rest share what's left (the app's FillRow does the same). */
 .hero-actions { justify-content: flex-start; gap: 8px; margin: 14px 0 4px; flex-wrap: wrap; }
 .hero-act {
-  display: inline-flex; flex-direction: row; align-items: center; gap: 7px; height: 38px; padding: 0 14px;
+  display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 7px; height: 38px;
+  padding: 0 14px; flex: 1 1 0; min-width: max-content;
   border-radius: var(--r-m); border: 1px solid var(--rule); background: var(--sheet); color: var(--ink);
   font: 600 14px var(--text); box-shadow: var(--shadow); width: auto;
 }

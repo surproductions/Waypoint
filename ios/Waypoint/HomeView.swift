@@ -555,18 +555,21 @@ private struct HomeHero: View {
             .padding(.top, 18)
             .riseIn()
             // Full names when they fit; on narrower phones shorter ones ("Routes", "Get home"), so no word is cut off
-            // and every chip keeps its room inside.
+            // and every chip keeps its room inside. The row spans the full width, its edges lined up with the board
+            // above (FillRow, Dec 2026, the user's screenshot). With very large text the chips go one above the other.
             ViewThatFits(in: .horizontal) {
                 shortcuts(short: false)
                 shortcuts(short: true)
+                shortcuts(short: true, stacked: true)
             }
             .padding(.top, 14)
             .riseIn(1)
         }
     }
 
-    private func shortcuts(short: Bool) -> some View {
-        HStack(spacing: 8) {
+    private func shortcuts(short: Bool, stacked: Bool = false) -> some View {
+        let row = stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(FillRow(spacing: 8))
+        return row {
             HeroAction(title: "Add flight", icon: "plus", main: true, action: onAdd)
             HeroAction(title: short ? "Routes" : "Find routes", icon: "point.topleft.down.to.point.bottomright.curvepath.fill", action: onRoutes)
             if let away = awayAt {
@@ -658,6 +661,8 @@ private struct HomeHero: View {
 }
 
 /// A shortcut chip under the board (the website's .hero-act): blue for the main one, white with a line otherwise.
+/// It stretches to the width its row gives it (FillRow), words in the middle; its ideal width is still the words'
+/// plus 12 pt each side, which is what the row and ViewThatFits measure.
 private struct HeroAction: View {
     let title: String
     let icon: String
@@ -671,7 +676,8 @@ private struct HeroAction: View {
                 Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
             }
             .foregroundStyle(main ? Color.white : Color.primary)
-            .padding(.horizontal, 12).frame(height: 38)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity).frame(height: 38)
             .background(main ? Color.accentColor : Theme.card, in: .rect(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(main ? Color.clear : Theme.line))
             .shadow(color: Theme.shadow, radius: 6, y: 2)

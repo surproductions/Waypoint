@@ -337,6 +337,55 @@ struct FitSegments: Layout {
     }
 }
 
+/// A row of buttons that spans the whole width, so its edges line up with the card above it (Dec 2026, the user:
+/// Home's shortcuts stopped short of the board's right edge). Equal widths when every button's words fit in an equal
+/// share; otherwise a button that needs more keeps the width its words need and the others share what's left evenly
+/// (the website does the same with flex: 1 1 0 and min-width: max-content). Its ideal width is the buttons' own widths
+/// plus the gaps, so a ViewThatFits around it can still switch to shorter words when even those don't fit.
+/// The buttons must stretch to the width they're given (.frame(maxWidth: .infinity) inside their background).
+struct FillRow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let ideal = sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(subviews.count - 1, 0))
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? ideal
+        return CGSize(width: width, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let ideals = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let room = max(bounds.width - spacing * CGFloat(subviews.count - 1), 0)
+        let total = ideals.reduce(0, +)
+        var widths = ideals
+        if total > room {
+            // Even the words don't fit (very large text): every button shrinks in proportion.
+            widths = ideals.map { room * $0 / max(total, 1) }
+        } else {
+            // Equal shares; a button whose words need more keeps that, and the rest share what's left.
+            var open = Array(ideals.indices)
+            var left = room
+            while !open.isEmpty {
+                let share = left / CGFloat(open.count)
+                let wide = open.filter { ideals[$0] > share }
+                if wide.isEmpty {
+                    for i in open { widths[i] = share }
+                    break
+                }
+                for i in wide { widths[i] = ideals[i]; left -= ideals[i] }
+                open.removeAll { wide.contains($0) }
+            }
+        }
+        var x = bounds.minX
+        for (i, view) in subviews.enumerated() {
+            view.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: widths[i], height: bounds.height))
+            x += widths[i] + spacing
+        }
+    }
+}
+
 /// Waypoint's own buttons, used everywhere instead of the system's Liquid Glass (Dec 2026, the user asked for the
 /// app's look): filled blue for the main action, a quiet grey tile with a thin edge for the rest.
 struct WPButtonStyle: ButtonStyle {
