@@ -116,7 +116,7 @@ iPhone (often saved to the Home Screen).
   24 h before the next first-choice flight until it lands, on every tab except Home).
   App clean-up (Dec 2026, from the user's screenshots): Home's content is a plain VStack (not Lazy); the dock and flight
   bar hide while the keyboard is up (MainView keyboardUp), and tuck away while scrolling down, back on scrolling up or
-  near the top (dockFollowsScroll in Screen.swift → environment dockScroll → MainView scrolledAway). dockFollowsScroll
+  near the top (dockFollowsScroll in Screen.swift → environment dock = DockModel.set(away:) → DockLayer). dockFollowsScroll
   also leaves room for the dock at the end of the page (safeAreaPadding of environment dockRoom from MainView: 66, 124
   with the flight bar, 0 with the keyboard up; kept while the dock is away, so the end never jumps and the dock never
   covers the last card; a safeAreaInset on the TabView doesn't reach the pages inside the tabs), and ignores scrolling
@@ -130,8 +130,21 @@ iPhone (often saved to the Home Screen).
   map, Check live price). InboxView is Waypoint-styled: title
   + "N new", New / Earlier cards, an icon per kind (gate, delay, landed, cancelled, answer, news…), short times, hold
   to delete (InboxItem.kind).
-  The app's tab bar is the Departure dock too (Dock + TabBarHider in HomeView.swift; system tab bar hidden, app.hideDock
-  while the profile menu is open); ModeSwitch is a full-width grey track with a sliding white segment. The notes below describe the older blue look it replaced.
+  The app's tab bar is the Departure dock too (Dock + TabBarHider in HomeView.swift; system tab bar hidden, DockModel
+  hidden while the profile menu is open); ModeSwitch is a full-width grey track with a sliding white segment. The notes below describe the older blue look it replaced.
+  Smoothness (Dec 2026, from the user's screen recording of stutters; keep these when adding to the app):
+  - The tab lives in TabState (app.tabs, its own environment object), not AppState: a @Published tab on AppState
+    redrew Home, Routes, Flights, every Ask button… on each switch (the dock froze ~85 ms). Read and set it as app.tab
+    (a computed property); only MainView watches TabState.
+  - Whether the dock steps aside (away while scrolling down, hidden under the profile menu) is DockModel (HomeView.swift),
+    handed down as the environment value \.dock (the same object every time, so pages reading it don't redraw) and
+    watched only by DockLayer. Don't put fast-changing state on AppState, and don't pass closures down the environment
+    (a new closure on each render redraws every page that reads it).
+  - dockFollowsScroll keeps where a scroll direction began in a class box, not @State (a write on every scroll step
+    redrew the page).
+  - Loads that run each time a page appears (Home's trips, weather, bell, beta flags; My map's places and home; Commutes)
+    write only real changes: the same data assigned again redrew the whole page just as the tab came back.
+  - Dock taps tick through Haptic.select() (one prepared generator), not a new UISelectionFeedbackGenerator per tap.
 - Older look (Nov 2026, based on a banking-app reference the user sent): every screen starts with a blue area
   (.hero, gradient --hero-a → --hero-b, full width, also the theme-color) and the content sits on a rounded
   sheet over it (main.stage). Light mode: #F3F5F8 page, white borderless cards with a soft shadow (--shadow,
@@ -930,9 +943,11 @@ iPhone (often saved to the Home Screen).
   response 0.42, damping 0.86) for most things. Switches are quicker (Dec 2026, the user found the first taps after opening
   the app slow): ModeSwitch keeps its own `shown`, so the white segment (matchedGeometryEffect) slides at once with
   Animation.wpSnappy (response 0.28, damping 0.9) and a tick from one prepared generator (Haptic.select / warmUp); pick()
-  runs without an animation, and the page under the switch uses .swapIn().id(mode) (the old page goes at once, the new
-  one fades up in 0.18 s, Animation.wpQuick) instead of cross-fading two whole pages. WPSegmented applies its value with
-  wpQuick (rolling numbers). ModeSwitch(height:, fit:): fit = FitSegments layout (each segment as wide as its words need,
+  runs without an animation, and the page under the switch uses .swapIn().id(mode): it swaps at once (transition
+  .identity), like iPhone's own segmented controls. The earlier fade-up from nothing blinked the space under the switch
+  empty for a few frames (Dec 2026, the user's screen recording), and a cross-fade showed two pages at once. WPSegmented
+  applies its value with wpQuick (rolling numbers) unless given animation: nil, which every switch that swaps a list or
+  a form uses (Requests' All flights / My requests and Flight number / Route, a flight's legs, Hotel & car's kind). ModeSwitch(height:, fit:): fit = FitSegments layout (each segment as wide as its words need,
   spare room shared evenly), used by Routes' Stops (Nonstop / 1 / 2 / 3+, height 44 beside the 50 pt Date box); Date and
   Stops sit side by side when both fit (ViewThatFits, the date box as wide as its date), else one above the other. The profile menu drops down
   from the top (HomeView overlay, ProfileSheet with onClose; dim backdrop or swipe up closes; tab bar hidden while open).

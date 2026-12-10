@@ -174,7 +174,7 @@ struct FlightDetailView: View {
                 }
                 if let leg {
                     if legs.count > 1 {
-                        WPSegmented(selection: $legIndex, items: legs.indices.map { ($0, "\(legs[$0].dep) → \(legs[$0].arr)") })
+                        WPSegmented(selection: $legIndex, items: legs.indices.map { ($0, "\(legs[$0].dep) → \(legs[$0].arr)") }, animation: nil)
                     }
                     if let d = depAirport, let a = arrAirport {
                         FlightMap(leg: leg, dep: d, arr: a)

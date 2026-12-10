@@ -24,9 +24,10 @@ final class Beta: ObservableObject {
             let survey: Survey
         }
         if let r: Reply = try? await API.shared.get("api/beta") {
-            on = r.on
-            surveyOpen = r.survey.open
-            answered = r.survey.answered
+            // Only real changes: each @Published write redraws Home, and this runs every time Home appears.
+            if on != r.on { on = r.on }
+            if surveyOpen != r.survey.open { surveyOpen = r.survey.open }
+            if answered != r.survey.answered { answered = r.survey.answered }
         }
     }
 

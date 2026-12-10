@@ -253,7 +253,7 @@ struct StaysSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    WPSegmented(selection: $kind, items: [(Stay.Kind.hotel, "Hotel"), (.car, "Rental car"), (.flight, "Flight")])
+                    WPSegmented(selection: $kind, items: [(Stay.Kind.hotel, "Hotel"), (.car, "Rental car"), (.flight, "Flight")], animation: nil)
 
                     Panel(title: kind == .hotel ? "Find a hotel" : kind == .car ? "Find a rental car" : "Find a paid flight") {
                         DatePicker(kind.startLabel, selection: $from, displayedComponents: .date)

@@ -62,16 +62,17 @@ struct HeroScreen<Hero: View, Content: View>: View {
     }
 }
 
-/// Scrolling down tucks the dock and flight bar away so the whole page shows; scrolling up (or reaching the top)
-/// brings them back. MainView sets the action; screens outside the tabs get a no-op.
-struct DockScrollKey: EnvironmentKey { static let defaultValue: (Bool) -> Void = { _ in } }
+/// The dock's state (DockModel): scrolling down tucks the dock and flight bar away so the whole page shows; scrolling
+/// up (or reaching the top) brings them back; Home hides it while the profile menu is open. MainView hands it down
+/// (always the same object, so pages reading it don't redraw); screens outside the tabs get none.
+struct DockKey: EnvironmentKey { static let defaultValue: DockModel? = nil }
 /// Room at the end of a page for the dock (and the flight bar above it), set by MainView. A safeAreaInset on the
 /// TabView doesn't reach the pages inside the tabs, so each page's ScrollView adds it itself (dockFollowsScroll).
 struct DockRoomKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 extension EnvironmentValues {
-    var dockScroll: (Bool) -> Void {
-        get { self[DockScrollKey.self] }
-        set { self[DockScrollKey.self] = newValue }
+    var dock: DockModel? {
+        get { self[DockKey.self] }
+        set { self[DockKey.self] = newValue }
     }
     var dockRoom: CGFloat {
         get { self[DockRoomKey.self] }
@@ -80,9 +81,17 @@ extension EnvironmentValues {
 }
 
 private struct DockFollowsScroll: ViewModifier {
-    @Environment(\.dockScroll) private var report
+    @Environment(\.dock) private var dock
     @Environment(\.dockRoom) private var room
-    @State private var turn: CGFloat = 0 // where the current scroll direction began
+    /// Where the current scroll direction began. A plain box, not @State: it changes on almost every scroll step and
+    /// nothing on screen shows it, so writing it mustn't redraw the page.
+    @State private var turnBox = Turn()
+    private final class Turn { var y: CGFloat = 0 }
+    private var turn: CGFloat {
+        get { turnBox.y }
+        nonmutating set { turnBox.y = newValue }
+    }
+    private func report(_ away: Bool) { dock?.set(away: away) }
 
     /// How far down the page is (0 at the top) and the farthest it can go.
     private struct Spot: Equatable { var y: CGFloat; var end: CGFloat }
@@ -122,7 +131,7 @@ extension View {
 
     /// For a sheet or cover that reuses a page layout (HeroScreen): it covers the dock, so no room for it at the end
     /// and no hiding it from in here.
-    func awayFromDock() -> some View { environment(\.dockRoom, 0).environment(\.dockScroll) { _ in } }
+    func awayFromDock() -> some View { environment(\.dockRoom, 0).environment(\.dock, nil) }
 }
 
 /// Buttons and cards shrink a little while pressed, then spring back.
@@ -421,10 +430,14 @@ extension ButtonStyle where Self == WPButtonStyle {
 struct WPSegmented<T: Hashable>: View {
     @Binding var selection: T
     let items: [(T, String)]
+    /// How what depends on it changes: a short fade by default (the cost estimate's numbers roll). nil where it swaps a
+    /// list or a form (Requests' All flights / My requests, a flight's legs): that changes at once, so two lists never
+    /// show faded over each other.
+    var animation: Animation? = .wpQuick
     var body: some View {
         ModeSwitch(items: items.enumerated().map { (id: String($0.offset), label: $0.element.1) },
                    selected: String(items.firstIndex { $0.0 == selection } ?? 0)) { id in
-            if let i = Int(id), items.indices.contains(i) { withAnimation(.wpQuick) { selection = items[i].0 } }
+            if let i = Int(id), items.indices.contains(i) { withAnimation(animation) { selection = items[i].0 } }
         }
     }
 }
@@ -472,16 +485,12 @@ extension Animation {
     static let wpQuick = Animation.easeOut(duration: 0.18)
 }
 
-/// The page under a switch: the old one goes at once (no cross-fade of two whole pages), the new one fades up
-/// quickly by itself. Use as .swapIn().id(mode): the id has to come after it, so every mode gets a fresh fade.
+/// The page under a switch changes at once, like iPhone's own segmented controls: the white segment slides, the page
+/// just swaps (Dec 2026, from the user's screen recording: the old page went at once and the new one faded up from
+/// nothing, so the space under the switch blinked empty for a few frames). No cross-fade either, even when the change
+/// comes inside an animation. Use as .swapIn().id(mode): the id has to come after it.
 private struct SwapIn: ViewModifier {
-    @State private var on = false
-    func body(content: Content) -> some View {
-        content
-            .opacity(on ? 1 : 0)
-            .offset(y: on ? 0 : 6)
-            .onAppear { withAnimation(.wpQuick) { on = true } }
-    }
+    func body(content: Content) -> some View { content.transition(.identity) }
 }
 
 extension View {

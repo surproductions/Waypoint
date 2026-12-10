@@ -242,29 +242,39 @@ struct MyMapView: View {
 
     // MARK: data (synced list 'visited': [{code, city, name, country, lat, lon, added}])
 
+    /// Runs each time the tab opens. Only a real change redraws the map (Dec 2026, from the user's screen recording:
+    /// rebuilding the same places and home a moment after the tab opened froze the page for a few frames, often just
+    /// as it started to scroll).
     private func load() async {
         if let raw = try? await API.shared.json("api/sync", ["have": ""]) as? [String: Any],
            let lists = raw["lists"] as? [String: Any],
-           let v = (lists["visited"] as? [String: Any])?["v"] as? [[String: Any]] {
+           let v = (lists["visited"] as? [String: Any])?["v"] as? [[String: Any]],
+           !(v as NSArray).isEqual(to: visited) {
             visited = v
         }
         if homeCode.isEmpty { await guessHome() }
         await loadHome()
         rebuild()
-        loaded = true
+        if !loaded { loaded = true }
     }
 
     private func rebuild() {
-        places = visited.compactMap { d in
+        let next: [Place] = visited.compactMap { d in
             guard let code = d["code"] as? String, let lat = (d["lat"] as? NSNumber)?.doubleValue,
                   let lon = (d["lon"] as? NSNumber)?.doubleValue else { return nil }
             return Place(code: code, city: (d["city"] as? String) ?? code, country: (d["country"] as? String) ?? "",
                          coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon))
         }
+        // Place compares by code alone; a corrected city or position still counts as a change here.
+        func sig(_ ps: [Place]) -> [String] {
+            ps.map { "\($0.code)|\($0.city)|\($0.country)|\($0.coordinate.latitude),\($0.coordinate.longitude)" }
+        }
+        if sig(next) != sig(places) { places = next }
     }
 
     private func loadHome() async {
-        home = homeCode.isEmpty ? nil : await Airports.shared.get(homeCode)
+        let h = homeCode.isEmpty ? nil : await Airports.shared.get(homeCode)
+        if h != home { home = h }
     }
 
     /// No home airport yet: use where most trips on Home start.

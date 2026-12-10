@@ -156,7 +156,9 @@ final class Commutes: ObservableObject {
     func load(force: Bool = false) async {
         if !force, let at, Date().timeIntervalSince(at) < 300 { return }
         guard let r: Reply = try? await API.shared.get("api/prefs") else { return }
-        list = (r.commutes ?? []).compactMap(\.value)
+        // Only a real change is published: Routes and Home watch this list, and the same list again would redraw them.
+        let next = (r.commutes ?? []).compactMap(\.value)
+        if next != list { list = next }
         at = Date()
     }
 

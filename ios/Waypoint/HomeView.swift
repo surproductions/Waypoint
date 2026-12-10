@@ -2,23 +2,29 @@ import SwiftUI
 
 /// The tabs, switched by the Departure dock (the website's dark tab bar) instead of the system tab bar. Every tab is native; the website's extra pages (Settings,
 /// Explore, Anywhere / Shared loads / Cost) open inside the app as WebTab.
+///
+/// Kept light on purpose (Dec 2026, from the user's screen recording of stutters): it watches the tab (TabState, not
+/// AppState, so a switch doesn't redraw every page), and whether the dock steps aside (scrolling, the profile menu)
+/// lives in DockModel, watched only by DockLayer, so that redraws the dock and nothing else.
 struct MainView: View {
     @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var tabs: TabState
     @State private var askNotifications = false
     /// The dock and flight bar step aside while the keyboard is up, so they never sit on top of a search box.
     @State private var keyboardUp = false
-    /// Tucked away while scrolling down (dockFollowsScroll in Screen.swift), back when scrolling up.
-    @State private var scrolledAway = false
+    /// Tucked away while scrolling down (dockFollowsScroll in Screen.swift), back when scrolling up. Held, not
+    /// watched, here: only DockLayer redraws when it changes.
+    @State private var dock = DockModel()
 
     /// The flight bar shows from 24 h before Home's next first-choice flight until it lands, on every tab but Home.
     private var barSeg: Segment? {
-        guard app.tab != .home, let s = app.nextSeg, let dep = s.depAbs else { return nil }
+        guard tabs.tab != .home, let s = app.nextSeg, let dep = s.depAbs else { return nil }
         let now = Date().timeIntervalSince1970 * 1000
         return dep - now < 24 * 3600 * 1000 && (s.arrAbs ?? dep) > now ? s : nil
     }
 
     var body: some View {
-        TabView(selection: $app.tab) {
+        TabView(selection: $tabs.tab) {
             Tab("Home", systemImage: "house.fill", value: AppTab.home) { HomeView().toolbar(.hidden, for: .tabBar) }
             Tab("Routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill", value: AppTab.routes) {
                 RoutesView().toolbar(.hidden, for: .tabBar)
@@ -33,22 +39,13 @@ struct MainView: View {
         // (dockRoom, added by each page's ScrollView: a safeAreaInset here doesn't reach the pages inside the tabs),
         // the dock itself stays at the bottom (the keyboard covers it rather than pushing it up).
         .background(TabBarHider())
-        .environment(\.dockScroll) { away in
-            guard away != scrolledAway else { return }
-            withAnimation(.wpSpring) { scrolledAway = away }
-        }
+        // The same object every time, so pages reading it don't redraw when this view does.
+        .environment(\.dock, dock)
         .environment(\.dockRoom, keyboardUp ? 0 : barSeg == nil ? 66 : 124)
-        .onChange(of: app.tab) { _, _ in withAnimation(.wpSpring) { scrolledAway = false } }
         .overlay(alignment: .bottom) {
-            if !app.hideDock && !keyboardUp && !scrolledAway {
-                VStack(spacing: 8) {
-                    if let s = barSeg {
-                        DockFlightBar(seg: s) { app.openFlight = s.ref; app.tab = .flights }
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                    Dock(tab: $app.tab)
-                }
-                .ignoresSafeArea(.keyboard).transition(.move(edge: .bottom).combined(with: .opacity))
+            DockLayer(dock: dock, tab: $tabs.tab, bar: barSeg, hidden: keyboardUp) { s in
+                app.openFlight = s.ref
+                tabs.tab = .flights
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
@@ -58,8 +55,9 @@ struct MainView: View {
             withAnimation(.wpSpring) { keyboardUp = false }
         }
         .sheet(isPresented: $askNotifications) { NotificationPrompt() }
-        // Feature counts: the tab that's showing (named like the website's tabs).
-        .onChange(of: app.tab, initial: true) { _, t in
+        // A new tab starts with the dock showing. Feature counts: the tab that's showing (named like the website's tabs).
+        .onChange(of: tabs.tab, initial: true) { _, t in
+            dock.set(away: false)
             let name: [AppTab: String] = [.home: "plan", .flights: "flight", .routes: "routes", .map: "map", .requests: "requests"]
             if let n = name[t] { Usage.track("tab:\(n)") }
         }
@@ -71,6 +69,48 @@ struct MainView: View {
                 try? await Task.sleep(for: .seconds(1))
                 askNotifications = true
             }
+        }
+    }
+}
+
+/// Whether the dock steps aside. Its own object, handed down as the environment's dock and watched only by
+/// DockLayer: these used to be MainView state and AppState.hideDock, and every change redrew the tabs and every page
+/// watching AppState (a hitch when the profile menu closed, and while scrolling).
+@MainActor
+final class DockModel: ObservableObject {
+    /// Tucked away while scrolling down a page (dockFollowsScroll).
+    @Published private(set) var away = false
+    /// Hidden while Home's profile menu is open.
+    @Published private(set) var hidden = false
+    func set(away a: Bool) {
+        guard a != away else { return }
+        withAnimation(.wpSpring) { away = a }
+    }
+    func set(hidden h: Bool) {
+        guard h != hidden else { return }
+        withAnimation(.wpSpring) { hidden = h }
+    }
+}
+
+/// The dock and the flight bar above it, at the bottom of every tab.
+private struct DockLayer: View {
+    @ObservedObject var dock: DockModel
+    @Binding var tab: AppTab
+    let bar: Segment?
+    /// The keyboard is up.
+    let hidden: Bool
+    let openBar: (Segment) -> Void
+
+    var body: some View {
+        if !hidden && !dock.hidden && !dock.away {
+            VStack(spacing: 8) {
+                if let s = bar {
+                    DockFlightBar(seg: s) { openBar(s) }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                Dock(tab: $tab)
+            }
+            .ignoresSafeArea(.keyboard).transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 }
@@ -96,7 +136,8 @@ struct Dock: View {
                 let on = item.tab == tab
                 Button {
                     guard !on else { return }
-                    UISelectionFeedbackGenerator().selectionChanged()
+                    // The prepared generator (a new one per tap waited for the haptic engine).
+                    Haptic.select()
                     withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { tab = item.tab }
                 } label: {
                     HStack(spacing: 7) {
@@ -125,6 +166,7 @@ struct Dock: View {
         .shadow(color: .black.opacity(0.22), radius: 16, y: 8)
         .frame(maxWidth: 440)
         .padding(.horizontal, 12).padding(.bottom, 2)
+        .onAppear { Haptic.warmUp() }
     }
 }
 
@@ -148,6 +190,8 @@ private struct TabBarHider: UIViewRepresentable {
 
 struct HomeView: View {
     @EnvironmentObject private var app: AppState
+    /// The dock hides while the profile menu is open.
+    @Environment(\.dock) private var dock
     @State private var openTrips: Set<String> = []
     @AppStorage("wp.tripsExpanded") private var tripsExpanded = false
     @State private var plans: [Plan] = []
@@ -333,7 +377,7 @@ struct HomeView: View {
             .task {
                 // The bell, checked once a minute while Home is showing (like the website).
                 while !Task.isCancelled {
-                    if let r: InboxReply = try? await API.shared.get("api/inbox") { unread = r.unread ?? 0 }
+                    if let r: InboxReply = try? await API.shared.get("api/inbox"), (r.unread ?? 0) != unread { unread = r.unread ?? 0 }
                     try? await Task.sleep(for: .seconds(60))
                 }
             }
@@ -360,7 +404,7 @@ struct HomeView: View {
                 .animation(.spring(response: 0.45, dampingFraction: 0.86), value: showProfile)
             }
             .toolbar(.hidden, for: .tabBar)
-            .onChange(of: showProfile) { _, v in withAnimation(.wpSpring) { app.hideDock = v } }
+            .onChange(of: showProfile) { _, v in dock?.set(hidden: v) }
             .onChange(of: nextFlight, initial: true) { _, s in if app.nextSeg != s { app.nextSeg = s } }
             .sheet(item: $app.helpOpen) { start in HelpView(start: start) }
             .sheet(item: $app.betaSheet) { s in
@@ -471,19 +515,23 @@ struct HomeView: View {
         Task { try? await Task.sleep(for: .milliseconds(600)); f() }
     }
 
+    /// Runs each time Home appears. Only a real change is written back (Dec 2026, the user's screen recording): the
+    /// same trips assigned again redrew all of Home just as the tab came back, a visible hitch.
     private func load() async {
         do {
             let r: SyncReply = try await API.shared.get("api/sync", ["have": ""])
+            let next = r.plans
             // Animated, so a removed trip or option closes up instead of vanishing.
-            withAnimation(.wpSpring) { plans = r.plans }
-            error = nil
+            if next != plans { withAnimation(.wpSpring) { plans = next } }
+            if error != nil { error = nil }
             rememberLanded()
             await loadWeather()
             Task { await TripAlerts.sync(upcoming) }
         } catch {
-            self.error = error.localizedDescription
+            let e = error.localizedDescription
+            if self.error != e { self.error = e }
         }
-        loaded = true
+        if !loaded { loaded = true }
     }
 
     /// Forecast where each flight lands, at its landing time (one request, cached an hour by the server).
@@ -496,7 +544,8 @@ struct HomeView: View {
         guard !keys.isEmpty else { return }
         let at = keys.sorted().prefix(16).joined(separator: ",")
         if let wx: [String: Lossy<TripWx>] = try? await API.shared.get("api/trip-weather", ["at": at]) {
-            weather = wx.compactMapValues(\.value)
+            let next = wx.compactMapValues(\.value)
+            if next != weather { weather = next }
         }
     }
 }

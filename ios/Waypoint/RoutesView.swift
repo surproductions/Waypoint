@@ -92,7 +92,7 @@ struct RoutesView: View {
                         if !outs.isEmpty { commuteRow }
                     }
                     }
-                    // The old view goes at once and the new one fades up quickly (no slow cross-fade of two pages).
+                    // The page swaps at once while the white segment slides: no fade, no empty moment.
                     .swapIn()
                     .id(mode)
                 }

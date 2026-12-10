@@ -10,6 +10,7 @@ struct WaypointApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(app)
+                .environmentObject(app.tabs)
                 .toggleStyle(WPToggleStyle())
                 .tint(Color.accentColor)
         }
@@ -35,6 +36,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 enum AppTab: Hashable { case home, flights, routes, map, requests }
 
+/// Which tab is showing. Its own small object (Dec 2026, from the user's screen recording: every tab switch froze for
+/// a few frames): AppState is watched by Home, Routes, Flights, every Ask button…, so a @Published tab there redrew all
+/// of them on each switch, hidden ones too. Only MainView (and the dock, through it) watch this one. Read and set the
+/// tab through app.tab as before.
+@MainActor
+final class TabState: ObservableObject {
+    @Published var tab: AppTab = .home
+}
+
 /// Who's signed in, which tab is showing, and what a tapped notification wants opened.
 @MainActor
 final class AppState: ObservableObject {
@@ -43,9 +53,12 @@ final class AppState: ObservableObject {
     enum Phase: Equatable { case loading, signedOut, signedIn(User) }
 
     @Published var phase: Phase = .loading
-    @Published var tab: AppTab = .home
-    /// Hides the Departure dock while Home's profile menu is open.
-    @Published var hideDock = false
+    /// The tab on screen. Not @Published here: a change redraws only the tab view and the dock (TabState).
+    let tabs = TabState()
+    var tab: AppTab {
+        get { tabs.tab }
+        set { if tabs.tab != newValue { tabs.tab = newValue } }
+    }
     /// Home's next first-choice flight, for the flight bar above the dock.
     @Published var nextSeg: Segment?
     @Published var openFlight: FlightRef?

@@ -47,7 +47,7 @@ struct RequestsView: View {
                     }
                     .buttonStyle(.wpProminent)
 
-                    WPSegmented(selection: $show, items: Show.allCases.map { ($0, $0.rawValue) })
+                    WPSegmented(selection: $show, items: Show.allCases.map { ($0, $0.rawValue) }, animation: nil)
 
                     if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad) }
 
@@ -240,7 +240,7 @@ private struct AskSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    WPSegmented(selection: $byRoute, items: [(false, "Flight number"), (true, "Route")])
+                    WPSegmented(selection: $byRoute, items: [(false, "Flight number"), (true, "Route")], animation: nil)
                     if byRoute {
                         HStack {
                             TextField("From", text: $from).textInputAutocapitalization(.characters).autocorrectionDisabled()
