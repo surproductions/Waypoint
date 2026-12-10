@@ -786,7 +786,14 @@ struct HomeView: View {
             let e = error.localizedDescription
             if self.error != e { self.error = e }
         }
-        if !loaded { loaded = true }
+        markLoaded()
+    }
+
+    /// The first trips are in (or couldn't be had): the spinner goes, and the app's splash may lift onto Home.
+    private func markLoaded() {
+        guard !loaded else { return }
+        loaded = true
+        NotificationCenter.default.post(name: .wpHomeReady, object: nil)
     }
 
     /// Forecast where each flight lands, at its landing time (one request, cached an hour by the server).

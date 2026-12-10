@@ -63,7 +63,7 @@ iPhone (often saved to the Home Screen).
   GET /app.js (gzip, ETag, no-cache); index.html loads /app.js, so phones no longer download Babel (2.8 MB) or
   compile in the browser. If compiling fails, /app.js loads Babel standalone and app.jsx the old way.
   sw.js caches /app.js (wp-shell-v2).
-- Splash and sign-in: the splash is plain HTML/CSS in public/index.html (shows before
+- Splash and sign-in: the splash is plain HTML/CSS in public/index.html (the iPhone app has its own, see "App splash"; shows before
   Babel compiles); the app calls window.hideSplash() when ready. Sign-in (SignIn in
   app.jsx) has no visible admin link: tapping the logo 7 times within 4 seconds opens
   admin sign-in. App icons: public/icon.svg, icon-512.png, apple-touch-icon.png (the iOS workflow makes the app
@@ -670,6 +670,15 @@ iPhone (often saved to the Home Screen).
   "not acquired by Runner … capacity constraints"), run the workflow by hand on an Intel Mac (same macOS 26 and
   Xcode 26): gh api -X POST repos/surproductions/Waypoint/actions/workflows/ios.yml/dispatches -f ref=<branch>
   -f 'inputs[runner]=macos-26-intel'.
+- App splash (Dec 2026, the user asked for one; Splash.swift): iPhone's own launch screen (project.yml UILaunchScreen:
+  colour SplashBackground #111318 in both modes, picture LaunchMark = the chart star, 84 pt @1x/2x/3x PNGs made from
+  the website splash's SVG, centred in the full screen) and then SplashCurtain (UIViewRepresentable → SplashView, over
+  everything in RootView) with the same star at the same spot, so there's no jump. The star gives a quarter turn every
+  1.4 s (it looks the same every 90°; Core Animation keyframes, 6 s at most) while WAYPOINT rises in under it (the
+  website splash's word, timing and colours), "Taking longer than usual…" after 6 s. It lifts (fade + the star grows,
+  UIKit, so it stays smooth while the first screen builds) once the sign-in check is done: at once for the sign-in
+  screen, and when signed in once Home's first trips are in (HomeView.markLoaded posts .wpHomeReady), 2 s at most;
+  never before 0.8 s. If the star or the splash colours change, remake LaunchMark and keep SplashView in step.
 - Native screens mirror the website's look and data (Components.swift: Pill, GateChip, RouteArc with
   PlaneShape, FlightCard = FlightHero/PlanFlightCard, WaypointMark, Panel; FlightKit.swift: FlightStatus =
   flightStatus, timeColor = timeTone, Odds = legOdds incl. holidays, LoadsFeed, Lounges, TripWx, inbox).

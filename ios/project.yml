@@ -28,8 +28,12 @@ targets:
         CFBundleDisplayName: Waypoint
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # iPhone's own launch screen, shown before the app runs: the splash's board black with the chart star
+        # (84 pt, in the middle of the screen). The app's splash (Waypoint/Splash.swift) picks up from it exactly.
         UILaunchScreen:
-          UIColorName: LaunchBackground
+          UIColorName: SplashBackground
+          UIImageName: LaunchMark
+          UIImageRespectsSafeAreaInsets: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

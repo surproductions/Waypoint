@@ -180,17 +180,39 @@ struct RootView: View {
     // Time format: redraw every screen when it changes.
     @AppStorage(Clock.key) private var clock = "12"
     private var appearance: ColorScheme? { theme == "light" ? .light : theme == "dark" ? .dark : nil }
+    /// The splash over everything while the app opens (Splash.swift); gone for good once it has faded.
+    @State private var splash = true
+    /// Home has its first trips, so the splash can lift onto them.
+    @State private var homeReady = false
+
+    private var splashStage: SplashCurtain.Stage {
+        switch app.phase {
+        case .loading: return .checking
+        case .signedOut: return .ready
+        case .signedIn: return homeReady ? .ready : .signedIn
+        }
+    }
 
     var body: some View {
-        Group {
-            switch app.phase {
-            case .loading:
-                ZStack { Theme.background.ignoresSafeArea(); ProgressView() }
-            case .signedOut:
-                SignInView()
-            case .signedIn:
-                MainView().preferredColorScheme(appearance).id(clock)
+        ZStack {
+            Group {
+                switch app.phase {
+                case .loading:
+                    // Under the splash, which stays until this is decided.
+                    Theme.background.ignoresSafeArea()
+                case .signedOut:
+                    SignInView()
+                case .signedIn:
+                    MainView().preferredColorScheme(appearance).id(clock)
+                }
             }
+            if splash {
+                SplashCurtain(stage: splashStage) { splash = false }
+                    .ignoresSafeArea()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .wpHomeReady)) { _ in
+            if !homeReady { homeReady = true }
         }
         .task { await app.check() }
         .onChange(of: scenePhase) { _, phase in
