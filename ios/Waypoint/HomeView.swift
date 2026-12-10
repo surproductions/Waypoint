@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The tabs, switched by the Departure dock (the website's dark tab bar) instead of the system tab bar. Every tab is native; the website's extra pages (Settings,
 /// Explore, Anywhere / Shared loads / Cost) open inside the app as WebTab.
@@ -102,72 +103,326 @@ private struct DockLayer: View {
     let openBar: (Segment) -> Void
 
     var body: some View {
-        if !hidden && !dock.hidden && !dock.away {
-            VStack(spacing: 8) {
-                if let s = bar {
-                    DockFlightBar(seg: s) { openBar(s) }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                Dock(tab: $tab)
+        let away = hidden || dock.hidden || dock.away
+        VStack(spacing: 8) {
+            if let s = bar {
+                DockFlightBar(seg: s) { openBar(s) }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            .ignoresSafeArea(.keyboard).transition(.move(edge: .bottom).combined(with: .opacity))
+            Dock(tab: $tab, active: !away)
+                .frame(height: 62).frame(maxWidth: 440)
+                .padding(.horizontal, 12).padding(.bottom, 2)
         }
+        // The flight bar comes and goes with the tab (it doesn't show on Home); the tab itself now switches without
+        // an animation, so the bar brings its own.
+        .animation(.wpSpring, value: bar != nil)
+        // Always built and slid below the screen's edge when it steps aside: a dock made afresh each time it came back
+        // cost a frame as the profile menu closed.
+        .offset(y: away ? 220 : 0)
+        .opacity(away ? 0 : 1)
+        .allowsHitTesting(!away)
+        .accessibilityHidden(away)
+        .ignoresSafeArea(.keyboard)
     }
 }
 
 /// The website's Departure dock: a dark floating bar; the tab you're on sits on a light tile with its name, and
 /// the tile glides to the next tab.
-struct Dock: View {
+///
+/// Drawn by UIKit (DockView) so the glide is a Core Animation one, run by iPhone's render server (Dec 2026, from the
+/// user's screen recording): a SwiftUI animation stood still for 2–3 frames while the next tab's page was being set
+/// up, so the tile waited before it moved. Now the tile moves the moment you tap, and the page swaps on the next turn
+/// of the run loop.
+struct Dock: UIViewRepresentable {
     @Binding var tab: AppTab
-    @Namespace private var ns
-    private let items: [(tab: AppTab, label: String, icon: String)] = [
-        (.home, "Home", "house.fill"),
-        (.routes, "Routes", "point.topleft.down.to.point.bottomright.curvepath.fill"),
-        (.flights, "Flights", "airplane"),
-        (.map, "Map", "map.fill"),
-        (.requests, "Requests", "bubble.left.and.bubble.right.fill"),
-    ]
-    private let tile = Color(red: 0.949, green: 0.953, blue: 0.961)
-    private let ink = Color(red: 0.067, green: 0.075, blue: 0.094)
+    /// false while the dock is tucked away (scrolling, the profile menu, the keyboard): no taps then.
+    var active = true
 
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(items, id: \.tab) { item in
-                let on = item.tab == tab
-                Button {
-                    guard !on else { return }
-                    // The prepared generator (a new one per tap waited for the haptic engine).
-                    Haptic.select()
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { tab = item.tab }
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: item.icon).font(.system(size: 17, weight: .semibold))
-                        if on {
-                            Text(item.label).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
-                                .transition(.opacity.combined(with: .offset(x: -6)))
-                        }
-                    }
-                    .foregroundStyle(on ? ink : Color(white: 0.6))
-                    .padding(.horizontal, on ? 16 : 0)
-                    .frame(maxWidth: on ? nil : .infinity).frame(height: 50)
-                    .background {
-                        if on { RoundedRectangle(cornerRadius: 16).fill(tile).matchedGeometryEffect(id: "tile", in: ns) }
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(PressStyle(scale: 0.92))
-                .accessibilityLabel(item.label)
-                .accessibilityAddTraits(on ? .isSelected : [])
+    final class Coordinator {
+        var tab: Binding<AppTab>?
+        /// The tab just tapped, until the page has switched to it (the dock doesn't slide back meanwhile).
+        var pending: AppTab?
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> DockView {
+        let v = DockView(selected: DockView.items.firstIndex { $0.tab == tab } ?? 0)
+        let c = context.coordinator
+        v.onPick = { t in
+            c.pending = t
+            // The dock's slide is already set up; the page follows on the next turn of the run loop.
+            DispatchQueue.main.async {
+                // Hand the slide to the render server now (flush), before the page is built: committed together with
+                // the new page, it waited for it.
+                CATransaction.flush()
+                guard let b = c.tab else { c.pending = nil; return }
+                if b.wrappedValue != t { b.wrappedValue = t }
+                // Done, unless another tab was tapped meanwhile (that one is still on its way).
+                if c.pending == t { c.pending = nil }
             }
         }
-        .padding(6)
-        .background(Theme.board, in: .rect(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.06)))
-        .shadow(color: .black.opacity(0.22), radius: 16, y: 8)
-        .frame(maxWidth: 440)
-        .padding(.horizontal, 12).padding(.bottom, 2)
-        .onAppear { Haptic.warmUp() }
+        return v
     }
+
+    func updateUIView(_ v: DockView, context: Context) {
+        let c = context.coordinator
+        c.tab = $tab
+        v.isUserInteractionEnabled = active
+        if let p = c.pending {
+            guard p == tab else { return }
+            c.pending = nil
+        }
+        // A switch from somewhere else (the flight bar, a link): slide there too.
+        v.select(DockView.items.firstIndex { $0.tab == tab } ?? 0, animated: true)
+    }
+}
+
+/// The dock itself: the dark board, the grey icons, the light tile, and on top the dark icons and names, seen only
+/// through the tile (a mask that moves with it), so whatever the tile passes over turns dark at once and nothing
+/// fades through grey on the way.
+final class DockView: UIView {
+    struct Item { let tab: AppTab; let label: String; let icon: String }
+    static let items: [Item] = [
+        Item(tab: .home, label: "Home", icon: "house.fill"),
+        Item(tab: .routes, label: "Routes", icon: "point.topleft.down.to.point.bottomright.curvepath.fill"),
+        Item(tab: .flights, label: "Flights", icon: "airplane"),
+        Item(tab: .map, label: "Map", icon: "map.fill"),
+        Item(tab: .requests, label: "Requests", icon: "bubble.left.and.bubble.right.fill"),
+    ]
+    var onPick: (AppTab) -> Void = { _ in }
+    private(set) var selected: Int
+
+    private let board = UIView()
+    private let tile = UIView()
+    private let ink = UIView()
+    private let seeThrough = UIView()
+    private var dims: [UIImageView] = []
+    private var darks: [UIImageView] = []
+    private var names: [UILabel] = []
+    private var pressed: Int?
+    private var laidOut = CGSize.zero
+    private lazy var axItems: [DockItemElement] = Self.items.indices.map { i in
+        let e = DockItemElement(accessibilityContainer: self)
+        e.accessibilityLabel = Self.items[i].label
+        e.activate = { [weak self] in self?.choose(i) }
+        return e
+    }
+
+    private static let pad: CGFloat = 6
+    private static let gap: CGFloat = 2
+    private static let side: CGFloat = 16
+    private static let between: CGFloat = 7
+
+    init(selected: Int) {
+        self.selected = selected
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = false
+        // The board's shadow follows its rounded shape (shadowPath, set in layoutSubviews), so it costs nothing per frame.
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.22
+        layer.shadowRadius = 16
+        layer.shadowOffset = CGSize(width: 0, height: 8)
+        board.backgroundColor = Theme.boardUI
+        board.layer.cornerRadius = 22
+        board.layer.cornerCurve = .continuous
+        board.layer.borderWidth = 1
+        board.layer.borderColor = UIColor(white: 1, alpha: 0.06).cgColor
+        board.isUserInteractionEnabled = false
+        addSubview(board)
+        let symbol = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
+        let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 15, weight: .semibold), maximumPointSize: 20)
+        for item in Self.items {
+            let image = UIImage(systemName: item.icon, withConfiguration: symbol)
+            let dim = UIImageView(image: image)
+            dim.tintColor = UIColor(white: 0.6, alpha: 1)
+            dims.append(dim)
+            addSubview(dim)
+            let dark = UIImageView(image: image)
+            dark.tintColor = DockView.inkColor
+            darks.append(dark)
+            let name = UILabel()
+            name.text = item.label
+            name.font = font
+            name.adjustsFontForContentSizeCategory = true
+            name.textColor = DockView.inkColor
+            name.lineBreakMode = .byTruncatingTail
+            names.append(name)
+        }
+        tile.backgroundColor = DockView.tileColor
+        tile.layer.cornerRadius = 16
+        tile.layer.cornerCurve = .continuous
+        tile.isUserInteractionEnabled = false
+        addSubview(tile)
+        ink.isUserInteractionEnabled = false
+        darks.forEach { ink.addSubview($0) }
+        names.forEach { ink.addSubview($0) }
+        for (i, name) in names.enumerated() { name.alpha = i == selected ? 1 : 0 }
+        seeThrough.backgroundColor = .black
+        seeThrough.layer.cornerRadius = 16
+        seeThrough.layer.cornerCurve = .continuous
+        ink.mask = seeThrough
+        addSubview(ink)
+        NotificationCenter.default.addObserver(self, selector: #selector(textSizeChanged),
+                                               name: UIContentSizeCategory.didChangeNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private static let tileColor = UIColor(red: 0.949, green: 0.953, blue: 0.961, alpha: 1)
+    private static let inkColor = UIColor(red: 0.067, green: 0.075, blue: 0.094, alpha: 1)
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { Haptic.warmUp() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        board.frame = bounds
+        ink.frame = bounds
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 22).cgPath
+        // Only when the size changes: SwiftUI lays this view out again now and then, and placing everything again
+        // then would cut a slide short.
+        if bounds.size != laidOut {
+            laidOut = bounds.size
+            place()
+        }
+    }
+
+    @objc private func textSizeChanged() {
+        // After the names have taken their new size.
+        DispatchQueue.main.async { self.place() }
+    }
+
+    /// Moves the tile to item i: the tile, the icons and the names glide (a spring, in Core Animation); the old name
+    /// fades out quickly and the new one is revealed as the tile arrives.
+    func select(_ i: Int, animated: Bool) {
+        guard i != selected, Self.items.indices.contains(i) else { return }
+        let old = selected
+        selected = i
+        guard animated, window != nil, bounds.width > 0, !UIAccessibility.isReduceMotionEnabled else {
+            for (n, name) in names.enumerated() { name.alpha = n == i ? 1 : 0 }
+            place()
+            return
+        }
+        UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut],
+                       animations: { self.names[old].alpha = 0 }, completion: nil)
+        UIView.animate(withDuration: 0.22, delay: 0.04, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut],
+                       animations: { self.names[i].alpha = 1 }, completion: nil)
+        UIView.animate(springDuration: 0.42, bounce: 0.16, initialSpringVelocity: 0, delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction], animations: { self.place() }, completion: nil)
+    }
+
+    /// Where each item sits when `sel` is chosen: the chosen one as wide as its icon and name, the others sharing
+    /// the rest evenly.
+    private func spots(for sel: Int) -> [CGRect] {
+        let area = bounds.insetBy(dx: Self.pad, dy: Self.pad)
+        let n = Self.items.count
+        guard area.width > 0, Self.items.indices.contains(sel) else { return Array(repeating: .zero, count: n) }
+        let icon = dims[sel].image?.size.width ?? 20
+        let want = min(Self.side * 2 + icon + Self.between + names[sel].intrinsicContentSize.width, area.width * 0.5)
+        let rest = max(0, (area.width - want - Self.gap * CGFloat(n - 1)) / CGFloat(n - 1))
+        var x = area.minX
+        return (0..<n).map { i in
+            let w = i == sel ? want : rest
+            defer { x += w + Self.gap }
+            return CGRect(x: x, y: area.minY, width: w, height: area.height)
+        }
+    }
+
+    /// Puts everything where it belongs for `selected` (inside an animation block, everything glides there).
+    private func place() {
+        guard bounds.width > 0 else { return }
+        let spots = spots(for: selected)
+        for i in Self.items.indices {
+            let r = spots[i]
+            let icon = dims[i].image?.size ?? CGSize(width: 20, height: 20)
+            let room = max(0, r.width - Self.side * 2 - icon.width - Self.between)
+            let name = CGSize(width: min(names[i].intrinsicContentSize.width, i == selected ? room : .greatestFiniteMagnitude),
+                              height: names[i].intrinsicContentSize.height)
+            let x = i == selected ? r.midX - (icon.width + Self.between + name.width) / 2 + icon.width / 2 : r.midX
+            let center = CGPoint(x: x, y: r.midY)
+            for v in [dims[i], darks[i]] {
+                v.bounds = CGRect(origin: .zero, size: icon)
+                v.center = center
+            }
+            names[i].bounds = CGRect(origin: .zero, size: name)
+            names[i].center = CGPoint(x: x + icon.width / 2 + Self.between + name.width / 2, y: r.midY)
+        }
+        let t = spots[selected]
+        for v in [tile, seeThrough] {
+            v.bounds = CGRect(origin: .zero, size: t.size)
+            v.center = CGPoint(x: t.midX, y: t.midY)
+        }
+    }
+
+    // MARK: Taps (a press shrinks the icon a little, like the other buttons; letting go on the same item picks it)
+
+    private func item(at p: CGPoint) -> Int? {
+        guard bounds.insetBy(dx: -8, dy: -16).contains(p) else { return nil }
+        let spots = spots(for: selected)
+        return spots.firstIndex { p.x < $0.maxX + Self.gap / 2 } ?? spots.indices.last
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let p = touches.first?.location(in: self), let i = item(at: p) else { return }
+        pressed = i
+        squeeze(i, 0.92)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let i = pressed, let p = touches.first?.location(in: self), item(at: p) != i else { return }
+        squeeze(i, 1)
+        pressed = nil
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let i = pressed else { return }
+        squeeze(i, 1)
+        pressed = nil
+        if let p = touches.first?.location(in: self), item(at: p) == i { choose(i) }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let i = pressed { squeeze(i, 1) }
+        pressed = nil
+    }
+
+    private func squeeze(_ i: Int, _ scale: CGFloat) {
+        UIView.animate(springDuration: 0.25, bounce: 0.4, initialSpringVelocity: 0, delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+            let t = scale == 1 ? CGAffineTransform.identity : CGAffineTransform(scaleX: scale, y: scale)
+            self.dims[i].transform = t
+            self.darks[i].transform = t
+            self.names[i].transform = t
+        }, completion: nil)
+    }
+
+    private func choose(_ i: Int) {
+        guard i != selected else { return }
+        Haptic.select()
+        select(i, animated: true)
+        onPick(Self.items[i].tab)
+    }
+
+    // MARK: VoiceOver: five buttons, the chosen one marked selected.
+
+    override var accessibilityElements: [Any]? {
+        get {
+            let spots = spots(for: selected)
+            for (i, e) in axItems.enumerated() {
+                e.accessibilityTraits = i == selected ? [.button, .selected] : .button
+                e.accessibilityFrameInContainerSpace = spots[i]
+            }
+            return axItems
+        }
+        set {}
+    }
+}
+
+final class DockItemElement: UIAccessibilityElement {
+    var activate: () -> Void = {}
+    override func accessibilityActivate() -> Bool { activate(); return true }
 }
 
 /// Hides the system tab bar (the dock replaces it); checked again on every layout, since iPhone can bring it back.
@@ -305,7 +560,7 @@ struct HomeView: View {
             Spacer(minLength: 8)
             AskButton()
             Button { showBell = true } label: {
-                HeaderIcon("bell")
+                HeaderGlyph(.bell)
                     .overlay(alignment: .topTrailing) {
                         if unread > 0 {
                             Text("\(min(unread, 99))").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)

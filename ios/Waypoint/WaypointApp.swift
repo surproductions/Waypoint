@@ -120,6 +120,7 @@ final class AppState: ObservableObject {
         await WebCookies.clear()
         WatchLink.shared.push(signedIn: false, name: nil)
         await LiveActivities.shared.endAll()
+        FlownMemory.forget()
         phase = .signedOut
         tab = .home
     }
@@ -207,17 +208,19 @@ struct RootView: View {
 
 enum Theme {
     static let background = Color("LaunchBackground")
-    private static func dyn(_ light: UInt32, _ dark: UInt32) -> Color {
+    private static func dynUI(_ light: UInt32, _ dark: UInt32) -> UIColor {
         func ui(_ v: UInt32) -> UIColor { UIColor(red: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) }
-        return Color(uiColor: UIColor { t in t.userInterfaceStyle == .dark ? ui(dark) : ui(light) })
+        return UIColor { t in t.userInterfaceStyle == .dark ? ui(dark) : ui(light) }
     }
+    private static func dyn(_ light: UInt32, _ dark: UInt32) -> Color { Color(uiColor: dynUI(light, dark)) }
     /// The premium neutral look (Dec 2026, same as the website): white cards on a light neutral page,
     /// near-black in dark mode with outlined cards.
     static let card = dyn(0xFFFFFF, 0x141519)
     static let sunken = dyn(0xEFEFEC, 0x1D1F25)
     static let line = dyn(0xE6E6E2, 0x24262C)
     /// The chosen segment of a switch: white on the grey track (lighter grey in dark mode).
-    static let segment = dyn(0xFFFFFF, 0x2A2D35)
+    static let segmentUI = dynUI(0xFFFFFF, 0x2A2D35)
+    static let segment = Color(uiColor: segmentUI)
     /// Cards have no outline in light mode and a thin one in dark mode.
     static let cardLine = Color(uiColor: UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 0.141, green: 0.149, blue: 0.173, alpha: 1) : .clear })
     static let ink2 = dyn(0x5F636C, 0xA0A4AD)
@@ -225,7 +228,8 @@ enum Theme {
     static let heroA = background
     static let heroB = background
     /// Home's next-departure board, in the dock's black.
-    static let board = dyn(0x111318, 0x17191E)
+    static let boardUI = dynUI(0x111318, 0x17191E)
+    static let board = Color(uiColor: boardUI)
     static let boardLine = dyn(0x262931, 0x2A2D35)
     static let boardInk = Color(red: 0.949, green: 0.953, blue: 0.961)
     static let boardDim = Color(red: 0.557, green: 0.573, blue: 0.604)

@@ -1130,7 +1130,7 @@ summary { cursor: pointer; color: var(--water); }
 .assist-head b { font: 700 20px var(--display); }
 .assist-head .meta-line { grid-column: 1; margin: 0; font-size: 13px; }
 .assist-head .pm-close { grid-column: 2; grid-row: 1 / span 2; margin: 0; }
-.assist-list { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 14px 16px 8px; max-width: 640px; width: 100%; margin: 0 auto; }
+.assist-list { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 14px 16px 8px; max-width: 640px; width: 100%; margin: 0 auto; }
 .as-msg { display: flex; flex-direction: column; margin-bottom: 12px; }
 .as-msg.me { align-items: flex-end; }
 .as-bubble { max-width: 88%; padding: 10px 14px; border-radius: 18px; font-size: 16px; line-height: 1.4; }
@@ -2695,6 +2695,8 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 .hero, .in-app .hero { background: var(--paper); color: var(--ink); padding-bottom: 6px; }
 .hero::before { background: var(--paper); }
 .hero .icon-btn { width: 40px; height: 40px; background: transparent; color: var(--ink); border: 0; box-shadow: none; }
+/* The thin bell and chat bubble (X's plain style) a little larger than the old ones, so their 1.6 line still reads. */
+.hero .icon-btn svg { width: 24px; height: 24px; }
 .hero .icon-btn:active { background: var(--sunken); }
 .hero .avatar-btn .avatar { width: 38px !important; height: 38px !important; font-size: 16px !important; box-shadow: none; }
 .hero .badge { box-shadow: 0 0 0 2px var(--paper); }

@@ -442,12 +442,22 @@ struct BoardView: View {
 
 // MARK: - My flights (the synced 'flown' list, same entries as the website's logbook)
 
+/// My flights as last read, for this app run: the page is built afresh each time the switch comes back to it, and
+/// it used to wait for the network every time before showing anything (Dec 2026, the user's screen recording). Now it
+/// shows this at once and swaps in the fresh copy when it comes.
+enum FlownMemory {
+    static var list: [[String: Any]]?
+    static var airports: [String: Airport] = [:]
+    /// Signing out forgets it, so the next person to sign in on this iPhone never sees it.
+    static func forget() { list = nil; airports = [:] }
+}
+
 struct MyFlightsView: View {
     let open: (FlightRef) -> Void
     @AppStorage("wp.homeAirline") private var homeAirline = ""
-    @State private var flown: [[String: Any]] = []
-    @State private var loaded = false
-    @State private var aps: [String: Airport] = [:]
+    @State private var flown: [[String: Any]] = FlownMemory.list ?? []
+    @State private var loaded = FlownMemory.list != nil
+    @State private var aps: [String: Airport] = FlownMemory.airports
     @State private var view = "flights"
     @State private var adding = false
     @State private var airline = ""
@@ -680,9 +690,11 @@ struct MyFlightsView: View {
     private func load() async {
         if let raw = try? await API.shared.json("api/sync", ["have": ""]) as? [String: Any],
            let v = ((raw["lists"] as? [String: Any])?["flown"] as? [String: Any])?["v"] as? [[String: Any]] {
-            flown = v
+            // Only a real change: the same list again would redraw the page.
+            if !NSArray(array: v).isEqual(to: flown) { flown = v }
+            FlownMemory.list = v
         }
-        loaded = true
+        if !loaded { loaded = true }
         await loadAirports()
     }
 
@@ -691,10 +703,12 @@ struct MyFlightsView: View {
         for code in Set(flown.flatMap { [s($0, "dep"), s($0, "arr")] }) where !code.isEmpty {
             if let a = await Airports.shared.get(code) { map[code] = a }
         }
-        aps = map
+        if map != aps { aps = map }
+        FlownMemory.airports = map
     }
 
     private func save() async {
+        FlownMemory.list = flown
         do { let _: Empty = try await API.shared.send("api/sync/flown", method: "PUT", body: ["v": flown]) }
         catch { note = error.localizedDescription }
     }

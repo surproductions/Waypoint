@@ -7,10 +7,13 @@ struct WebTab: View {
     let page: String
     let title: String
     var query: [String: String] = [:]
+    /// Pull down to load the page again. Off for Ask Waypoint (Dec 2026, the user's screenshot): a chat has nothing to
+    /// refresh, and the sheet closes with its own drag or the chat's ✕.
+    var pullReloads = true
     @EnvironmentObject private var app: AppState
 
     var body: some View {
-        WebPage(page: page, query: query, reload: app.webReload)
+        WebPage(page: page, query: query, reload: app.webReload, pullReloads: pullReloads)
             // The page colour behind the status bar and top bar, like the website's header.
             .background {
                 VStack(spacing: 0) {
@@ -67,6 +70,7 @@ private struct WebPage: UIViewRepresentable {
     let page: String
     let query: [String: String]
     let reload: Int
+    var pullReloads = true
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -85,10 +89,13 @@ private struct WebPage: UIViewRepresentable {
         web.scrollView.backgroundColor = UIColor(named: "LaunchBackground")
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
-        let refresh = UIRefreshControl()
-        refresh.addTarget(context.coordinator, action: #selector(Coordinator.pulled(_:)), for: .valueChanged)
-        web.scrollView.refreshControl = refresh
+        if pullReloads {
+            let refresh = UIRefreshControl()
+            refresh.addTarget(context.coordinator, action: #selector(Coordinator.pulled(_:)), for: .valueChanged)
+            web.scrollView.refreshControl = refresh
+        }
         context.coordinator.web = web
+        context.coordinator.page = page
         context.coordinator.query = query
         context.coordinator.load(page: page)
         context.coordinator.lastReload = reload
@@ -117,6 +124,7 @@ private struct WebPage: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         weak var web: WKWebView?
         var lastReload = 0
+        var page = ""
         var query: [String: String] = [:]
         private var themeObserver: NSObjectProtocol?
         private var clockObserver: NSObjectProtocol?
@@ -168,7 +176,9 @@ private struct WebPage: UIViewRepresentable {
         }
 
         @objc func pulled(_ sender: UIRefreshControl) {
-            web?.reload()
+            // The page this tab opened with, not web.reload(): the site drops its query once it has used it (?tab=,
+            // ?support=…), so reloading the address it ends up at could show the website's Home instead.
+            load(page: page)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

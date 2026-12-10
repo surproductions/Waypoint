@@ -190,6 +190,62 @@ struct HeaderIcon: View {
     }
 }
 
+/// The two thin outlines at the top of each screen, drawn by hand in X's plain style (Dec 2026, the user found X's
+/// bell "more subtle and clean"): Ask Waypoint's rounded chat bubble with a short tail and no dots, and the bell with
+/// straight flared sides, a flat base and a small clapper. The website's ICON.ask and ICON.bell are the same shapes on
+/// the same 24-point grid, with the same 1.6 line. Same 40-point tap area as HeaderIcon.
+struct HeaderGlyph: View {
+    enum Kind { case ask, bell }
+    let kind: Kind
+
+    init(_ kind: Kind) { self.kind = kind }
+
+    var body: some View {
+        HeaderGlyphShape(kind: kind)
+            .stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+            .foregroundStyle(.primary)
+            .frame(width: 24, height: 24)
+            .frame(width: 40, height: 40)
+            .contentShape(.rect)
+    }
+}
+
+private struct HeaderGlyphShape: Shape {
+    let kind: HeaderGlyph.Kind
+
+    func path(in r: CGRect) -> Path {
+        let s = min(r.width, r.height) / 24
+        let ox = r.midX - 12 * s, oy = r.midY - 12 * s
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
+        var path = Path()
+        switch kind {
+        case .ask:
+            path.move(to: p(14.5, 16.75))
+            path.addLine(to: p(13.3, 16.75))
+            path.addLine(to: p(9.95, 19.88))
+            path.addQuadCurve(to: p(9.5, 19.65), control: p(9.5, 20.3))
+            path.addLine(to: p(9.5, 16.75))
+            path.addCurve(to: p(3, 10.25), control1: p(5.91, 16.75), control2: p(3, 13.84))
+            path.addCurve(to: p(9.5, 3.75), control1: p(3, 6.66), control2: p(5.91, 3.75))
+            path.addLine(to: p(14.5, 3.75))
+            path.addCurve(to: p(21, 10.25), control1: p(18.09, 3.75), control2: p(21, 6.66))
+            path.addCurve(to: p(14.5, 16.75), control1: p(21, 13.84), control2: p(18.09, 16.75))
+            path.closeSubpath()
+        case .bell:
+            path.move(to: p(4.25, 17.65))
+            path.addLine(to: p(5.75, 10.15))
+            path.addCurve(to: p(12, 3.9), control1: p(6.44, 6.72), control2: p(8.72, 3.9))
+            path.addCurve(to: p(18.25, 10.15), control1: p(15.28, 3.9), control2: p(17.56, 6.72))
+            path.addLine(to: p(19.75, 17.65))
+            path.closeSubpath()
+            path.move(to: p(9.5, 17.65))
+            path.addCurve(to: p(12, 20.15), control1: p(9.5, 19.031), control2: p(10.619, 20.15))
+            path.addCurve(to: p(14.5, 17.65), control1: p(13.381, 20.15), control2: p(14.5, 19.031))
+        }
+        return path
+    }
+}
+
 /// ✕ that closes a sheet, a page or a card: one look everywhere.
 struct CloseCircle: View {
     var body: some View {
@@ -228,7 +284,7 @@ struct AskButton: View {
 
     var body: some View {
         Button { open = true } label: {
-            HeaderIcon("ellipsis.bubble", size: 18)
+            HeaderGlyph(.ask)
         }
         .buttonStyle(PressStyle(scale: 0.9))
         .accessibilityLabel("Ask Waypoint")
@@ -236,7 +292,7 @@ struct AskButton: View {
             // The chat has its own title, line and ✕ (which closes this sheet), so no second title bar or Done here;
             // a little room on top keeps its title clear of the grab handle.
             NavigationStack {
-                WebTab(page: "plan", title: "Ask Waypoint", query: ["ask": "1"])
+                WebTab(page: "plan", title: "Ask Waypoint", query: ["ask": "1"], pullReloads: false)
                     .safeAreaPadding(.top, 14)
                     .toolbar(.hidden, for: .navigationBar)
             }
@@ -266,10 +322,13 @@ struct ModeSwitch: View {
     /// very different lengths, like Nonstop / 1 / 2 / 3+).
     var fit = false
     let pick: (String) -> Void
-    @Namespace private var pill
-    /// Where the white segment is. It moves the moment a choice is tapped, in its own quick animation, so it never
-    /// waits for the page under the switch (which is built without an animation: see swapIn()).
+    /// Where the white segment is. It moves the moment a choice is tapped, in its own quick slide, so it never waits
+    /// for the page under the switch.
     @State private var shown: String
+    /// Where each segment sits in the switch, measured once laid out (FitSegments makes them uneven).
+    @State private var spots: [String: CGRect] = [:]
+    /// The white segment's view, so a tap can start its slide before the page under the switch is built.
+    @State private var link = PillLink()
 
     init(items: [(id: String, label: String)], selected: String, height: CGFloat = 36, fit: Bool = false,
          pick: @escaping (String) -> Void) {
@@ -283,6 +342,10 @@ struct ModeSwitch: View {
 
     /// The website's segmented switch (Dec 2026 look): the full width of the panels under it, a grey track, and one
     /// white segment that slides to the chosen item.
+    ///
+    /// The segment is drawn by UIKit (GlidePill) so its slide is a Core Animation one, run by iPhone's render server
+    /// (Dec 2026, from the user's screen recording: a SwiftUI slide stood still for 2–3 frames while the page under the
+    /// switch was being built). The page now follows on the next turn of the run loop, after the slide has begun.
     var body: some View {
         let layout = fit ? AnyLayout(FitSegments()) : AnyLayout(HStackLayout(spacing: 0))
         layout {
@@ -290,34 +353,126 @@ struct ModeSwitch: View {
                 Button {
                     guard item.id != shown else { return }
                     Haptic.select()
-                    withAnimation(.wpSnappy) { shown = item.id }
-                    pick(item.id)
+                    shown = item.id
+                    let id = item.id
+                    let spot = spots[id]
+                    let index = items.firstIndex { $0.id == id } ?? 0
+                    let count = items.count
+                    let pill = link
+                    DispatchQueue.main.async {
+                        // The slide goes to the render server first (flush), so it runs while the page under the
+                        // switch is being built; committed together with that page, it waited for it.
+                        pill.view?.show(spot: spot, index: index, count: count)
+                        CATransaction.flush()
+                        pick(id)
+                    }
                 } label: {
                     Text(item.label).font(.subheadline.weight(.semibold))
                         .lineLimit(1).minimumScaleFactor(0.75)
                         .padding(.horizontal, 8)
                         .frame(maxWidth: .infinity).frame(height: height)
                         .foregroundStyle(item.id == shown ? Color.primary : Theme.ink2)
-                        .background {
-                            if item.id == shown {
-                                RoundedRectangle(cornerRadius: 8).fill(Theme.segment)
-                                    .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
-                                    .matchedGeometryEffect(id: "pill", in: pill)
-                            }
-                        }
                         .contentShape(.rect)
                 }
                 .buttonStyle(PressStyle(scale: 0.96))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wp.modeswitch")) } action: { spots[item.id] = $0 }
             }
+        }
+        .coordinateSpace(.named("wp.modeswitch"))
+        .background {
+            GlidePill(link: link, spot: spots[shown], index: items.firstIndex { $0.id == shown } ?? 0, count: items.count)
         }
         .padding(3)
         .background(Theme.sunken, in: .rect(cornerRadius: 10))
         .frame(maxWidth: .infinity)
         // The screen changed it (a link, "Find flights" from Anywhere…): slide there too.
         .onChange(of: selected) { _, s in
-            if s != shown { withAnimation(.wpSnappy) { shown = s } }
+            if s != shown { shown = s }
         }
         .onAppear { Haptic.warmUp() }
+    }
+}
+
+/// The switch's white segment, in UIKit: a change of segment slides it with a Core Animation spring, which keeps
+/// running while the main thread is busy.
+private struct GlidePill: UIViewRepresentable {
+    let link: PillLink
+    /// Where the chosen segment sits, once measured (else an equal share of the width).
+    let spot: CGRect?
+    let index: Int
+    let count: Int
+    func makeUIView(context: Context) -> GlidePillView {
+        let v = GlidePillView()
+        link.view = v
+        return v
+    }
+    func updateUIView(_ v: GlidePillView, context: Context) {
+        link.view = v
+        v.show(spot: spot, index: index, count: count)
+    }
+}
+
+/// ModeSwitch's handle on its white segment (kept in @State, so it's the same box on every redraw).
+final class PillLink {
+    weak var view: GlidePillView?
+}
+
+final class GlidePillView: UIView {
+    private let pill = UIView()
+    private var spot: CGRect?
+    private var index = 0
+    private var count = 1
+    /// The segment the pill was last put on (nil before the first time).
+    private var placedIndex: Int?
+    private var laidOut = CGSize.zero
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        pill.backgroundColor = Theme.segmentUI
+        pill.layer.cornerRadius = 8
+        pill.layer.cornerCurve = .continuous
+        pill.layer.shadowColor = UIColor.black.cgColor
+        pill.layer.shadowOpacity = 0.08
+        pill.layer.shadowRadius = 2
+        pill.layer.shadowOffset = CGSize(width: 0, height: 1)
+        addSubview(pill)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Puts the segment on item i, sliding there if it was on another one. Called by the tap first, then again by
+    /// SwiftUI with the same values, which changes nothing (and so doesn't cut the slide short).
+    func show(spot s: CGRect?, index i: Int, count n: Int) {
+        if placedIndex == i, s == spot, max(n, 1) == count { return }
+        let slide = placedIndex != nil && placedIndex != i && window != nil && !UIAccessibility.isReduceMotionEnabled
+        spot = s
+        index = i
+        count = max(n, 1)
+        if slide {
+            UIView.animate(springDuration: 0.28, bounce: 0.1, initialSpringVelocity: 0, delay: 0,
+                           options: [.beginFromCurrentState, .allowUserInteraction], animations: { self.place() }, completion: nil)
+        } else {
+            place()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Only when the size changes, so a layout pass during a slide doesn't cut it short.
+        if bounds.size != laidOut {
+            laidOut = bounds.size
+            place()
+        }
+    }
+
+    private func place() {
+        guard bounds.width > 0 else { return }
+        let w = bounds.width / CGFloat(count)
+        let r = spot ?? CGRect(x: w * CGFloat(index), y: 0, width: w, height: bounds.height)
+        pill.bounds = CGRect(origin: .zero, size: r.size)
+        pill.center = CGPoint(x: r.midX, y: r.midY)
+        placedIndex = index
     }
 }
 

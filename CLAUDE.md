@@ -132,6 +132,18 @@ iPhone (often saved to the Home Screen).
   to delete (InboxItem.kind).
   The app's tab bar is the Departure dock too (Dock + TabBarHider in HomeView.swift; system tab bar hidden, DockModel
   hidden while the profile menu is open); ModeSwitch is a full-width grey track with a sliding white segment. The notes below describe the older blue look it replaced.
+  The dock and the switch's white segment are drawn with UIKit (Dec 2026, the user's second recording): SwiftUI works
+  out its animations on the main thread, so while a new tab or mode built its page (1–3 frames) the tile and the
+  segment froze, then jumped. Dock = UIViewRepresentable around DockView: icons and names are UIKit views, the light
+  tile is one view that glides (UIView.animate spring 0.42 s, bounce 0.16), and a dark copy of the icons and names is
+  masked by a shape that moves with the tile, so whatever the tile covers turns dark at once (the old SwiftUI tile, a
+  matchedGeometryEffect inside `if on`, cross-faded two tiles and looked grey and muddy mid-glide). ModeSwitch's
+  segment = GlidePill (GlidePillView, spring 0.28 s, bounce 0.1), placed on each label's measured frame. Core Animation
+  runs these on iOS's render server, so they keep moving while the page is built. On a tap both set up the slide,
+  then one run-loop turn later (DispatchQueue.main.async) call CATransaction.flush(), which hands the slide to the
+  render server at once, and only then change the tab or mode: committed in the same frame as the new page, the slide
+  would wait for the page to be built. Keep that order. DockLayer keeps the
+  dock built and slides it away (offset + opacity) instead of removing it, so it isn't rebuilt each time it comes back.
   Smoothness (Dec 2026, from the user's screen recording of stutters; keep these when adding to the app):
   - The tab lives in TabState (app.tabs, its own environment object), not AppState: a @Published tab on AppState
     redrew Home, Routes, Flights, every Ask button… on each switch (the dock froze ~85 ms). Read and set it as app.tab
@@ -145,6 +157,8 @@ iPhone (often saved to the Home Screen).
   - Loads that run each time a page appears (Home's trips, weather, bell, beta flags; My map's places and home; Commutes)
     write only real changes: the same data assigned again redrew the whole page just as the tab came back.
   - Dock taps tick through Haptic.select() (one prepared generator), not a new UISelectionFeedbackGenerator per tap.
+  - My flights (Flights → My flights) remembers its list and airports for the session (FlownMemory in NativeModes.swift,
+    cleared on sign-out), so coming back to it shows the list at once instead of an empty page that fills a moment later.
   - 120 Hz (the user asked, Dec 2026): project.yml sets CADisableMinimumFrameDurationOnPhone, without which iPhone holds
     the app's own animations (SwiftUI springs, the dock, switches) at 60 Hz; scrolling was 120 Hz either way. No
     animation may run nonstop: it keeps the screen at its fastest rate and drains the battery (the dock flight bar's
@@ -179,7 +193,10 @@ iPhone (often saved to the Home Screen).
   status dot of a flight in the air pulses. prefers-reduced-motion turns all of it off.
 - Icons: one solid, rounded style (ICON map + <Icon name>, even-odd cut-outs) for the tab bar
   (home, routes, flights, map, requests) and header (info, ask, bell, plus). Exception: the bell and the Ask Waypoint chat bubble are thin outlines
-  (stroke 1.8, like the banking-app reference; the iPhone app uses SF Symbol "bell", regular weight). Inside buttons and text use
+  in X's plain style (Dec 2026, the user found X's icons "more subtle and clean"; our own shapes, not X's): a rounded
+  bubble with a short tail and no dots, and a bell with straight flared sides, a flat base and a small clapper; stroke
+  1.6 on a 24 grid, 24px in the header (.hero .icon-btn svg). The iPhone app draws the same shapes (HeaderGlyph in
+  Screen.swift); keep the two in step. Inside buttons and text use
   <InlineIcon name> (same icons, currentColor, .inline-icon), never colored emoji (no 🔔 ✈ ⏰ 👍).
 - Boxes: every input/select is 50px tall (styles.css end) so side-by-side boxes line up; labels in
   .row/.pair stay on one line; buttons beside a box match it. CodeField keeps the last good code when
@@ -829,7 +846,8 @@ iPhone (often saved to the Home Screen).
   between each flight's From and To) on the website and in the app; Google Flights prices are "Paid ticket price" / "Check ticket price" / "Ticket price watches".
 - Same thing, same look (Dec 2026, from the user's My map screenshot; app): shared controls in Screen.swift, use them
   rather than drawing a new one: HeaderIcon (plain icon at the top of a screen or sheet, 40 pt, regular weight, no
-  circle), AskButton (HeaderIcon "ellipsis.bubble"; no variants), the bell = HeaderIcon("bell"), HeaderMore (⋯ at the top
+  circle), AskButton (HeaderGlyph(.ask); no variants), the bell = HeaderGlyph(.bell) (both hand-drawn thin outlines, the
+  website's ICON.ask / ICON.bell shapes), HeaderMore (⋯ at the top
   = WPMenu + HeaderIcon), MoreDots (⋯ in a card or row: grey capsule 36×30), CloseCircle (✕: grey circle 36; also on cards like My map's place and "Booking found"). Every tab
   header is HeroScreen with title + grey line + AskButton on the right (My map adds HeaderMore). Icon words: notifications
   "bell" (bell.fill only on Settings index tiles and the notification prompt's picture), shared loads "bubble.left.and.bubble.right", Share with family
@@ -909,7 +927,10 @@ iPhone (often saved to the Home Screen).
   for Appearance / Time format, fieldBox() inputs, CardRow rows); Home's profile picture opens ProfileSheet (not a
   system Menu). AskButton (chat bubble, Screen.swift) sits in every tab's blue top like the website and opens the
   website's Ask Waypoint in a sheet (WebTab ?ask=1; no title bar or Done of its own, since the chat's header has the
-  title and ✕; 14 pt on top clears the grab handle). Routes and Flights start with the website's switches
+  title and ✕; 14 pt on top clears the grab handle). No pull-to-refresh in the Ask sheet (WebTab pullReloads: false):
+  a pull reloaded the address the site had rewritten, which is Home (Dec 2026, the user's screenshot); the sheet closes
+  with its own drag or the chat's ✕. Other WebTabs reload their own first address when pulled (load(page:)), never
+  web.reload(). The website's chat list has overscroll-behavior: contain. Routes and Flights start with the website's switches
   (ModeSwitch: Routes / Anywhere / Cost / Shared loads; Flight / Departures / Arrivals / My flights). Every mode is
   native and opens in place under the switch, no pushed web page (NativeModes.swift: BoardView = /api/departures|arrivals
   with time chips, after/before, filter, "Show N earlier", boardStatus pills, gates, standby tag; MyFlightsView = the
@@ -946,9 +967,9 @@ iPhone (often saved to the Home Screen).
 - App feel (Nov 2026, from the user's screenshots): tab order Home, Routes, Flights, Map, Requests (like the website).
   Chip rows inside panels wrap (FlowLayout) instead of scrolling off the edge. Motion: one spring (Animation.wpSpring,
   response 0.42, damping 0.86) for most things. Switches are quicker (Dec 2026, the user found the first taps after opening
-  the app slow): ModeSwitch keeps its own `shown`, so the white segment (matchedGeometryEffect) slides at once with
-  Animation.wpSnappy (response 0.28, damping 0.9) and a tick from one prepared generator (Haptic.select / warmUp); pick()
-  runs without an animation, and the page under the switch uses .swapIn().id(mode): it swaps at once (transition
+  the app slow): ModeSwitch keeps its own `shown`, so the white segment (GlidePill, a UIKit view; see the dock note above)
+  slides at once and a tick plays from one prepared generator (Haptic.select / warmUp); pick() runs one run-loop turn
+  later without an animation, and the page under the switch uses .swapIn().id(mode): it swaps at once (transition
   .identity), like iPhone's own segmented controls. The earlier fade-up from nothing blinked the space under the switch
   empty for a few frames (Dec 2026, the user's screen recording), and a cross-fade showed two pages at once. WPSegmented
   applies its value with wpQuick (rolling numbers) unless given animation: nil, which every switch that swaps a list or

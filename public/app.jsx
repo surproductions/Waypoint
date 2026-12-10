@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.199';
+const APP_VERSION = '2026-10-03.200';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -9468,16 +9468,17 @@ const ICON = {
   requests: <path fillRule="evenodd" d="M5.2 3.8h13.6A2.2 2.2 0 0 1 21 6v8.9a2.2 2.2 0 0 1-2.2 2.2h-7.6l-4.6 3.6a.9.9 0 0 1-1.45-.71V17.1h-.03A2.2 2.2 0 0 1 3 14.9V6a2.2 2.2 0 0 1 2.2-2.2ZM8 9.2a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Zm4 0a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Zm4 0a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Z" />,
   settings: <path fillRule="evenodd" d="M10.6 2.5h2.8l.5 2.6a7.4 7.4 0 0 1 1.9 1.1l2.5-.9 1.4 2.4-2 1.7a7.6 7.6 0 0 1 0 2.2l2 1.7-1.4 2.4-2.5-.9a7.4 7.4 0 0 1-1.9 1.1l-.5 2.6h-2.8l-.5-2.6a7.4 7.4 0 0 1-1.9-1.1l-2.5.9-1.4-2.4 2-1.7a7.6 7.6 0 0 1 0-2.2l-2-1.7 1.4-2.4 2.5.9a7.4 7.4 0 0 1 1.9-1.1Zm1.4 6.6a2.9 2.9 0 1 0 0 5.8 2.9 2.9 0 0 0 0-5.8Z" transform="translate(0 1)" />,
   info: <path fillRule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19Zm-1.1 8.3v6.4h2.2v-6.4Zm1.1-4.3a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Z" />,
+  // The header's two thin outlines, in X's plain style (Dec 2026, the user: X's bell is "more subtle and clean"): a
+  // rounded chat bubble with a short tail and no dots, and a bell with straight flared sides, a flat base and a small
+  // clapper. The iPhone app draws the same shapes (HeaderGlyph in Screen.swift).
   ask: (
-    <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 3.8c4.7 0 8.4 3.1 8.4 7s-3.7 7-8.4 7c-.9 0-1.8-.1-2.6-.35L5.6 19.6c-.4.2-.8-.1-.7-.55l.6-2.9C4.3 14.9 3.6 13 3.6 10.8c0-3.9 3.7-7 8.4-7Z" />
-      <path d="M8.4 10.9h.01M12 10.9h.01M15.6 10.9h.01" strokeWidth="2.4" />
-    </g>
+    <path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"
+      d="M14.5 16.75H13.3L9.95 19.88Q9.5 20.3 9.5 19.65V16.75C5.91 16.75 3 13.84 3 10.25C3 6.66 5.91 3.75 9.5 3.75H14.5C18.09 3.75 21 6.66 21 10.25C21 13.84 18.09 16.75 14.5 16.75Z" />
   ),
   bell: (
-    <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M6 10a6 6 0 0 1 12 0c0 4.2 1.4 5.8 2.2 6.6.3.3.1.9-.4.9H4.2c-.5 0-.7-.6-.4-.9C4.6 15.8 6 14.2 6 10Z" />
-      <path d="M10 20.5a2.2 2.2 0 0 0 4 0" />
+    <g fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4.25 17.65 5.75 10.15C6.44 6.72 8.72 3.9 12 3.9C15.28 3.9 17.56 6.72 18.25 10.15L19.75 17.65Z" />
+      <path d="M9.5 17.65C9.5 19.031 10.619 20.15 12 20.15C13.381 20.15 14.5 19.031 14.5 17.65" />
     </g>
   ),
   plus: <path d="M12 4.5v15M4.5 12h15" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />,
