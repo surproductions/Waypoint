@@ -36,6 +36,9 @@ targets:
         UIBackgroundModes: [remote-notification]
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
+        # 120 Hz on iPhones with ProMotion (13 Pro and later, 17, Air): without it iPhone keeps the app's own
+        # animations (the dock, switches, springs) at 60 Hz; scrolling was already 120 Hz.
+        CADisableMinimumFrameDurationOnPhone: true
         ITSAppUsesNonExemptEncryption: false
         WPServerURL: https://waypoint-025t.onrender.com
     entitlements:

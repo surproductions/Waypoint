@@ -145,6 +145,11 @@ iPhone (often saved to the Home Screen).
   - Loads that run each time a page appears (Home's trips, weather, bell, beta flags; My map's places and home; Commutes)
     write only real changes: the same data assigned again redrew the whole page just as the tab came back.
   - Dock taps tick through Haptic.select() (one prepared generator), not a new UISelectionFeedbackGenerator per tap.
+  - 120 Hz (the user asked, Dec 2026): project.yml sets CADisableMinimumFrameDurationOnPhone, without which iPhone holds
+    the app's own animations (SwiftUI springs, the dock, switches) at 60 Hz; scrolling was 120 Hz either way. No
+    animation may run nonstop: it keeps the screen at its fastest rate and drains the battery (the dock flight bar's
+    ring used to drain over each whole 15-second tick; now it eases for 0.6 s and rests). TimelineView(.animation) only
+    for short moments (the "Updating" pill).
 - Older look (Nov 2026, based on a banking-app reference the user sent): every screen starts with a blue area
   (.hero, gradient --hero-a → --hero-b, full width, also the theme-color) and the content sits on a rounded
   sheet over it (main.stage). Light mode: #F3F5F8 page, white borderless cards with a soft shadow (--shadow,

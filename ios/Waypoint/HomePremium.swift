@@ -316,8 +316,10 @@ struct DockFlightBar: View {
                         Circle().stroke(Theme.line, lineWidth: 3)
                         Circle().trim(from: 0, to: left).stroke(soon ? Theme.warn : Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                             .rotationEffect(.degrees(-90))
-                            // Each 15-second tick drains smoothly into the next one.
-                            .animation(.linear(duration: 15), value: left)
+                            // Each 15-second tick eases in, then the screen rests. (It used to drain over the whole 15
+                            // seconds, so the dock was animating nonstop on travel day, keeping the screen at its
+                            // fastest refresh rate for a movement too small to see.)
+                            .animation(.easeOut(duration: 0.6), value: left)
                             .animation(.easeInOut(duration: 0.6), value: soon)
                         Text(mins >= 60 ? "\(mins / 60)h" : "\(mins)m").font(.system(size: 11, weight: .bold)).monospacedDigit()
                             .foregroundStyle(soon ? Theme.warn : Color.primary)
