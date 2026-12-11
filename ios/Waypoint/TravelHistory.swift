@@ -2,9 +2,10 @@ import Foundation
 
 /// Reads the travel history people download from their employee travel site (Flights → My flights → Import your travel
 /// history). The download is a web page saved as .xls (an HTML table: pass rider number, name, flight, departure date,
-/// origin/destination…); a CSV or tab-separated copy works too. Same rules as the website's parseTravelHistory /
-/// historyGroups in app.jsx: keep the two in step. Everything happens on the iPhone; only each flight's number, date and
-/// route are ever saved (never names, pass rider or ticket numbers).
+/// origin/destination…); a CSV or tab-separated copy works too, and so does the travel history page printed and saved as
+/// a PDF (its table is rebuilt from where each word sits: pdfTable). Same rules as the website's parseTravelHistory /
+/// historyGroups / pdfHistoryTable in app.jsx: keep the two in step. Everything happens on the iPhone; only each flight's
+/// number, date and route are ever saved (never names, pass rider or ticket numbers).
 enum TravelHistory {
     struct Row: Hashable {
         /// The pass rider number when the file has one (it tells two people with the same name apart), else the name.
@@ -43,7 +44,9 @@ enum TravelHistory {
     }
 
     static let resavedMessage = "This file was saved again as a spreadsheet, which Waypoint can't read. Download your travel history again and choose that file without opening it first, or save it as CSV."
-    static let noFlightsMessage = "No flights found in that file. Choose the travel history download (the Excel file) from your employee travel site."
+    static let noFlightsMessage = "No flights found in that file. Choose the travel history download (the Excel file) or the travel history page saved as a PDF."
+    static let pdfOpenMessage = "Couldn't open that PDF. Save your travel history as a PDF again and choose the new file."
+    static let pdfNoTextMessage = "This PDF has no text Waypoint can read (it may be a photo or a scan). Choose the Excel download instead, or save the travel history page as a PDF again."
 
     // MARK: reading a file
 
@@ -59,6 +62,15 @@ enum TravelHistory {
 
     static func read(_ data: Data, name: String, airline: String) -> Result<File, Problem> {
         if data.count > 8_000_000 { return .failure(Problem("That file is too big to be a travel history download.")) }
+        if isPDF(data) {
+            guard let glyphs = pdfGlyphs(data) else { return .failure(Problem(pdfOpenMessage)) }
+            let found = pieces(from: glyphs)
+            if found.pieces.isEmpty { return .failure(Problem(pdfNoTextMessage)) }
+            guard let table = pdfTable(found.pieces, em: found.em), let parsed = parse(tables: [table], airline: airline) else {
+                return .failure(Problem(noFlightsMessage))
+            }
+            return .success(File(name: name, rows: parsed.rows, bad: parsed.bad))
+        }
         guard let text = decode(data) else { return .failure(Problem(resavedMessage)) }
         guard let parsed = parse(text, airline: airline) else { return .failure(Problem(noFlightsMessage)) }
         return .success(File(name: name, rows: parsed.rows, bad: parsed.bad))
@@ -92,7 +104,12 @@ enum TravelHistory {
     /// nil when no table does. `airline` is used for flight numbers without one ("1190" → "DL1190").
     static func parse(_ text: String, airline: String) -> (rows: [Row], bad: Int)? {
         let html = text.range(of: #"(?i)<t[dh][\s>]"#, options: .regularExpression) != nil
-        for rows in (html ? htmlTables(text) : csvTables(text)) {
+        return parse(tables: html ? htmlTables(text) : csvTables(text), airline: airline)
+    }
+
+    /// The same from tables already split into rows of cell texts (a file's tables, or the one rebuilt from a PDF).
+    static func parse(tables: [[[String]]], airline: String) -> (rows: [Row], bad: Int)? {
+        for rows in tables {
             guard let hi = rows.firstIndex(where: { r in
                 r.contains { $0.range(of: "flight", options: .caseInsensitive) != nil }
                     && r.contains { $0.range(of: "date", options: .caseInsensitive) != nil }
@@ -350,5 +367,307 @@ enum TravelHistory {
             out.append(clean(cur))
             return out
         }]
+    }
+
+    // MARK: the travel history printed as a PDF
+
+    /// One character on a PDF's page and its box in page space (y growing up the page), in the order the page lists
+    /// its text (TravelHistoryPDF.swift reads them with PDFKit).
+    struct Glyph {
+        let page: Int
+        let text: String
+        let minX: Double
+        let minY: Double
+        let maxX: Double
+        let maxY: Double
+    }
+
+    /// A word of a PDF's text and where it sits: left and right edges, y growing down the page (the line it sits on)
+    /// and its text size.
+    struct Piece {
+        var page: Int
+        var x0: Double
+        var x1: Double
+        var y: Double
+        var size: Double
+        var str: String
+    }
+
+    /// "%PDF-" near the start of the file.
+    static func isPDF(_ data: Data) -> Bool {
+        let b = [UInt8](data.prefix(1028))
+        guard b.count >= 5 else { return false }
+        for i in 0..<min(b.count - 4, 1024) where b[i] == 0x25 && b[i + 1] == 0x50 && b[i + 2] == 0x44 && b[i + 3] == 0x46 && b[i + 4] == 0x2D {
+            return true
+        }
+        return false
+    }
+
+    /// The words on a PDF's pages, from its characters: a word ends at a space or a line break, and where the next
+    /// character isn't right beside it (on a page whose text has no spaces, any gap wider than about a third of a
+    /// space ends a word). Also the text size used for spacing rules, measured from how far apart neighbouring digits
+    /// sit (a digit is about 0.6 of the text size wide in most fonts), so it holds whether the boxes PDFKit gives hug
+    /// each character's ink or span its whole line; nil with too few digits.
+    static func pieces(from glyphs: [Glyph]) -> (pieces: [Piece], em: Double?) {
+        func boxed(_ g: Glyph) -> Bool {
+            g.minX.isFinite && g.minY.isFinite && g.maxX.isFinite && g.maxY.isFinite && g.maxX > g.minX && g.maxY > g.minY
+        }
+        func space(_ g: Glyph) -> Bool { g.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        func digit(_ g: Glyph) -> Bool {
+            g.text.unicodeScalars.count == 1 && g.text.unicodeScalars.allSatisfy { $0.value >= 48 && $0.value <= 57 }
+        }
+        var steps: [Double] = []
+        for (a, b) in zip(glyphs, glyphs.dropFirst()) where a.page == b.page && digit(a) && digit(b) && boxed(a) && boxed(b) {
+            let h = max(a.maxY - a.minY, b.maxY - b.minY)
+            let d = (b.minX + b.maxX) / 2 - (a.minX + a.maxX) / 2
+            if abs(b.minY - a.minY) <= 0.25 * h && d > 0 && d <= 1.5 * h { steps.append(d) }
+        }
+        let em: Double? = steps.count >= 3 ? steps.sorted()[steps.count / 2] / 0.6 : nil
+        var spaces: [Int: Int] = [:], letters: [Int: Int] = [:]
+        for g in glyphs {
+            if g.text == " " || g.text == "\u{00A0}" { spaces[g.page, default: 0] += 1 } else if !space(g) { letters[g.page, default: 0] += 1 }
+        }
+        func widestGap(_ page: Int) -> Double { (spaces[page] ?? 0) * 20 >= (letters[page] ?? 0) ? 0.6 : 0.25 }
+
+        var out: [Piece] = []
+        var boxes: [Glyph] = []
+        var text = ""
+        func flush() {
+            defer { boxes = []; text = "" }
+            guard let first = boxes.first else { return }
+            let bottoms = boxes.map(\.minY).sorted()
+            let heights = boxes.map { $0.maxY - $0.minY }.sorted()
+            out.append(Piece(page: first.page, x0: boxes.map(\.minX).min() ?? first.minX, x1: boxes.map(\.maxX).max() ?? first.maxX,
+                             y: -bottoms[bottoms.count / 2], size: heights[heights.count / 2], str: text))
+        }
+        for g in glyphs {
+            if space(g) { flush(); continue }
+            // A character without a box (rare) keeps its letter in the word it's in.
+            guard boxed(g) else { if !boxes.isEmpty { text += g.text }; continue }
+            if let a = boxes.last {
+                let unit = em ?? max(a.maxY - a.minY, g.maxY - g.minY)
+                if a.page != g.page || abs(g.minY - a.minY) > 0.6 * unit || g.minX - a.maxX > widestGap(g.page) * unit
+                    || g.minX < a.minX - 0.1 * unit {
+                    flush()
+                }
+            }
+            boxes.append(g)
+            text += g.text
+        }
+        flush()
+        return (out, em)
+    }
+
+    private final class Line {
+        let page: Int
+        let y: Double
+        var size: Double
+        var parts: [Piece]
+        var text = ""
+        init(_ p: Piece) { page = p.page; y = p.y; size = p.size; parts = [p] }
+    }
+
+    /// Rebuilds the table from a PDF's words: rows of cell texts, headings first, or nil. The website's pdfHistoryTable
+    /// in app.jsx, step for step (keep the two in step). Each flight has one date, so each line with a date is one row.
+    /// Cells too long for their column wrap onto lines of their own: those lines join the row they belong to, which
+    /// depends on how the rows line up their cells (middle: the extra lines sit evenly above and below the date's line;
+    /// top: below it; bottom: above it). Columns are where the rows' text sits on enough lines (so a name with spaces
+    /// stays one cell, and headings that nearly touch still find their own column); headings that wrap are joined.
+    /// `em`: the text size for spacing rules (nil: each line's own size).
+    static func pdfTable(_ input: [Piece], em em0: Double?) -> [[String]]? {
+        func mid(_ a: [Double]) -> Double { let s = a.sorted(); return s.isEmpty ? 0 : s[s.count / 2] }
+        func hasDigit(_ s: String) -> Bool { s.unicodeScalars.contains { $0.value >= 48 && $0.value <= 57 } }
+        func matches(_ s: String, _ pattern: String) -> Bool { s.range(of: pattern, options: .regularExpression) != nil }
+        let pieces = input.filter { $0.x0.isFinite && $0.x1.isFinite && $0.y.isFinite && $0.size.isFinite && !$0.str.isEmpty }
+        var lines: [Line] = []
+        for p in pieces.sorted(by: { a, b in a.page != b.page ? a.page < b.page : a.y != b.y ? a.y < b.y : a.x0 < b.x0 }) {
+            if let l = lines.last, l.page == p.page, abs(p.y - l.y) <= 0.35 * (em0 ?? max(p.size, l.size)) {
+                l.parts.append(p)
+            } else {
+                lines.append(Line(p))
+            }
+        }
+        for l in lines {
+            l.parts.sort { $0.x0 < $1.x0 }
+            l.text = l.parts.map(\.str).joined(separator: " ")
+            l.size = mid(l.parts.map(\.size))
+        }
+        func hasDate(_ l: Line) -> Bool { l.text.split(whereSeparator: \.isWhitespace).contains { dateOf(String($0)) != nil } }
+        func words(_ l: Line) -> [String] { l.text.lowercased().split(whereSeparator: \.isWhitespace).map(String.init) }
+
+        func tableAt(_ a: Int) -> [[String]]? {
+            let anchor = lines[a]
+            let em = em0 ?? anchor.size
+            guard let firstDated = lines[(a + 1)...].first(where: hasDate) else { return nil }
+            // The headings: the line with "Flight" and the lines next to it without digits (headings that wrap). A
+            // line below it belongs to the headings only when it keeps their line spacing (the gap down to the first
+            // row is always wider) and sits nearer them than the first flight; else it's part of that flight.
+            var head = [anchor]
+            var first = a, last = a
+            var i = a - 1
+            while i >= 0, lines[i].page == anchor.page, lines[first].y - lines[i].y <= 1.6 * em, !hasDigit(lines[i].text) {
+                head.append(lines[i]); first = i; i -= 1
+            }
+            let above = head.map(\.y).sorted()
+            let step0 = above.count > 1 ? (zip(above.dropFirst(), above).map { $0 - $1 }.min() ?? 0) : 0
+            let down = step0 >= 0.8 * em ? 1.07 * step0 : 1.6 * em
+            i = a + 1
+            while i < lines.count, lines[i].page == anchor.page, lines[i].y - lines[last].y <= down, !hasDigit(lines[i].text),
+                  firstDated.page != anchor.page || lines[i].y - lines[last].y <= firstDated.y - lines[i].y {
+                head.append(lines[i]); last = i; i += 1
+            }
+            guard head.contains(where: { matches($0.text, #"(?i)\bdate\b"#) }) else { return nil }
+            // The rows: lines with a date in the flights' text size (a page's own header and footer are smaller).
+            // Headings repeated on a later page are skipped.
+            let headWords = Set(head.flatMap(words))
+            let body = lines[(last + 1)...].filter { l in !words(l).allSatisfy { headWords.contains($0) } }
+            let datedBody = body.filter(hasDate)
+            if datedBody.isEmpty { return nil }
+            let size = mid(datedBody.map(\.size))
+            func near(_ l: Line) -> Bool { abs(l.size - size) <= 0.15 * size }
+            let rows = datedBody.filter(near)
+            let rowIDs = Set(rows.map(ObjectIdentifier.init))
+            let E = em0 ?? size
+            // Lines of wrapped cells: in the same size, one line apart from a row's line or from another such line
+            // (the spacing of lines inside a cell, measured on headings that wrap). Anything further off, like a
+            // button or a note under the table, is not part of a row.
+            let hy = head.map(\.y).sorted()
+            let lh = zip(hy.dropFirst(), hy).map { $0 - $1 }.filter { $0 >= 0.9 * E && $0 <= 1.7 * E }.min() ?? 1.3 * E
+            let loose = body.filter { !rowIDs.contains(ObjectIdentifier($0)) && near($0) }
+            var frags: [Line] = []
+            var fragIDs = Set<ObjectIdentifier>()
+            var edge = rows
+            var depth = 0
+            while depth < 3 && !edge.isEmpty {
+                let from = edge
+                edge = loose.filter { l in
+                    !fragIDs.contains(ObjectIdentifier(l)) && from.contains { e in e.page == l.page && abs(e.y - l.y) <= 1.07 * lh }
+                }
+                frags.append(contentsOf: edge)
+                fragIDs.formUnion(edge.map(ObjectIdentifier.init))
+                depth += 1
+            }
+
+            // Columns: the stretches across the page that the rows' text covers on enough lines. Gaps narrower than a
+            // little over a space (inside a name) don't split a column; the room between columns is wider.
+            let all = rows + frags
+            let xs = all.flatMap { l in l.parts.flatMap { [$0.x0, $0.x1] } }
+            guard let lo = xs.min(), let hi = xs.max() else { return nil }
+            let step = 0.5
+            let count = ((hi - lo) / step).rounded(.up) + 1
+            guard count > 0, count < 40000 else { return nil }
+            let n = Int(count)
+            var cover = [Int](repeating: 0, count: n)
+            for l in all {
+                var mark = [Bool](repeating: false, count: n)
+                for p in l.parts {
+                    let s = max(0, Int(((p.x0 - lo) / step).rounded(.down)))
+                    let e = min(n - 1, Int(((p.x1 - lo) / step).rounded(.up)))
+                    if s <= e { for k in s...e { mark[k] = true } }
+                }
+                for k in 0..<n where mark[k] { cover[k] += 1 }
+            }
+            let need = rows.count < 4 ? 1 : max(2, Int((Double(rows.count) * 0.15).rounded(.up)))
+            var bands: [(x0: Double, x1: Double)] = []
+            for k in 0..<n where cover[k] >= need {
+                let x = lo + Double(k) * step
+                if let b = bands.last, x - b.x1 <= 0.6 * E { bands[bands.count - 1].x1 = x } else { bands.append((x0: x, x1: x)) }
+            }
+            if bands.count < 3 { return nil }
+            func over(_ p: Piece, _ b: (x0: Double, x1: Double)) -> Double { min(p.x1, b.x1) - max(p.x0, b.x0) }
+            func dist(_ p: Piece, _ b: (x0: Double, x1: Double)) -> Double { max(b.x0 - p.x1, p.x0 - b.x1, 0) }
+            // The column a piece overlaps most, else the nearest one (headings: only one close by).
+            func bandOf(_ p: Piece, reach: Double = .infinity) -> Int {
+                var best = -1
+                var most = 0.0
+                for (k, b) in bands.enumerated() { let o = over(p, b); if o > most { most = o; best = k } }
+                if best < 0 {
+                    for (k, b) in bands.enumerated() where dist(p, b) <= reach && (best < 0 || dist(p, b) < dist(p, bands[best])) { best = k }
+                }
+                return best
+            }
+            // A piece over two or more columns (text that runs on) is split into its words, placed by their share of
+            // its letters.
+            func split(_ p: Piece) -> [Piece] {
+                guard p.str.trimmingCharacters(in: .whitespacesAndNewlines).contains(where: \.isWhitespace),
+                      bands.filter({ over(p, $0) > 0 }).count >= 2,
+                      let re = try? NSRegularExpression(pattern: #"\S+"#) else { return [p] }
+                let ns = p.str as NSString
+                let per = (p.x1 - p.x0) / Double(ns.length)
+                return re.matches(in: p.str, range: NSRange(location: 0, length: ns.length)).map { m in
+                    var w = p
+                    w.str = ns.substring(with: m.range)
+                    w.x0 = p.x0 + Double(m.range.location) * per
+                    w.x1 = p.x0 + Double(m.range.location + m.range.length) * per
+                    return w
+                }
+            }
+
+            // How the rows line up their cells: wrapped lines mirrored around the date's line mean middle; otherwise
+            // they hang below it (top) or sit above it (bottom).
+            func nearest(_ f: Line) -> Line? {
+                var b: Line?
+                for r in rows where r.page == f.page {
+                    if let c = b, abs(r.y - f.y) >= abs(c.y - f.y) { continue }
+                    b = r
+                }
+                return b
+            }
+            var align = "middle"
+            if !frags.isEmpty {
+                let mirrored = frags.filter { f in
+                    guard let r = nearest(f) else { return false }
+                    let d = f.y - r.y
+                    return frags.contains { g in g !== f && g.page == f.page && abs(g.y - r.y + d) <= 0.12 * E }
+                }.count
+                if mirrored * 2 < frags.count {
+                    let up = frags.filter { f in nearest(f).map { f.y < $0.y } ?? false }.count
+                    align = up * 2 > frags.count ? "bottom" : "top"
+                }
+            }
+            var own: [ObjectIdentifier: [Line]] = [:]
+            for r in rows { own[ObjectIdentifier(r)] = [r] }
+            for f in frags {
+                let same = rows.filter { $0.page == f.page }
+                let prev = same.last { $0.y <= f.y }
+                let next = same.first { $0.y >= f.y }
+                let r: Line?
+                switch align {
+                case "top": r = prev
+                case "bottom": r = next
+                default:
+                    if let p = prev, let q = next { r = f.y - p.y <= q.y - f.y ? p : q } else { r = prev ?? next }
+                }
+                if let r, abs(r.y - f.y) <= 3.3 * lh { own[ObjectIdentifier(r)]?.append(f) }
+            }
+
+            var heads = [[String]](repeating: [], count: bands.count)
+            for l in head.sorted(by: { $0.y < $1.y }) {
+                for w in l.parts.flatMap(split) {
+                    let k = bandOf(w, reach: 0.5 * E)
+                    if k >= 0 { heads[k].append(w.str) }
+                }
+            }
+            let cells = rows.map { r -> [[String]] in
+                var c = [[String]](repeating: [], count: bands.count)
+                for l in (own[ObjectIdentifier(r)] ?? [r]).sorted(by: { $0.y < $1.y }) {
+                    for w in l.parts.flatMap(split) {
+                        let k = bandOf(w)
+                        if k >= 0 { c[k].append(w.str) }
+                    }
+                }
+                return c
+            }
+            // A word broken after a hyphen ("MONTGOMERY-" / "WORTHINGTON") is joined back without a space.
+            func join(_ list: [String]) -> String {
+                clean(list.joined(separator: " ")).replacingOccurrences(of: #"(\S)- (?=\S)"#, with: "$1-", options: .regularExpression)
+            }
+            return [heads.map(join)] + cells.map { $0.map(join) }
+        }
+
+        for a in lines.indices where matches(lines[a].text, #"(?i)\bflight\b"#) {
+            if let t = tableAt(a) { return t }
+        }
+        return nil
     }
 }

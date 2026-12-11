@@ -408,6 +408,21 @@ iPhone (often saved to the Home Screen).
   is added once; a 380 KB guard keeps the list under sync's 400 KB; Undo takes out just those. A file Excel saved again
   (zip/binary) gets "download it again … or save it as CSV". Count log:import; Help import-history. Links
   ?tab=flight&fmode=log open My flights (website goUrl; app AppState.flightMode → FlightsView).
+  The travel history page printed and saved as a PDF works too (Dec 2026, the user's Safari printout: Verdana 8.5 pt,
+  one line per flight, headings that wrap, an empty Issue Date column). Website: pdf.js 3.11.174 (its last plain-script
+  build) from cdnjs, loaded only when a PDF is chosen (loadPdfJs); its worker script is loaded on the page too, so
+  pdf.js runs on the page thread (no worker from another site); getTextContent only, nothing drawn, no fonts or
+  scripts run. App: PDFKit in TravelHistoryPDF.swift (each character's box from page.string + characterBounds), words
+  and the text size in TravelHistory.pieces(from:) (size = median distance between neighbouring digits ÷ 0.6, so it
+  holds for boxes that hug the ink or the line; a page whose text has no spaces splits words at smaller gaps).
+  Both rebuild the table the same way (website pdfHistoryTable, app TravelHistory.pdfTable: step for step, keep them
+  in step; checked equal on the same pieces): lines by y; the anchor line has "flight", headings chain up and down
+  without digits (down only at the headings' own line step and nearer them than the first flight); rows = lines with
+  a date in the median size (±15%, so the browser's own header and footer drop out); wrapped cells = same-size lines
+  within 1.07 line steps of a row (up to 3 steps, so a note under the table stays out); columns = 0.5 pt bins covered
+  on enough lines (15% of rows, at least 2), merged across gaps up to 0.6 em; middle/top/bottom alignment from how
+  the wrapped lines sit around the date's line decides which row they join; a word broken after a hyphen is joined
+  back. Messages: PDF reader didn't load (website), couldn't open the PDF, no text (a photo or scan), no flights.
 - Map tab (id 'map', PlacesTab): places you've been, added by hand (CodeField airport/city + Add to
   map), kept on the phone only (screen key 'visited', not reset). PlacesWorldMap uses the same
   NASA/OSM tiles as FlightMap; the home airport is a gold dot with thin lines to each place; code

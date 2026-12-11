@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.205';
+const APP_VERSION = '2026-10-03.206';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2701,7 +2701,11 @@ function histTables(text) {
 // → { rows: [{ who, name, airline, flight, date, dep, arr }], bad } or null when no table looks like travel history.
 // who = the pass rider number when there is one (it tells two people with the same name apart), else the name.
 function parseTravelHistory(text, airline = 'DL') {
-  for (const rows of histTables(text)) {
+  return historyFromTables(histTables(text), airline);
+}
+// The same from tables already split into rows of cell texts (a file's tables, or the one rebuilt from a PDF).
+function historyFromTables(tables, airline = 'DL') {
+  for (const rows of tables) {
     const hi = rows.findIndex(r => r.some(c => /flight/i.test(c)) && r.some(c => /date/i.test(c)));
     if (hi < 0) continue;
     const head = rows[hi].map(c => c.toLowerCase());
@@ -2727,6 +2731,205 @@ function parseTravelHistory(text, airline = 'DL') {
       out.push({ who: rider || name || 'all', name: name || rider || 'Everyone in the file', ...fl, date, dep: rt[0], arr: rt[1] });
     });
     if (out.length) return { rows: out, bad };
+  }
+  return null;
+}
+
+/* The travel history printed and saved as a PDF (the travel site's "Print" page) works too. pdf.js 3.11.174 (its last
+ * plain-script build) comes from cdnjs only when a PDF is chosen; its worker script is loaded on the page as well, so
+ * pdf.js reads the file right here instead of in a worker from another site. Only the text and where each piece of it
+ * sits are used: nothing is drawn, and the PDF's fonts and scripts never run. The app does the same with PDFKit
+ * (TravelHistory.swift pdfTable): keep the two in step. */
+let pdfjsP = null;
+function loadPdfJs() {
+  const base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+  if (!pdfjsP) {
+    const add = src => new Promise((resolve, reject) => {
+      const s = Object.assign(document.createElement('script'), { src, async: false });
+      s.onload = resolve;
+      s.onerror = () => reject(new Error('pdf.js'));
+      document.head.appendChild(s);
+    });
+    pdfjsP = Promise.all([add(`${base}pdf.min.js`), add(`${base}pdf.worker.min.js`)])
+      .then(() => {
+        if (!window.pdfjsLib || !window.pdfjsWorker) throw new Error('pdf.js');
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = `${base}pdf.worker.min.js`;
+        return window.pdfjsLib;
+      })
+      .catch(err => { pdfjsP = null; throw err; });
+  }
+  return pdfjsP;
+}
+const isPdfFile = b => {
+  for (let i = 0; i < Math.min(b.length - 4, 1024); i++) {
+    if (b[i] === 0x25 && b[i + 1] === 0x50 && b[i + 2] === 0x44 && b[i + 3] === 0x46 && b[i + 4] === 0x2D) return true; // %PDF-
+  }
+  return false;
+};
+// A PDF's text as pieces with their places: { page, x0, x1, y (growing down the page), size, str }.
+async function pdfPieces(bytes) {
+  const lib = await loadPdfJs();
+  const doc = await lib.getDocument({ data: bytes, isEvalSupported: false, disableFontFace: true, useSystemFonts: false,
+    disableAutoFetch: true, disableStream: true, enableXfa: false }).promise;
+  const out = [];
+  try {
+    for (let n = 1; n <= Math.min(doc.numPages, 60); n++) {
+      const { items } = await (await doc.getPage(n)).getTextContent();
+      items.forEach(it => {
+        if (!it.str || !it.str.trim() || !it.transform) return;
+        const [, , c, d, e, f] = it.transform;
+        out.push({ page: n, x0: e, x1: e + Math.abs(it.width || 0), y: -f, size: Math.hypot(c, d) || Math.abs(it.height) || 10, str: it.str });
+      });
+    }
+  } finally { doc.destroy(); }
+  return out;
+}
+// Rebuilds the table from a PDF's text. Each flight has one date, so each line with a date is one row of the table.
+// Cells too long for their column wrap onto lines of their own: those lines join the row they belong to, which
+// depends on how the rows line up their cells (middle: the extra lines sit evenly above and below the date's line;
+// top: below it; bottom: above it). Columns are where the rows' text sits on enough lines (so a name with spaces
+// stays one cell, and headings that nearly touch still find their own column); headings that wrap are joined.
+// → rows of cell texts, headings first, or null. em: the text size for spacing rules (the app measures it from the
+// digits; here each piece knows its own size).
+function pdfHistoryTable(pieces, em0) {
+  const mid = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
+  const lines = [];
+  pieces.slice().sort((a, b) => a.page - b.page || a.y - b.y || a.x0 - b.x0).forEach(p => {
+    const l = lines[lines.length - 1];
+    if (l && l.page === p.page && Math.abs(p.y - l.y) <= 0.35 * (em0 || Math.max(p.size, l.size))) l.parts.push(p);
+    else lines.push({ page: p.page, y: p.y, size: p.size, parts: [p] });
+  });
+  lines.forEach(l => {
+    l.parts.sort((a, b) => a.x0 - b.x0);
+    l.text = l.parts.map(p => p.str).join(' ');
+    l.size = mid(l.parts.map(p => p.size));
+  });
+  const hasDate = l => l.text.split(/\s+/).some(w => histDate(w));
+  const words = l => l.text.toLowerCase().split(/\s+/);
+
+  const tableAt = a => {
+    const anchor = lines[a];
+    const em = em0 || anchor.size;
+    const dated = lines.slice(a + 1).filter(hasDate);
+    if (!dated.length) return null;
+    // The headings: the line with "Flight" and the lines next to it without digits (headings that wrap). A line
+    // below it belongs to the headings only when it keeps their line spacing (the gap down to the first row is
+    // always wider) and sits nearer them than the first flight; else it's part of that flight (a cell that wrapped).
+    const head = [anchor];
+    let first = a, last = a;
+    for (let i = a - 1; i >= 0 && lines[i].page === anchor.page && lines[first].y - lines[i].y <= 1.6 * em
+      && !/\d/.test(lines[i].text); i--) { head.push(lines[i]); first = i; }
+    const above = head.map(l => l.y).sort((p, q) => p - q);
+    const step0 = above.length > 1 ? Math.min(...above.slice(1).map((y, i) => y - above[i])) : 0;
+    const down = step0 >= 0.8 * em ? 1.07 * step0 : 1.6 * em;
+    for (let i = a + 1; i < lines.length && lines[i].page === anchor.page && lines[i].y - lines[last].y <= down
+      && !/\d/.test(lines[i].text) && (dated[0].page !== anchor.page || lines[i].y - lines[last].y <= dated[0].y - lines[i].y); i++) {
+      head.push(lines[i]); last = i;
+    }
+    if (!head.some(l => /\bdate\b/i.test(l.text))) return null;
+    // The rows: lines with a date in the flights' text size (a page's own header and footer are smaller). Headings
+    // repeated on a later page are skipped.
+    const headWords = new Set(head.flatMap(words));
+    const body = lines.slice(last + 1).filter(l => !words(l).every(w => headWords.has(w)));
+    const datedBody = body.filter(hasDate);
+    if (!datedBody.length) return null;
+    const size = mid(datedBody.map(l => l.size));
+    const near = l => Math.abs(l.size - size) <= 0.15 * size;
+    const rows = datedBody.filter(near);
+    const E = em0 || size;
+    // Lines of wrapped cells: in the same size, one line apart from a row's line or from another such line (the
+    // spacing of lines inside a cell, measured on headings that wrap). Anything further off, like a button or a note
+    // under the table, is not part of a row.
+    const hy = head.map(l => l.y).sort((p, q) => p - q);
+    const hgaps = hy.slice(1).map((y, i) => y - hy[i]).filter(g => g >= 0.9 * E && g <= 1.7 * E);
+    const lh = hgaps.length ? Math.min(...hgaps) : 1.3 * E;
+    const loose = body.filter(l => !rows.includes(l) && near(l));
+    const frags = [];
+    for (let depth = 0, edge = rows; depth < 3 && edge.length; depth++) {
+      edge = loose.filter(l => !frags.includes(l) && edge.some(e => e.page === l.page && Math.abs(e.y - l.y) <= 1.07 * lh));
+      frags.push(...edge);
+    }
+
+    // Columns: the stretches across the page that the rows' text covers on enough lines. Gaps narrower than a little
+    // over a space (inside a name) don't split a column; the room between columns is wider.
+    const all = [...rows, ...frags];
+    const xs = all.flatMap(l => l.parts.flatMap(p => [p.x0, p.x1]));
+    const lo = Math.min(...xs), step = 0.5, n = Math.ceil((Math.max(...xs) - lo) / step) + 1;
+    if (!(n > 0 && n < 40000)) return null;
+    const cover = new Uint16Array(n);
+    all.forEach(l => {
+      const mark = new Uint8Array(n);
+      l.parts.forEach(p => {
+        for (let i = Math.max(0, Math.floor((p.x0 - lo) / step)), e = Math.min(n - 1, Math.ceil((p.x1 - lo) / step)); i <= e; i++) mark[i] = 1;
+      });
+      mark.forEach((m, i) => { cover[i] += m; });
+    });
+    const need = rows.length < 4 ? 1 : Math.max(2, Math.ceil(rows.length * 0.15));
+    const bands = [];
+    cover.forEach((c, i) => {
+      if (c < need) return;
+      const x = lo + i * step, b = bands[bands.length - 1];
+      if (b && x - b.x1 <= 0.6 * E) b.x1 = x; else bands.push({ x0: x, x1: x });
+    });
+    if (bands.length < 3) return null;
+    const over = (p, b) => Math.min(p.x1, b.x1) - Math.max(p.x0, b.x0);
+    const dist = (p, b) => Math.max(b.x0 - p.x1, p.x0 - b.x1, 0);
+    // The column a piece overlaps most, else the nearest one (headings: only one close by).
+    const bandOf = (p, reach = Infinity) => {
+      let best = -1, most = 0;
+      bands.forEach((b, i) => { const o = over(p, b); if (o > most) { most = o; best = i; } });
+      if (best < 0) bands.forEach((b, i) => { if (dist(p, b) <= reach && (best < 0 || dist(p, b) < dist(p, bands[best]))) best = i; });
+      return best;
+    };
+    // A piece over two or more columns (text that runs on) is split into its words, placed by their share of its letters.
+    const split = p => {
+      if (!/\s/.test(p.str.trim()) || bands.filter(b => over(p, b) > 0).length < 2) return [p];
+      const per = (p.x1 - p.x0) / p.str.length, out = [];
+      p.str.replace(/\S+/g, (w, at) => { out.push({ ...p, str: w, x0: p.x0 + at * per, x1: p.x0 + (at + w.length) * per }); return w; });
+      return out;
+    };
+
+    // How the rows line up their cells: wrapped lines mirrored around the date's line mean middle; otherwise they
+    // hang below it (top) or sit above it (bottom).
+    const nearest = f => rows.reduce((b, r) => (r.page === f.page && (!b || Math.abs(r.y - f.y) < Math.abs(b.y - f.y)) ? r : b), null);
+    let align = 'middle';
+    if (frags.length) {
+      const mirrored = frags.filter(f => {
+        const r = nearest(f), d = f.y - r.y;
+        return frags.some(g => g !== f && g.page === f.page && Math.abs(g.y - r.y + d) <= 0.12 * E);
+      }).length;
+      if (mirrored * 2 < frags.length) align = frags.filter(f => f.y < nearest(f).y).length * 2 > frags.length ? 'bottom' : 'top';
+    }
+    const own = new Map(rows.map(r => [r, [r]]));
+    frags.forEach(f => {
+      const same = rows.filter(r => r.page === f.page);
+      const prev = same.filter(r => r.y <= f.y).pop(), next = same.find(r => r.y >= f.y);
+      const r = align === 'top' ? prev : align === 'bottom' ? next
+        : !prev || !next ? prev || next : f.y - prev.y <= next.y - f.y ? prev : next;
+      if (r && Math.abs(r.y - f.y) <= 3.3 * lh) own.get(r).push(f);
+    });
+
+    const heads = bands.map(() => []);
+    head.sort((p, q) => p.y - q.y).forEach(l => l.parts.flatMap(split).forEach(w => {
+      const i = bandOf(w, 0.5 * E);
+      if (i >= 0) heads[i].push(w.str);
+    }));
+    const cells = rows.map(r => {
+      const c = bands.map(() => []);
+      own.get(r).sort((p, q) => p.y - q.y).forEach(l => l.parts.flatMap(split).forEach(w => {
+        const i = bandOf(w);
+        if (i >= 0) c[i].push(w.str);
+      }));
+      return c;
+    });
+    // A word broken after a hyphen ("MONTGOMERY-" / "WORTHINGTON") is joined back without a space.
+    const join = list => histCell(list.join(' ')).replace(/(\S)- (?=\S)/g, '$1-');
+    return [heads.map(join), ...cells.map(c => c.map(join))];
+  };
+  for (let a = 0; a < lines.length; a++) {
+    if (!/\bflight\b/i.test(lines[a].text)) continue;
+    const t = tableAt(a);
+    if (t) return t;
   }
   return null;
 }
@@ -2796,24 +2999,40 @@ function HistoryImport({ settings, flown, setFlown, onToast, onClose }) {
   const [picked, setPicked] = useState(() => new Set());
   const [error, setError] = useState('');
   const [done, setDone] = useState(null);
+  const [busy, setBusy] = useState(false);
   const groups = useMemo(() => (file ? historyGroups(file.rows) : []), [file]);
   const read = async e => {
     const f = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!f) return;
-    setError(''); setDone(null);
+    setError(''); setDone(null); setBusy(true);
     try {
       if (f.size > 8e6) throw new Error("That file is too big to be a travel history download.");
-      // Excel's "Unicode Text" is UTF-16 with a byte-order mark; everything else is read as UTF-8.
       const bytes = new Uint8Array(await f.arrayBuffer());
-      const text = new TextDecoder(bytes[0] === 0xFF && bytes[1] === 0xFE ? 'utf-16le'
-        : bytes[0] === 0xFE && bytes[1] === 0xFF ? 'utf-16be' : 'utf-8').decode(bytes);
-      // A file opened and saved again in Excel is a real spreadsheet (zip or binary), which can't be read here.
-      if (text.startsWith('PK') || /[\u0000�]{4}/.test(text.slice(0, 4000))) {
-        throw new Error('This file was saved again as a spreadsheet, which Waypoint can\'t read. Download your travel history again and choose that file without opening it first, or save it as CSV.');
+      const airline = settings.homeAirline || 'DL';
+      let r;
+      if (isPdfFile(bytes)) {
+        let pieces;
+        try { pieces = await pdfPieces(bytes); } catch (err) {
+          throw new Error(err && err.message === 'pdf.js' ? 'Couldn\'t load the PDF reader. Check your connection and try again.'
+            : 'Couldn\'t open that PDF. Save your travel history as a PDF again and choose the new file.');
+        }
+        if (!pieces.length) {
+          throw new Error('This PDF has no text Waypoint can read (it may be a photo or a scan). Choose the Excel download instead, or save the travel history page as a PDF again.');
+        }
+        const t = pdfHistoryTable(pieces);
+        r = t && historyFromTables([t], airline);
+      } else {
+        // Excel's "Unicode Text" is UTF-16 with a byte-order mark; everything else is read as UTF-8.
+        const text = new TextDecoder(bytes[0] === 0xFF && bytes[1] === 0xFE ? 'utf-16le'
+          : bytes[0] === 0xFE && bytes[1] === 0xFF ? 'utf-16be' : 'utf-8').decode(bytes);
+        // A file opened and saved again in Excel is a real spreadsheet (zip or binary), which can't be read here.
+        if (text.startsWith('PK') || /[\u0000�]{4}/.test(text.slice(0, 4000))) {
+          throw new Error('This file was saved again as a spreadsheet, which Waypoint can\'t read. Download your travel history again and choose that file without opening it first, or save it as CSV.');
+        }
+        r = parseTravelHistory(text, airline);
       }
-      const r = parseTravelHistory(text, settings.homeAirline || 'DL');
-      if (!r) throw new Error('No flights found in that file. Choose the travel history download (the Excel file) from your employee travel site.');
+      if (!r) throw new Error('No flights found in that file. Choose the travel history download (the Excel file) or the travel history page saved as a PDF.');
       const g = historyGroups(r.rows);
       // Pass rider 00 is usually the employee, so they're ticked first; else whoever has the most flights.
       const me = g.filter(x => /-?00$/.test(x.who) && x.who !== x.name);
@@ -2822,6 +3041,8 @@ function HistoryImport({ settings, flown, setFlown, onToast, onClose }) {
     } catch (err) {
       setFile(null);
       setError(err.message || 'Couldn\'t read that file.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -2867,12 +3088,13 @@ function HistoryImport({ settings, flown, setFlown, onToast, onClose }) {
         <button type="button" className="link" onClick={onClose}>Close</button>
       </div>
       <p className="meta-line">
-        On your employee travel site, open your travel history and download it (the Excel file). Then choose that file
-        here and pick whose flights to add.
+        On your employee travel site, open your travel history and download it (the Excel file), or print it and save
+        it as a PDF. Then choose that file here and pick whose flights to add.
       </p>
-      <label className="secondary file-pick">
-        <input type="file" accept=".xls,.xlsx,.htm,.html,.csv,.txt,text/html,text/csv,application/vnd.ms-excel" onChange={read} />
-        {file ? 'Choose a different file' : 'Choose the file'}
+      <label className={`secondary file-pick${busy ? ' busy' : ''}`} aria-busy={busy}>
+        <input type="file" disabled={busy} onChange={read}
+          accept=".xls,.xlsx,.htm,.html,.csv,.txt,.pdf,text/html,text/csv,application/vnd.ms-excel,application/pdf" />
+        {busy ? 'Reading the file…' : file ? 'Choose a different file' : 'Choose the file'}
       </label>
       {file && <p className="meta-line hist-file">{file.name} · {file.rows.length} flight{file.rows.length === 1 ? '' : 's'}{file.bad ? ` · ${file.bad} line${file.bad === 1 ? '' : 's'} couldn't be read` : ''}</p>}
       {error && <p className="meta-line warn-text">{error}</p>}
@@ -9352,7 +9574,7 @@ const HELP = [
   { k: ['status', 'gate', 'delay', 'delayed', 'track', 'flight', 'number'], a: 'Open the Flights tab, type the flight number (like DL1034; the number alone uses your usual airline), pick the day and tap the arrow for live times, gates, the plane and a map. You can also ask me, e.g. "status of DL1034".', tab: 'flight' },
   { k: ['departures', 'arrivals', 'board', 'airport'], a: 'Flights → Departures or Arrivals shows an airport\'s board for a day. Filter by airline and time.', tab: 'flight' },
   { k: ['my flights', 'logbook', 'flew', 'flown', 'history', 'tail', 'aircraft'], a: 'Flights → My flights is your logbook. Import your travel history from your employee travel site, tap "I flew this" on Home or on a looked-up flight, or "+ Add a flight you took". Views: Places, Flights, Aircraft (with tail numbers) and Year.', tab: 'flight' },
-  { k: ['import', 'travel history', 'spreadsheet', 'excel', 'past flights'], a: 'To add every flight you\u2019ve taken at once: download your travel history (the Excel file) from your employee travel site, then open Flights → My flights → Import your travel history, choose the file, tick whose flights to add (or Everyone) and tap Add. The file stays on your phone; only each flight\u2019s number, date and route are saved.', tab: 'flight' },
+  { k: ['import', 'travel history', 'spreadsheet', 'excel', 'past flights', 'pdf', 'printout'], a: 'To add every flight you\u2019ve taken at once: download your travel history (the Excel file) from your employee travel site, or print it and save it as a PDF. Then open Flights → My flights → Import your travel history, choose the file, tick whose flights to add (or Everyone) and tap Add. The file stays on your phone; only each flight\u2019s number, date and route are saved.', tab: 'flight' },
   { k: ['map', 'places', 'visited', 'been', 'countries'], a: 'The Map tab shows places you\'ve been. Type an airport or city, pick it, then tap "Add to map".', tab: 'map' },
   { k: ['appearance', 'settings', 'profile', 'dark', 'light', 'mode', 'theme', 'color', 'icon', 'sign', 'out'], a: 'Tap your profile picture at the top left for icon color, Appearance (System, Light, Dark), your home airport and airline, All settings, Help, and Sign out.' },
   { k: ['home', 'airport', 'default', 'airline', 'usual'], a: 'Set your home airport and usual airline from your profile picture (top left) → Your defaults. Routes and Flights start from them, and they\u2019re saved on your account.' },

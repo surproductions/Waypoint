@@ -765,7 +765,8 @@ struct MyFlightsView: View {
 // MARK: - Import travel history (My flights)
 
 /// "Import your travel history" in My flights (the website's HistoryImport): the download from the employee travel site
-/// (a web page saved as .xls) or a CSV, read on this iPhone by TravelHistory. "Whose flights?" opens the names in the file
+/// (a web page saved as .xls), a CSV, or the travel history page printed and saved as a PDF, read on this iPhone by
+/// TravelHistory (PDFs with PDFKit: TravelHistoryPDF.swift). "Whose flights?" opens the names in the file
 /// in place (tick one or more, or Everyone); each flight is saved once, with only its number, date and route.
 private struct HistoryImportPanel: View {
     @Binding var flown: [[String: Any]]
@@ -819,11 +820,13 @@ private struct HistoryImportPanel: View {
         let p = plan
         ScrollViewReader { proxy in
             Panel(title: "Import travel history") {
-                Text("On your employee travel site, open your travel history and download it (the Excel file). Then choose that file here and pick whose flights to add.")
+                Text("On your employee travel site, open your travel history and download it (the Excel file), or print it and save it as a PDF. Then choose that file here and pick whose flights to add.")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button { choosing = true } label: {
                     Group {
-                        if reading { ProgressView() } else {
+                        if reading {
+                            HStack(spacing: 8) { ProgressView(); Text("Reading the file…") }
+                        } else {
                             Label(file == nil ? "Choose the file" : "Choose a different file", systemImage: "doc")
                         }
                     }
