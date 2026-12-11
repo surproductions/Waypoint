@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.203';
+const APP_VERSION = '2026-10-03.204';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -690,7 +690,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
           {showDest && <span className="tag">to {showDest}</span>}
           {onAddPlan && (
             <button type="button" className={added ? 'plus-btn added' : 'plus-btn'} disabled={added}
-              aria-label={added ? 'In your plan' : 'Add to plan'} title={added ? 'In your plan' : 'Add to plan'}
+              aria-label={added ? 'On Home' : 'Add to Home'} title={added ? 'On Home' : 'Add to Home'}
               onClick={() => onAddPlan({ segments: it.legs.map((x, k) => ({ ...toSeg(x), est: odds?.legs[k].level })) })}>
               {added ? '✓' : '+'}
             </button>
@@ -1833,8 +1833,8 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
                       return (
                         <div className="dep-time">
                           {best && best !== timeOf(f) ? (
-                            <><span className={tone}>{tm(best)}</span><s className="was">{tm(timeOf(f))}</s></>
-                          ) : <span className={best ? tone : ''}>{tm(timeOf(f))}</span>}
+                            <><span className={tone}>{tmSmall(best)}</span><s className="was">{tm(timeOf(f))}</s></>
+                          ) : <span className={best ? tone : ''}>{tmSmall(timeOf(f))}</span>}
                         </div>
                       );
                     })()}
@@ -2104,6 +2104,20 @@ const tm = v => {
   if (!v || window.__wp24 || typeof v !== 'string') return v;
   return v.replace(/^(\d{1,2}):(\d{2})(?=$|\s)/, (_, h, m) => `${Number(h) % 12 || 12}:${m} ${Number(h) < 12 ? 'AM' : 'PM'}`);
 };
+// tm() with a smaller AM/PM (.ap) in 12-hour mode, for big times in tight rows (the departures board's time column,
+// TimeLine), so "10:15 AM" fits instead of running into what's beside it.
+const tmSmall = v => {
+  const s = tm(v);
+  const m = typeof s === 'string' && s.match(/^(\d{1,2}:\d{2}) (AM|PM)(.*)$/);
+  return m ? <>{m[1]}<small className="ap">{m[2]}</small>{m[3]}</> : s;
+};
+// "DL100 + DL200 · 7:00 AM": parts split by middle dots. When the line is too narrow it wraps between parts (never
+// with "…" and never inside a time), and no line starts (or, with right, ends) with a dot: each part carries its
+// dot, and the dot at a line's edge sits in a 1em margin that .dotline clips.
+function DotLine({ parts, right }) {
+  const shown = parts.filter(p => p != null && p !== '' && p !== false);
+  return <span className={`dotline${right ? ' right' : ''}`}><span>{shown.map((p, i) => <span key={i}>{p}</span>)}</span></span>;
+}
 
 function KV({ rows }) {
   const shown = rows.filter(([, v]) => v != null && v !== '');
@@ -2204,9 +2218,9 @@ function AirlineLogo({ code, size = 28 }) {
 function TimeLine({ depTime, dep, arrTime, arr, mid, plus }) {
   return (
     <div className="tl">
-      <div className="tl-end"><b>{tm(depTime) || '—'}</b><span>{dep}</span></div>
+      <div className="tl-end"><b>{tmSmall(depTime) || '—'}</b><span>{dep}</span></div>
       <div className="tl-mid"><i /><span>{mid}</span><i /></div>
-      <div className="tl-end tl-r"><b>{tm(arrTime) || '—'}{plus > 0 && <sup>+{plus}</sup>}</b><span>{arr}</span></div>
+      <div className="tl-end tl-r"><b>{tmSmall(arrTime) || '—'}{plus > 0 && <sup>+{plus}</sup>}</b><span>{arr}</span></div>
     </div>
   );
 }
@@ -4549,7 +4563,7 @@ function BackupList({ trip, settings, onAddPlan, plans }) {
             </div>
             <button type="button" className="loads-btn" disabled={planned.has(key)}
               onClick={() => onAddPlan({ segments: it.legs.map(toSeg) })}>
-              {planned.has(key) ? 'In plan' : 'Add to plan'}
+              {planned.has(key) ? 'On Home' : 'Add to Home'}
             </button>
           </li>
         );
@@ -4593,7 +4607,7 @@ function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTra
             </ol>
             <div className="actions">
               <button type="button" className="secondary" disabled={inPlan} onClick={() => onAddPlan(trip)}>
-                {inPlan ? 'In your plan' : 'Add to plan'}
+                {inPlan ? 'On Home' : 'Add to Home'}
               </button>
               <a className="secondary as-link" href={googleFlightsUrl(from, to, segs[0].date)} target="_blank" rel="noopener">
                 Fares on Google Flights
@@ -5022,6 +5036,13 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
   const boards = hhmmPlus(depTime, -lead);
   const boardAt = depAbs ? depAbs - lead * 60000 : null;
   const flying = depAbs && now >= depAbs && !(arrAbs && now >= arrAbs);
+  // Once the flight has left, boarding and loads are behind it: show where and when it lands instead (like the
+  // board on Home) and make Flight details the main button.
+  const cancelled = /cancel/i.test(String((live && live.status) || ''));
+  const left = !!depAbs && now >= depAbs && !cancelled;
+  const landed = left && /^(Landed|Arrived)/.test(st2.label);
+  const arrGate = live && live.arrGate;
+  const belt = live && live.baggage;
   const est0 = String(segEstimate(seg) || '');
   const est = est0 ? est0[0].toUpperCase() + est0.slice(1).toLowerCase() : '';
   const plane = (live && (live.aircraftName || live.aircraft)) || seg.aircraftName || seg.aircraft || '';
@@ -5046,12 +5067,30 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
         </div>
         <div className="pk-cities"><span>{(ap[seg.dep] && ap[seg.dep].city) || ''}</span><span>{(ap[seg.arr] && ap[seg.arr].city) || ''}</span></div>
         <div className="nd-cells pk-cells">
-          <span><i>Gate</i><b>{(live && live.gate) || '—'}</b></span>
-          <span><i>Boards</i><b>{boards ? `~${boards}` : '—'}</b></span>
-          <span><i>Standby</i><b className={`pk-est t-${est === 'Light' ? 'ok' : est === 'Moderate' ? 'warn' : 'bad'}`}>{est || '—'}</b></span>
+          {left ? (
+            <>
+              <span><i>{landed ? 'Arrived' : 'Arrives'}</i><b>{arrGate ? `Gate ${arrGate}` : '—'}</b></span>
+              {landed ? <span><i>Bags</i><b>{belt ? `Belt ${belt}` : '—'}</b></span>
+                : <span><i>Lands</i><b>{tm(arrTime) || '—'}</b></span>}
+              {landed ? <span><i>Landed</i><b>{tm(arrTime) || '—'}</b></span>
+                : <span><i>Lands in</i><b>{arrAbs ? untilText(arrAbs - now).replace(/^in /, '') : '—'}</b></span>}
+            </>
+          ) : (
+            <>
+              <span><i>Gate</i><b>{(live && live.gate) || '—'}</b></span>
+              <span><i>Boards</i><b>{boards ? `~${boards}` : '—'}</b></span>
+              <span><i>Standby</i><b className={`pk-est t-${est === 'Light' ? 'ok' : est === 'Moderate' ? 'warn' : 'bad'}`}>{est || '—'}</b></span>
+            </>
+          )}
         </div>
-        <button type="button" className="primary pk-loads" data-haptic onClick={onLoads}>Check loads</button>
-        {onDetails && <button type="button" className="pk-more" onClick={onDetails}>Open full flight details</button>}
+        {left ? (
+          onDetails && <button type="button" className="primary pk-loads" data-haptic onClick={onDetails}>Flight details</button>
+        ) : (
+          <>
+            <button type="button" className="primary pk-loads" data-haptic onClick={onLoads}>Check loads</button>
+            {onDetails && <button type="button" className="pk-more" onClick={onDetails}>Open full flight details</button>}
+          </>
+        )}
       </div>
     </div>,
     document.body,
@@ -5377,7 +5416,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
                 <span className="tc-date"><small>{w.month}</small><b>{w.day}</b></span>
                 <span className="tc-main">
                   <b>{cityOf(w.dep)} to {cityOf(w.arr)}</b>
-                  <small>{[f.flight, f.time && tm(f.time), `${p.options.length} option${p.options.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</small>
+                  <small><DotLine parts={[f.flight, f.time && tm(f.time), `${p.options.length} option${p.options.length === 1 ? '' : 's'}`]} /></small>
                 </span>
                 <span className="tc-when">{days <= 0 ? w.weekday : days === 1 ? 'Tomorrow' : `${days} days`}</span>
               </button>
@@ -5421,7 +5460,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
                         {selecting ? <span className={`tp-tick${isPicked ? ' on' : ''}`} aria-hidden="true" />
                           : <span className={`tp-idx${oi === 0 ? ' first' : ''}`}>{String.fromCharCode(65 + oi)}</span>}
                         <span className="tp-main">
-                          <b>{o.segments.map(x => x.flight).join(' + ')}{f.time ? ` · ${tm(f.time)}` : ''}</b>
+                          <b><DotLine parts={[o.segments.map(x => x.flight).join(' + '), f.time && tm(f.time)]} /></b>
                           <span className="tp-est">
                             <span className={`tp-meter t-${tone}`} aria-hidden="true">{[0, 1, 2].map(k => <i key={k} className={k < bars ? 'on' : ''} />)}</span>
                             {est}{o.segments.length > 1 ? ` · ${o.segments.length - 1} stop${o.segments.length > 2 ? 's' : ''}` : ''}
@@ -8891,7 +8930,8 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
           <input type="checkbox" checked={settings.saver} onChange={e => update({ saver: e.target.checked })} />
           Save requests: limit searches to 1 stop and skip schedule checks
         </label>
-        <div className="row">
+        {/* One field per row: two side by side cut "Minimum connection (min)" short on a 393px phone. */}
+        <div className="row single">
           <NumberField label="Minimum connection (min)" min={15} max={360} value={settings.minConnect}
             onChange={v => update({ minConnect: v })} />
           <NumberField label="Maximum layover (hours)" min={1} max={36} value={settings.maxLayover}
@@ -8923,7 +8963,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
             onChange={e => update({ verifyRoutes: e.target.checked })} />
           Check route results against the airline's schedule (uses your AeroDataBox key, about 2 requests per new airport and date)
         </label>
-        <div className="row">
+        <div className="row single">
           <NumberField label="Max total trip (hours)" min={1} max={48} value={settings.maxHours}
             onChange={v => update({ maxHours: v })} />
           <NumberField label="Connecting airports to check" min={2} max={40} value={settings.breadth}
@@ -9671,9 +9711,9 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
           <span className={`nd-status t-${st.tone}`}>{st.label}</span>
         </span>
         <span className="nd-route">
-          <span className="nd-end"><b>{next.s.dep}</b><small>{[next.time && tm(next.time), city(next.s.dep)].filter(Boolean).join(' · ')}</small></span>
+          <span className="nd-end"><b>{next.s.dep}</b><small><DotLine parts={[next.time && tm(next.time), city(next.s.dep)]} /></small></span>
           <span className="nd-line" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor">{ICON.flights}</svg></span>
-          <span className="nd-end right"><b>{next.s.arr}</b><small>{[lands, city(next.s.arr)].filter(Boolean).join(' · ')}</small></span>
+          <span className="nd-end right"><b>{next.s.arr}</b><small><DotLine right parts={[lands, city(next.s.arr)]} /></small></span>
         </span>
         <span className="nd-cells">
           {cells.map(([k, v]) => <span key={k}><i>{k}</i><b>{v}</b></span>)}

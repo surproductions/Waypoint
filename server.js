@@ -56,7 +56,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.203';
+const VERSION = '2026-10-03.204';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -1696,7 +1696,7 @@ function liveActivityState(lv) {
     // Extra details. Height and speed are rounded so a small change isn't pushed as news.
     depTerminal: lv.dep_terminal ? String(lv.dep_terminal) : null, arrTerminal: lv.arr_terminal ? String(lv.arr_terminal) : null,
     depSched: hm(lv.dep_time) || null, arrSched: hm(lv.arr_time) || null,
-    arrDelayMin: Math.max(0, Number(lv.arr_delayed ?? 0) || 0),
+    arrDelayMin: Math.max(0, arrDelayOf(lv) || 0),
     aircraft: lv.model || lv.aircraft_icao || null, tail: lv.reg_number || null,
     altFt: phase === 'enroute' && lv.alt != null ? Math.round(lv.alt * 3.28084 / 1000) * 1000 : null,
     speedMph: phase === 'enroute' && lv.speed != null ? Math.round(lv.speed / 1.609344 / 10) * 10 : null,
@@ -1761,6 +1761,15 @@ function cabinFor(airline, type) {
 }
 
 const localPart = s => (s ? { date: s.slice(0, 10), time: s.slice(11, 16) } : null);
+// Minutes late at landing. Some records carry an estimated landing time but no arr_delayed (AeroDataBox through
+// adbToLive, sometimes AirLabs): work it out from the estimate, so "In the air · 70m late" still shows.
+function arrDelayOf(lv) {
+  if (!lv) return null;
+  if (lv.arr_delayed != null && Number.isFinite(Number(lv.arr_delayed))) return Number(lv.arr_delayed);
+  const t = v => (v ? Date.parse(String(v).replace(' ', 'T') + 'Z') : NaN);
+  const est = t(lv.arr_estimated_utc), sched = t(lv.arr_time_utc);
+  return Number.isFinite(est) && Number.isFinite(sched) ? Math.max(0, Math.round((est - sched) / 60000)) : null;
+}
 const noStats = () => ({ calls: 0, cached: 0 });
 
 async function safe(promise) {
@@ -1965,7 +1974,7 @@ app.get('/api/flight', wrap(async (req, res) => {
         estDep: localPart(lv?.dep_estimated), actDep: localPart(lv?.dep_actual),
         estArr: localPart(lv?.arr_estimated), actArr: localPart(lv?.arr_actual),
         depDelay: lv?.dep_delayed ?? lv?.delayed ?? null,
-        arrDelay: lv?.arr_delayed ?? null,
+        arrDelay: arrDelayOf(lv),
       },
       gates: {
         depTerminal: lv?.dep_terminal || l?.depTerminal || null,
@@ -2244,6 +2253,15 @@ app.get('/api/ics', (req, res) => {
 
 // Claude connector (MCP). Enabled when MCP_SECRET is set.
 const mcpOn = require('./lib/mcp').mount(app, { port: PORT, internalToken: INTERNAL_TOKEN });
+
+// A body that isn't JSON, or is too big, stops before any route: answer in JSON like every other error, without
+// Express's HTML page and a stack trace in the log for each one.
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: "That request couldn't be read. Try again." });
+  if (err?.type === 'entity.too.large') return res.status(413).json({ error: "That's too much to send at once." });
+  return next(err);
+});
 
 app.listen(PORT, '0.0.0.0', () => {
   if (mcpOn) console.log('Claude connector ready at /mcp/<MCP_SECRET>');

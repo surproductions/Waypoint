@@ -665,7 +665,7 @@ summary { cursor: pointer; color: var(--water); }
 .tl-end span { color: var(--ink-2); font-size: 14px; font-weight: 500; }
 .tl-r { justify-content: flex-end; }
 .tl-mid { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink-2); font-size: 13px; font-weight: 500; }
-.tl-mid i { flex: 1; height: 1px; background: var(--rule); min-width: 8px; }
+.tl-mid i { flex: 1; height: 1px; background: var(--rule); min-width: 4px; }
 .tl-mid span { display: flex; flex-direction: column; align-items: center; text-align: center; line-height: 1.25; white-space: nowrap; }
 .tl-mid small { font-size: 11px; color: var(--ink-2); }
 @media (max-width: 360px) { .tl-end b { font-size: 19px; } .tl { gap: 6px; } }
@@ -1223,6 +1223,11 @@ summary { cursor: pointer; color: var(--water); }
 .dep-row { column-gap: 12px; }
 .dep-time { min-width: 62px; font-size: 22px; }
 .dep-right .arrive { white-space: nowrap; }
+/* 12-hour times: a smaller AM/PM (tmSmall), the time a little smaller and its column a little wider, so "10:15 AM"
+   never runs under the status pill and the middle still has room for "Delayed 25m" on a 375px-wide phone. */
+.ap { font-size: .56em; font-weight: 600; margin-left: .14em; letter-spacing: .02em; }
+.clock-12 .dep-time { font-size: 20px; }
+.clock-12 .dep-row { grid-template-columns: 80px 1fr auto; }
 
 /* ---------- floating pill tab bar ---------- */
 .tabbar {
@@ -2429,6 +2434,8 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 .check.box-check { width: 100%; height: 50px; margin-top: 0; padding: 0 14px 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .field > span + .check.box-check { margin-top: 0; }
 .row div.field > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Only the field's name stays on one line: a grey hint under the box wraps (Settings → Connections cut its hints off). */
+.row label.field > span.hint, .pair label.field > span.hint, .row div.field > span.hint { white-space: normal; overflow: visible; text-overflow: clip; }
 
 /* ---------- Help (searchable articles) and support conversations ---------- */
 .help-search { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 8px); z-index: 3; margin-bottom: 14px; }
@@ -2998,7 +3005,7 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .si-ic { flex: none; width: 32px; height: 32px; border-radius: 9px; background: var(--sunken); color: var(--ink-2); display: grid; place-items: center; }
 .si-ic svg { width: 17px; height: 17px; }
 .si-val { flex: none; max-width: 45%; font-size: 15.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.si-row .lp-main b { font-weight: 500; }
+.si-row .lp-main b { font-weight: 500; white-space: normal; overflow: visible; } /* wraps like the app's rows, never "…" */
 .si-signout { display: block; margin: 18px auto 4px; border: 0; background: none; color: var(--bad); font: 600 17px var(--text); cursor: pointer; padding: 8px 16px; }
 .si-version { text-align: center; color: var(--ink-3); font-size: 14px; margin: 4px 0 26px; letter-spacing: .02em; }
 .si-all { display: block; margin: 6px 0 10px; }
@@ -3073,3 +3080,34 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .pm-links button { font-weight: 500; }
 .pm-links button { position: relative; border-bottom: 0; padding-top: 10px; padding-bottom: 10px; }
 .pm-links button + button::before { content: ''; position: absolute; top: 0; left: 46px; right: 0; height: 1px; background: var(--rule); }
+
+/* Narrow phones (360px Android and smaller; every iPhone on iOS 26 is at least 375px): nothing may run into its
+   neighbour. Switch labels wrap to two lines instead of overlapping ("Answers to mine" / "Every request"), and the
+   departures board's gaps and 12-hour time column tighten so "Delayed 25m" keeps clear of the landing time. */
+@media (max-width: 370px) {
+  .segmented button, .panel .segmented button, .notify-row .segmented button { white-space: normal; line-height: 1.15; }
+  .dep-right .arrive small { display: block; } /* arrivals: "left" above the time, not beside it */
+  .dep-row { column-gap: 6px; }
+  .dep-item { gap: 6px; }
+  .clock-12 .dep-row { grid-template-columns: 74px 1fr auto; }
+  .clock-12 .dep-time { font-size: 18px; }
+  .dep-right .arrive { font-size: 14px; }
+  .pk-cells b { font-size: 17px; }
+}
+
+/* DotLine ("DL100 + DL200 · 7:00 AM", the board's "8:45 PM · Los Angeles", folded trips): when a line is too narrow
+   it wraps between its parts instead of ending in "…". Each part carries its own dot, and the dot at the start of a
+   line (or the end, for right-aligned lines) sits in a 1em margin that the outer span clips. */
+.dotline { display: block; overflow: hidden; white-space: normal; text-overflow: clip; }
+.dotline > span { display: flex; flex-wrap: wrap; margin-left: -1em; }
+.dotline > span > span { min-width: 0; }
+.dotline > span > span::before { content: '·'; display: inline-block; width: 1em; text-align: center; }
+.dotline.right > span { margin-left: 0; margin-right: -1em; justify-content: flex-end; }
+.dotline.right > span > span::before { content: none; }
+.dotline.right > span > span::after { content: '·'; display: inline-block; width: 1em; text-align: center; }
+/* the flight sheet's Gate / Boards / Standby: equal columns while they fit, else "~10:20 PM" gets what it needs */
+.pk-cells { grid-template-columns: repeat(3, minmax(max-content, 1fr)); }
+/* the board's codes stay level when one side's city wraps to a second line (the plane stays centred on the codes) */
+.nd-route { align-items: start; }
+.nd-line { height: 38px; }
+@media (max-width: 360px) { .nd-line { height: 32px; } }

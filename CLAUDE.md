@@ -62,6 +62,8 @@ iPhone (often saved to the Home Screen).
   public/app.jsx. lib/appjs.js compiles it once at server start (@babel/core + preset-react, compact) and serves
   GET /app.js (gzip, ETag, no-cache); index.html loads /app.js, so phones no longer download Babel (2.8 MB) or
   compile in the browser. If compiling fails, /app.js loads Babel standalone and app.jsx the old way.
+  The last error handler (before app.listen) answers broken JSON with 400 and too-large bodies with 413, both as
+  plain JSON { error } in everyday words (no stack traces in the log or the reply).
   sw.js caches /app.js (wp-shell-v2).
 - Splash and sign-in: the splash is plain HTML/CSS in public/index.html (the iPhone app has its own, see "App splash"; shows before
   Babel compiles); the app calls window.hideSplash() when ready. Sign-in (SignIn in
@@ -105,7 +107,10 @@ iPhone (often saved to the Home Screen).
   Mock-up round 2 (Dec 2026): on Home, trips after the first fold to one line (.trip-compact / app CompactTrip: date
   tile, cities, flight · time · N options, "N days"; tap unfolds). Tapping a trip row opens a dark flight sheet
   (FlightPeek / app FlightPeekSheet in HomePremium.swift: codes + arc, Gate / Boards / Standby, Check loads, Flight
-  details) instead of the Flights tab. Flights = one search box ("Flight number, like DL1234"; digits alone use the
+  details) instead of the Flights tab. Once the flight has left (not cancelled) the sheet is about landing: Arrives
+  (arrival gate) / Lands / Lands in, then Arrived / Bags (belt) / Landed, and one full-width "Flight details" button
+  (no Check loads: standby is over). The cells are equal columns while they fit, else "~10:20 PM" gets the room it
+  needs (.pk-cells minmax(max-content, 1fr)). Flights = one search box ("Flight number, like DL1234"; digits alone use the
   usual airline; the hint is the longest of "Flight number, like DL1234" / "Flight, like DL1234" / "Like DL1234" that
   fits the box: website useFittingHint, app queryHint, since it was cut off mid-word on smaller iPhones) + a date chip, and a "Looked up today" list kept on the phone (wp.recentFlights; app RecentFlights,
   UserDefaults wp.lookedUp). Routes = From/To (city name shown in the box), Date + Stops (Nonstop/1/2/3+), the rest
@@ -113,7 +118,7 @@ iPhone (often saved to the Home Screen).
   Routes' subtitle is "Every way from <home city>". Settings opens with a grouped list (SettingsIndex / app index():
   search that hides non-matching panels, profile card, Appearance / Notifications / Travel preferences / Time format,
   Employee travel site / Flight lookups today, Help and feedback / Privacy, red Sign out, version); rows jump to
-  the panels below. Settings rows look the same everywhere (Dec 2026, the user's recording of mismatched colours): a
+  the panels below (a name that doesn't fit, like "Travel preferences" on a narrow phone, wraps instead of "…"). Settings rows look the same everywhere (Dec 2026, the user's recording of mismatched colours): a
   thin grey outline icon on a soft grey 30 pt tile (#EFEFEC / dark #1D1F25, icon #5F636C / #A0A4AD, the user's mock-up),
   the line between rows starting at the words, red only for Sign out. App: RowIcon, RowDivider, CardRow (title, detail
   line, value, danger) and ToggleRow in Screen.swift for the index, every panel and the profile menu; outline SF Symbols,
@@ -210,17 +215,28 @@ iPhone (often saved to the Home Screen).
   Screen.swift); keep the two in step. Inside buttons and text use
   <InlineIcon name> (same icons, currentColor, .inline-icon), never colored emoji (no 🔔 ✈ ⏰ 👍).
 - Boxes: every input/select is 50px tall (styles.css end) so side-by-side boxes line up; labels in
-  .row/.pair stay on one line; buttons beside a box match it. CodeField keeps the last good code when
+  .row/.pair stay on one line (their grey hint lines wrap; a label too long to share a row gets its own: Settings →
+  Connections uses .row.single); buttons beside a box match it. CodeField keeps the last good code when
   a typo isn't found and says so ("X" not found, so LHR is still picked).
 - Time format: Settings → Appearance → Time format (settings.clock '12' default | '24'). Data stays "HH:MM";
   tm(v) in app.jsx formats for display ("13:05" → "1:05 PM", keeps a trailing " UTC"), fmt12 = tm. App sets
   window.__wp24 and html.clock-12 while rendering; in 12-hour mode the struck scheduled time sits under the live
-  time (.clock-12 .fl-time s). Wrap any new time you show in tm(). The choice is saved on the account:
+  time (.clock-12 .fl-time s). Wrap any new time you show in tm(). tmSmall(v) = tm() with a smaller AM/PM (.ap, 0.56em)
+  for big times in tight rows (the departures board's time column, TimeLine); never on small text (13px makes AM/PM
+  unreadable). Lines of parts that may not fit ("DL100 + DL200 · 7:00 AM", folded trips, the board's "8:45 PM · Los
+  Angeles") use DotLine({ parts, right }): it wraps between parts, never with "…" and never inside a time, and no line
+  starts (or, right-aligned, ends) with a dot (each part carries its dot; .dotline clips the one at a line's edge).
+  The board's codes stay level when one side wraps (.nd-route align-items start, .nd-line as tall as the codes).
+  Narrow phones (max-width 370px block at the end of styles.css: 360px Android; every iPhone is 375+): switch labels
+  wrap to two lines, the departures board tightens its gaps and 12-hour time column, the flight sheet's cells drop to
+  17px. Check with a 12-hour clock: "10:15 AM" is the widest time. The choice is saved on the account:
   lib/prefs.js (Upstash pf:<id> { clock }, GET/PUT /api/prefs); the website PUTs on a tap and adopts the server
   value on open. Notifications follow it: prefs.apply(uid, payload) rewrites "HH:MM" in title/body (inbox.add,
   watch pushes in alerts.run, pushAll, fare pushes) and in Live Activity depTime/arrTime/alert (apns); unset = 12.
   iPhone app: Shared/Clock.swift (Clock.show / Clock.short, UserDefaults wp.clock), profile menu → Time format
-  (PUT /api/prefs, .wpClock → window.__wpSetClock in web pages, RootView .id(clock) redraws), read from
+  (PUT /api/prefs, .wpClock → window.__wpSetClock in web pages; ClockWatch in Clock.swift redraws only the views that
+  show a time: Clock.is24 reads an @Observable counter that UserDefaults changes bump, so no .id(clock) rebuild, which
+  shut the profile menu, reopened Settings and blanked Home), read from
   /api/prefs at sign-in and from the site's wp message; the watch gets it in WatchLink's context (clockText).
   Home airport and usual airline are saved on the account too (Dec 2026, prefs pf:<id> { homeAirport, homeAirline },
   same PUT /api/prefs): the website adopts the account's values on open (pushes its own when the account has none) and
@@ -663,7 +679,9 @@ iPhone (often saved to the Home Screen).
   times.estArr, arrDelay, arrAbs, position.etaMin). Coming down (under 150 nm or below 15,000 ft, within 250 nm): track × 1.25 at
   160–320 kt, at least 1 min per 1,500 ft, + 8 min. Each position ETA is remembered (etaMemo + Upstash etapos:<flight>:<dep>:<schedDepAbs>,
   14 h) and reused when a later look has no position (oceanic), before the schedule/departure fallbacks. Otherwise providers just carry the departure delay over to
-  the arrival. Client: live depAbs/arrAbs already include delays (HomeHero, PlanFlightCard add the delay only
+  the arrival. times.arrDelay and the Live Activity's arrDelayMin come from arrDelayOf(lv) in server.js: arr_delayed,
+  else arr_estimated_utc − arr_time_utc (AirLabs-shaped records often have no arr_delayed; without this, Home showed
+  "In the air" with no "· 70m late"). Client: live depAbs/arrAbs already include delays (HomeHero, PlanFlightCard add the delay only
   to saved schedule times). With no position (oceanic), an airborne flight takes AeroDataBox's predictedTime, else
   revisedTime, for the arrival when it differs 5+ min (etaFrom 'schedule'). Then, unless FlightAware or position
   gave it, an airborne flight's landing is capped at actual take-off + planned flying time (schedArr − schedDep;
@@ -887,8 +905,9 @@ iPhone (often saved to the Home Screen).
   Make first choice / Plan A "arrow.up.to.line", paid ticket price "ticket", non-rev cost "dollarsign.circle".
   Room inside bubbles: at least 8 pt between text and the edge of its chip, pill, tile or button (12 for tiles and full
   buttons). When words may not fit, pick shorter words (ViewThatFits: My map's "Farthest: Johannesburg" → "Farthest: JNB",
-  Home's chips "Find routes" / "Get me home" → "Routes" / "Get home") or wrap to two lines (NowStrip), not "…" or a
-  squeezed edge; the survey's 0–10 scale is a 6-column grid.
+  Home's chips "Find routes" / "Get me home" → "Routes" / "Get home") or wrap to two lines (NowStrip; Home's option
+  rows put the time under "DL100 + DL200", folded trips put "N options" under the flight · time, both ViewThatFits;
+  the Departures board's time column scales down), not "…" or a squeezed edge; the survey's 0–10 scale is a 6-column grid.
   No lone button pushed to one side (Dec 2026, the user's Routes screenshot): a button alone in a card or under a list
   spans the full width (commute card's "Every flight today", "Add a commute", "Hotels near … tonight", Plan B's "Find
   other flights", Help's links as rows with the arrow on the right); two buttons share the row at equal widths, or sit

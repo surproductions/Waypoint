@@ -1416,8 +1416,18 @@ private struct TripOptionRow: View {
                         .frame(width: 28, height: 28)
                         .background(index == 0 ? Color.primary : Theme.sunken, in: .rect(cornerRadius: 7))
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(([option.segments.map(\.flight).joined(separator: " + ")] + [s?.time.map { Clock.show($0) }].compactMap { $0 }).joined(separator: " · "))
-                            .font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                        // "DL100 + DL200 · 7:00 AM" on one line when it fits, else the time goes under the
+                        // flights (like the website's DotLine), never cut off with "…".
+                        let flights = option.segments.map(\.flight).joined(separator: " + ")
+                        let time = s?.time.map { Clock.show($0) }
+                        ViewThatFits(in: .horizontal) {
+                            Text(([flights] + [time].compactMap { $0 }).joined(separator: " · ")).lineLimit(1)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(flights).lineLimit(1).minimumScaleFactor(0.7)
+                                if let time { Text(time).lineLimit(1) }
+                            }
+                        }
+                        .font(.system(size: 17, weight: .semibold))
                         if let odds {
                             HStack(spacing: 6) {
                                 HStack(spacing: 3) {

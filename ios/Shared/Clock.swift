@@ -1,11 +1,17 @@
 import Foundation
+import Observation
 
 /// Time format: 12-hour ("1:05 PM", the default) or 24-hour ("13:05"). Chosen in the profile menu here or in
 /// the website's Settings → Appearance → Time format, and saved on the account (GET/PUT /api/prefs) so the
 /// website, this app, the watch and notifications all agree. Flight data itself is always "HH:mm".
 enum Clock {
     static let key = "wp.clock"
-    static var is24: Bool { UserDefaults.standard.string(forKey: key) == "24" }
+    /// Read fresh each time. Inside a SwiftUI view the read also marks that view as one that shows a time
+    /// (ClockWatch), so it's redrawn when the format changes.
+    static var is24: Bool {
+        ClockWatch.shared.touch()
+        return UserDefaults.standard.string(forKey: key) == "24"
+    }
 
     /// "13:05" → "1:05 PM" unless 24-hour is chosen. Anything that isn't "HH:mm" comes back unchanged.
     static func show(_ t: String) -> String {
@@ -20,5 +26,38 @@ enum Clock {
     /// "1:05 PM" → "1:05", for tight spots like the Dynamic Island.
     static func short(_ t: String) -> String {
         t.replacingOccurrences(of: " AM", with: "").replacingOccurrences(of: " PM", with: "")
+    }
+}
+
+/// Redraws the views that show a time when the time format changes, and only those (Dec 2026). The whole app used to
+/// be rebuilt instead (.id(clock) on MainView), which snapped the profile menu shut, closed and reopened Settings and
+/// blanked Home while it fetched the trips again.
+///
+/// Clock.is24 reads `version`, and SwiftUI's Observation records that read for the view whose body is being drawn,
+/// however deep the call (a model's time text, a helper), so that view is redrawn when `version` changes. Every
+/// writer of the format (the profile menu, Settings, the account's prefs at sign-in, the website inside the app)
+/// goes through UserDefaults, which is watched here.
+@Observable
+final class ClockWatch {
+    static let shared = ClockWatch()
+    private(set) var version = 0
+    @ObservationIgnored private var seen = UserDefaults.standard.string(forKey: Clock.key)
+    @ObservationIgnored private var observer: NSObjectProtocol?
+
+    private init() {
+        observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
+                                                          queue: .main) { [weak self] _ in self?.check() }
+    }
+
+    /// Views are drawn on the main thread; a read anywhere else (a Live Activity's text) needs no tracking.
+    func touch() {
+        if Thread.isMainThread { _ = version }
+    }
+
+    private func check() {
+        let now = UserDefaults.standard.string(forKey: Clock.key)
+        guard now != seen else { return }
+        seen = now
+        version += 1
     }
 }

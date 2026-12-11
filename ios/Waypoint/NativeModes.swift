@@ -386,6 +386,8 @@ struct BoardView: View {
         let odds = Odds.estimate(date: arriving ? (f.depDate ?? q.date) : q.date, time: f.depTime, aircraft: f.aircraft)
         return rowCard {
             HStack(alignment: .top, spacing: 12) {
+                // "10:15 AM" only just fits 74 pt: with larger text it shrinks a little instead of putting AM/PM on a
+                // line of its own.
                 VStack(alignment: .leading, spacing: 2) {
                     if let best, best != sched {
                         Text(Clock.show(best)).font(.headline).foregroundStyle(tone)
@@ -394,6 +396,7 @@ struct BoardView: View {
                         Text(Clock.show(sched)).font(.headline).foregroundStyle(best == nil ? Color.primary : tone)
                     }
                 }
+                .lineLimit(1).minimumScaleFactor(0.7)
                 .frame(width: 74, alignment: .leading)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {

@@ -177,8 +177,6 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     // Settings → Appearance (website or the profile menu): system, light or dark for the whole app.
     @AppStorage("wp.theme") private var theme = "system"
-    // Time format: redraw every screen when it changes.
-    @AppStorage(Clock.key) private var clock = "12"
     private var appearance: ColorScheme? { theme == "light" ? .light : theme == "dark" ? .dark : nil }
     /// The splash over everything while the app opens (Splash.swift); gone for good once it has faded.
     @State private var splash = true
@@ -203,7 +201,9 @@ struct RootView: View {
                 case .signedOut:
                     SignInView()
                 case .signedIn:
-                    MainView().preferredColorScheme(appearance).id(clock)
+                    // A new time format redraws only the views that show a time (ClockWatch in Clock.swift); no .id(clock)
+                    // here: rebuilding the app shut the profile menu, reopened Settings and blanked Home.
+                    MainView().preferredColorScheme(appearance)
                 }
             }
             if splash {

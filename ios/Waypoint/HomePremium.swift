@@ -37,6 +37,11 @@ struct FlightPeekSheet: View {
         let boardAt = depAbs.map { $0 - Double(lead) * 60000 }
         let flying = depAbs.map { now >= $0 } ?? false && !(arrAbs.map { now >= $0 } ?? false)
         let odds = Odds.estimate(date: seg.date, time: seg.time, aircraft: leg?.aircraft?.type)
+        // Once the flight has left, boarding and loads are behind it: show where and when it lands (like the board on
+        // Home) and make Details the main button.
+        let cancelled = (leg?.status ?? "").lowercased().hasPrefix("cancel")
+        let left = (depAbs.map { now >= $0 } ?? false) && !cancelled
+        let landed = left && (status.label.hasPrefix("Landed") || status.label.hasPrefix("Arrived"))
         var sub: [String] = []
         if let p = leg?.aircraft?.name ?? leg?.aircraft?.type { sub.append(p) }
         if flying, let a = arrAbs { sub.append("Lands in \(fmtDuration((a - now) / 60000))") }
@@ -78,36 +83,57 @@ struct FlightPeekSheet: View {
             .font(.footnote).foregroundStyle(dim).padding(.top, 2)
             Rectangle().fill(Theme.boardLine).frame(height: 1).padding(.top, 16)
             HStack(alignment: .top, spacing: 0) {
-                cell("GATE", leg?.gates?.depGate ?? "—").copyOnTap(leg?.gates?.depGate)
-                cell("BOARDS", depTime.flatMap { boardsTime($0, lead) }.map { "~\($0)" } ?? "—")
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("STANDBY").font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(dim)
-                    Text(odds?.level.rawValue ?? "—").font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(odds.map { o -> Color in
-                            switch o.level { case .light: return Color(red: 0.36, green: 0.82, blue: 0.56); case .moderate: return Color(red: 0.94, green: 0.69, blue: 0.35); case .heavy: return Color(red: 1, green: 0.49, blue: 0.4) }
-                        } ?? ink)
+                if left {
+                    cell(landed ? "ARRIVED" : "ARRIVES", leg?.gates?.arrGate.map { "Gate \($0)" } ?? "—").copyOnTap(leg?.gates?.arrGate)
+                    if landed {
+                        cell("BAGS", leg?.gates?.baggage.map { "Belt \($0)" } ?? "—")
+                        cell("LANDED", arrTime.map { Clock.show($0) } ?? "—")
+                    } else {
+                        cell("LANDS", arrTime.map { Clock.show($0) } ?? "—")
+                        cell("LANDS IN", arrAbs.map { fmtDuration(max(1, ($0 - now) / 60000)) } ?? "—")
+                    }
+                } else {
+                    cell("GATE", leg?.gates?.depGate ?? "—").copyOnTap(leg?.gates?.depGate)
+                    cell("BOARDS", depTime.flatMap { boardsTime($0, lead) }.map { "~\($0)" } ?? "—")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("STANDBY").font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(dim)
+                        Text(odds?.level.rawValue ?? "—").font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(odds.map { o -> Color in
+                                switch o.level { case .light: return Color(red: 0.36, green: 0.82, blue: 0.56); case .moderate: return Color(red: 0.94, green: 0.69, blue: 0.35); case .heavy: return Color(red: 1, green: 0.49, blue: 0.4) }
+                            } ?? ink)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.top, 14)
             ListingChip(flight: seg.flight, date: seg.date, depAbs: depAbs, dark: true).padding(.top, 18)
-            HStack(spacing: 10) {
-                Button { TravelSite.open(seg) } label: {
-                    Label("Check loads", systemImage: "arrow.up.right").font(.headline).foregroundStyle(.white)
+            if left {
+                Button(action: onLoads) {
+                    Text("Flight details").font(.headline).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).frame(height: 52)
                         .background(Color(red: 0.176, green: 0.357, blue: 0.890), in: .rect(cornerRadius: 12))
                 }
                 .buttonStyle(PressStyle(scale: 0.97))
-                Button(action: onLoads) {
-                    Text("Details").font(.headline).foregroundStyle(ink)
-                        .padding(.horizontal, 20).frame(height: 52)
-                        .background(Color.white.opacity(0.1), in: .rect(cornerRadius: 12))
+                .padding(.top, 14)
+            } else {
+                HStack(spacing: 10) {
+                    Button { TravelSite.open(seg) } label: {
+                        Label("Check loads", systemImage: "arrow.up.right").font(.headline).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).frame(height: 52)
+                            .background(Color(red: 0.176, green: 0.357, blue: 0.890), in: .rect(cornerRadius: 12))
+                    }
+                    .buttonStyle(PressStyle(scale: 0.97))
+                    Button(action: onLoads) {
+                        Text("Details").font(.headline).foregroundStyle(ink)
+                            .padding(.horizontal, 20).frame(height: 52)
+                            .background(Color.white.opacity(0.1), in: .rect(cornerRadius: 12))
+                    }
+                    .buttonStyle(PressStyle(scale: 0.97))
                 }
-                .buttonStyle(PressStyle(scale: 0.97))
+                .padding(.top, 14)
+                Text("Check loads copies \(seg.flight) and opens your employee travel site.")
+                    .font(.footnote).foregroundStyle(dim).padding(.top, 8)
             }
-            .padding(.top, 14)
-            Text("Check loads copies \(seg.flight) and opens your employee travel site.")
-                .font(.footnote).foregroundStyle(dim).padding(.top, 8)
         }
         .foregroundStyle(ink)
         .padding(.horizontal, 22).padding(.top, 26)
@@ -189,9 +215,20 @@ struct CompactTrip: View {
                 .frame(minWidth: 40)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("\(cities[f?.dep ?? ""] ?? f?.dep ?? "") to \(cities[l?.arr ?? ""] ?? l?.arr ?? "")")
-                        .font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                    Text([f?.flight, f?.time.map { Clock.show($0) }, "\(plan.options.count) option\(plan.options.count == 1 ? "" : "s")"].compactMap { $0 }.joined(separator: " · "))
-                        .font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1)
+                        .font(.system(size: 17, weight: .semibold)).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    // "DL600 · 11:00 PM · 1 option" on one line when it fits, else the count goes under it
+                    // (never cut off with "…").
+                    let flight = [f?.flight, f?.time.map { Clock.show($0) }].compactMap { $0 }.joined(separator: " · ")
+                    let count = "\(plan.options.count) option\(plan.options.count == 1 ? "" : "s")"
+                    ViewThatFits(in: .horizontal) {
+                        Text([flight, count].filter { !$0.isEmpty }.joined(separator: " · ")).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            if !flight.isEmpty { Text(flight).lineLimit(1).minimumScaleFactor(0.8) }
+                            Text(count).lineLimit(1)
+                        }
+                    }
+                    .font(.subheadline).foregroundStyle(Theme.ink2)
                 }
                 Spacer(minLength: 6)
                 Text(until).font(.subheadline).foregroundStyle(.tertiary)
