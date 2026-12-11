@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.204';
+const APP_VERSION = '2026-10-03.205';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -2638,6 +2638,294 @@ const flightMiles = f => {
   return a.lat != null && b.lat != null ? milesBetween(a, b) : 0;
 };
 
+/* ---------- Import travel history (Flights → My flights) ----------
+ * The employee travel site's travel history download is an HTML table saved as .xls (columns like Pass Rider #, Name,
+ * Boarding Priority, Flight, Departure Date, Origin/Destination, Original Ticket #); a CSV with the same columns works
+ * too. The file is read on the phone and never sent anywhere. Only each flight's number, date and route go into My
+ * flights: never names, pass rider or ticket numbers, or boarding priority. Columns are found by their headings, so a
+ * different order still works; flight numbers without an airline get the usual airline.
+ */
+const histCell = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+const HIST_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+// "11/26/26", "11/26/2026", "2026-11-26" or "26NOV26" → "2026-11-26"
+function histDate(s) {
+  const v = histCell(s).toUpperCase();
+  let y, mo, d, m;
+  if ((m = v.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/))) { mo = +m[1]; d = +m[2]; y = +m[3]; }
+  else if ((m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = v.match(/^(\d{1,2})[ -]?([A-Z]{3})[A-Z]*[ -]?(\d{2}|\d{4})$/))) { d = +m[1]; mo = HIST_MONTHS.indexOf(m[2]) + 1; y = +m[3]; }
+  else return null;
+  if (y < 100) y += 2000;
+  const t = new Date(Date.UTC(y, mo - 1, d));
+  if (!mo || t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return null;
+  return t.toISOString().slice(0, 10);
+}
+// "1190", "0088", "DL 1190" or "9E3924" → { airline, flight: "DL1190" }
+function histFlight(s, airline) {
+  const m = histCell(s).toUpperCase().replace(/\s+/g, '').match(/^([A-Z]{2}|[A-Z]\d|\d[A-Z])?0*(\d{1,4})[A-Z]?$/);
+  if (!m || !+m[2]) return null;
+  const al = m[1] || airline;
+  return { airline: al, flight: `${al}${+m[2]}` };
+}
+// "ATL/LAX", "ATL-LAX", "ATL LAX" → ['ATL', 'LAX']
+const histRoute = s => {
+  const m = histCell(s).toUpperCase().match(/^([A-Z]{3})\s*(?:[/\-–>→]|TO)?\s*([A-Z]{3})$/);
+  return m ? [m[1], m[2]] : null;
+};
+// Every table in the file as rows of cell texts: HTML tables (the .xls download) or CSV / tab-separated text.
+function histTables(text) {
+  if (/<t[dh][\s>]/i.test(text)) {
+    // DOMParser builds an inert document: its scripts don't run and nothing is loaded.
+    const doc = new DOMParser().parseFromString(text, 'text/html');
+    return [...doc.querySelectorAll('table')].map(t => [...t.querySelectorAll('tr')]
+      .filter(tr => tr.closest('table') === t)
+      .map(tr => [...tr.children].filter(c => c.tagName === 'TD' || c.tagName === 'TH').map(c => histCell(c.textContent))));
+  }
+  const lines = text.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
+  const head = lines.find(l => /flight/i.test(l)) || lines[0] || '';
+  const n = ch => head.split(ch).length;
+  const sep = n('\t') > n(',') && n('\t') > n(';') ? '\t' : n(';') > n(',') ? ';' : ',';
+  return [lines.map(l => {
+    const out = []; let cur = '', q = false;
+    for (let i = 0; i < l.length; i++) {
+      const ch = l[i];
+      if (q) { if (ch === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === sep) { out.push(histCell(cur)); cur = ''; }
+      else cur += ch;
+    }
+    out.push(histCell(cur));
+    return out;
+  })];
+}
+// → { rows: [{ who, name, airline, flight, date, dep, arr }], bad } or null when no table looks like travel history.
+// who = the pass rider number when there is one (it tells two people with the same name apart), else the name.
+function parseTravelHistory(text, airline = 'DL') {
+  for (const rows of histTables(text)) {
+    const hi = rows.findIndex(r => r.some(c => /flight/i.test(c)) && r.some(c => /date/i.test(c)));
+    if (hi < 0) continue;
+    const head = rows[hi].map(c => c.toLowerCase());
+    const col = re => head.findIndex(h => re.test(h));
+    const dateCol = col(/depart.*date|flight date|travel date/);
+    const ci = {
+      rider: col(/rider|pass ?(#|no|number)/), name: col(/^name$|passenger|travel+er|^name\b/),
+      flight: col(/^flight\b(?!.*date)/), date: dateCol >= 0 ? dateCol : col(/^(?!.*issue).*date/),
+      route: col(/origin.*dest|route|city ?pair|^o ?\/ ?d$/), from: col(/^(origin|from)$/), to: col(/^(destination|to)$/),
+      carrier: col(/airline|carrier/),
+    };
+    if (ci.flight < 0 || ci.date < 0 || (ci.route < 0 && (ci.from < 0 || ci.to < 0))) continue;
+    const out = []; let bad = 0;
+    rows.slice(hi + 1).forEach(r => {
+      if (r.every(c => !c)) return;
+      const al = ci.carrier >= 0 && /^([A-Z]{2}|[A-Z]\d|\d[A-Z])$/i.test(r[ci.carrier] || '') ? r[ci.carrier].toUpperCase() : airline;
+      const fl = histFlight(r[ci.flight], al);
+      const date = histDate(r[ci.date]);
+      const rt = ci.route >= 0 ? histRoute(r[ci.route]) : histRoute(`${r[ci.from] || ''}/${r[ci.to] || ''}`);
+      if (!fl || !date || !rt) { bad++; return; }
+      const name = (ci.name >= 0 && r[ci.name]) || '';
+      const rider = (ci.rider >= 0 && r[ci.rider]) || '';
+      out.push({ who: rider || name || 'all', name: name || rider || 'Everyone in the file', ...fl, date, dep: rt[0], arr: rt[1] });
+    });
+    if (out.length) return { rows: out, bad };
+  }
+  return null;
+}
+// The people in an imported file, most flights first; two with the same name get their pass rider ending added.
+function historyGroups(rows) {
+  const m = new Map();
+  rows.forEach(r => { if (!m.has(r.who)) m.set(r.who, { who: r.who, name: r.name, rows: [] }); m.get(r.who).rows.push(r); });
+  const list = [...m.values()];
+  return list.map(g => ({ ...g, label: list.filter(x => x.name === g.name).length > 1 ? `${g.name} (${g.who.slice(-2)})` : g.name }))
+    .sort((a, b) => b.rows.length - a.rows.length || a.label.localeCompare(b.label));
+}
+
+// "Whose flights?": a dropdown of the names in the file, each with a tick box and its number of flights.
+function NamePicker({ groups, picked, onChange }) {
+  const [open, setOpen] = useState(false);
+  const ref = React.useRef(null);
+  const listRef = React.useRef(null);
+  useEscape(() => setOpen(false), open);
+  useEffect(() => {
+    if (!open) return undefined;
+    // The list opens in place (it pushes the preview down, nothing floats over it) and comes fully into view, clear of
+    // the dock. A tap elsewhere folds it after that tap has done its job (bubble phase, so "Add" still adds).
+    requestAnimationFrame(() => listRef.current && listRef.current.scrollIntoView({ block: 'nearest',
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
+    const away = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('click', away);
+    return () => document.removeEventListener('click', away);
+  }, [open]);
+  const chosen = groups.filter(g => picked.has(g.who));
+  const all = groups.length > 1 && chosen.length === groups.length;
+  const summary = !chosen.length ? 'Choose one or more names' : all ? `Everyone (${groups.length} people)`
+    : chosen.length === 1 ? chosen[0].label : `${chosen[0].label} + ${chosen.length - 1} more`;
+  const toggle = who => { const s = new Set(picked); if (s.has(who)) s.delete(who); else s.add(who); onChange(s); };
+  const total = groups.reduce((n, g) => n + g.rows.length, 0);
+  return (
+    <div className="name-pick" ref={ref}>
+      <button type="button" className="np-box" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span>{summary}</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
+      {open && (
+        <ul className="np-list" ref={listRef} role="listbox" aria-multiselectable="true" aria-label="Names in the file">
+          {groups.length > 1 && (
+            <li role="option" aria-selected={all}>
+              <label className="np-row np-all">
+                <input type="checkbox" checked={all} onChange={() => onChange(all ? new Set() : new Set(groups.map(g => g.who)))} />
+                <span>Everyone</span><small>{total} flight{total === 1 ? '' : 's'}</small>
+              </label>
+            </li>
+          )}
+          {groups.map(g => (
+            <li key={g.who} role="option" aria-selected={picked.has(g.who)}>
+              <label className="np-row">
+                <input type="checkbox" checked={picked.has(g.who)} onChange={() => toggle(g.who)} />
+                <span>{g.label}</span><small>{g.rows.length} flight{g.rows.length === 1 ? '' : 's'}</small>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function HistoryImport({ settings, flown, setFlown, onToast, onClose }) {
+  const [file, setFile] = useState(null);
+  const [picked, setPicked] = useState(() => new Set());
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(null);
+  const groups = useMemo(() => (file ? historyGroups(file.rows) : []), [file]);
+  const read = async e => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    setError(''); setDone(null);
+    try {
+      if (f.size > 8e6) throw new Error("That file is too big to be a travel history download.");
+      // Excel's "Unicode Text" is UTF-16 with a byte-order mark; everything else is read as UTF-8.
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const text = new TextDecoder(bytes[0] === 0xFF && bytes[1] === 0xFE ? 'utf-16le'
+        : bytes[0] === 0xFE && bytes[1] === 0xFF ? 'utf-16be' : 'utf-8').decode(bytes);
+      // A file opened and saved again in Excel is a real spreadsheet (zip or binary), which can't be read here.
+      if (text.startsWith('PK') || /[\u0000�]{4}/.test(text.slice(0, 4000))) {
+        throw new Error('This file was saved again as a spreadsheet, which Waypoint can\'t read. Download your travel history again and choose that file without opening it first, or save it as CSV.');
+      }
+      const r = parseTravelHistory(text, settings.homeAirline || 'DL');
+      if (!r) throw new Error('No flights found in that file. Choose the travel history download (the Excel file) from your employee travel site.');
+      const g = historyGroups(r.rows);
+      // Pass rider 00 is usually the employee, so they're ticked first; else whoever has the most flights.
+      const me = g.filter(x => /-?00$/.test(x.who) && x.who !== x.name);
+      setFile({ name: f.name, ...r });
+      setPicked(new Set([(me.length === 1 ? me[0] : g[0]).who]));
+    } catch (err) {
+      setFile(null);
+      setError(err.message || 'Couldn\'t read that file.');
+    }
+  };
+
+  const today = todayISO();
+  const have = new Set(flown.map(flownId));
+  const fresh = []; const ids = new Set(); const already = new Set(); let upcoming = 0;
+  (file ? file.rows : []).filter(r => picked.has(r.who)).forEach(r => {
+    const e = { flight: r.flight, airline: r.airline, date: r.date, dep: r.dep, arr: r.arr, time: '', arrTime: '', duration: null,
+      aircraft: { type: '', name: '', reg: '' }, cabin: null };
+    const id = flownId(e);
+    if (r.date > today) upcoming++;
+    else if (have.has(id)) already.add(id);
+    else if (!ids.has(id)) { ids.add(id); fresh.push(e); } // the same flight for two people: once
+  });
+  fresh.sort((a, b) => b.date.localeCompare(a.date));
+  const add = () => {
+    const now = Date.now();
+    const list = fresh.map(e => ({ ...e, added: now }));
+    // Synced lists stop at 400 KB (lib/sync.js): keep well under it so My flights keeps syncing.
+    if (JSON.stringify(flown).length + JSON.stringify(list).length > 380 * 1024) {
+      setError('That\'s more flights than My flights can keep on your account. Choose fewer names, or remove some old flights first.');
+      return;
+    }
+    setFlown(l => { const h = new Set(l.map(flownId)); return [...l, ...list.filter(e => !h.has(flownId(e)))]; });
+    track('log:import');
+    setDone({ ids: list.map(flownId), count: list.length });
+    onToast(`Added ${list.length} flight${list.length === 1 ? '' : 's'} to My flights.`);
+  };
+  const undo = () => {
+    const out = new Set(done.ids);
+    setFlown(l => l.filter(f => !out.has(flownId(f))));
+    onToast(`Took the ${done.count} imported flight${done.count === 1 ? '' : 's'} out again.`);
+    setDone(null);
+  };
+  const first = fresh[fresh.length - 1], last = fresh[0];
+  // With the year: a travel history can span several.
+  const day = iso => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
+  return (
+    <section className="panel hist-import">
+      <div className="sheet-head">
+        <h2>Import travel history</h2>
+        <button type="button" className="link" onClick={onClose}>Close</button>
+      </div>
+      <p className="meta-line">
+        On your employee travel site, open your travel history and download it (the Excel file). Then choose that file
+        here and pick whose flights to add.
+      </p>
+      <label className="secondary file-pick">
+        <input type="file" accept=".xls,.xlsx,.htm,.html,.csv,.txt,text/html,text/csv,application/vnd.ms-excel" onChange={read} />
+        {file ? 'Choose a different file' : 'Choose the file'}
+      </label>
+      {file && <p className="meta-line hist-file">{file.name} · {file.rows.length} flight{file.rows.length === 1 ? '' : 's'}{file.bad ? ` · ${file.bad} line${file.bad === 1 ? '' : 's'} couldn't be read` : ''}</p>}
+      {error && <p className="meta-line warn-text">{error}</p>}
+      {file && !done && (
+        <>
+          <div className="field hist-who">
+            <span>Whose flights?</span>
+            <NamePicker groups={groups} picked={picked} onChange={setPicked} />
+          </div>
+          {fresh.length > 0 ? (
+            <>
+              <p className="meta-line">
+                {fresh.length} flight{fresh.length === 1 ? '' : 's'}
+                {first && last && first.date !== last.date ? `, ${day(first.date)} to ${day(last.date)}` : first ? `, ${day(first.date)}` : ''}
+                {already.size ? ` · ${already.size} already in My flights` : ''}
+                {upcoming ? ` · ${upcoming} upcoming left out` : ''}
+              </p>
+              <ul className="hist-list">
+                {fresh.slice(0, 5).map(e => (
+                  <li key={flownId(e)}><b>{e.flight}</b><span>{e.dep} → {e.arr}</span><small>{day(e.date)}</small></li>
+                ))}
+                {fresh.length > 5 && <li className="hist-more">and {fresh.length - 5} more</li>}
+              </ul>
+              <button type="button" className="primary" onClick={add}>
+                Add {fresh.length} flight{fresh.length === 1 ? '' : 's'} to My flights
+              </button>
+            </>
+          ) : (
+            <p className="meta-line">
+              {!picked.size ? 'Choose at least one name.'
+                : already.size ? 'All of these flights are already in My flights.' : 'Nothing to add for these names yet.'}
+              {upcoming ? ` ${upcoming} upcoming flight${upcoming === 1 ? ' was' : 's were'} left out.` : ''}
+            </p>
+          )}
+        </>
+      )}
+      {done && (
+        <div className="hist-done">
+          <p><b>Added {done.count} flight{done.count === 1 ? '' : 's'}.</b> Your miles, places and planes now count them.</p>
+          <div className="actions">
+            <button type="button" className="secondary" onClick={undo}>Undo</button>
+            <button type="button" className="secondary" onClick={() => { setDone(null); }}>Other names</button>
+          </div>
+        </div>
+      )}
+      <p className="hint">
+        The file is read on this phone and isn't uploaded. Only each flight's number, date and route are saved: no names,
+        pass rider or ticket numbers.
+      </p>
+    </section>
+  );
+}
+
 function AircraftSheet({ group, onClose }) {
   useEscape(onClose);
   const first = group.flights[0];
@@ -2797,6 +3085,7 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
   const [view, setView] = usePersisted('log.view', 'places');
   const [openAc, setOpenAc] = useState(null);
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [q, setQ] = useState({ airline: settings.homeAirline || 'DL', number: '', date: todayISO() });
   const [found, setFound] = useState({ status: 'idle' });
   const [manual, setManual] = useState(null);
@@ -2869,8 +3158,13 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
         <div><b>{miles ? miles.toLocaleString() : '—'}</b><span>miles flown</span></div>
       </div>
 
+      {importing ? (
+        <HistoryImport settings={settings} flown={flown} setFlown={setFlown} onToast={onToast} onClose={() => setImporting(false)} />
+      ) : !adding && (
+        <button type="button" className="secondary add-plan" onClick={() => setImporting(true)}>Import your travel history</button>
+      )}
       {!adding ? (
-        <button type="button" className="secondary add-plan" onClick={() => setAdding(true)}>+ Add a flight you took</button>
+        <button type="button" className="secondary add-plan" onClick={() => { setImporting(false); setAdding(true); }}>+ Add a flight you took</button>
       ) : (
         <section className="panel">
           <div className="sheet-head">
@@ -2942,7 +3236,8 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
 
       {flown.length === 0 ? (
         <div className="empty">
-          No flights yet. Add one above, tap "I flew this" on a flight you looked up, or on a flight on Home.
+          No flights yet. Import your travel history or add a flight above, or tap "I flew this" on a flight you looked
+          up or on Home.
         </div>
       ) : (
         <>
@@ -9056,7 +9351,8 @@ const HELP = [
   { k: ['route', 'routes', 'search', 'connection', 'connections', 'stop', 'stops'], a: 'Use the Routes tab: pick From, To and a date, choose Nonstop or 1–3+ stops, then Search flights. More options has round trip, nearby airports, Leaving after and Arriving by. Tap a result for full details or + to add it to Home.', tab: 'routes' },
   { k: ['status', 'gate', 'delay', 'delayed', 'track', 'flight', 'number'], a: 'Open the Flights tab, type the flight number (like DL1034; the number alone uses your usual airline), pick the day and tap the arrow for live times, gates, the plane and a map. You can also ask me, e.g. "status of DL1034".', tab: 'flight' },
   { k: ['departures', 'arrivals', 'board', 'airport'], a: 'Flights → Departures or Arrivals shows an airport\'s board for a day. Filter by airline and time.', tab: 'flight' },
-  { k: ['my flights', 'logbook', 'flew', 'flown', 'history', 'tail', 'aircraft'], a: 'Flights → My flights is your logbook. Tap "I flew this" on Home or on a looked-up flight, or "+ Add a flight you took". Views: Places, Flights, Aircraft (with tail numbers) and Year.', tab: 'flight' },
+  { k: ['my flights', 'logbook', 'flew', 'flown', 'history', 'tail', 'aircraft'], a: 'Flights → My flights is your logbook. Import your travel history from your employee travel site, tap "I flew this" on Home or on a looked-up flight, or "+ Add a flight you took". Views: Places, Flights, Aircraft (with tail numbers) and Year.', tab: 'flight' },
+  { k: ['import', 'travel history', 'spreadsheet', 'excel', 'past flights'], a: 'To add every flight you\u2019ve taken at once: download your travel history (the Excel file) from your employee travel site, then open Flights → My flights → Import your travel history, choose the file, tick whose flights to add (or Everyone) and tap Add. The file stays on your phone; only each flight\u2019s number, date and route are saved.', tab: 'flight' },
   { k: ['map', 'places', 'visited', 'been', 'countries'], a: 'The Map tab shows places you\'ve been. Type an airport or city, pick it, then tap "Add to map".', tab: 'map' },
   { k: ['appearance', 'settings', 'profile', 'dark', 'light', 'mode', 'theme', 'color', 'icon', 'sign', 'out'], a: 'Tap your profile picture at the top left for icon color, Appearance (System, Light, Dark), your home airport and airline, All settings, Help, and Sign out.' },
   { k: ['home', 'airport', 'default', 'airline', 'usual'], a: 'Set your home airport and usual airline from your profile picture (top left) → Your defaults. Routes and Flights start from them, and they\u2019re saved on your account.' },

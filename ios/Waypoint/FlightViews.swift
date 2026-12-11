@@ -60,7 +60,13 @@ struct FlightsView: View {
             .onChange(of: app.openFlight) { _, ref in
                 if let ref { mode = "flight"; path = [ref]; app.openFlight = nil }
             }
-            .onAppear { if let ref = app.openFlight { path = [ref]; app.openFlight = nil } }
+            .onAppear {
+                if let ref = app.openFlight { path = [ref]; app.openFlight = nil }
+                if let m = app.flightMode { mode = m; app.flightMode = nil }
+            }
+            .onChange(of: app.flightMode) { _, m in
+                if let m { mode = m; path = []; app.flightMode = nil }
+            }
         }
     }
 

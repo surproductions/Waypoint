@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreLocation
+import UniformTypeIdentifiers
 
 /// The website's extra Flights and Routes views, built natively so they open in place under the switch
 /// (no separate web window): Departures / Arrivals boards, My flights, Where can I go? (Anywhere),
@@ -463,6 +464,7 @@ struct MyFlightsView: View {
     @State private var aps: [String: Airport] = FlownMemory.airports
     @State private var view = "flights"
     @State private var adding = false
+    @State private var importing = false
     @State private var airline = ""
     @State private var number = ""
     @State private var date = Date()
@@ -492,8 +494,19 @@ struct MyFlightsView: View {
                 stat("\(countries.count)", "countries")
                 stat(total > 0 ? total.formatted() : "—", "miles flown")
             }
+            if importing {
+                HistoryImportPanel(flown: $flown, changed: { await save(); await loadAirports() }) {
+                    withAnimation(.wpSpring) { importing = false }
+                }
+            } else if !adding {
+                Button { withAnimation(.wpSpring) { importing = true } } label: {
+                    Label("Import your travel history", systemImage: "square.and.arrow.down").font(.headline)
+                        .frame(maxWidth: .infinity).frame(minHeight: 30)
+                }
+                .buttonStyle(.wp)
+            }
             if adding { addPanel } else {
-                Button { adding = true } label: {
+                Button { importing = false; adding = true } label: {
                     Label("Add a flight you took", systemImage: "plus").font(.headline)
                         .frame(maxWidth: .infinity).frame(height: 30)
                 }
@@ -502,7 +515,7 @@ struct MyFlightsView: View {
             if let note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4) }
             if loaded && flown.isEmpty {
                 EmptyState(icon: "airplane", title: "No flights yet",
-                           text: "Tap \"I flew this\" on a flight screen, or add one here with the button above. Your miles, places and planes add up here.")
+                           text: "Import your travel history or add a flight with the buttons above, or tap \"I flew this\" on a flight screen. Your miles, places and planes add up here.")
             }
             if !flown.isEmpty {
                 ModeSwitch(items: [("flights", "Flights"), ("places", "Places"), ("aircraft", "Aircraft"), ("year", "Year")], selected: view) { v in
@@ -746,6 +759,315 @@ struct MyFlightsView: View {
             note = "Saved \(flight) \(e.dep) → \(e.arr) to My flights."
             number = ""; adding = false
         } catch { note = error.localizedDescription }
+    }
+}
+
+// MARK: - Import travel history (My flights)
+
+/// "Import your travel history" in My flights (the website's HistoryImport): the download from the employee travel site
+/// (a web page saved as .xls) or a CSV, read on this iPhone by TravelHistory. "Whose flights?" opens the names in the file
+/// in place (tick one or more, or Everyone); each flight is saved once, with only its number, date and route.
+private struct HistoryImportPanel: View {
+    @Binding var flown: [[String: Any]]
+    /// Saves My flights and looks up any new airports (MyFlightsView's save + loadAirports).
+    let changed: () async -> Void
+    let close: () -> Void
+    @AppStorage("wp.homeAirline") private var homeAirline = ""
+    @State private var file: TravelHistory.File?
+    @State private var people: [TravelHistory.Group] = []
+    @State private var picked: Set<String> = []
+    @State private var listOpen = false
+    @State private var choosing = false
+    @State private var reading = false
+    @State private var problem: String?
+    @State private var done: Done?
+
+    private struct Done {
+        let ids: Set<String>
+        let count: Int
+    }
+    private struct Plan {
+        var fresh: [TravelHistory.Row] = []
+        var already = 0
+        var upcoming = 0
+    }
+
+    private static func key(_ d: [String: Any]) -> String {
+        "\((d["flight"] as? String) ?? "")|\((d["date"] as? String) ?? "")|\((d["dep"] as? String) ?? "")"
+    }
+
+    /// What adding would do for the names ticked: new flights (each once, newest first), how many are already in
+    /// My flights, and how many are still to come (left out: My flights is for flights taken).
+    private var plan: Plan {
+        guard let file else { return Plan() }
+        let today = Day.today
+        let have = Set(flown.map(Self.key))
+        var p = Plan()
+        var ids = Set<String>()
+        var already = Set<String>()
+        for r in file.rows where picked.contains(r.who) {
+            if r.date > today { p.upcoming += 1 }
+            else if have.contains(r.key) { already.insert(r.key) }
+            else if ids.insert(r.key).inserted { p.fresh.append(r) }
+        }
+        p.already = already.count
+        p.fresh.sort { $0.date > $1.date }
+        return p
+    }
+
+    var body: some View {
+        let p = plan
+        ScrollViewReader { proxy in
+            Panel(title: "Import travel history") {
+                Text("On your employee travel site, open your travel history and download it (the Excel file). Then choose that file here and pick whose flights to add.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button { choosing = true } label: {
+                    Group {
+                        if reading { ProgressView() } else {
+                            Label(file == nil ? "Choose the file" : "Choose a different file", systemImage: "doc")
+                        }
+                    }
+                    .font(.headline).frame(maxWidth: .infinity).frame(minHeight: 30)
+                }
+                .buttonStyle(.wp)
+                .disabled(reading)
+                if let file {
+                    Text(fileLine(file)).font(.footnote).foregroundStyle(.secondary)
+                }
+                if let problem {
+                    Text(problem).font(.footnote).foregroundStyle(Theme.bad)
+                }
+                if file != nil && done == nil {
+                    VStack(alignment: .leading, spacing: 6) {
+                        fieldLabel("Whose flights?")
+                        namePicker(proxy)
+                    }
+                    if p.fresh.isEmpty {
+                        Text(nothingLine(p)).font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        Text(previewLine(p)).font(.subheadline).foregroundStyle(.secondary)
+                        preview(p.fresh)
+                        PrimaryButton(title: "Add \(p.fresh.count) flight\(p.fresh.count == 1 ? "" : "s") to My flights") {
+                            Task { await add(p.fresh) }
+                        }
+                    }
+                }
+                if let done {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Added \(done.count) flight\(done.count == 1 ? "" : "s").").font(.subheadline.weight(.semibold))
+                        Text("Your miles, places and planes now count them.").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { undoButton(done); otherNamesButton }
+                        VStack(spacing: 10) { undoButton(done); otherNamesButton }
+                    }
+                }
+                Text("The file is read on this iPhone and isn't uploaded. Only each flight's number, date and route are saved: no names, pass rider or ticket numbers.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Close", action: close).font(.subheadline)
+            }
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.data]) { read($0) }
+    }
+
+    /// "Whose flights?": a box with the choice so far; tapping it opens the names in place (not floating over the page),
+    /// each with a tick and its number of flights, plus Everyone.
+    @ViewBuilder private func namePicker(_ proxy: ScrollViewProxy) -> some View {
+        let chosen = people.filter { picked.contains($0.who) }
+        let everyone = people.count > 1 && chosen.count == people.count
+        let summary = chosen.isEmpty ? "Choose one or more names"
+            : everyone ? "Everyone (\(people.count) people)"
+            : chosen.count == 1 ? chosen[0].label : "\(chosen[0].label) + \(chosen.count - 1) more"
+        Button {
+            let opening = !listOpen
+            Haptic.select()
+            withAnimation(.wpSpring) { listOpen = opening }
+            if opening {
+                // The whole list in view: the page scrolls just enough to show the last name.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    withAnimation(.wpSpring) { proxy.scrollTo("whoList") }
+                }
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Text(summary).font(.body.weight(.semibold)).foregroundStyle(Color.primary).multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.down").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(listOpen ? 180 : 0))
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .frame(minHeight: 50)
+            .background(Color.secondary.opacity(0.1), in: .rect(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(listOpen ? Color.accentColor : Color.clear, lineWidth: 1.5))
+            .contentShape(.rect(cornerRadius: 16))
+        }
+        .buttonStyle(PressStyle(scale: 0.98))
+        .accessibilityLabel("Whose flights: \(summary)")
+        .accessibilityHint(Text(listOpen ? "Hides the names" : "Shows the names in the file"))
+        if listOpen {
+            let total = people.reduce(0) { $0 + $1.rows.count }
+            VStack(spacing: 0) {
+                if people.count > 1 {
+                    nameRow("Everyone", count: total, on: everyone) {
+                        picked = everyone ? [] : Set(people.map(\.who))
+                    }
+                    Divider().padding(.horizontal, 10)
+                }
+                ForEach(people) { g in
+                    nameRow(g.label, count: g.rows.count, on: picked.contains(g.who)) { toggle(g.who) }
+                }
+            }
+            .padding(6)
+            .background(Color.secondary.opacity(0.06), in: .rect(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line, lineWidth: 1))
+            .id("whoList")
+            .transition(.opacity)
+        }
+    }
+
+    /// Tick or untick one name.
+    private func toggle(_ who: String) {
+        if picked.remove(who) == nil { picked.insert(who) }
+    }
+
+    private func nameRow(_ title: String, count: Int, on: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptic.select()
+            action()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.title3).foregroundStyle(on ? Color.accentColor : Color.secondary)
+                Text(title).font(.body.weight(.semibold)).foregroundStyle(Color.primary).multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                Text("\(count) flight\(count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary).fixedSize()
+            }
+            .padding(.horizontal, 10).padding(.vertical, 11)
+            .contentShape(.rect)
+        }
+        .buttonStyle(PressStyle(scale: 0.98))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// The first five new flights, newest first.
+    private func preview(_ rows: [TravelHistory.Row]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(rows.prefix(5).enumerated()), id: \.element.key) { i, r in
+                if i > 0 { Divider() }
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(r.flight).font(.subheadline.weight(.bold)).fixedSize()
+                    Text("\(r.dep) → \(r.arr)").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Text(Self.day(r.date)).font(.footnote).foregroundStyle(.secondary).fixedSize()
+                }
+                .padding(.vertical, 8)
+            }
+            if rows.count > 5 {
+                Divider()
+                Text("and \(rows.count - 5) more").font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+            }
+        }
+    }
+
+    private func undoButton(_ d: Done) -> some View {
+        Button { Task { await undo(d) } } label: {
+            Text("Undo").font(.headline).frame(maxWidth: .infinity).frame(minHeight: 30)
+        }
+        .buttonStyle(.wp)
+    }
+
+    private var otherNamesButton: some View {
+        Button { withAnimation(.wpSpring) { done = nil } } label: {
+            Text("Other names").font(.headline).frame(maxWidth: .infinity).frame(minHeight: 30)
+        }
+        .buttonStyle(.wp)
+    }
+
+    /// "Nov 26, 2026": with the year, since a travel history can span several.
+    private static func day(_ iso: String) -> String {
+        guard let d = Day.iso.date(from: iso) else { return iso }
+        return d.formatted(.dateTime.month(.abbreviated).day().year())
+    }
+
+    private func fileLine(_ f: TravelHistory.File) -> String {
+        var s = "\(f.name) · \(f.rows.count) flight\(f.rows.count == 1 ? "" : "s")"
+        if f.bad > 0 { s += " · \(f.bad) line\(f.bad == 1 ? "" : "s") couldn't be read" }
+        return s
+    }
+
+    private func previewLine(_ p: Plan) -> String {
+        var s = "\(p.fresh.count) flight\(p.fresh.count == 1 ? "" : "s")"
+        if let last = p.fresh.first, let first = p.fresh.last {
+            s += first.date == last.date ? ", \(Self.day(first.date))" : ", \(Self.day(first.date)) to \(Self.day(last.date))"
+        }
+        if p.already > 0 { s += " · \(p.already) already in My flights" }
+        if p.upcoming > 0 { s += " · \(p.upcoming) upcoming left out" }
+        return s
+    }
+
+    private func nothingLine(_ p: Plan) -> String {
+        let why = picked.isEmpty ? "Choose at least one name."
+            : p.already > 0 ? "All of these flights are already in My flights." : "Nothing to add for these names yet."
+        return p.upcoming > 0 ? "\(why) \(p.upcoming) upcoming flight\(p.upcoming == 1 ? " was" : "s were") left out." : why
+    }
+
+    private func read(_ result: Result<URL, Error>) {
+        problem = nil
+        done = nil
+        listOpen = false
+        guard case .success(let url) = result else {
+            if case .failure(let e) = result, (e as NSError).code != NSUserCancelledError { problem = e.localizedDescription }
+            return
+        }
+        reading = true
+        let airline = homeAirline.count == 2 ? homeAirline.uppercased() : "DL"
+        Task {
+            let got = await Task.detached(priority: .userInitiated) { TravelHistory.load(url, airline: airline) }.value
+            reading = false
+            switch got {
+            case .success(let f):
+                let g = TravelHistory.groups(f.rows)
+                file = f
+                people = g
+                picked = Set([TravelHistory.firstPick(g)].compactMap { $0 })
+            case .failure(let why):
+                file = nil
+                people = []
+                picked = []
+                problem = why.message
+            }
+        }
+    }
+
+    private func add(_ rows: [TravelHistory.Row]) async {
+        let now = Date().timeIntervalSince1970 * 1000
+        let list: [[String: Any]] = rows.map { r -> [String: Any] in
+            ["flight": r.flight, "airline": r.airline, "date": r.date, "dep": r.dep, "arr": r.arr, "time": "", "arrTime": "",
+             "aircraft": ["type": "", "name": "", "reg": ""], "added": now]
+        }
+        // Synced lists stop at 400 KB (lib/sync.js): keep well under it so My flights keeps syncing.
+        let size = (try? JSONSerialization.data(withJSONObject: flown + list))?.count ?? 0
+        if size > 380 * 1024 {
+            problem = "That's more flights than My flights can keep on your account. Choose fewer names, or remove some old flights first."
+            return
+        }
+        let have = Set(flown.map(Self.key))
+        flown.append(contentsOf: list.filter { !have.contains(Self.key($0)) })
+        problem = nil
+        listOpen = false
+        withAnimation(.wpSpring) { done = Done(ids: Set(list.map(Self.key)), count: list.count) }
+        Usage.track("log:import")
+        Haptic.success()
+        await changed()
+    }
+
+    private func undo(_ d: Done) async {
+        flown.removeAll { d.ids.contains(Self.key($0)) }
+        Haptic.removed()
+        withAnimation(.wpSpring) { done = nil }
+        await changed()
     }
 }
 

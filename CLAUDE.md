@@ -393,6 +393,21 @@ iPhone (often saved to the Home Screen).
   or added by hand (lookup by airline/number/date, else From/To + optional aircraft and tail).
   Views: Places (country, then cities with their flights), Flights (newest first), Aircraft
   (grouped by type; AircraftSheet shows details, seats and each tail number with its flights).
+  Import your travel history (Dec 2026, the user asked; website HistoryImport + NamePicker in app.jsx, app
+  HistoryImportPanel in NativeModes.swift + TravelHistory.swift, same rules, keep them in step): the travel history the
+  person downloads from their employee travel site themselves (an HTML table saved as .xls: Pass Rider #, Name, Boarding
+  Priority, Flight "1190"/"0088" with no airline, Departure Date MM/DD/YY, Origin/Destination "ATL/BUF", ticket numbers),
+  or a CSV / tab file (UTF-16 with a byte-order mark too), is read on the phone only (website DOMParser, inert; the app
+  reads the tables itself): never uploaded, never fetched from the site. parseTravelHistory takes the first table with a
+  header row (a "flight" cell and a "date" cell) and finds columns by name; numbers without an airline get the usual
+  airline, else DL. "Whose flights?" = a dropdown of the names (grouped by pass rider number, else name; two people with
+  the same name get the number's last 2 digits; the single rider ending -00 is ticked first, else the most flights),
+  Everyone, and a count per name; it opens in place and pushes the preview down (a floating list let text show through
+  its rounded corners). Saved entries hold only flight, airline, date, dep, arr (+ empty times/aircraft), never names,
+  rider or ticket numbers; future dates are left out, a flight already in My flights (flightId) or shared by two people
+  is added once; a 380 KB guard keeps the list under sync's 400 KB; Undo takes out just those. A file Excel saved again
+  (zip/binary) gets "download it again … or save it as CSV". Count log:import; Help import-history. Links
+  ?tab=flight&fmode=log open My flights (website goUrl; app AppState.flightMode → FlightsView).
 - Map tab (id 'map', PlacesTab): places you've been, added by hand (CodeField airport/city + Add to
   map), kept on the phone only (screen key 'visited', not reset). PlacesWorldMap uses the same
   NASA/OSM tiles as FlightMap; the home airport is a gold dot with thin lines to each place; code

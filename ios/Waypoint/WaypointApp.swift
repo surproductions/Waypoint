@@ -62,6 +62,8 @@ final class AppState: ObservableObject {
     /// Home's next first-choice flight, for the flight bar above the dock.
     @Published var nextSeg: Segment?
     @Published var openFlight: FlightRef?
+    /// A Flights view a link asked for ("/?tab=flight&fmode=log" opens My flights): flight, dep, arr or log.
+    @Published var flightMode: String?
     /// Routes to search (from Ask Waypoint's "Find flights"): from, to.
     @Published var openRoute: [String: String]?
     /// Routes → Cost filled with a trip's flights (Home's "Estimate cost"): [{from, to, airline}].
@@ -147,8 +149,9 @@ final class AppState: ObservableObject {
             if let t = q["to"], t.count == 3 { openRoute = ["from": q["from"] ?? "", "to": t] }
         } else if q["tab"] == "map" {
             tab = .map
-        } else if q["tab"] == "flight" {
+        } else if q["tab"] == "flight" || q["fmode"] != nil {
             tab = .flights
+            if let m = q["fmode"], ["flight", "dep", "arr", "log"].contains(m) { flightMode = m }
         } else if q["tab"] == "settings" {
             tab = .home; present { $0.showSettings = true }
         } else if q["tab"] == "help" || q["support"] != nil {
