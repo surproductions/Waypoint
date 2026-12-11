@@ -768,29 +768,65 @@ struct MyFlightsView: View {
 /// (a web page saved as .xls), a CSV, or the travel history page printed and saved as a PDF, read on this iPhone by
 /// TravelHistory (PDFs with PDFKit: TravelHistoryPDF.swift). The Files picker hands over a copy (FilePicker.swift), which
 /// is deleted once read. "Whose flights?" opens the names in the file in place (tick one or more, or Everyone); each
-/// flight is saved once, with only its number, date and route.
+/// flight is saved once, with only its number, date and route. The places those flights went to go on My map too (the
+/// synced 'visited' list; TravelHistory.places picks them), and Undo takes them off again.
 private struct HistoryImportPanel: View {
     @Binding var flown: [[String: Any]]
     /// Saves My flights and looks up any new airports (MyFlightsView's save + loadAirports).
     let changed: () async -> Void
     let close: () -> Void
     @AppStorage("wp.homeAirline") private var homeAirline = ""
+    @AppStorage("wp.homeAirport") private var homeCode = ""
     @State private var file: TravelHistory.File?
     @State private var people: [TravelHistory.Group] = []
     @State private var picked: Set<String> = []
     @State private var listOpen = false
     @State private var reading = false
+    @State private var saving = false
     @State private var problem: String?
     @State private var done: Done?
+    /// The places on My map now (nil until read from the account).
+    @State private var onMap: Set<String>?
+    /// The file's airports, for the places' names and positions.
+    @State private var airports: [String: Airport] = [:]
 
     private struct Done {
         let ids: Set<String>
         let count: Int
+        /// The places this import put on My map.
+        let places: [String]
     }
     private struct Plan {
         var fresh: [TravelHistory.Row] = []
         var already = 0
         var upcoming = 0
+        /// New places for My map, from every flight taken in the file (also those already in My flights, so importing
+        /// the same file again fills in the map).
+        var places: [String] = []
+    }
+
+    private static func placesCount(_ n: Int) -> String { "\(n) place\(n == 1 ? "" : "s")" }
+
+    private func placesLine(_ codes: [String]) -> String {
+        TravelHistory.placesLine(codes) { airports[$0]?.city }
+    }
+
+    /// Under the new flights: "It also puts 34 places on My map: Boston, London, Paris and 31 more."
+    private func alsoLine(_ codes: [String]) -> String {
+        "It also puts \(Self.placesCount(codes.count)) on My map: \(placesLine(codes))."
+    }
+
+    /// When every flight is already in My flights: "34 places from them aren't on My map yet: …"
+    private func notOnMapLine(_ codes: [String]) -> String {
+        let n = codes.count
+        let lead = n == 1 ? "One place" : "\(n) places"
+        return "\(lead) from them \(n == 1 ? "isn't" : "aren't") on My map yet: \(placesLine(codes))."
+    }
+
+    private func countsLine(_ d: Done) -> String {
+        if d.places.isEmpty { return "Your miles, places and planes now count them." }
+        let verb = d.places.count == 1 ? "is" : "are"
+        return "Your miles, places and planes now count them, and \(Self.placesCount(d.places.count)) \(verb) new on My map."
     }
 
     private static func key(_ d: [String: Any]) -> String {
@@ -798,7 +834,8 @@ private struct HistoryImportPanel: View {
     }
 
     /// What adding would do for the names ticked: new flights (each once, newest first), how many are already in
-    /// My flights, and how many are still to come (left out: My flights is for flights taken).
+    /// My flights, how many are still to come (left out: My flights is for flights taken), and the places not yet on
+    /// My map (only ones with a known position).
     private var plan: Plan {
         guard let file else { return Plan() }
         let today = Day.today
@@ -806,13 +843,19 @@ private struct HistoryImportPanel: View {
         var p = Plan()
         var ids = Set<String>()
         var already = Set<String>()
+        var past: [TravelHistory.Row] = []
         for r in file.rows where picked.contains(r.who) {
-            if r.date > today { p.upcoming += 1 }
-            else if have.contains(r.key) { already.insert(r.key) }
+            if r.date > today { p.upcoming += 1; continue }
+            past.append(r)
+            if have.contains(r.key) { already.insert(r.key) }
             else if ids.insert(r.key).inserted { p.fresh.append(r) }
         }
         p.already = already.count
         p.fresh.sort { $0.date > $1.date }
+        if let onMap {
+            p.places = TravelHistory.places(past, home: homeCode.uppercased())
+                .filter { !onMap.contains($0) && airports[$0] != nil }
+        }
         return p
     }
 
@@ -849,18 +892,31 @@ private struct HistoryImportPanel: View {
                     }
                     if p.fresh.isEmpty {
                         Text(nothingLine(p)).font(.subheadline).foregroundStyle(.secondary)
+                        if !p.places.isEmpty {
+                            Text(notOnMapLine(p.places)).font(.subheadline).foregroundStyle(.secondary)
+                            PrimaryButton(title: "Add \(Self.placesCount(p.places.count)) to My map", busy: saving) {
+                                Task { await add(p) }
+                            }
+                        }
                     } else {
                         Text(previewLine(p)).font(.subheadline).foregroundStyle(.secondary)
                         preview(p.fresh)
-                        PrimaryButton(title: "Add \(p.fresh.count) flight\(p.fresh.count == 1 ? "" : "s") to My flights") {
-                            Task { await add(p.fresh) }
+                        if !p.places.isEmpty {
+                            Text(alsoLine(p.places)).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        PrimaryButton(title: "Add \(p.fresh.count) flight\(p.fresh.count == 1 ? "" : "s") to My flights", busy: saving) {
+                            Task { await add(p) }
                         }
                     }
                 }
                 if let done {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Added \(done.count) flight\(done.count == 1 ? "" : "s").").font(.subheadline.weight(.semibold))
-                        Text("Your miles, places and planes now count them.").font(.subheadline).foregroundStyle(.secondary)
+                        if done.count > 0 {
+                            Text("Added \(done.count) flight\(done.count == 1 ? "" : "s").").font(.subheadline.weight(.semibold))
+                            Text(countsLine(done)).font(.subheadline).foregroundStyle(.secondary)
+                        } else {
+                            Text("Added \(Self.placesCount(done.places.count)) to My map.").font(.subheadline.weight(.semibold))
+                        }
                     }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 10) { undoButton(done); otherNamesButton }
@@ -1029,14 +1085,16 @@ private struct HistoryImportPanel: View {
                 defer { FilePicker.discard(url) }
                 return TravelHistory.load(url, airline: airline)
             }.value
-            reading = false
             switch got {
             case .success(let f):
                 let g = TravelHistory.groups(f.rows)
+                await prepare(f)
+                reading = false
                 file = f
                 people = g
                 picked = Set([TravelHistory.firstPick(g)].compactMap { $0 })
             case .failure(let why):
+                reading = false
                 file = nil
                 people = []
                 picked = []
@@ -1045,33 +1103,80 @@ private struct HistoryImportPanel: View {
         }
     }
 
-    private func add(_ rows: [TravelHistory.Row]) async {
+    /// Where each airport in the file is, and what's on My map now: the places an import would add. Without a
+    /// connection My map can't be read, so no places are offered (the flights still are).
+    private func prepare(_ f: TravelHistory.File) async {
+        var found: [String: Airport] = [:]
+        for code in Set(f.rows.flatMap { [$0.dep, $0.arr] }) {
+            if let a = await Airports.shared.get(code) { found[code] = a }
+        }
+        airports = found
+        onMap = (try? await SyncEdit.list("visited")).map { Set($0.compactMap { $0["code"] as? String }) }
+    }
+
+    private func add(_ p: Plan) async {
         let now = Date().timeIntervalSince1970 * 1000
-        let list: [[String: Any]] = rows.map { r -> [String: Any] in
+        let list: [[String: Any]] = p.fresh.map { r -> [String: Any] in
             ["flight": r.flight, "airline": r.airline, "date": r.date, "dep": r.dep, "arr": r.arr, "time": "", "arrTime": "",
              "aircraft": ["type": "", "name": "", "reg": ""], "added": now]
         }
         // Synced lists stop at 400 KB (lib/sync.js): keep well under it so My flights keeps syncing.
-        let size = (try? JSONSerialization.data(withJSONObject: flown + list))?.count ?? 0
+        let size = list.isEmpty ? 0 : (try? JSONSerialization.data(withJSONObject: flown + list))?.count ?? 0
         if size > 380 * 1024 {
             problem = "That's more flights than My flights can keep on your account. Choose fewer names, or remove some old flights first."
             return
         }
-        let have = Set(flown.map(Self.key))
-        flown.append(contentsOf: list.filter { !have.contains(Self.key($0)) })
         problem = nil
+        saving = true
+        // The places first (the account's copy of My map, read fresh), so the panel goes straight to "Added".
+        var put: [String] = []
+        if !p.places.isEmpty {
+            do {
+                var v = try await SyncEdit.list("visited")
+                let there = Set(v.compactMap { $0["code"] as? String })
+                for code in p.places where !there.contains(code) {
+                    guard let a = airports[code] else { continue }
+                    v.append(["code": code, "city": a.city, "name": a.name, "country": a.country,
+                              "lat": a.coordinate.latitude, "lon": a.coordinate.longitude, "added": now])
+                    put.append(code)
+                }
+                if !put.isEmpty { try await SyncEdit.save("visited", v) }
+                onMap = Set(v.compactMap { $0["code"] as? String })
+            } catch {
+                put = []
+                problem = "Couldn't put the places on My map just now. Check your connection and try again."
+            }
+        }
+        saving = false
+        if list.isEmpty && put.isEmpty { return }
+        if !list.isEmpty {
+            let have = Set(flown.map(Self.key))
+            flown.append(contentsOf: list.filter { !have.contains(Self.key($0)) })
+        }
         listOpen = false
-        withAnimation(.wpSpring) { done = Done(ids: Set(list.map(Self.key)), count: list.count) }
-        Usage.track("log:import")
+        withAnimation(.wpSpring) { done = Done(ids: Set(list.map(Self.key)), count: list.count, places: put) }
+        if !list.isEmpty { Usage.track("log:import") }
         Haptic.success()
-        await changed()
+        if !list.isEmpty { await changed() }
     }
 
     private func undo(_ d: Done) async {
-        flown.removeAll { d.ids.contains(Self.key($0)) }
+        if !d.places.isEmpty {
+            do {
+                var v = try await SyncEdit.list("visited")
+                v.removeAll { d.places.contains(($0["code"] as? String) ?? "") }
+                try await SyncEdit.save("visited", v)
+                onMap = Set(v.compactMap { $0["code"] as? String })
+            } catch {
+                problem = "Couldn't take the places off My map just now. Check your connection and try again."
+                return
+            }
+        }
+        problem = nil
+        if d.count > 0 { flown.removeAll { d.ids.contains(Self.key($0)) } }
         Haptic.removed()
         withAnimation(.wpSpring) { done = nil }
-        await changed()
+        if d.count > 0 { await changed() }
     }
 }
 

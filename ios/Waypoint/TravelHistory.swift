@@ -178,6 +178,58 @@ enum TravelHistory {
         return (me.count == 1 ? me.first : groups.first)?.who
     }
 
+    // MARK: places for My map
+
+    /// The places imported flights add to My map: every airport flown from or to, except the home airport and airports
+    /// where the person only changed planes (flew in and on to somewhere else the same day: travel histories have dates
+    /// but no times). Flying in and straight back to where they came from still counts as a visit. Each person in the
+    /// file is looked at on their own. Oldest first. Same rules as the website's historyPlaces: keep the two in step.
+    static func places(_ rows: [Row], home: String) -> [String] {
+        var seen = Set<String>()
+        var byWho: [String: [Row]] = [:]
+        for r in rows { byWho[r.who, default: []].append(r) }
+        for legs in byWho.values {
+            // "date|code" → where they flew in from and out to that day
+            var from: [String: Set<String>] = [:]
+            var to: [String: Set<String>] = [:]
+            var codeOf: [String: String] = [:]
+            for r in legs {
+                let a = "\(r.date)|\(r.arr)", d = "\(r.date)|\(r.dep)"
+                from[a, default: []].insert(r.dep); codeOf[a] = r.arr
+                to[d, default: []].insert(r.arr); codeOf[d] = r.dep
+            }
+            for (k, code) in codeOf {
+                let f = from[k] ?? [], t = to[k] ?? []
+                let back = f.count == 1 && t.count == 1 && f == t
+                if f.isEmpty || t.isEmpty || back { seen.insert(code) }
+            }
+        }
+        var first: [String: String] = [:]
+        for r in rows {
+            for c in [r.dep, r.arr] where first[c].map({ r.date < $0 }) ?? true { first[c] = r.date }
+        }
+        return seen.filter { $0 != home }.sorted { a, b in
+            let fa = first[a] ?? "", fb = first[b] ?? ""
+            return fa != fb ? fa < fb : a < b
+        }
+    }
+
+    /// "Boston, London, Paris and 31 more": the first three new places by city (two airports in one city named once).
+    /// Same words as the website's placesLine.
+    static func placesLine(_ codes: [String], city: (String) -> String?) -> String {
+        var shown: [String] = []
+        var covered = 0
+        for c in codes {
+            let name = city(c).flatMap { $0.isEmpty ? nil : $0 } ?? c
+            if shown.contains(name) { covered += 1 }
+            else if shown.count < 3 { shown.append(name); covered += 1 }
+        }
+        let more = codes.count - covered
+        if more > 0 { return "\(shown.joined(separator: ", ")) and \(more) more" }
+        if shown.count > 1, let last = shown.last { return "\(shown.dropLast().joined(separator: ", ")) and \(last)" }
+        return shown.first ?? ""
+    }
+
     // MARK: cells
 
     /// Spaces, tabs and line breaks squeezed to one space, trimmed.

@@ -408,6 +408,16 @@ iPhone (often saved to the Home Screen).
   is added once; a 380 KB guard keeps the list under sync's 400 KB; Undo takes out just those. A file Excel saved again
   (zip/binary) gets "download it again … or save it as CSV". Count log:import; Help import-history. Links
   ?tab=flight&fmode=log open My flights (website goUrl; app AppState.flightMode → FlightsView).
+  The import also puts the places flown to on My map (Dec 2026, the user asked; 'visited' list): every airport in the
+  ticked names' past flights (also ones already in My flights, so choosing the file again fills in the map: then the
+  panel offers "Add N places to My map" alone), except the home airport and airports where that person only changed
+  planes (flew in and on to somewhere else the same date; histories have no times; in and straight back to where they
+  came from counts as a visit; a red-eye connection on the next date still counts). Each person on their own; oldest
+  first; only places with a position. "It also puts N places on My map: Boston, London, Paris and 3 more." Undo takes
+  out the flights and places it added. Website historyPlaces / placesLine / mapPlaces + editSynced (changes a synced
+  list from another screen: saved and synced like a local change, and wp-sync-apply makes open screens follow); app
+  TravelHistory.places / placesLine (checked equal to the website's on 3,000 random histories) and HistoryImportPanel
+  prepare (reads My map with SyncEdit and the file's airports) / add / undo.
   The app picks the file with FilePicker (FilePicker.swift), which hands over a copy (UIDocumentPickerViewController
   asCopy: true, deleted once read), not SwiftUI's .fileImporter (Dec 2026, the user's report: tapping a file did nothing,
   as in their gym app). .fileImporter opens a file in place, which needs a File Provider bookmark made for the app's
@@ -429,7 +439,8 @@ iPhone (often saved to the Home Screen).
   the wrapped lines sit around the date's line decides which row they join; a word broken after a hyphen is joined
   back. Messages: PDF reader didn't load (website), couldn't open the PDF, no text (a photo or scan), no flights.
 - Map tab (id 'map', PlacesTab): places you've been, added by hand (CodeField airport/city + Add to
-  map), kept on the phone only (screen key 'visited', not reset). PlacesWorldMap uses the same
+  map), by Explore's "I've been here", or by a travel history import (see My flights), kept on the phone and synced
+  (screen key 'visited', not reset). PlacesWorldMap uses the same
   NASA/OSM tiles as FlightMap; the home airport is a gold dot with thin lines to each place; code
   labels hide when they'd overlap (declutter on zoom); tap a dot for its city. Stats: places,
   countries, farthest from home. No API calls (coordinates come from /api/airports/list).

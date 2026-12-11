@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.207';
+const APP_VERSION = '2026-10-03.208';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -161,6 +161,15 @@ function syncStart(accountId) {
   } else if (!m.owner) syncSave({ ...m, owner: accountId });
   syncState.user = accountId;
   syncPull(true);
+}
+// Changes a synced list from a screen that doesn't show it (importing a travel history in My flights puts places on My
+// map): saved like a change made on that screen, so it reaches the account, and any screen showing the list follows.
+function editSynced(k, fn) {
+  const next = fn(syncRead(k));
+  try { localStorage.setItem(STATE_KEY + k, JSON.stringify(next)); } catch {}
+  window.dispatchEvent(new CustomEvent('wp-sync-apply', { detail: { key: k, v: next } }));
+  syncDirty(k);
+  return next;
 }
 
 function usePersisted(key, initial) {
@@ -2941,6 +2950,66 @@ function historyGroups(rows) {
   return list.map(g => ({ ...g, label: list.filter(x => x.name === g.name).length > 1 ? `${g.name} (${g.who.slice(-2)})` : g.name }))
     .sort((a, b) => b.rows.length - a.rows.length || a.label.localeCompare(b.label));
 }
+// The places imported flights add to My map: every airport flown from or to, except the home airport and airports where
+// the person only changed planes (flew in and on to somewhere else the same day: travel histories have dates but no
+// times). Flying in and straight back to where they came from still counts as a visit. Each person in the file is
+// looked at on their own. Oldest first. Keep in step with TravelHistory.places in the app.
+function historyPlaces(rows, home) {
+  const seen = new Set();
+  const byWho = new Map();
+  rows.forEach(r => { if (!byWho.has(r.who)) byWho.set(r.who, []); byWho.get(r.who).push(r); });
+  byWho.forEach(legs => {
+    const days = new Map(); // "date|code" → where they flew in from and out to that day
+    const at = (date, code) => {
+      const k = `${date}|${code}`;
+      if (!days.has(k)) days.set(k, { code, from: new Set(), to: new Set() });
+      return days.get(k);
+    };
+    legs.forEach(r => { at(r.date, r.arr).from.add(r.dep); at(r.date, r.dep).to.add(r.arr); });
+    days.forEach(({ code, from, to }) => {
+      const back = from.size === 1 && to.size === 1 && from.has([...to][0]);
+      if (!from.size || !to.size || back) seen.add(code);
+    });
+  });
+  const first = new Map();
+  rows.forEach(r => [r.dep, r.arr].forEach(c => { if (!first.has(c) || r.date < first.get(c)) first.set(c, r.date); }));
+  return [...seen].filter(c => c !== home)
+    .sort((a, b) => (first.get(a) < first.get(b) ? -1 : first.get(a) > first.get(b) ? 1 : a < b ? -1 : a > b ? 1 : 0));
+}
+// What My map keeps for a place, from the airport list (null when the list doesn't have it, or has no position).
+function mapPlace(code) {
+  const r = places.airportBy.get(code);
+  return r && r[5] != null ? { code, city: r[1], name: r[2], country: r[3], lat: r[5], lon: r[6] } : null;
+}
+// My map entries for these codes: from the airport list, else (list not loaded) asked of the server 20 at a time.
+async function mapPlaces(codes) {
+  await loadPlaces();
+  if (places.airports && places.airports.length) return codes.map(mapPlace).filter(Boolean);
+  const out = [];
+  for (let i = 0; i < codes.length; i += 20) {
+    const part = codes.slice(i, i + 20);
+    try {
+      const info = await fetch(`/api/airport?codes=${part.join(',')}`).then(r => r.json());
+      part.forEach(code => {
+        const a = info[code];
+        if (a && a.lat != null) out.push({ code, city: a.city || a.name || code, name: a.name || '', country: a.country || '', lat: a.lat, lon: a.lon });
+      });
+    } catch {}
+  }
+  return out;
+}
+// "Boston, London, Paris and 31 more": the first three new places by city (two airports in one city named once).
+function placesLine(codes) {
+  const shown = []; let covered = 0;
+  codes.forEach(c => {
+    const city = places.airportBy.get(c)?.[1] || c;
+    if (shown.includes(city)) covered++;
+    else if (shown.length < 3) { shown.push(city); covered++; }
+  });
+  const more = codes.length - covered;
+  if (more > 0) return `${shown.join(', ')} and ${more} more`;
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0] || '';
+}
 
 // "Whose flights?": a dropdown of the names in the file, each with a tick box and its number of flights.
 function NamePicker({ groups, picked, onChange }) {
@@ -2995,11 +3064,20 @@ function NamePicker({ groups, picked, onChange }) {
 }
 
 function HistoryImport({ settings, flown, setFlown, onToast, onClose }) {
+  usePlaces();
   const [file, setFile] = useState(null);
   const [picked, setPicked] = useState(() => new Set());
   const [error, setError] = useState('');
   const [done, setDone] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  // My map is read when drawing (below): draw again when it changes (another device, or the Map tab).
+  const [, mapChanged] = useState(0);
+  useEffect(() => {
+    const on = e => { if (e.detail.key === 'visited') mapChanged(n => n + 1); };
+    window.addEventListener('wp-sync-apply', on);
+    return () => window.removeEventListener('wp-sync-apply', on);
+  }, []);
   const groups = useMemo(() => (file ? historyGroups(file.rows) : []), [file]);
   const read = async e => {
     const f = e.target.files && e.target.files[0];
@@ -3048,33 +3126,56 @@ function HistoryImport({ settings, flown, setFlown, onToast, onClose }) {
 
   const today = todayISO();
   const have = new Set(flown.map(flownId));
-  const fresh = []; const ids = new Set(); const already = new Set(); let upcoming = 0;
+  const fresh = []; const ids = new Set(); const already = new Set(); const past = []; let upcoming = 0;
   (file ? file.rows : []).filter(r => picked.has(r.who)).forEach(r => {
     const e = { flight: r.flight, airline: r.airline, date: r.date, dep: r.dep, arr: r.arr, time: '', arrTime: '', duration: null,
       aircraft: { type: '', name: '', reg: '' }, cabin: null };
     const id = flownId(e);
-    if (r.date > today) upcoming++;
-    else if (have.has(id)) already.add(id);
+    if (r.date > today) { upcoming++; return; }
+    past.push(r);
+    if (have.has(id)) already.add(id);
     else if (!ids.has(id)) { ids.add(id); fresh.push(e); } // the same flight for two people: once
   });
   fresh.sort((a, b) => b.date.localeCompare(a.date));
-  const add = () => {
+  // The places these flights add to My map: from every flight taken in the file (also those already in My flights),
+  // so importing the same file again fills in the map. Only places the airport list can put on the map count.
+  const onMap = new Set(syncRead('visited').map(v => v.code));
+  const listReady = !!(places.airports && places.airports.length);
+  const newPlaces = historyPlaces(past, (settings.homeAirport || '').toUpperCase())
+    .filter(c => !onMap.has(c) && (!listReady || mapPlace(c)));
+  const placesCount = n => `${n} place${n === 1 ? '' : 's'}`;
+  const add = async () => {
     const now = Date.now();
     const list = fresh.map(e => ({ ...e, added: now }));
     // Synced lists stop at 400 KB (lib/sync.js): keep well under it so My flights keeps syncing.
-    if (JSON.stringify(flown).length + JSON.stringify(list).length > 380 * 1024) {
+    if (list.length && JSON.stringify(flown).length + JSON.stringify(list).length > 380 * 1024) {
       setError('That\'s more flights than My flights can keep on your account. Choose fewer names, or remove some old flights first.');
       return;
     }
-    setFlown(l => { const h = new Set(l.map(flownId)); return [...l, ...list.filter(e => !h.has(flownId(e)))]; });
-    track('log:import');
-    setDone({ ids: list.map(flownId), count: list.length });
-    onToast(`Added ${list.length} flight${list.length === 1 ? '' : 's'} to My flights.`);
+    setSaving(true);
+    const ps = newPlaces.length ? (await mapPlaces(newPlaces)).map(p => ({ ...p, added: now })) : [];
+    setSaving(false);
+    if (list.length) {
+      setFlown(l => { const h = new Set(l.map(flownId)); return [...l, ...list.filter(e => !h.has(flownId(e)))]; });
+      track('log:import');
+    }
+    let put = [];
+    if (ps.length) {
+      editSynced('visited', l => { const h = new Set(l.map(v => v.code)); put = ps.filter(p => !h.has(p.code)); return [...l, ...put]; });
+    }
+    if (!list.length && !put.length) return;
+    setDone({ ids: list.map(flownId), count: list.length, places: put.map(p => p.code) });
+    const flights = `${list.length} flight${list.length === 1 ? '' : 's'} to My flights`;
+    onToast(`Added ${list.length && put.length ? `${flights} and ${placesCount(put.length)} to My map`
+      : list.length ? flights : `${placesCount(put.length)} to My map`}.`);
   };
   const undo = () => {
-    const out = new Set(done.ids);
-    setFlown(l => l.filter(f => !out.has(flownId(f))));
-    onToast(`Took the ${done.count} imported flight${done.count === 1 ? '' : 's'} out again.`);
+    const out = new Set(done.ids), gone = new Set(done.places);
+    if (out.size) setFlown(l => l.filter(f => !out.has(flownId(f))));
+    if (gone.size) editSynced('visited', l => l.filter(v => !gone.has(v.code)));
+    const flights = `${done.count} imported flight${done.count === 1 ? '' : 's'}`;
+    onToast(done.count && gone.size ? `Took the ${flights} and ${placesCount(gone.size)} out again.`
+      : done.count ? `Took the ${flights} out again.` : `Took the ${placesCount(gone.size)} off My map again.`);
     setDone(null);
   };
   const first = fresh[fresh.length - 1], last = fresh[0];
@@ -3118,22 +3219,45 @@ function HistoryImport({ settings, flown, setFlown, onToast, onClose }) {
                 ))}
                 {fresh.length > 5 && <li className="hist-more">and {fresh.length - 5} more</li>}
               </ul>
-              <button type="button" className="primary" onClick={add}>
-                Add {fresh.length} flight{fresh.length === 1 ? '' : 's'} to My flights
+              {newPlaces.length > 0 && (
+                <p className="meta-line">It also puts {placesCount(newPlaces.length)} on My map: {placesLine(newPlaces)}.</p>
+              )}
+              <button type="button" className="primary" onClick={add} disabled={saving}>
+                {saving ? 'Adding…' : `Add ${fresh.length} flight${fresh.length === 1 ? '' : 's'} to My flights`}
               </button>
             </>
           ) : (
-            <p className="meta-line">
-              {!picked.size ? 'Choose at least one name.'
-                : already.size ? 'All of these flights are already in My flights.' : 'Nothing to add for these names yet.'}
-              {upcoming ? ` ${upcoming} upcoming flight${upcoming === 1 ? ' was' : 's were'} left out.` : ''}
-            </p>
+            <>
+              <p className="meta-line">
+                {!picked.size ? 'Choose at least one name.'
+                  : already.size ? 'All of these flights are already in My flights.' : 'Nothing to add for these names yet.'}
+                {upcoming ? ` ${upcoming} upcoming flight${upcoming === 1 ? ' was' : 's were'} left out.` : ''}
+              </p>
+              {newPlaces.length > 0 && (
+                <>
+                  <p className="meta-line">
+                    {newPlaces.length === 1 ? 'One place' : `${newPlaces.length} places`} from them {newPlaces.length === 1 ? 'isn\'t' : 'aren\'t'} on
+                    My map yet: {placesLine(newPlaces)}.
+                  </p>
+                  <button type="button" className="primary" onClick={add} disabled={saving}>
+                    {saving ? 'Adding…' : `Add ${placesCount(newPlaces.length)} to My map`}
+                  </button>
+                </>
+              )}
+            </>
           )}
         </>
       )}
       {done && (
         <div className="hist-done">
-          <p><b>Added {done.count} flight{done.count === 1 ? '' : 's'}.</b> Your miles, places and planes now count them.</p>
+          {done.count > 0 ? (
+            <p>
+              <b>Added {done.count} flight{done.count === 1 ? '' : 's'}.</b> Your miles, places and planes now count them
+              {done.places.length ? `, and ${placesCount(done.places.length)} ${done.places.length === 1 ? 'is' : 'are'} new on My map.` : '.'}
+            </p>
+          ) : (
+            <p><b>Added {placesCount(done.places.length)} to My map.</b></p>
+          )}
           <div className="actions">
             <button type="button" className="secondary" onClick={undo}>Undo</button>
             <button type="button" className="secondary" onClick={() => { setDone(null); }}>Other names</button>
@@ -9574,8 +9698,8 @@ const HELP = [
   { k: ['status', 'gate', 'delay', 'delayed', 'track', 'flight', 'number'], a: 'Open the Flights tab, type the flight number (like DL1034; the number alone uses your usual airline), pick the day and tap the arrow for live times, gates, the plane and a map. You can also ask me, e.g. "status of DL1034".', tab: 'flight' },
   { k: ['departures', 'arrivals', 'board', 'airport'], a: 'Flights → Departures or Arrivals shows an airport\'s board for a day. Filter by airline and time.', tab: 'flight' },
   { k: ['my flights', 'logbook', 'flew', 'flown', 'history', 'tail', 'aircraft'], a: 'Flights → My flights is your logbook. Import your travel history from your employee travel site, tap "I flew this" on Home or on a looked-up flight, or "+ Add a flight you took". Views: Places, Flights, Aircraft (with tail numbers) and Year.', tab: 'flight' },
-  { k: ['import', 'travel history', 'spreadsheet', 'excel', 'past flights', 'pdf', 'printout'], a: 'To add every flight you\u2019ve taken at once: download your travel history (the Excel file) from your employee travel site, or print it and save it as a PDF. Then open Flights → My flights → Import your travel history, choose the file, tick whose flights to add (or Everyone) and tap Add. The file stays on your phone; only each flight\u2019s number, date and route are saved.', tab: 'flight' },
-  { k: ['map', 'places', 'visited', 'been', 'countries'], a: 'The Map tab shows places you\'ve been. Type an airport or city, pick it, then tap "Add to map".', tab: 'map' },
+  { k: ['import', 'travel history', 'spreadsheet', 'excel', 'past flights', 'pdf', 'printout'], a: 'To add every flight you\u2019ve taken at once: download your travel history (the Excel file) from your employee travel site, or print it and save it as a PDF. Then open Flights → My flights → Import your travel history, choose the file, tick whose flights to add (or Everyone) and tap Add. The places you flew to go on My map too. The file stays on your phone; only each flight\u2019s number, date and route are saved.', tab: 'flight' },
+  { k: ['map', 'places', 'visited', 'been', 'countries'], a: 'The Map tab shows places you\'ve been. Type an airport or city, pick it, then tap "Add to map". Importing your travel history in My flights adds the places you flew to.', tab: 'map' },
   { k: ['appearance', 'settings', 'profile', 'dark', 'light', 'mode', 'theme', 'color', 'icon', 'sign', 'out'], a: 'Tap your profile picture at the top left for icon color, Appearance (System, Light, Dark), your home airport and airline, All settings, Help, and Sign out.' },
   { k: ['home', 'airport', 'default', 'airline', 'usual'], a: 'Set your home airport and usual airline from your profile picture (top left) → Your defaults. Routes and Flights start from them, and they\u2019re saved on your account.' },
   { k: ['offline', 'signal', 'internet', 'wifi'], a: 'Waypoint works without signal: your trips, gates, My flights and the map are saved on the phone and open offline. Live times update when you are back online.' },
