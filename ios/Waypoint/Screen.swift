@@ -327,8 +327,10 @@ struct ModeSwitch: View {
     @State private var shown: String
     /// Where each segment sits in the switch, measured once laid out (FitSegments makes them uneven).
     @State private var spots: [String: CGRect] = [:]
-    /// The white segment's view, so a tap can start its slide before the page under the switch is built.
+    /// The UIKit copy of the white segment that does a tap's slide (GlidePill).
     @State private var link = PillLink()
+    /// That slide is on its way: the SwiftUI segment steps aside until it has landed.
+    @State private var gliding = false
 
     init(items: [(id: String, label: String)], selected: String, height: CGFloat = 36, fit: Bool = false,
          pick: @escaping (String) -> Void) {
@@ -343,26 +345,25 @@ struct ModeSwitch: View {
     /// The website's segmented switch (Dec 2026 look): the full width of the panels under it, a grey track, and one
     /// white segment that slides to the chosen item.
     ///
-    /// The segment is drawn by UIKit (GlidePill) so its slide is a Core Animation one, run by iPhone's render server
-    /// (Dec 2026, from the user's screen recording: a SwiftUI slide stood still for 2–3 frames while the page under the
-    /// switch was being built). The page now follows on the next turn of the run loop, after the slide has begun.
+    /// The white segment is drawn twice. While the switch rests it is SwiftUI's, so it moves with whatever carries the
+    /// switch: the profile menu dropping in, a card rising in (Dec 2026, the user's recording: a UIKit view doesn't
+    /// follow SwiftUI's transitions, so the segments sat in their final places while the words slid down to them). A
+    /// tap's slide is UIKit's (GlidePill), a Core Animation one run by iPhone's render server, so it keeps moving while
+    /// the page under the switch is built (a SwiftUI slide stood still for 2–3 frames then); once it lands, SwiftUI's
+    /// segment takes over again on the same spot.
     var body: some View {
         let layout = fit ? AnyLayout(FitSegments()) : AnyLayout(HStackLayout(spacing: 0))
+        let at = items.firstIndex { $0.id == shown } ?? 0
         layout {
             ForEach(items, id: \.id) { item in
                 Button {
                     guard item.id != shown else { return }
                     Haptic.select()
-                    shown = item.id
+                    slide(to: item.id)
                     let id = item.id
-                    let spot = spots[id]
-                    let index = items.firstIndex { $0.id == id } ?? 0
-                    let count = items.count
-                    let pill = link
                     DispatchQueue.main.async {
                         // The slide goes to the render server first (flush), so it runs while the page under the
                         // switch is being built; committed together with that page, it waited for it.
-                        pill.view?.show(spot: spot, index: index, count: count)
                         CATransaction.flush()
                         pick(id)
                     }
@@ -380,35 +381,70 @@ struct ModeSwitch: View {
         }
         .coordinateSpace(.named("wp.modeswitch"))
         .background {
-            GlidePill(link: link, spot: spots[shown], index: items.firstIndex { $0.id == shown } ?? 0, count: items.count)
+            ZStack {
+                GlidePill(link: link, spot: spots[shown], index: at, count: items.count) { gliding = false }
+                GeometryReader { g in
+                    let w = g.size.width / CGFloat(max(items.count, 1))
+                    let r = spots[shown] ?? CGRect(x: w * CGFloat(at), y: 0, width: w, height: g.size.height)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Theme.segment)
+                        .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+                        .frame(width: r.width, height: r.height)
+                        .position(x: r.midX, y: r.midY)
+                        .opacity(gliding ? 0 : 1)
+                        // Measured for the first time: straight to its spot, even inside the menu's drop-in.
+                        .animation(nil, value: spots[shown] == nil)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .padding(3)
         .background(Theme.sunken, in: .rect(cornerRadius: 10))
         .frame(maxWidth: .infinity)
         // The screen changed it (a link, "Find flights" from Anywhere…): slide there too.
         .onChange(of: selected) { _, s in
-            if s != shown { shown = s }
+            if s != shown { slide(to: s) }
         }
         .onAppear { Haptic.warmUp() }
     }
+
+    /// Moves the white segment to item id: the UIKit copy shows up where SwiftUI's segment rests and slides there
+    /// (SwiftUI's steps aside meanwhile). Without a slide (Reduce Motion, not on screen) SwiftUI's just moves.
+    private func slide(to id: String) {
+        let i = items.firstIndex { $0.id == id } ?? 0
+        let sliding = link.view?.glide(spot: spots[id], index: i, count: items.count) ?? false
+        // No SwiftUI animation for the swap, even when the screen changed `selected` inside one: SwiftUI's segment
+        // would fade and slide along beside the UIKit one.
+        var t = Transaction(animation: nil)
+        t.disablesAnimations = true
+        withTransaction(t) {
+            gliding = sliding
+            shown = id
+        }
+    }
 }
 
-/// The switch's white segment, in UIKit: a change of segment slides it with a Core Animation spring, which keeps
-/// running while the main thread is busy.
+/// The switch's white segment for a tap's slide, in UIKit: a Core Animation spring keeps running while the main
+/// thread is busy building the page under the switch. Hidden while the switch rests (SwiftUI draws it then).
 private struct GlidePill: UIViewRepresentable {
     let link: PillLink
     /// Where the chosen segment sits, once measured (else an equal share of the width).
     let spot: CGRect?
     let index: Int
     let count: Int
+    /// The slide has landed: SwiftUI's segment takes over again.
+    let landed: () -> Void
     func makeUIView(context: Context) -> GlidePillView {
         let v = GlidePillView()
         link.view = v
+        v.landed = landed
         return v
     }
     func updateUIView(_ v: GlidePillView, context: Context) {
         link.view = v
-        v.show(spot: spot, index: index, count: count)
+        v.landed = landed
+        v.follow(spot: spot, index: index, count: count)
     }
 }
 
@@ -425,6 +461,10 @@ final class GlidePillView: UIView {
     /// The segment the pill was last put on (nil before the first time).
     private var placedIndex: Int?
     private var laidOut = CGSize.zero
+    /// Counts slides, so only the latest one hands back to SwiftUI when it lands.
+    private var run = 0
+    /// Called when a slide has landed.
+    var landed: () -> Void = {}
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -436,25 +476,50 @@ final class GlidePillView: UIView {
         pill.layer.shadowOpacity = 0.08
         pill.layer.shadowRadius = 2
         pill.layer.shadowOffset = CGSize(width: 0, height: 1)
+        pill.isHidden = true
         addSubview(pill)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// Puts the segment on item i, sliding there if it was on another one. Called by the tap first, then again by
-    /// SwiftUI with the same values, which changes nothing (and so doesn't cut the slide short).
-    func show(spot s: CGRect?, index i: Int, count n: Int) {
+    /// Where SwiftUI's segment rests: the hidden pill waits on the same spot, so a tap's slide starts from there.
+    /// Changes nothing when a slide is already on its way to it.
+    func follow(spot s: CGRect?, index i: Int, count n: Int) {
         if placedIndex == i, s == spot, max(n, 1) == count { return }
-        let slide = placedIndex != nil && placedIndex != i && window != nil && !UIAccessibility.isReduceMotionEnabled
         spot = s
         index = i
         count = max(n, 1)
-        if slide {
-            UIView.animate(springDuration: 0.28, bounce: 0.1, initialSpringVelocity: 0, delay: 0,
-                           options: [.beginFromCurrentState, .allowUserInteraction], animations: { self.place() }, completion: nil)
-        } else {
+        place()
+    }
+
+    /// A tap: shows the pill where SwiftUI's segment rests, slides it to item i and calls `landed` once there. false
+    /// when there's nothing to slide (not on screen or laid out yet, Reduce Motion): then SwiftUI's segment just moves.
+    func glide(spot s: CGRect?, index i: Int, count n: Int) -> Bool {
+        let can = placedIndex != nil && placedIndex != i && window != nil && bounds.width > 0
+            && !UIAccessibility.isReduceMotionEnabled
+        spot = s
+        index = i
+        count = max(n, 1)
+        run += 1
+        guard can else {
+            pill.isHidden = true
             place()
+            return false
         }
+        let mine = run
+        pill.isHidden = false
+        UIView.animate(springDuration: 0.28, bounce: 0.1, initialSpringVelocity: 0, delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction], animations: { self.place() }) { [weak self] _ in
+            guard let self, self.run == mine else { return }
+            self.landed()
+            // SwiftUI's segment is back on this spot from the next frame; this one steps aside a moment later, so no
+            // frame is ever left without a segment.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard let self, self.run == mine else { return }
+                self.pill.isHidden = true
+            }
+        }
+        return true
     }
 
     override func layoutSubviews() {

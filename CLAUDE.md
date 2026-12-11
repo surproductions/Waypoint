@@ -143,8 +143,14 @@ iPhone (often saved to the Home Screen).
   tile is one view that glides (UIView.animate spring 0.42 s, bounce 0.16), and a dark copy of the icons and names is
   masked by a shape that moves with the tile, so whatever the tile covers turns dark at once (the old SwiftUI tile, a
   matchedGeometryEffect inside `if on`, cross-faded two tiles and looked grey and muddy mid-glide). ModeSwitch's
-  segment = GlidePill (GlidePillView, spring 0.28 s, bounce 0.1), placed on each label's measured frame. Core Animation
-  runs these on iOS's render server, so they keep moving while the page is built. On a tap both set up the slide,
+  segment slides as GlidePill (GlidePillView, spring 0.28 s, bounce 0.1), placed on each label's measured frame. Core Animation
+  runs these on iOS's render server, so they keep moving while the page is built. While the switch rests, though, its
+  segment is drawn by SwiftUI (a RoundedRectangle on the same spot) and GlidePill is hidden: a UIKit view doesn't follow
+  SwiftUI's insertion transitions (.move / .opacity), so in the profile menu's drop-in the segments sat in their final
+  places while the words slid down to them (Dec 2026, the user's recording). A tap (or a `selected` change) shows GlidePill
+  where SwiftUI's segment is and hides SwiftUI's (`gliding`, no SwiftUI animation); when the slide lands, SwiftUI's
+  comes back and GlidePill hides 0.1 s later, so no frame is left without one. Don't put another UIViewRepresentable
+  inside something that appears with a SwiftUI transition (an animated .offset, like DockLayer's, is fine). On a tap both set up the slide,
   then one run-loop turn later (DispatchQueue.main.async) call CATransaction.flush(), which hands the slide to the
   render server at once, and only then change the tab or mode: committed in the same frame as the new page, the slide
   would wait for the page to be built. Keep that order. DockLayer keeps the
@@ -993,8 +999,8 @@ iPhone (often saved to the Home Screen).
 - App feel (Nov 2026, from the user's screenshots): tab order Home, Routes, Flights, Map, Requests (like the website).
   Chip rows inside panels wrap (FlowLayout) instead of scrolling off the edge. Motion: one spring (Animation.wpSpring,
   response 0.42, damping 0.86) for most things. Switches are quicker (Dec 2026, the user found the first taps after opening
-  the app slow): ModeSwitch keeps its own `shown`, so the white segment (GlidePill, a UIKit view; see the dock note above)
-  slides at once and a tick plays from one prepared generator (Haptic.select / warmUp); pick() runs one run-loop turn
+  the app slow): ModeSwitch keeps its own `shown`, so the white segment (GlidePill, a UIKit view while it slides; see the
+  dock note above) slides at once and a tick plays from one prepared generator (Haptic.select / warmUp); pick() runs one run-loop turn
   later without an animation, and the page under the switch uses .swapIn().id(mode): it swaps at once (transition
   .identity), like iPhone's own segmented controls. The earlier fade-up from nothing blinked the space under the switch
   empty for a few frames (Dec 2026, the user's screen recording), and a cross-fade showed two pages at once. WPSegmented
