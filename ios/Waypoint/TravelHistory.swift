@@ -50,7 +50,8 @@ enum TravelHistory {
 
     // MARK: reading a file
 
-    /// Reads a file chosen in the Files picker (call it off the main thread).
+    /// Reads a file chosen in the Files picker (call it off the main thread). FilePicker's copy needs no security scope;
+    /// asking for one does no harm and still covers a file opened in place.
     static func load(_ url: URL, airline: String) -> Result<File, Problem> {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }

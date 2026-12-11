@@ -408,6 +408,11 @@ iPhone (often saved to the Home Screen).
   is added once; a 380 KB guard keeps the list under sync's 400 KB; Undo takes out just those. A file Excel saved again
   (zip/binary) gets "download it again … or save it as CSV". Count log:import; Help import-history. Links
   ?tab=flight&fmode=log open My flights (website goUrl; app AppState.flightMode → FlightsView).
+  The app picks the file with FilePicker (FilePicker.swift), which hands over a copy (UIDocumentPickerViewController
+  asCopy: true, deleted once read), not SwiftUI's .fileImporter (Dec 2026, the user's report: tapping a file did nothing,
+  as in their gym app). .fileImporter opens a file in place, which needs a File Provider bookmark made for the app's
+  identity; the user's sideloaded install (signed with a tool, or run inside LiveContainer) has a signature that doesn't
+  match the bundle id, so the picker handed nothing back. A copy needs no bookmark.
   The travel history page printed and saved as a PDF works too (Dec 2026, the user's Safari printout: Verdana 8.5 pt,
   one line per flight, headings that wrap, an empty Issue Date column). Website: pdf.js 3.11.174 (its last plain-script
   build) from cdnjs, loaded only when a PDF is chosen (loadPdfJs); its worker script is loaded on the page too, so
@@ -920,7 +925,8 @@ iPhone (often saved to the Home Screen).
   glass), .wpActions(title, message, isPresented:) / .wpActions(item:) for every "Are you sure?", WPMenu for ⋯ buttons,
   .wpTapHold(tap:) for tap + press-and-hold rows (trip option rows, route results, inbox, My map chips), WPPicker
   (short lists), WPToggleStyle (set on the root in WaypointApp), WPStepper, WPSearchField (Help), WPPromptSheet (one text
-  box). Use these, never the system ones. Date pickers are still the system's.
+  box). Use these, never the system ones. Date pickers are still the system's. Files: FilePicker.pick (a copy of the
+  file), never .fileImporter, which hands nothing back in the user's sideloaded install (see the import note).
   Costs say which kind they are: Routes → "Non-rev cost" (Non-rev cost estimate, "Your non-rev cost · taxes and fees, not
   a ticket price"; one labelled segmented switch per choice: Flying on / Trip / Cabin / ZED level; a round swap button
   between each flight's From and To) on the website and in the app; Google Flights prices are "Paid ticket price" / "Check ticket price" / "Ticket price alerts".

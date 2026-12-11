@@ -766,8 +766,9 @@ struct MyFlightsView: View {
 
 /// "Import your travel history" in My flights (the website's HistoryImport): the download from the employee travel site
 /// (a web page saved as .xls), a CSV, or the travel history page printed and saved as a PDF, read on this iPhone by
-/// TravelHistory (PDFs with PDFKit: TravelHistoryPDF.swift). "Whose flights?" opens the names in the file
-/// in place (tick one or more, or Everyone); each flight is saved once, with only its number, date and route.
+/// TravelHistory (PDFs with PDFKit: TravelHistoryPDF.swift). The Files picker hands over a copy (FilePicker.swift), which
+/// is deleted once read. "Whose flights?" opens the names in the file in place (tick one or more, or Everyone); each
+/// flight is saved once, with only its number, date and route.
 private struct HistoryImportPanel: View {
     @Binding var flown: [[String: Any]]
     /// Saves My flights and looks up any new airports (MyFlightsView's save + loadAirports).
@@ -778,7 +779,6 @@ private struct HistoryImportPanel: View {
     @State private var people: [TravelHistory.Group] = []
     @State private var picked: Set<String> = []
     @State private var listOpen = false
-    @State private var choosing = false
     @State private var reading = false
     @State private var problem: String?
     @State private var done: Done?
@@ -822,7 +822,9 @@ private struct HistoryImportPanel: View {
             Panel(title: "Import travel history") {
                 Text("On your employee travel site, open your travel history and download it (the Excel file), or print it and save it as a PDF. Then choose that file here and pick whose flights to add.")
                     .font(.subheadline).foregroundStyle(.secondary)
-                Button { choosing = true } label: {
+                Button {
+                    FilePicker.pick([.data]) { url in if let url { read(url) } }
+                } label: {
                     Group {
                         if reading {
                             HStack(spacing: 8) { ProgressView(); Text("Reading the file…") }
@@ -870,7 +872,6 @@ private struct HistoryImportPanel: View {
                 Button("Close", action: close).font(.subheadline)
             }
         }
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.data]) { read($0) }
     }
 
     /// "Whose flights?": a box with the choice so far; tapping it opens the names in place (not floating over the page),
@@ -1016,18 +1017,18 @@ private struct HistoryImportPanel: View {
         return p.upcoming > 0 ? "\(why) \(p.upcoming) upcoming flight\(p.upcoming == 1 ? " was" : "s were") left out." : why
     }
 
-    private func read(_ result: Result<URL, Error>) {
+    /// Reads the picker's copy of the file, then deletes the copy (it holds names and ticket numbers).
+    private func read(_ url: URL) {
         problem = nil
         done = nil
         listOpen = false
-        guard case .success(let url) = result else {
-            if case .failure(let e) = result, (e as NSError).code != NSUserCancelledError { problem = e.localizedDescription }
-            return
-        }
         reading = true
         let airline = homeAirline.count == 2 ? homeAirline.uppercased() : "DL"
         Task {
-            let got = await Task.detached(priority: .userInitiated) { TravelHistory.load(url, airline: airline) }.value
+            let got = await Task.detached(priority: .userInitiated) {
+                defer { FilePicker.discard(url) }
+                return TravelHistory.load(url, airline: airline)
+            }.value
             reading = false
             switch got {
             case .success(let f):
