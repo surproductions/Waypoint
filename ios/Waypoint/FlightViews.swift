@@ -11,6 +11,16 @@ struct FlightsView: View {
     @State private var date = Date()
     @AppStorage("wp.recentFlights") private var recentRaw = ""
     @State private var mode = "flight"
+    @State private var queryWidth: CGFloat = 0
+
+    /// The longest hint that fits the box (the date chip leaves it narrow, and "Flight number, like DL1234" was cut
+    /// off mid-word); the website's search box picks the same way.
+    private var queryHint: String {
+        let hints = ["Flight number, like DL1234", "Flight, like DL1234", "Like DL1234"]
+        guard queryWidth > 0 else { return hints[0] }
+        let font = UIFont.systemFont(ofSize: 17, weight: .medium)
+        return hints.first { ($0 as NSString).size(withAttributes: [.font: font]).width <= queryWidth - 4 } ?? hints[hints.count - 1]
+    }
 
     private var recent: [String] { recentRaw.split(separator: ",").map(String.init) }
 
@@ -59,9 +69,10 @@ struct FlightsView: View {
     @ViewBuilder private var lookupPanel: some View {
                     HStack(spacing: 10) {
                         Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium)).foregroundStyle(.tertiary)
-                        TextField("Flight number, like DL1234", text: $query)
+                        TextField(queryHint, text: $query)
                             .textInputAutocapitalization(.characters).autocorrectionDisabled()
                             .font(.system(size: 17, weight: .medium))
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { queryWidth = $0 }
                             .submitLabel(.search)
                             .onSubmit(lookUp)
                         DatePicker("Date", selection: $date, displayedComponents: .date)

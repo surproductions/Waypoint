@@ -541,7 +541,7 @@ struct EstimateCheck: View {
             if !marks.isEmpty {
                 let on = marks.values.filter { $0 == "on" }.count
                 Panel(title: "Estimate check") {
-                    Text("You got on \(on) of \(marks.count) flight\(marks.count == 1 ? "" : "s") you marked. Mark more with ••• → Estimate check under a flight. Kept only on this iPhone.")
+                    Text("You got on \(on) of \(marks.count) flight\(marks.count == 1 ? "" : "s") you marked. Mark more by pressing and holding a flight in your trips. Kept only on this iPhone.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -795,7 +795,7 @@ struct FlightExtras: View {
             if let last { body["last"] = last }
             let _: Empty = try await API.shared.send("api/farewatch", body: body)
             watching = true
-            note = "We'll tell you if the price drops $10 or more (Settings → Ticket price watches)."
+            note = "We'll tell you if the price drops $10 or more (Settings → Notifications → Ticket price alerts)."
         } catch { note = error.localizedDescription }
     }
 }
@@ -808,40 +808,113 @@ extension Segment {
     }
 }
 
-// MARK: - Price watches (Settings)
+// MARK: - Ticket price alerts (Settings)
 
+/// Settings → Notifications → Ticket price alerts (the fare watch, /api/farewatch). For when someone might buy a regular
+/// ticket instead of flying standby: Waypoint checks the ticket's Google Flights price about once a day and sends a
+/// notification when it drops $10 or more. Added from a flight: More → Check the ticket price → Alert me if it drops.
 struct PriceWatchesView: View {
-    @State private var list: [[String: Any]] = []
-    @State private var loaded = false
-    var body: some View {
-        List {
-            if loaded && list.isEmpty {
-                Text("No price watches. On a flight, tap More → Check the ticket price, then Alert me if it drops.").foregroundStyle(.secondary)
-            }
-            ForEach(Array(list.enumerated()), id: \.offset) { _, w in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("\(w["dep"] as? String ?? "") → \(w["arr"] as? String ?? "") · \(Day.pretty(w["date"] as? String ?? ""))").font(.headline)
-                    Text([((w["flights"] as? [String]) ?? []).joined(separator: ", "), (w["last"] as? NSNumber).map { "last $\($0.intValue)" }]
-                        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                .swipeActions {
-                    Button("Delete", role: .destructive) { Task { await remove(w["id"] as? String ?? "") } }
-                }
-            }
+    private struct Watch {
+        let id, dep, arr, date: String
+        let flights: [String]
+        let last, low: Int?
+        init?(_ d: [String: Any]) {
+            guard let id = d["id"] as? String else { return nil }
+            self.id = id
+            dep = d["dep"] as? String ?? ""; arr = d["arr"] as? String ?? ""; date = d["date"] as? String ?? ""
+            flights = d["flights"] as? [String] ?? []
+            last = (d["last"] as? NSNumber)?.intValue; low = (d["low"] as? NSNumber)?.intValue
         }
-        .navigationTitle("Ticket price watches")
-        .task { await load() }
+        var title: String { "\(flights.isEmpty ? "Any flight" : flights.joined(separator: " + ")) · \(dep) → \(arr)" }
+        var detail: String {
+            var parts = [Day.pretty(date)]
+            if let last { parts.append("last seen $\(last)") }
+            if let low, low != last { parts.append("lowest $\(low)") }
+            return parts.joined(separator: " · ")
+        }
     }
+    @State private var list: [Watch] = []
+    @State private var limit = 5
+    @State private var loaded = false
+    @State private var failed = false
+    @State private var removing: Watch?
+    @State private var note: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Panel(title: "What this is") {
+                    Text("For when you might buy a regular ticket instead of flying standby, like when the loads look full. Waypoint checks that ticket's price on Google Flights about once a day and sends you a notification when it drops by $10 or more.")
+                        .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    Text("To add one, open a flight and tap More → Check the ticket price (paid fare), then Alert me if it drops. Up to \(limit) at a time; each one ends after its flight's day.")
+                        .font(.footnote).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+                if !loaded {
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
+                } else if failed {
+                    Text("Couldn't load your ticket price alerts. Check your connection and try again.")
+                        .font(.subheadline).foregroundStyle(Theme.ink2).padding(.horizontal, 4)
+                } else if list.isEmpty {
+                    EmptyState(icon: "ticket", title: "No ticket price alerts",
+                               text: "You aren't watching any ticket prices right now.")
+                        .frame(maxWidth: .infinity).padding(.top, 8)
+                } else {
+                    Panel(title: "Watching") {
+                        ForEach(Array(list.enumerated()), id: \.element.id) { i, w in
+                            if i > 0 { RowDivider() }
+                            HStack(spacing: 14) {
+                                RowIcon(symbol: "ticket")
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(w.title).font(.system(size: 16.5, weight: .semibold))
+                                    Text(w.detail).font(.footnote).foregroundStyle(Theme.ink2)
+                                }
+                                Spacer(minLength: 8)
+                                Button { removing = w } label: {
+                                    Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(Theme.bad)
+                                        .frame(width: 36, height: 36).background(Theme.sunken, in: .circle)
+                                }
+                                .buttonStyle(PressStyle(scale: 0.9))
+                                .accessibilityLabel("Stop the alert for \(w.title)")
+                            }
+                            .frame(minHeight: 44)
+                        }
+                    }
+                }
+                if let note { Text(note).font(.footnote).foregroundStyle(Theme.ink2).padding(.horizontal, 4) }
+            }
+            .padding(16)
+        }
+        .screen()
+        .navigationTitle("Ticket price alerts")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .wpActions(item: $removing, title: { "Stop watching \($0.dep) → \($0.arr)?" },
+                   message: { _ in "You won't hear about price drops for this ticket any more." }) { w in
+            [WPAction("Stop watching", icon: "trash", destructive: true) { Task { await remove(w.id) } }]
+        }
+    }
+
     private func load() async {
-        if let raw = try? await API.shared.json("api/farewatch") as? [String: Any] { list = (raw["watches"] as? [[String: Any]]) ?? [] }
+        do {
+            let raw = try await API.shared.json("api/farewatch") as? [String: Any]
+            list = ((raw?["watches"] as? [[String: Any]]) ?? []).compactMap(Watch.init)
+            if let m = (raw?["max"] as? NSNumber)?.intValue { limit = m }
+            failed = false
+        } catch { failed = list.isEmpty }
         loaded = true
     }
+
     private func remove(_ id: String) async {
         var req = URLRequest(url: API.shared.url("api/farewatch/\(id)"))
         req.httpMethod = "DELETE"
-        if case let (data, _)? = try? await API.shared.session.data(for: req),
-           let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { list = (raw["watches"] as? [[String: Any]]) ?? [] }
+        if case let (data, resp)? = try? await API.shared.session.data(for: req), (resp as? HTTPURLResponse)?.statusCode ?? 0 < 300,
+           let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            withAnimation(.wpSpring) { list = ((raw["watches"] as? [[String: Any]]) ?? []).compactMap(Watch.init) }
+            note = nil
+            Haptic.removed()
+        } else {
+            note = "Couldn't stop that alert. Check your connection and try again."
+        }
     }
 }
 

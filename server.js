@@ -56,7 +56,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.201';
+const VERSION = '2026-10-03.202';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -1737,7 +1737,7 @@ app.delete('/api/apns/register/:token', wrap(async (req, res) => { await apns.un
 app.post('/api/apns/activity', wrap(async (req, res) => res.json(await apns.trackActivity(signedInUser(req), req.body || {}))));
 app.delete('/api/apns/activity/:token', wrap(async (req, res) => { await apns.stopActivity(signedInUser(req), req.params.token); res.json({ ok: true }); }));
 
-// Fare watch (Settings → Price watches; "Alert me if it drops" after Check live price).
+// Fare watch = "Ticket price alerts" (Settings; "Alert me if it drops" after Check ticket price).
 app.get('/api/farewatch', wrap(async (req, res) => res.json({ watches: await fareWatch.list(req.auth.user.id), max: fareWatch.MAX })));
 app.post('/api/farewatch', wrap(async (req, res) => {
   const b = req.body || {};

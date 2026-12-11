@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.201';
+const APP_VERSION = '2026-10-03.202';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -493,7 +493,7 @@ function CodeField({ kind, label, value, onChange, placeholder, allowEmpty, big 
             else if (e.key === 'Enter' && editing) {
               e.preventDefault();
               if (suggestions[active] && text.trim()) choose(suggestions[active][0]); else finish();
-            } else if (e.key === 'Escape') { setText(null); e.target.blur(); }
+            } else if (e.key === 'Escape') { if (text !== null) e.preventDefault(); setText(null); e.target.blur(); }
           }}
           onBlur={() => { clearTimeout(blurTimer.current); blurTimer.current = setTimeout(finish, 250); }} />
       </label>
@@ -1937,6 +1937,24 @@ const confirmVerb = m => {
   if (v === 'Put every') return { ok: 'Reset', danger: true };
   return v ? { ok: v, danger: v !== 'Reset' } : { ok: 'OK', danger: false };
 };
+// Escape (a keyboard on a computer or iPad) closes only the sheet, menu or question on top: a confirmation
+// over a sheet closes just the confirmation. Every layer that can be closed calls useEscape(onClose, open).
+const escapeStack = [];
+window.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.defaultPrevented || !escapeStack.length) return;
+  const top = escapeStack[escapeStack.length - 1];
+  if (top.current) { e.preventDefault(); top.current(); }
+});
+function useEscape(onClose, open = true) {
+  const ref = React.useRef(onClose);
+  ref.current = onClose;
+  useEffect(() => {
+    if (!open) return undefined;
+    escapeStack.push(ref);
+    return () => { const i = escapeStack.lastIndexOf(ref); if (i >= 0) escapeStack.splice(i, 1); };
+  }, [open]);
+}
+
 // A short list of choices that slides up from the bottom (Waypoint's own, like iPhone's action sheets).
 // askActions(title, [{ label, danger, run }]) runs the one picked; tapping outside or Cancel does nothing.
 let actionsHost = null;
@@ -1948,12 +1966,7 @@ function askActions(title, actions) {
 function ActionsHost() {
   const [q, setQ] = useState(null);
   useEffect(() => { actionsHost = x => setQ(x); return () => { actionsHost = null; }; }, []);
-  useEffect(() => {
-    if (!q) return undefined;
-    const key = e => { if (e.key === 'Escape') setQ(null); };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [q]);
+  useEscape(() => setQ(null), Boolean(q));
   if (!q) return null;
   return (
     <div className="ask-backdrop" onClick={() => setQ(null)}>
@@ -2054,14 +2067,9 @@ function ConfirmHost() {
   const [q, setQ] = useState(null);
   const okRef = React.useRef(null);
   useEffect(() => { confirmHost = x => setQ(x); return () => { confirmHost = null; }; }, []);
-  useEffect(() => {
-    if (!q) return undefined;
-    okRef.current?.focus();
-    const key = e => { if (e.key === 'Escape') done(false); };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [q]);
+  useEffect(() => { if (q) okRef.current?.focus(); }, [q]);
   const done = v => { if (q) q.resolve(v); setQ(null); };
+  useEscape(() => done(false), Boolean(q));
   if (!q) return null;
   const guess = confirmVerb(q.message);
   const ok = q.ok || guess.ok;
@@ -2581,7 +2589,7 @@ function FlightMap({ e }) {
 }
 
 /* ---------- My flights (logbook) ----------
- * Flights you've been on, saved on this phone only: from a Flights lookup, from Home
+ * Flights you've been on, saved on the phone and synced to the account ('flown'): from a Flights lookup, from Home
  * ("I flew this"), or added by hand. Each keeps the aircraft and tail number when known.
  */
 const flownId = f => `${f.flight}|${f.date}|${f.dep}`;
@@ -2617,6 +2625,7 @@ const flightMiles = f => {
 };
 
 function AircraftSheet({ group, onClose }) {
+  useEscape(onClose);
   const first = group.flights[0];
   const a = first.aircraft || {};
   const cab = group.flights.map(f => f.cabin).find(Boolean);
@@ -2957,7 +2966,7 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
               })}
             </div>
           )}
-          <p className="hint">My flights are saved on this phone only.</p>
+          <p className="hint">My flights are saved on your account, so they show on all your devices.</p>
         </>
       )}
       {openAc && <AircraftSheet group={openAc} onClose={() => setOpenAc(null)} />}
@@ -2966,7 +2975,7 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
 }
 
 /* ---------- Map: places you've been ----------
- * You add places by hand (an airport or city); they're kept on this phone only.
+ * You add places by hand (an airport or city); kept on the phone and synced to the account ('visited').
  * Same NASA imagery as the flight map, falling back to OpenStreetMap.
  */
 const countryName = cc => {
@@ -3071,6 +3080,7 @@ function PlacesWorldMap({ visited, home }) {
 
 /* ---------- Explore: trending and top cities, with photos (server: lib/explore.js) ---------- */
 function ExploreSheet({ p, settings, onClose, onFlights, onAddPlace, onMap }) {
+  useEscape(onClose);
   const home = settings.homeAirport;
   return (
     <div className="profile-layer" onClick={onClose}>
@@ -3297,7 +3307,7 @@ function PlacesTab({ settings, active, onExplore, savedTrips = [], onRemoveTrip,
                   onRemove={() => onRemoveTrip(t.id)} />
               ))}
             </div>
-            <p className="hint">Saved on this phone. Typical weather and seasons, not a forecast.</p>
+            <p className="hint">Saved on your account. Typical weather and seasons, not a forecast.</p>
           </>
         )}
       </>
@@ -3348,7 +3358,7 @@ function PlacesTab({ settings, active, onExplore, savedTrips = [], onRemoveTrip,
               </OneLineChips>
             </div>
           ))}
-          <p className="hint">Tap a place to remove it. Your places are saved on this phone only.</p>
+          <p className="hint">Tap a place to remove it. Your places are saved on your account, so they show on all your devices.</p>
         </section>
       )}
     </>
@@ -3542,6 +3552,7 @@ const segsFromFlight = d => d.legs.map(e => ({
 
 // Home's + button: look up a flight by number and add it straight to Home.
 function QuickAdd({ settings, onAdd, inPlan, onClose, onRoutes }) {
+  useEscape(onClose);
   const [q, setQ] = useState({ airline: settings.homeAirline || 'DL', number: '', date: todayISO() });
   const [st, setSt] = useState({ status: 'idle' });
   const numRef = React.useRef(null);
@@ -3625,6 +3636,28 @@ function saveRecentFlight(item) {
   return list;
 }
 
+// The longest hint that fits its box: a search box beside a date chip is narrow on smaller iPhones, and
+// "Flight number, like DL12" cut off mid-word (Dec 2026). Re-measured when the box changes size.
+function useFittingHint(ref, hints) {
+  const [hint, setHint] = useState(hints[0]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !window.ResizeObserver) return undefined;
+    const ctx = document.createElement('canvas').getContext('2d');
+    const fit = () => {
+      const cs = getComputedStyle(el);
+      ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const room = el.clientWidth - 4;
+      setHint(hints.find(h => ctx.measureText(h).width <= room) || hints[hints.length - 1]);
+    };
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    fit();
+    return () => ro.disconnect();
+  }, []);
+  return hint;
+}
+
 function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFlown, hasAlerts, onFlightAlerts }) {
   const [airline, setAirline] = usePersisted('f.airline', settings.homeAirline || 'DL');
   const [number, setNumber] = usePersisted('f.number', '');
@@ -3632,6 +3665,8 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
   const [state, setState] = usePersisted('f.state', { status: 'idle' });
   const [query, setQuery] = useState(() => (number ? `${airline}${number}` : ''));
   const [recent, setRecent] = useState(loadRecentFlights);
+  const queryRef = React.useRef(null);
+  const queryHint = useFittingHint(queryRef, ['Flight number, like DL1234', 'Flight, like DL1234', 'Like DL1234']);
   // "Looked up today": each finished lookup is remembered on this phone (flight, route, time, gate, status).
   useEffect(() => {
     if (state.status !== 'done' || !state.data || !state.data.legs || !state.data.legs.length) return;
@@ -3706,7 +3741,7 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
       }}>
         <label className="fs-box">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M16 16l4.5 4.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
-          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Flight number, like DL1234" aria-label="Flight number"
+          <input ref={queryRef} value={query} onChange={e => setQuery(e.target.value)} placeholder={queryHint} aria-label="Flight number"
             autoCorrect="off" autoCapitalize="characters" spellCheck="false" enterKeyHint="search" />
           <label className="fs-date">
             <span aria-hidden="true">{date === todayISO() ? 'Today' : new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric' })}</span>
@@ -4180,7 +4215,7 @@ function FareWatchButton({ dep, arr, date, flights, price }) {
       setSt('done');
     } catch (e) { setSt(e.message); }
   };
-  if (st === 'done') return <p className="meta-line ok-text">Watching this price. Waypoint checks about once a day and tells you if it drops. Manage in Settings → Ticket price watches.</p>;
+  if (st === 'done') return <p className="meta-line ok-text">Watching this price. Waypoint checks about once a day and tells you if it drops. Manage in Settings → Ticket price alerts.</p>;
   return (
     <>
       <button type="button" className="link" disabled={st === 'saving'} onClick={go} data-haptic><InlineIcon name="bell" />Alert me if it drops</button>
@@ -4189,14 +4224,21 @@ function FareWatchButton({ dep, arr, date, flights, price }) {
   );
 }
 
-// Settings → Price watches: what you're watching, the last price seen, and remove.
+// Settings → Ticket price alerts (the fare watch): what you're watching, the last price seen, and remove.
 function PriceWatches({ settings }) {
   const [list, setList] = useState(null);
+  const [msg, setMsg] = useState('');
   useEffect(() => { if (settings.hasLive) fetch('/api/farewatch').then(r => r.json()).then(d => setList(d.watches || [])).catch(() => {}); }, []);
+  const stop = async w => {
+    if (!await askConfirm(`Stop watching ${w.dep} → ${w.arr}? You won't hear about price drops for this ticket any more.`, { ok: 'Stop watching', danger: true })) return;
+    try { setList((await postJSON(`/api/farewatch/${w.id}`, null, 'DELETE')).watches || []); setMsg(''); }
+    catch (e) { setMsg(e.message || 'Couldn’t stop that alert. Try again.'); }
+  };
   if (!settings.hasLive || !list) return null;
   return (
     <section className="panel">
-      <h2>Ticket price watches</h2>
+      <h2>Ticket price alerts</h2>
+      <p className="hint">For when you might buy a regular ticket instead of flying standby, like when the loads look full. Waypoint checks that ticket&rsquo;s price on Google Flights about once a day and tells you when it drops by $10 or more.</p>
       {list.length === 0 ? <p className="meta-line">None yet. After "Check ticket price" on a flight, tap "Alert me if it drops".</p> : (
         <ul className="device-list">
           {list.map(w => (
@@ -4205,12 +4247,13 @@ function PriceWatches({ settings }) {
                 <b>{w.flights.join(' + ') || 'Any flight'} · {w.dep} → {w.arr}</b>
                 <div className="meta-line">{fmtDay(w.date)}{w.last != null ? ` · last $${w.last}` : ''}{w.low != null && w.low !== w.last ? ` · lowest $${w.low}` : ''}</div>
               </div>
-              <button type="button" className="link" onClick={async () => setList((await postJSON(`/api/farewatch/${w.id}`, null, 'DELETE')).watches)}>Remove</button>
+              <button type="button" className="link" onClick={() => stop(w)}>Remove</button>
             </li>
           ))}
         </ul>
       )}
-      <p className="hint">Checked about once a day; you hear about drops of $10 or more. Up to 5 at a time; each ends after its flight.</p>
+      {msg && <p className="meta-line warn-text">{msg}</p>}
+      <p className="hint">Up to 5 at a time; each one ends after its flight&rsquo;s day.</p>
     </section>
   );
 }
@@ -4361,7 +4404,7 @@ function EstimateCheck({ marks }) {
       <h2>Estimate check</h2>
       {!logged.length ? (
         <p className="hint">
-          After you fly, open Loads on that flight and tap Got on or Didn't get on. Waypoint then shows how often
+          After you fly, open the trip's ••• → Loads and standby for these flights and tap Got on or Didn't get on. Waypoint then shows how often
           its Light, Moderate and Heavy estimates were right. This stays on your phone and is never shared.
         </p>
       ) : (
@@ -4516,6 +4559,7 @@ function BackupList({ trip, settings, onAddPlan, plans }) {
 }
 
 function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTravelNet, onStaffTraveler, onAskLoads, onClose }) {
+  useEscape(onClose);
   const [view, setView] = useState(trip.view || 'check');
   const segs = trip.segments;
   const from = segs[0].dep;
@@ -4592,11 +4636,10 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
       .catch(err => alive && setState(saved ? { status: 'done', d: saved.v } : { status: 'error', error: err.message }));
     return () => { alive = false; };
   }, [given.flight, given.date]);
+  useEscape(onClose);
   useEffect(() => {
-    const esc = ev => ev.key === 'Escape' && onClose();
-    document.addEventListener('keydown', esc);
     document.body.style.overflow = 'hidden';
-    return () => { document.removeEventListener('keydown', esc); document.body.style.overflow = ''; };
+    return () => { document.body.style.overflow = ''; };
   }, []);
   const d = state.d;
   const e = d && (d.legs.find(x => x.dep === given.dep) || d.legs[0]);
@@ -4966,11 +5009,7 @@ function optionTrouble(o, status, settings) {
 function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
   useLiveClock();
   const ap = useAirports([seg.dep, seg.arr]);
-  useEffect(() => {
-    const key = e => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, []);
+  useEscape(onClose);
   const live = st && !st.error && !st.missing ? st : null;
   const now = Date.now();
   const depAbs = (live && live.depAbs) || seg.depAbs;
@@ -5795,7 +5834,7 @@ function RequestsTab({ settings, account, onRenamed, active, onOpenTravelNet, on
       <div className="notify-row">
         <span className="lbl" id="notify-label">Notify me</span>
         <div className="segmented" role="radiogroup" aria-labelledby="notify-label">
-          {[['off', 'Off'], ['answers', 'My answers'], ['all', 'Everything']].map(([m, l]) => (
+          {[['off', 'Off'], ['answers', 'Answers to mine'], ['all', 'Every request']].map(([m, l]) => (
             <button type="button" key={m} role="radio" aria-selected={d.notify === m} aria-checked={d.notify === m} title={NOTIFY_LABEL[m]}
               onClick={async () => { await onPush(m); load(); }}>{l}</button>
           ))}
@@ -6448,11 +6487,7 @@ function AvatarColors({ account, settings, update }) {
 
 // Tap the profile icon: quick options, plus a way into the full Settings screen.
 function ProfileMenu({ account, admin, settings, update, onSettings, onFeedback, onHelp, onSignOut, onClose }) {
-  useEffect(() => {
-    const onKey = e => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  useEscape(onClose);
   return (
     <div className="profile-layer" onClick={onClose}>
       <div className="profile-menu pm-left" role="dialog" aria-label="Your profile" onClick={e => e.stopPropagation()}>
@@ -6489,33 +6524,25 @@ function ProfileMenu({ account, admin, settings, update, onSettings, onFeedback,
         </div>
 
         <div className="pm-links">
+          {/* The same rows as Settings (RowIcon tiles): only Sign out is coloured. */}
           <button type="button" onClick={onSettings}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-              <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4" />
-            </svg>
+            <RowIcon name="sliders" />
             All settings<span className="seg-chev" aria-hidden="true">›</span>
           </button>
           {onHelp && (
             <button type="button" onClick={onHelp}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="8.6" /><path d="M9.6 9.6a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2.1-2.4 3.4M12 16.9h.01" />
-              </svg>
+              <RowIcon name="help" />
               Help & support<span className="seg-chev" aria-hidden="true">›</span>
             </button>
           )}
           {onFeedback && (
             <button type="button" onClick={onFeedback}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M12 3.8c4.7 0 8.4 3.1 8.4 7s-3.7 7-8.4 7c-.9 0-1.8-.1-2.6-.35L5.6 19.6c-.4.2-.8-.1-.7-.55l.6-2.9C4.3 14.9 3.6 13 3.6 10.8c0-3.9 3.7-7 8.4-7Z" />
-                <path d="M12 7.6v3.6M12 14.2h.01" strokeWidth="2.2" />
-              </svg>
+              <RowIcon name="feedback" />
               Send feedback<span className="seg-chev" aria-hidden="true">›</span>
             </button>
           )}
           <button type="button" className="pm-signout" onClick={async () => { if (await askConfirm('Sign out of Waypoint?', { ok: 'Sign out', danger: true })) onSignOut(); }}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M10 5H5v14h5M15 8l4 4-4 4M19 12H9" />
-            </svg>
+            <RowIcon name="signout" danger />
             Sign out
           </button>
         </div>
@@ -7010,6 +7037,7 @@ function nameFromLink(link) {
 const STAY_STATUS = { idea: 'Idea', chosen: 'Chosen', booked: 'Booked' };
 
 function TripStaysSheet({ plan, onChange, onClose }) {
+  useEscape(onClose);
   const ends = tripEnds(plan);
   const stays = plan.stays || [];
   const ap = useAirports(ends ? [ends.arr] : []);
@@ -7701,6 +7729,7 @@ const isStandalone = () => IN_APP || window.navigator.standalone === true || Boo
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function HomeScreenGuide({ open, onClose }) {
   const [android, setAndroid] = useState(null);
+  useEscape(onClose, open);
   useEffect(() => {
     const h = e => { e.preventDefault(); setAndroid(e); };
     window.addEventListener('beforeinstallprompt', h);
@@ -8162,11 +8191,7 @@ function deviceInfo() {
 }
 // Sheets drawn on the page itself (portals), so a tab's slide-in animation can't trap them.
 function BetaSheetShell({ label, className = '', onClose, children }) {
-  useEffect(() => {
-    const onKey = e => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  useEscape(onClose);
   return ReactDOM.createPortal(
     <div className="sheet-wrap" role="dialog" aria-modal="true" aria-label={label} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div className={`sheet beta-sheet ${className}`}>{children}</div>
@@ -8638,6 +8663,29 @@ function AdminBroadcast({ active }) {
 
 /* Settings starts with a short grouped list (Dec 2026, the user's mock-up): search, your account, then rows that jump
    to the full panels below (Appearance, alerts, travel preferences, time format, travel site, lookups, help). */
+// Settings rows and the profile menu (Dec 2026, the user's mock-up): thin grey outline icons on soft grey tiles (.si-ic),
+// the same as the iPhone app's RowIcon (Screen.swift). Red (danger) only for Sign out. Stroke 1.6 on a 24 grid.
+const ROW_ICON = {
+  moon: <path d="M19.6 14.6A8.2 8.2 0 0 1 9.4 4.4a8.2 8.2 0 1 0 10.2 10.2Z" />,
+  bell: <><path d="M4.25 17.65 5.75 10.15C6.44 6.72 8.72 3.9 12 3.9C15.28 3.9 17.56 6.72 18.25 10.15L19.75 17.65Z" /><path d="M9.5 17.65C9.5 19.031 10.619 20.15 12 20.15C13.381 20.15 14.5 19.031 14.5 17.65" /></>,
+  plane: <path d="M20.8 12c0-.85-.75-1.45-1.6-1.45h-4.5L10.5 3.6H8.7l2.1 6.95H6.4L4.75 8.5H3.2l1.05 3.5-1.05 3.5h1.55l1.65-2.05h4.4L8.7 20.4h1.8l4.2-6.95h4.5c.85 0 1.6-.6 1.6-1.45Z" />,
+  clock: <><circle cx="12" cy="12" r="8.6" /><path d="M12 7.4V12l3 1.9" /></>,
+  globe: <><circle cx="12" cy="12" r="8.6" /><path d="M3.4 12h17.2M12 3.4c2.2 2.4 3.3 5.3 3.3 8.6s-1.1 6.2-3.3 8.6c-2.2-2.4-3.3-5.3-3.3-8.6s1.1-6.2 3.3-8.6Z" /></>,
+  chart: <><rect x="4" y="12.5" width="4" height="7.5" rx="1" /><rect x="10" y="8" width="4" height="12" rx="1" /><rect x="16" y="4" width="4" height="16" rx="1" /></>,
+  help: <><circle cx="12" cy="12" r="8.6" /><path d="M9.6 9.6a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2.1-2.4 3.4M12 16.9h.01" /></>,
+  shield: <path d="M12 3.3 18.8 6v5.3c0 4.2-2.8 7.7-6.8 9.2-4-1.5-6.8-5-6.8-9.2V6L12 3.3Z" />,
+  sliders: <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4" />,
+  feedback: <><path d="M12 3.8c4.7 0 8.4 3.1 8.4 7s-3.7 7-8.4 7c-.9 0-1.8-.1-2.6-.35L5.6 19.6c-.4.2-.8-.1-.7-.55l.6-2.9C4.3 14.9 3.6 13 3.6 10.8c0-3.9 3.7-7 8.4-7Z" /><path d="M8.6 9.4h6.8M8.6 12.4h4.4" /></>,
+  signout: <path d="M10 5H5v14h5M15 8l4 4-4 4M19 12H9" />,
+};
+function RowIcon({ name, danger }) {
+  return (
+    <span className={danger ? 'si-ic danger' : 'si-ic'} aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">{ROW_ICON[name]}</svg>
+    </span>
+  );
+}
+
 function SettingsIndex({ settings, account, active, onSignOut, onHelp }) {
   const [q, setQ] = useState('');
   const [quota] = useLiveJSON('/api/quota', active);
@@ -8661,7 +8709,7 @@ function SettingsIndex({ settings, account, active, onSignOut, onHelp }) {
   const row = (icon, label, value, go) => (
     <li key={label}>
       <button type="button" className="lp-row si-row" onClick={go}>
-        <span className="si-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor">{ICON[icon] || ICON.info}</svg></span>
+        <RowIcon name={icon} />
         <span className="lp-main"><b>{label}</b></span>
         {value && <span className="si-val">{value}</span>}
         {chev}
@@ -8684,18 +8732,18 @@ function SettingsIndex({ settings, account, active, onSignOut, onHelp }) {
           {chev}
         </button>
         <ul className="list-panel">
-          {row('info', 'Appearance', theme, () => jump('Appearance'))}
+          {row('moon', 'Appearance', theme, () => jump('Appearance'))}
           {row('bell', 'Notifications', settings.autoAlerts === false ? 'Off' : 'On', () => jump('Phone alerts'))}
-          {row('flights', 'Travel preferences', travel, () => jump('Defaults'))}
-          {row('info', 'Time format', settings.clock === '24' ? '24-hour' : '12-hour', () => jump('Appearance'))}
+          {row('plane', 'Travel preferences', travel, () => jump('Defaults'))}
+          {row('clock', 'Time format', settings.clock === '24' ? '24-hour' : '12-hour', () => jump('Appearance'))}
         </ul>
         <ul className="list-panel">
-          {row('map', 'Employee travel site', settings.loadsUrl ? 'Your own' : 'Default', () => jump('Employee travel site'))}
-          {lookups && row('routes', 'Flight lookups today', lookups, () => jump('Flight'))}
+          {row('globe', 'Employee travel site', settings.loadsUrl ? 'Your own' : 'Default', () => jump('Employee travel site'))}
+          {lookups && row('chart', 'Flight lookups today', lookups, () => jump('Flight'))}
         </ul>
         <ul className="list-panel">
-          {row('ask', 'Help and feedback', '', () => jump('Help and feedback'))}
-          {row('info', 'Privacy', '', () => onHelp && onHelp({ article: 'privacy' }))}
+          {row('help', 'Help and feedback', '', () => jump('Help and feedback'))}
+          {row('shield', 'Privacy', '', () => onHelp && onHelp({ article: 'privacy' }))}
         </ul>
         <button type="button" className="si-signout" onClick={onSignOut}>Sign out</button>
         <p className="si-version">Waypoint {APP_VERSION}</p>
@@ -8788,7 +8836,6 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
       {admin && <AdminKeys onSaved={onKeysChanged} />}
 
       <ClaudeCredits active={active} />
-      <PriceWatches settings={settings} />
 
       <section className="panel">
         <h2>Hotels</h2>
@@ -8822,7 +8869,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
             onChange={e => { const v = e.target.checked; update({ lastCall: v }); postJSON('/api/prefs', { lastCall: v }, 'PUT').catch(() => {}); }} />
           <span>Last call to check loads, about 45 minutes before your first choice leaves</span>
         </label>
-        <p className="hint">For a flight that isn't on Home, look it up in Flights and tap "Alert me about this flight". If your first choice is cancelled, late or will miss its connection, the alert also says which backup to try.</p>
+        <p className="hint">For a flight that isn't on Home, look it up in Flights and tap Alert me. If your first choice is cancelled, late or will miss its connection, the alert also says which backup to try.</p>
         <p>The test checks this phone, your notification permission and the server, then sends a test notification.</p>
         <div className="actions">
           <button type="button" className="secondary" disabled={alertMsg === 'Checking…'}
@@ -8832,6 +8879,8 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
         </div>
         {alertMsg && <p className="meta-line">{alertMsg}</p>}
       </section>}
+      {/* Right under Phone alerts, where the Settings list's Notifications row lands (the app has it under Notifications too). */}
+      <PriceWatches settings={settings} />
 
       <FlightDataLimits admin={admin} active={active} usage={usage} />
 
@@ -8959,34 +9008,34 @@ function TripIdea({ pick, home, saved, onSave, onFlights, onRemove, open: startO
  * Requests feed (what people typed in), never from anywhere else.
  */
 const HELP = [
-  { k: ['add', 'home', 'save', 'plan', 'trip'], a: 'To add a flight to Home: tap the blue + at the top of Home and enter the flight number, or tap + on any flight in Routes, or "+ Add to plan" on a flight in the Flights tab.', tab: 'plan' },
-  { k: ['delete', 'remove', 'clear', 'deleting', 'removing'], a: 'On Home, tap Remove under a flight, or "Delete trip" for the whole day. To remove several at once, tap "Select flights to delete", pick them (or Select all) and tap Delete. Flights also leave Home by themselves 2 hours after they land.' },
+  { k: ['add', 'home', 'save', 'plan', 'trip'], a: 'To add a flight to Home: tap Add flight at the top of Home and enter the flight number, tap + on a result in Routes, or tap Add to Home on a flight you looked up in Flights. A second flight for the same day and route becomes a backup.', tab: 'plan' },
+  { k: ['delete', 'remove', 'clear', 'deleting', 'removing'], a: 'On Home, press and hold a flight and tap Remove, or open the trip\u2019s ••• and tap Delete trip. To remove several at once, tap Edit next to Trips, pick them (or Select all) and tap Delete. Flights also leave Home by themselves 2 hours after they land.' },
   { k: ['ask', 'request', 'loads', 'someone'], a: 'To ask for loads: open the Requests tab and use "Ask for loads" at the top. Find the flight by route or number, pick it, then ask. Anyone signed in can answer with what they see on their employee travel site.', tab: 'requests' },
-  { k: ['share', 'answer', 'post', 'loads', 'give'], a: 'To share loads: open a request in the Requests tab and tap "Answer with loads", or open a flight\'s Loads screen and share what you saw. Shared loads are deleted the day after the flight.', tab: 'requests' },
+  { k: ['share', 'answer', 'post', 'loads', 'give'], a: 'To share loads: tap "Share loads you saw" on a request in the Requests tab, or on a flight\'s loads. Shared loads are deleted the day after the flight.', tab: 'requests' },
   { k: ['shared', 'board', 'best', 'chance', 'green', 'yellow', 'red'], a: 'Routes → Shared loads lists every flight people have shared loads for. Green means 5+ more open seats than people on standby, yellow 0–4, red more people than seats.', tab: 'routes' },
-  { k: ['route', 'routes', 'search', 'connection', 'connections', 'stop', 'stops'], a: 'Use the Routes tab: pick From, To and a date, choose Nonstop or 1–3+ stops, then Search routes. Tap a result for full details or + to add it to Home.', tab: 'routes' },
-  { k: ['status', 'gate', 'delay', 'delayed', 'track', 'flight', 'number'], a: 'Open the Flights tab, enter the airline and flight number, and tap Show flight for live times, gates, the plane and a map. You can also ask me, e.g. "status of DL1034".', tab: 'flight' },
+  { k: ['route', 'routes', 'search', 'connection', 'connections', 'stop', 'stops'], a: 'Use the Routes tab: pick From, To and a date, choose Nonstop or 1–3+ stops, then Search flights. More options has round trip, nearby airports, Leaving after and Arriving by. Tap a result for full details or + to add it to Home.', tab: 'routes' },
+  { k: ['status', 'gate', 'delay', 'delayed', 'track', 'flight', 'number'], a: 'Open the Flights tab, type the flight number (like DL1034; the number alone uses your usual airline), pick the day and tap the arrow for live times, gates, the plane and a map. You can also ask me, e.g. "status of DL1034".', tab: 'flight' },
   { k: ['departures', 'arrivals', 'board', 'airport'], a: 'Flights → Departures or Arrivals shows an airport\'s board for a day. Filter by airline and time.', tab: 'flight' },
-  { k: ['my', 'flights', 'flew', 'logbook', 'history', 'tail', 'aircraft'], a: 'Flights → My flights is your logbook. Tap "I flew this" on Home or on a looked-up flight, or "+ Add a flight you took". Views: Places, Flights and Aircraft (with tail numbers).', tab: 'flight' },
+  { k: ['my flights', 'logbook', 'flew', 'flown', 'history', 'tail', 'aircraft'], a: 'Flights → My flights is your logbook. Tap "I flew this" on Home or on a looked-up flight, or "+ Add a flight you took". Views: Places, Flights, Aircraft (with tail numbers) and Year.', tab: 'flight' },
   { k: ['map', 'places', 'visited', 'been', 'countries'], a: 'The Map tab shows places you\'ve been. Type an airport or city, pick it, then tap "Add to map".', tab: 'map' },
-  { k: ['appearance', 'settings', 'profile', 'dark', 'light', 'mode', 'theme', 'color', 'icon', 'sign', 'out'], a: 'Tap your profile icon at the top right for icon color, Appearance (System, Light, Dark), your home airport and airline, All settings, and Sign out.' },
-  { k: ['home', 'airport', 'default', 'airline', 'usual'], a: 'Set your home airport and usual airline from your profile icon (top right) → Your defaults. Routes and Flights start from them.' },
+  { k: ['appearance', 'settings', 'profile', 'dark', 'light', 'mode', 'theme', 'color', 'icon', 'sign', 'out'], a: 'Tap your profile picture at the top left for icon color, Appearance (System, Light, Dark), your home airport and airline, All settings, Help, and Sign out.' },
+  { k: ['home', 'airport', 'default', 'airline', 'usual'], a: 'Set your home airport and usual airline from your profile picture (top left) → Your defaults. Routes and Flights start from them, and they\u2019re saved on your account.' },
   { k: ['offline', 'signal', 'internet', 'wifi'], a: 'Waypoint works without signal: your trips, gates, My flights and the map are saved on the phone and open offline. Live times update when you are back online.' },
   { k: ['plan', 'b', 'backup', 'cancelled', 'misconnect'], a: 'When a flight on Home is cancelled, 30+ minutes late, will miss its connection or looks Heavy, a Plan B box appears on the trip with the next flights to your destination. Phone alerts also warn you about tight connections.' },
-  { k: ['checklist', 'list', 'reminder', 'remind'], a: 'Each trip on Home has a Checklist: list for the flight, check in, dress code, passport for trips abroad, leave for the airport. Tick them off, add any to your calendar, or add your own.' },
-  { k: ['companion', 'companions', 'together', 'friend', 'family'], a: 'On a trip, tap "Send to a travel companion" and enter their Waypoint email. It lands in their bell and one tap adds it to their Home. Then "I got on" or "Didn\u2019t get on" tells everyone on the trip.' },
-  { k: ['price', 'fare', 'watch', 'drop', 'cheap'], a: 'Tap "Check ticket price" on a flight for today\u2019s Google Flights price for a paid ticket, then "Alert me if it drops" to watch it. Waypoint checks about once a day. Manage watches in Settings → Price watches.' },
-  { k: ['anywhere', 'where', 'go', 'destinations', 'spontaneous'], a: 'Routes → Anywhere shows every nonstop from your airport on a day, the best standby chances first. Tap a city to see its flights.' },
-  { k: ['tax', 'taxes', 'zed', 'cost', 'fees'], a: 'Routes → Non-rev cost estimates what you pay to fly on your pass: Delta non-rev (taxes only on flights coming back into the US) or ZED on another airline (a fare per flight by distance zone and the airline\u2019s Low/Medium/High level, plus taxes). One way, round trip or multi-city. On Home, "Estimate cost" fills it in from a trip.' },
+  { k: ['checklist', 'list', 'reminder', 'remind'], a: 'Each trip on Home has a checklist (the trip\u2019s ••• → Checklist and travel companions): list for the flight, check in, dress code, passport for trips abroad, leave for the airport. Tick them off, add any to your calendar, or add your own.' },
+  { k: ['companion', 'companions', 'together', 'friend', 'family'], a: 'Open the trip\u2019s ••• → Checklist and travel companions, tap "Send to a travel companion" and enter their Waypoint email. It lands in their bell and one tap adds it to their Home. Then "I got on" or "Didn\u2019t get on" tells everyone on the trip.' },
+  { k: ['price', 'fare', 'watch', 'drop', 'cheap', 'ticket', 'paid'], a: 'Tap "Check ticket price" on a flight for today\u2019s Google Flights price for a paid ticket, then "Alert me if it drops" to watch it. Waypoint checks about once a day. Manage them in Settings → Ticket price alerts.' },
+  { k: ['anywhere', 'destinations', 'spontaneous', 'where can i go', 'where can i fly'], a: 'Routes → Anywhere shows every nonstop from your airport on a day, the best standby chances first. Tap a city to see its flights.' },
+  { k: ['tax', 'taxes', 'zed', 'cost', 'fees', 'how much', 'non rev'], a: 'Routes → Non-rev cost estimates what you pay to fly on your pass: Delta non-rev (taxes only on flights coming back into the US) or ZED on another airline (a fare per flight by distance zone and the airline\u2019s Low/Medium/High level, plus taxes). One way, round trip or multi-city. On Home, a trip\u2019s ••• → Estimate non-rev cost fills it in.' },
   { k: ['year', 'review', 'stats', 'miles'], a: 'Flights → My flights → Year shows your year in flights: miles, hours, airports, countries, your longest flight and favorite plane. Share it as a picture.' },
-  { k: ['screen', 'install', 'homescreen', 'icon', 'add'], a: 'To use Waypoint like an app on iPhone: in Safari tap Share (the square with an up arrow), then Add to Home Screen, then Add. Open it from the new icon. Settings → Add to Home Screen shows the steps with pictures.' },
+  { k: ['home screen', 'screen', 'install', 'homescreen', 'icon', 'add'], a: 'To use Waypoint like an app on iPhone: in Safari tap the menu button in the address bar, then Share, then Add to Home Screen (under View More if you don\u2019t see it), keep Open as Web App on and tap Add. Open it from the new icon. Settings → Add to Home Screen shows the steps.' },
   { k: ['lookups', 'limit', 'paused', 'quota', 'lookup'], a: 'Flight data is shared by everyone and has a monthly allowance. Each person gets a number of live lookups a day (searches, status, boards that need fresh data); results someone looked up recently are free. If the month\u2019s data runs out, live lookups pause until the 1st, but saved results and Home keep working. Settings shows your lookups left today.' },
   { k: ['face', 'faceid', 'touch', 'passkey', 'biometric'], a: 'Sign in with Face ID: open your profile icon → All settings → Your account → Turn on Face ID. After that, tap "Sign in with Face ID" on the sign-in screen instead of waiting for an email code. Your face never leaves your phone; email codes still work.' },
   { k: ['credits', 'claude', 'credit'], a: 'When the admin has turned on Claude, trip plans from Ask Waypoint use a few Claude credits each (1 credit is about 1 cent). Everyone (the admin too, if they set a limit) gets a monthly allowance; each plan tells you how many it used and how many are left, and Settings → Claude credits shows the total. When they run out, trip ideas come from the free built-in guide until the 1st of next month.' },
-  { k: ['alerts', 'notifications', 'notify', 'push'], a: 'Phone alerts are on automatically for every flight on Home (delays, gate changes, cancellations). Far from departure they’re checked every 30 minutes, then every 10 in the last 3 hours. For another flight, look it up in Flights and tap "Alert me about this flight". For requests, choose Notify me in the Requests tab. On iPhone, add Waypoint to your Home Screen first.' },
-  { k: ['family', 'share', 'link'], a: 'On Home, tap "Share with family" under a trip to copy a link that shows your flights and live times without signing in.' },
+  { k: ['alerts', 'notifications', 'notify', 'push'], a: 'Phone alerts are on automatically for every flight on Home (delays, gate changes, cancellations). Far from departure they’re checked every 30 minutes, then every 10 in the last 3 hours. For another flight, look it up in Flights and tap Alert me. For requests, choose Notify me in the Requests tab. On iPhone, add Waypoint to your Home Screen first.' },
+  { k: ['family', 'share', 'link'], a: 'On Home, open a trip\u2019s ••• and tap Share with family to copy a link that shows your flights and live times without signing in.' },
   { k: ['estimate', 'odds', 'standby', 'light', 'moderate', 'heavy'], a: 'Standby estimates (Light, Moderate, Heavy) are guesses from the day, time, season and plane size, not real loads. Real loads are only on your employee travel site, or shared by others in Requests.' },
-  { k: ['travel', 'site', 'employee', 'check', 'loads'], a: 'Tap "Copy … and check loads" on a flight: Waypoint copies the flight number and opens your employee travel site, where you search the route and date. Change which site opens in All settings → Employee travel site.' },
+  { k: ['travel', 'site', 'employee', 'check', 'loads'], a: 'Tap Check loads on a trip or a flight: Waypoint copies the flight number and opens your employee travel site, where you search the route and date. Change which site opens in All settings → Employee travel site.' },
   { k: ['plan', 'trip', 'itinerary', 'vacation', 'ideas', 'saved'], a: 'Ask me to plan a trip, like "plan a trip somewhere sunny and not too busy with good food under $1500". I ask a few quick questions, suggest three places with a day-by-day plan, and you can save the one you like. Saved trips are in Map → Saved trips.', tab: 'map' },
   { k: ['price', 'fare', 'fares', 'cost'], a: 'Prices on Routes are recent fares from Aviasales and say "from" because yours could be higher. They\'re a guide only.' },
 ];
@@ -9063,10 +9112,14 @@ const hasWord = (t, words) => words.some(w => new RegExp(`\\b${w}\\b`, 'i').test
 
 function answerHelp(t) {
   const words = t.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+  // "trips" finds "trip"; a keyword with a space ("home screen") must appear as that phrase.
+  const stems = words.map(w => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
+  const text = ` ${words.join(' ')} `;
+  const has = k => (k.includes(' ') ? text.includes(` ${k} `) : words.includes(k) || stems.includes(k));
   let best = null, score = 0;
   HELP.forEach(h => {
     // The first word of each topic is its main one ("delete", "map") and counts most.
-    const s = h.k.reduce((n, k, i) => n + (words.includes(k) ? (i === 0 ? 3 : 1) : 0), 0);
+    const s = h.k.reduce((n, k, i) => n + (has(k) ? (i === 0 ? 3 : 1) : 0), 0);
     if (s > score) { score = s; best = h; }
   });
   return score ? best : null;
@@ -9082,6 +9135,7 @@ const ASSIST_START = [
 
 function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, onAsk, chat, setChat, savedTrips = [], onSaveTrip, onFindFlights, onHelp }) {
   usePlaces();
+  useEscape(onClose);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const listRef = React.useRef(null);
@@ -9402,6 +9456,7 @@ function useInbox() {
 }
 
 function NotificationPanel({ inbox, onClose, onGo }) {
+  useEscape(onClose);
   const { items, unread } = inbox;
   return (
     <div className="profile-layer" onClick={onClose}>
@@ -9993,7 +10048,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const [marks, setMarks] = usePersisted('marks', {});
   const [plans, setPlans] = usePersisted('plans', []);
   const [flown, setFlown] = usePersisted('flown', []);
-  // Trip ideas saved from Ask Waypoint's planner (on this phone; shown in Map → Saved trips).
+  // Trip ideas saved from Ask Waypoint's planner (synced to the account; shown in Map → Saved trips).
   const [savedTrips, setSavedTrips] = usePersisted('itineraries', []);
   const saveTrip = (pick, plan) => {
     setSavedTrips(list => [{ ...pick, id: Date.now().toString(36), saved: Date.now(), month: plan?.prefs?.month ?? null, source: plan?.source || 'guide' }, ...list].slice(0, 30));

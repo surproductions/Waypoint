@@ -597,29 +597,83 @@ struct WPSegmented<T: Hashable>: View {
     }
 }
 
-/// A tappable row inside a card (Settings, the profile sheet): icon, title, optional value, chevron.
+/// The icon at the start of a settings row (Settings' list and panels, the profile menu): a thin grey outline symbol
+/// on a soft grey tile, like the user's Settings mock-up (Dec 2026: the list had coloured iPhone-style tiles and the
+/// rows below it blue ones, so the same row looked different from screen to screen). Use outline symbols, never
+/// .fill ones. The only colour is red, for Sign out.
+struct RowIcon: View {
+    let symbol: String
+    var danger = false
+    static let size: CGFloat = 30
+    /// Tile plus the gap after it: where a row's text starts, and where the line between rows starts.
+    static let textInset: CGFloat = size + 14
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .regular))
+            .foregroundStyle(danger ? Theme.bad : Theme.ink2)
+            .frame(width: Self.size, height: Self.size)
+            .background(danger ? AnyShapeStyle(Theme.bad.opacity(0.12)) : AnyShapeStyle(Theme.sunken),
+                        in: .rect(cornerRadius: 8, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// The line between settings rows: starts where the rows' text starts, like iPhone's own lists.
+struct RowDivider: View {
+    var body: some View {
+        Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, RowIcon.textInset)
+    }
+}
+
+/// A tappable row inside a card (Settings, the profile menu): icon tile, title (and an optional line under it), value,
+/// chevron. danger = red (Sign out).
 struct CardRow: View {
     let icon: String
     let title: String
+    var detail: String? = nil
     var value: String? = nil
-    var tint: Color = .accentColor
+    var danger = false
     var chevron = true
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(tint)
-                    .frame(width: 32, height: 32).background(tint.opacity(0.12), in: .rect(cornerRadius: 10))
-                Text(title).foregroundStyle(tint == Theme.bad ? Theme.bad : Color.primary)
-                Spacer()
-                if let value { Text(value).foregroundStyle(.secondary).lineLimit(1) }
+            HStack(spacing: 14) {
+                RowIcon(symbol: icon, danger: danger)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 16.5)).foregroundStyle(danger ? Theme.bad : Color.primary)
+                    if let detail { Text(detail).font(.footnote).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
+                }
+                Spacer(minLength: 8)
+                if let value { Text(value).font(.system(size: 16)).foregroundStyle(Theme.ink2).lineLimit(1) }
                 if chevron { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
             }
-            .padding(.vertical, 6)
+            .frame(minHeight: 44)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// A switch row lined up with CardRow: icon tile, words, then the switch.
+struct ToggleRow: View {
+    let icon: String
+    let title: String
+    var detail: String? = nil
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            RowIcon(symbol: icon)
+            Toggle(isOn: $isOn) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 16.5))
+                    if let detail { Text(detail).font(.footnote).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
+                }
+            }
+        }
+        .frame(minHeight: 44)
     }
 }
 

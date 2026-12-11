@@ -1142,6 +1142,8 @@ summary { cursor: pointer; color: var(--water); }
 .as-msg.tone-bad .as-bubble { border-left: 4px solid var(--bad); }
 .as-foot { margin-top: 8px !important; font-size: 13px; color: var(--ink-2); }
 .as-bubble .link, .as-bubble .loads-btn { margin-top: 8px; }
+/* "Take me there ›" and "Search Help for this ›" side by side need a gap (they ran together); each starts a line when they wrap. */
+.as-bubble .link { display: inline-block; margin-right: 16px; }
 .as-trips { display: grid; gap: 8px; margin-top: 10px; }
 .as-trip { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 14px; background: var(--paper); border: 1px solid var(--rule); }
 .as-trip-main { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; background: none; border: 0; padding: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
@@ -3057,3 +3059,17 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .listing-bar:active { transform: scale(.98); }
 .listing-bar:disabled { cursor: default; }
 @media (prefers-reduced-motion: reduce) { .listing-bar:active { transform: none; } }
+
+/* Settings rows and the profile menu (Dec 2026, the user's mock-up; the app had drifted to coloured tiles): thin grey
+   outline icons (ROW_ICON) on soft grey tiles, the same size as the iPhone app's RowIcon. Red only for Sign out.
+   Lines between rows start where the words start. */
+.si-ic { width: 30px; height: 30px; border-radius: 8px; }
+.si-ic svg { width: 20px; height: 20px; }
+.si-ic.danger { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+.si-row, .pm-links button { gap: 14px; }
+.settings-index .list-panel > li + li { border-top: 0; position: relative; }
+.settings-index .list-panel > li + li::before { content: ''; position: absolute; top: 0; left: 44px; right: -16px; height: 1px; background: var(--rule); }
+.pm-links .si-ic svg { width: 20px; height: 20px; color: inherit; }
+.pm-links button { font-weight: 500; }
+.pm-links button { position: relative; border-bottom: 0; padding-top: 10px; padding-bottom: 10px; }
+.pm-links button + button::before { content: ''; position: absolute; top: 0; left: 46px; right: 0; height: 1px; background: var(--rule); }

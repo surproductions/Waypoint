@@ -106,13 +106,18 @@ iPhone (often saved to the Home Screen).
   tile, cities, flight · time · N options, "N days"; tap unfolds). Tapping a trip row opens a dark flight sheet
   (FlightPeek / app FlightPeekSheet in HomePremium.swift: codes + arc, Gate / Boards / Standby, Check loads, Flight
   details) instead of the Flights tab. Flights = one search box ("Flight number, like DL1234"; digits alone use the
-  usual airline) + a date chip, and a "Looked up today" list kept on the phone (wp.recentFlights; app RecentFlights,
+  usual airline; the hint is the longest of "Flight number, like DL1234" / "Flight, like DL1234" / "Like DL1234" that
+  fits the box: website useFittingHint, app queryHint, since it was cut off mid-word on smaller iPhones) + a date chip, and a "Looked up today" list kept on the phone (wp.recentFlights; app RecentFlights,
   UserDefaults wp.lookedUp). Routes = From/To (city name shown in the box), Date + Stops (Nonstop/1/2/3+), the rest
   under "More options", "Search flights", and "Recent" (wp.recentRoutes, last 5, tap searches again; app RecentRoutes).
   Routes' subtitle is "Every way from <home city>". Settings opens with a grouped list (SettingsIndex / app index():
   search that hides non-matching panels, profile card, Appearance / Notifications / Travel preferences / Time format,
   Employee travel site / Flight lookups today, Help and feedback / Privacy, red Sign out, version); rows jump to
-  the panels below. The app's dock carries the flight bar too (DockFlightBar, AppState.nextSeg published by Home;
+  the panels below. Settings rows look the same everywhere (Dec 2026, the user's recording of mismatched colours): a
+  thin grey outline icon on a soft grey 30 pt tile (#EFEFEC / dark #1D1F25, icon #5F636C / #A0A4AD, the user's mock-up),
+  the line between rows starting at the words, red only for Sign out. App: RowIcon, RowDivider, CardRow (title, detail
+  line, value, danger) and ToggleRow in Screen.swift for the index, every panel and the profile menu; outline SF Symbols,
+  never .fill. Website: ROW_ICON + RowIcon (.si-ic) in SettingsIndex and ProfileMenu's links. The app's dock carries the flight bar too (DockFlightBar, AppState.nextSeg published by Home;
   24 h before the next first-choice flight until it lands, on every tab except Home).
   App clean-up (Dec 2026, from the user's screenshots): Home's content is a plain VStack (not Lazy); the dock and flight
   bar hide while the keyboard is up (MainView keyboardUp), and tuck away while scrolling down, back on scrolling up or
@@ -239,6 +244,11 @@ iPhone (often saved to the Home Screen).
   (mounted next to the app root): a bottom sheet with Cancel and a button named for the action (Delete, Remove,
   Sign out… guessed from the message by confirmVerb, red when destructive); text after the first "? " is shown as
   smaller detail; backdrop tap / Escape cancels. Any new "Are you sure?" must use it.
+- Escape (computer or iPad keyboard) closes only the layer on top: useEscape(onClose, open) puts the layer on a stack
+  (escapeStack) and one keydown listener calls the top one, so a confirmation over a sheet closes just the
+  confirmation. Every sheet, menu, panel and host uses it (ConfirmHost, ActionsHost, FlightSheet, FlightPeek,
+  ProfileMenu, NotificationPanel, Assistant, QuickAdd, TripSheet, TripStaysSheet, AircraftSheet, ExploreSheet,
+  BetaSheetShell, HomeScreenGuide); add it to any new one. CodeField's Escape while typing only cancels the typing.
 - Type: the phone's system font (San Francisco on iPhone) for both --text and --display; no web
   fonts. Sizes are calm, Soar-like: primary buttons 17px, secondary 16px, panel titles ~18px.
 - Haptic taps (haptic() in app.jsx): Android only (navigator.vibrate, canVibrate). iPhones can't (the
@@ -287,7 +297,9 @@ iPhone (often saved to the Home Screen).
   no AI and no key. It matches words to: next/last flights on a route after/before a time
   (apiCached /api/search, nonstop unless "1 stop"), a flight's status (apiCached /api/flight),
   shared loads (the Requests feed via refreshLoads/loadsFor, nothing else), or a HELP topic
-  (first keyword weighs most). It remembers the last flight ("that flight", "the second one").
+  (answerHelp: first keyword weighs most; "trips" also finds "trip"; a keyword with a space is a phrase, like
+  "my flights" or "home screen". Never use a common word such as "my", "where" or "go" as a keyword: "my" made
+  "where is my profile" answer about My flights). It remembers the last flight ("that flight", "the second one").
   The chat lives in App state for the session only.
 - Trip planner (Ask Waypoint: "plan a trip…", "where should I go", "somewhere sunny…"; server
   lib/tripplanner.js, POST /api/trip-plan, max 15 plans per person per hour): parsePrefs reads weather,
@@ -485,8 +497,12 @@ iPhone (often saved to the Home Screen).
   opens the flight, then TravelSite.open with the number copied). Skipped when prefs lastCall === false.
 - Fare watch (lib/farewatch.js, fw:all; GET/POST/DELETE /api/farewatch): "Alert me if it drops" under a
   live price; max 5 per person; alerts.run checks ~15 due watches per run, each about once a day, via
-  livePrice (serpapi limit applies); drop of $10+ or target reached → bell + that phone's push. Settings →
-  Price watches.
+  livePrice (serpapi limit applies); drop of $10+ or target reached → bell + that phone's push. Called "Ticket price
+  alerts" everywhere (Dec 2026, the user asked what "Ticket price watches" meant): for when you might buy a regular
+  ticket instead of flying standby; each one ends after its flight's day (alerts.run drops past dates). Website:
+  PriceWatches panel right under Phone alerts (explains itself; Remove asks first); app: Settings → Notifications →
+  Ticket price alerts (PriceWatchesView: "What this is", the list, a trash button that asks first). No screen sets a
+  target price, so the help never promises one.
 - Routes → Anywhere (AnywhereView; GET /api/anywhere?from&date&airline): nonstop destinations, ranked by the
   best lib/odds estimate (freq-aware), flights within 45 min skipped; tapping one fills Routes and searches
   (autoSearch). Counts as a lookup. Flights come from anywhereFlights() in server.js, best first (Nov 2026; the
@@ -745,7 +761,8 @@ iPhone (often saved to the Home Screen).
   requests; RequestCard with seat chips and the chance pill per answer, Share loads → AnswerSheet → POST
   /api/requests/:id/answers, Flight, delete own request/answer with confirmation; AskSheet finds the flight by number
   or nonstop route via /api/requests/flights and POSTs the returned flight unchanged (it carries the server's sig);
-  Notify me → POST /api/requests/push {mode, app: true}). AnyJSON/AnyKey keep raw JSON for fields sent back.
+  Notify me → POST /api/requests/push {mode, app: true}; the choices read Off / Answers to mine / Every request on the
+  website and in the app). AnyJSON/AnyKey keep raw JSON for fields sent back.
 - Map tab is native: MyMapView (MapKit; synced 'visited' list read/written as raw JSON via /api/sync, home
   airport gold dot + geodesic lines, tap a dot, stats, add by code; home airport from wp.homeAirport, else
   the most common first departure on Home). Its ⋯ menu opens the website's Explore / Saved trips (WebTab
@@ -852,14 +869,14 @@ iPhone (often saved to the Home Screen).
   box). Use these, never the system ones. Date pickers are still the system's.
   Costs say which kind they are: Routes → "Non-rev cost" (Non-rev cost estimate, "Your non-rev cost · taxes and fees, not
   a ticket price"; one labelled segmented switch per choice: Flying on / Trip / Cabin / ZED level; a round swap button
-  between each flight's From and To) on the website and in the app; Google Flights prices are "Paid ticket price" / "Check ticket price" / "Ticket price watches".
+  between each flight's From and To) on the website and in the app; Google Flights prices are "Paid ticket price" / "Check ticket price" / "Ticket price alerts".
 - Same thing, same look (Dec 2026, from the user's My map screenshot; app): shared controls in Screen.swift, use them
   rather than drawing a new one: HeaderIcon (plain icon at the top of a screen or sheet, 40 pt, regular weight, no
   circle), AskButton (HeaderGlyph(.ask); no variants), the bell = HeaderGlyph(.bell) (both hand-drawn thin outlines, the
   website's ICON.ask / ICON.bell shapes), HeaderMore (⋯ at the top
   = WPMenu + HeaderIcon), MoreDots (⋯ in a card or row: grey capsule 36×30), CloseCircle (✕: grey circle 36; also on cards like My map's place and "Booking found"). Every tab
   header is HeroScreen with title + grey line + AskButton on the right (My map adds HeaderMore). Icon words: notifications
-  "bell" (bell.fill only on Settings index tiles and the notification prompt's picture), shared loads "bubble.left.and.bubble.right", Share with family
+  "bell" (bell.fill only on the notification prompt's picture), shared loads "bubble.left.and.bubble.right", Share with family
   "person.2.fill", Check loads and any outside website "arrow.up.right", remove "trash", move "arrow.up" / "arrow.down",
   Make first choice / Plan A "arrow.up.to.line", paid ticket price "ticket", non-rev cost "dollarsign.circle".
   Room inside bubbles: at least 8 pt between text and the edge of its chip, pill, tile or button (12 for tiles and full
@@ -966,7 +983,7 @@ iPhone (often saved to the Home Screen).
   notifications are allowed); alerts.run sends those through the bell (inbox → Apple push) and skips web push; a `told`
   set stops a second bell note when the website and the app watch the same trip. Flight screen: FlightExtras = I flew
   this, Alert me (one-flight app watch, wp.flightAlerts), Remind me (/api/ics 3 h before), Check live price +
-  "Alert me if it drops" (/api/farewatch). Settings: phone alerts switch, Price watches (PriceWatchesView), Connections
+  "Alert me if it drops" (/api/farewatch). Settings: phone alerts switch, Ticket price alerts (PriceWatchesView), Connections
   (SearchSettingsPanel, wp.s.* → SearchPrefs.params on every /api/search: saver, minConnect, maxLayover, connect,
   maxAgeDays, hideDeparted, verify, maxHours, breadth) and Hotel nights (wp.s.nights, Hotel & car dates). Departures:
   By time / By destination. My flights: Year (in review + share text) and add by hand (From/To, aircraft, tail). Map ⋯:

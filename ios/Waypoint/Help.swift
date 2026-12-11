@@ -200,7 +200,7 @@ struct HelpView: View {
                                     Text("Can't find it here? Write to the admin and get an answer in Waypoint.")
                                         .font(.subheadline).foregroundStyle(.secondary)
                                 }
-                            } icon: { Image(systemName: "envelope").foregroundStyle(Color.accentColor) }
+                            } icon: { RowIcon(symbol: "envelope") }
                         }
                     }
                     if store.failed {

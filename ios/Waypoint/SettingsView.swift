@@ -72,12 +72,14 @@ struct SettingsView: View {
                     if shows("notifications") {
                     Panel(title: "Notifications") {
                         CardRow(icon: "bell", title: "Notifications on this iPhone") { showNotifications = true }
-                        Divider()
-                        Toggle("Alerts for every flight on Home (delays, gate changes, cancellations)", isOn: $autoAlerts)
-                        Text("For a flight that isn't on Home, open it and tap Alert me.").font(.caption).foregroundStyle(.secondary)
-                        Divider()
+                        RowDivider()
+                        ToggleRow(icon: "airplane", title: "Alerts for flights on Home",
+                                  detail: "Delays, gate changes and cancellations. For any other flight, open it and tap Alert me.",
+                                  isOn: $autoAlerts)
+                        RowDivider()
                         NavigationLink { PriceWatchesView() } label: {
-                            CardRow(icon: "ticket", title: "Ticket price watches") {}.allowsHitTesting(false)
+                            CardRow(icon: "ticket", title: "Ticket price alerts",
+                                    detail: "Tells you when a paid ticket you're watching gets cheaper") {}.allowsHitTesting(false)
                         }
                         .buttonStyle(.plain)
                     }
@@ -89,7 +91,9 @@ struct SettingsView: View {
                     if shows("more") {
                     Panel {
                         NavigationLink { WebTab(page: "settings", title: "More settings") } label: {
-                            CardRow(icon: "slider.horizontal.3", title: "More settings", value: "Face ID, connections, admin") {}
+                            // Face ID sign-in isn't there (passkeys can't work inside the app) and Connections is above.
+                            CardRow(icon: "ellipsis.circle", title: "More settings",
+                                    detail: isAdmin ? "Admin tools and the website's other settings" : "Change your sign-in email, and the website's other settings") {}
                                 .allowsHitTesting(false)
                         }
                         .buttonStyle(.plain)
@@ -144,11 +148,12 @@ struct SettingsView: View {
         "travel": "travel home airport airline usual employee site loads",
         "commutes": "commute commuting route routes regular days",
         "help": "help feedback support survey privacy",
-        "notifications": "notifications alerts phone push price watches last call backup",
+        "notifications": "notifications alerts phone push ticket price watches fare drop last call backup",
         "connections": "connections search stops layover saver",
         "counts": "lookups today credits counts limits",
         "devices": "devices signed in sign out iphone",
-        "more": "more settings face id passkeys admin",
+        // Not "face id": Face ID sign-in works only on the website (passkeys can't work inside the app).
+        "more": "more settings sign in email change website admin",
     ]
 
     /// While searching, only the panels whose words match stay on screen.
@@ -194,39 +199,40 @@ struct SettingsView: View {
                 .contentShape(.rect)
             }
             .buttonStyle(PressStyle(scale: 0.98))
+            // The user's mock-up: thin grey outline icons on soft grey tiles (RowIcon), the same as every row below.
             group([
-                ("circle.lefthalf.filled", Color(red: 0.36, green: 0.36, blue: 0.86), "Appearance",
-                 ["light": "Light", "dark": "Dark"][theme] ?? "Automatic", { jump("appearance", proxy) }),
-                ("bell.fill", Color(red: 0.94, green: 0.36, blue: 0.27), "Notifications", autoAlerts ? "On" : "Off", { jump("notifications", proxy) }),
-                ("airplane", Color(red: 0.18, green: 0.36, blue: 0.89), "Travel preferences", travelValue, { jump("travel", proxy) }),
-                ("clock.fill", Color(red: 0.95, green: 0.6, blue: 0.1), "Time format", clock == "24" ? "24-hour" : "12-hour", { jump("appearance", proxy) }),
+                ("moon", "Appearance", ["light": "Light", "dark": "Dark"][theme] ?? "Automatic", { jump("appearance", proxy) }),
+                ("bell", "Notifications", autoAlerts ? "On" : "Off", { jump("notifications", proxy) }),
+                ("airplane", "Travel preferences", travelValue, { jump("travel", proxy) }),
+                ("clock", "Time format", clock == "24" ? "24-hour" : "12-hour", { jump("appearance", proxy) }),
             ])
             group([
-                ("link", Color(red: 0.2, green: 0.6, blue: 0.45), "Employee travel site", loadsUrl.isEmpty ? "Default" : "Your own", { jump("travel", proxy) }),
-                ("chart.bar.fill", Color(red: 0.45, green: 0.48, blue: 0.55), "Flight lookups today", lookups ?? "", { jump("counts", proxy) }),
+                ("globe", "Employee travel site", loadsUrl.isEmpty ? "Default" : "Your own", { jump("travel", proxy) }),
+                ("chart.bar", "Flight lookups today", lookups ?? "", { jump("counts", proxy) }),
             ])
             group([
-                ("questionmark.circle.fill", Color(red: 0.1, green: 0.6, blue: 0.75), "Help and feedback", "", { showHelp = .home }),
-                ("hand.raised.fill", Color(red: 0.45, green: 0.48, blue: 0.55), "Privacy", "", { showHelp = .article("privacy") }),
+                ("questionmark.circle", "Help and feedback", "", { showHelp = .home }),
+                ("shield", "Privacy", "", { showHelp = .article("privacy") }),
             ])
             Text("All settings").font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.top, 8).padding(.horizontal, 4)
         }
     }
 
-    private func group(_ rows: [(String, Color, String, String, () -> Void)]) -> some View {
+    /// A grouped card of rows. 18 pt in from the card's edge, like Panel, so these rows' icons and words line up with
+    /// the panels' rows below.
+    private func group(_ rows: [(String, String, String, () -> Void)]) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
-                if i > 0 { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 58) }
-                Button(action: r.4) {
+                if i > 0 { RowDivider().padding(.leading, 18) }
+                Button(action: r.3) {
                     HStack(spacing: 14) {
-                        Image(systemName: r.0).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                            .frame(width: 30, height: 30).background(r.1, in: .rect(cornerRadius: 8))
-                        Text(r.2).font(.system(size: 16.5)).foregroundStyle(.primary)
-                        Spacer()
-                        if !r.3.isEmpty { Text(r.3).font(.system(size: 16)).foregroundStyle(Theme.ink2).lineLimit(1) }
+                        RowIcon(symbol: r.0)
+                        Text(r.1).font(.system(size: 16.5)).foregroundStyle(.primary)
+                        Spacer(minLength: 8)
+                        if !r.2.isEmpty { Text(r.2).font(.system(size: 16)).foregroundStyle(Theme.ink2).lineLimit(1) }
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     }
-                    .padding(.horizontal, 14).frame(minHeight: 54)
+                    .padding(.horizontal, 18).frame(minHeight: 54)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -313,16 +319,16 @@ struct SettingsView: View {
     private var help: some View {
         Panel(title: "Help and feedback") {
             CardRow(icon: "questionmark.circle", title: "Help: how everything works") { showHelp = .home }
-            Divider()
+            RowDivider()
             CardRow(icon: "envelope", title: "Contact support") { showHelp = .compose }
-            Divider()
+            RowDivider()
             CardRow(icon: "text.bubble", title: "Send feedback") { showFeedback = true }
             if beta.surveyOpen {
-                Divider()
+                RowDivider()
                 CardRow(icon: "checklist", title: beta.answered ? "Change your survey answers" : "Take the survey") { showSurvey = true }
             }
             if isAdmin {
-                Divider()
+                RowDivider()
                 NavigationLink { WebTab(page: "settings", title: "Support messages", query: ["support": "all"]) } label: {
                     CardRow(icon: "tray.full", title: "Support messages (admin)") {}.allowsHitTesting(false)
                 }
@@ -504,16 +510,17 @@ struct ProfileSheet: View {
                     WatchLink.shared.push(signedIn: true, name: app.user?.name)
                     Task { let _: Empty? = try? await API.shared.send("api/prefs", method: "PUT", body: ["clock": c]) }
                 }
+                // The same rows as Settings (RowIcon tiles, lines from the words): only Sign out is coloured.
                 Panel {
                     CardRow(icon: "bell", title: "Notifications", action: onNotifications)
-                    Divider()
-                    CardRow(icon: "gearshape", title: "All settings") { later { app.showSettings = true } }
-                    Divider()
+                    RowDivider()
+                    CardRow(icon: "slider.horizontal.3", title: "All settings") { later { app.showSettings = true } }
+                    RowDivider()
                     CardRow(icon: "questionmark.circle", title: "Help & support") { later { app.helpOpen = .home } }
-                    Divider()
+                    RowDivider()
                     CardRow(icon: "text.bubble", title: "Send feedback") { later { app.betaSheet = .feedback } }
-                    Divider()
-                    CardRow(icon: "rectangle.portrait.and.arrow.right", title: "Sign out", tint: Theme.bad, chevron: false, action: onSignOut)
+                    RowDivider()
+                    CardRow(icon: "rectangle.portrait.and.arrow.right", title: "Sign out", danger: true, chevron: false, action: onSignOut)
                 }
             }
             .padding(20)
