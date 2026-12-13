@@ -790,7 +790,7 @@ iPhone (often saved to the Home Screen).
   never before 0.8 s. If the star or the splash colours change, remake LaunchMark and keep SplashView in step.
 - App intro (Dec 2026, the user asked for "a good intro screen … quick tutorial and option to sign up with invite
   code with cool animations"; Intro.swift + SignInView.swift): signed out, the app opens on IntroTour, five paged
-  screens (paging ScrollView + .scrollPosition; stars with parallax, a glow per page and the dots read TourScroll, an
+  screens (paging ScrollView + .scrollPosition; stars with parallax, a soft light and the dots read TourScroll, an
   @Observable that only they read, so the pages aren't redrawn during a swipe): 1 welcome (the split-flap
   DepartureBoard; 7 taps on the mark = admin sign-in), 2 Plan A/B/C (a trip card plays: A cancelled → "Switch to Plan
   B?" → swipe right → B is Plan A), 3 shared loads (a request gets an answer, numbers count up), 4 Lock Screen (a Live
@@ -798,9 +798,18 @@ iPhone (often saved to the Home Screen).
   / Sign in, the other way round once wp.hadAccount). Each page's film plays once when shown (.film(active, times)),
   resets when left and shows its last frame with Reduce Motion; nothing loops (the board moves 15 rows, 24 s, then
   rests until the page is shown again). wp.introSeen (last page reached or
-  signed in) opens on page 5 next time. Skip, and Help = SignInHelp (invitation only, no passwords, never logs in to
-  the employee travel site, PublicHelpSection). Always dark (IntroInk = the board black and Theme's dark colours;
-  filled buttons #2D5BE3 for white words), Dynamic Type capped at accessibility2 on the tour, each film scaled to fit
+  signed in) opens on page 5 next time: a pager opened on a later page showed the first page under the last page's
+  buttons (.scrollPosition alone doesn't move a pager that isn't laid out yet), so it also has defaultScrollAnchor
+  (for: .initialOffset) and, once it has a size, a scrollTo without animation if it still isn't there. Skip, and
+  Help = SignInHelp (invitation only, no passwords, never logs in to the employee travel site, PublicHelpSection).
+  Always dark, like the splash and the website's sign-in board, in the app's look (Dec 2026, the user asked that it
+  match the current theme): IntroInk = the board black and Theme's dark colours (sunken #1D1F25, edge #24262C);
+  kickers grey (#8E929A), one soft white light that drifts across as the pages are swiped (no colour per page;
+  colour is for status and actions), buttons like WPButtonStyle (12-point corners, 52 tall; filled #2D5BE3 for white
+  words; the quiet one = grey tile, thin edge, blue words), text boxes and code tiles the grey tile with a thin edge
+  and a blue ring while typing, a graphite Lock Screen in the page 4 film. The board's row is 8 + 3 points in from
+  its edges with 8-point gaps and a pill that never wraps (it was 22 points too wide, so "BOARDING" broke into
+  "BOARDIN" / "G"). Dynamic Type capped at accessibility2 on the tour, each film scaled to fit
   (StageFit; hidden when there's no room). AuthFlowView = the steps with a StepBar and back chevron: Join = invite
   (CodeTiles, 8 with a dash; checked by POST /api/auth/invite before anything else; pasted text and invite= links
   are cleaned) → name → personal email → 6-digit code; Sign in = email → code (+ name when the server says

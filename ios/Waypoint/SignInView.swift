@@ -23,6 +23,7 @@ struct SignInView: View {
         #if DEBUG
         if let name = UserDefaults.standard.string(forKey: "wpShot") {
             (page, flow, preset, autoplay) = Self.shot(name)
+            UserDefaults.standard.set(["join-code", "cleared"].contains(name) ? "alex@gmail.com" : "", forKey: "wp.email")
         }
         #endif
         _position = State(initialValue: page)
@@ -343,9 +344,15 @@ struct AuthFlowView: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Check your email").font(.title.weight(.bold)).foregroundStyle(IntroInk.ink)
-                Text("We sent a 6-digit code to **\(cleanEmail)**. It works for 15 minutes. Check junk if you don't see it.")
-                    .font(.body).foregroundStyle(IntroInk.dim)
-                    .fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if cleanEmail.isEmpty {
+                        Text("We sent a 6-digit code to your email. It works for 15 minutes. Check junk if you don't see it.")
+                    } else {
+                        Text("We sent a 6-digit code to **\(cleanEmail)**. It works for 15 minutes. Check junk if you don't see it.")
+                    }
+                }
+                .font(.body).foregroundStyle(IntroInk.dim)
+                .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
             CodeTiles(text: $code, length: 6, split: 3, dash: false, mark: codeMark, shake: shake, numeric: true,
@@ -431,7 +438,8 @@ struct AuthFlowView: View {
         .foregroundStyle(IntroInk.ink)
         .padding(.horizontal, 14).padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.07), in: .rect(cornerRadius: 12, style: .continuous))
+        .background(IntroInk.sunken, in: .rect(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(IntroInk.edge))
     }
 
     private var helpLink: some View {
@@ -714,9 +722,9 @@ private struct CodeTiles: View {
     private func tile(_ ch: Character?, index i: Int, current: Bool) -> some View {
         let ink: Color = mark == .good ? IntroInk.ok : mark == .bad ? IntroInk.bad : IntroInk.ink
         let fill: Color = mark == .good ? IntroInk.ok.opacity(0.14) : mark == .bad ? IntroInk.bad.opacity(0.12)
-            : Color.white.opacity(ch == nil ? 0.05 : 0.09)
+            : ch == nil ? IntroInk.sunken : IntroInk.raised
         let edge: Color = mark == .good ? IntroInk.ok : mark == .bad ? IntroInk.bad
-            : current ? IntroInk.blue : Color.white.opacity(ch == nil ? 0.10 : 0.18)
+            : current ? IntroInk.blue : ch == nil ? IntroInk.edge : Color.white.opacity(0.16)
         return ZStack {
             if let ch {
                 Text(String(ch))
@@ -971,37 +979,36 @@ struct DepartureBoard: View {
                 }
             }
             .padding(.horizontal, 4).padding(.bottom, 10)
-            HStack {
-                Text("TIME").frame(width: 82, alignment: .leading)
-                Text("DESTINATION")
-                Spacer()
+            HStack(spacing: 8) {
+                Text("TIME").frame(width: 78, alignment: .leading)
+                Text("DESTINATION").frame(maxWidth: .infinity, alignment: .leading)
                 Text("STATUS")
             }
             .font(.system(size: 10, weight: .semibold)).kerning(1.4)
             .foregroundStyle(Color(red: 0.498, green: 0.518, blue: 0.557))   // #7F848E
-            .padding(.horizontal, 4).padding(.bottom, 6)
+            .padding(.horizontal, 3).padding(.bottom, 6)
             ForEach(rows.indices, id: \.self) { i in
                 let r = rows[i]
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     HStack(spacing: 2) {
                         FlapWord(text: String(r.time.prefix(2)), length: 2)
                         Text(":").font(.system(size: 15, weight: .bold)).foregroundStyle(IntroInk.faint)
                         FlapWord(text: String(r.time.suffix(2)), length: 2)
                     }
-                    .frame(width: 82, alignment: .leading)
+                    .frame(width: 78, alignment: .leading)
                     VStack(alignment: .leading, spacing: 3) {
                         FlapWord(text: r.city, length: 9)
                         Text(r.flight).font(.system(size: 10, weight: .medium)).kerning(0.8)
                             .foregroundStyle(IntroInk.faint)
                     }
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     statusBadge(r)
                 }
-                .padding(.vertical, 6).padding(.horizontal, 4)
+                .padding(.vertical, 6).padding(.horizontal, 3)
                 .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1) }
             }
         }
-        .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 6)
+        .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 6)
         .frame(maxWidth: 400)
         .background(LinearGradient(colors: [Color(red: 0.090, green: 0.098, blue: 0.118), Color(red: 0.067, green: 0.075, blue: 0.094)],
                                    startPoint: .top, endPoint: .bottom), in: .rect(cornerRadius: 22))
@@ -1036,15 +1043,16 @@ struct DepartureBoard: View {
             : r.status == "BOARDING" ? Color(red: 0.44, green: 0.71, blue: 1) : gold
         return VStack(alignment: .trailing, spacing: 2) {
             Text(r.status == "CLEARED" ? "CLEARED" : r.status == "BOARDING" ? "BOARDING" : "STANDBY")
-                .font(.system(size: 11, weight: .bold)).kerning(1.1)
-                .padding(.horizontal, 8).padding(.vertical, 4)
+                .font(.system(size: 11, weight: .bold)).kerning(0.9)
+                .fixedSize()
+                .padding(.horizontal, 7).padding(.vertical, 4)
                 .foregroundStyle(color)
                 .background(color.opacity(0.13), in: .capsule)
             if r.status == "CLEARED" {
                 Text("Seat \(r.seat)").font(.system(size: 10, weight: .semibold)).foregroundStyle(color)
             }
         }
-        .frame(minWidth: 82, alignment: .trailing)
+        .frame(minWidth: 76, alignment: .trailing)
     }
 
     fileprivate static func firstRows() -> [BoardRow] {

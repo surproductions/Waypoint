@@ -16,6 +16,9 @@ enum IntroInk {
     static let deep = Color(red: 0.043, green: 0.047, blue: 0.059)    // #0B0C0F, the page in dark mode
     static let card = Color(red: 0.090, green: 0.098, blue: 0.118)    // #17191E
     static let raised = Color(red: 0.118, green: 0.129, blue: 0.157)  // #1E2128
+    /// Theme.sunken and Theme.line in dark mode: the app's grey tiles (quiet buttons, boxes) and their thin edge.
+    static let sunken = Color(red: 0.114, green: 0.122, blue: 0.145)  // #1D1F25
+    static let edge = Color(red: 0.141, green: 0.149, blue: 0.173)    // #24262C
     static let line = Color.white.opacity(0.08)
     static let ink = Color(red: 0.949, green: 0.953, blue: 0.961)     // #F2F3F5
     static let dim = Color(red: 0.627, green: 0.643, blue: 0.678)     // #A0A4AD
@@ -34,29 +37,25 @@ enum IntroInk {
 
 struct IntroPage {
     let kicker: String
-    /// The kicker's colour.
-    let tint: Color
-    /// The soft light behind the page.
-    let glow: Color
     let title: String
     let text: String
 }
 
 enum IntroPages {
     static let all: [IntroPage] = [
-        IntroPage(kicker: "FOR AIRLINE EMPLOYEES", tint: IntroInk.gold, glow: IntroInk.gold,
+        IntroPage(kicker: "FOR AIRLINE EMPLOYEES",
                   title: "Your seat is out there",
                   text: "Waypoint plans your standby day: the flight you want, the backups behind it, and live updates from the gate to the belt."),
-        IntroPage(kicker: "PLAN A, B AND C", tint: IntroInk.warn, glow: IntroInk.warn,
+        IntroPage(kicker: "PLAN A, B AND C",
                   title: "Always have a Plan B",
                   text: "Line up backups for the same day, each with a standby estimate. If plans change, swipe right on a backup to make it Plan A."),
-        IntroPage(kicker: "SHARED LOADS", tint: IntroInk.ok, glow: IntroInk.ok,
+        IntroPage(kicker: "SHARED LOADS",
                   title: "Ask the people who can see it",
                   text: "Can't check a flight yourself? Ask in Requests, and another member shares the open seats and standby list they see."),
-        IntroPage(kicker: "GATE TO BELT", tint: IntroInk.blue, glow: IntroInk.blue,
+        IntroPage(kicker: "GATE TO BELT",
                   title: "Know before the gate agent says it",
                   text: "Delays, gate changes and boarding on your Lock Screen, with an alert the moment something changes."),
-        IntroPage(kicker: "INVITATION ONLY", tint: IntroInk.dim, glow: IntroInk.action,
+        IntroPage(kicker: "INVITATION ONLY",
                   title: "Ready when you are",
                   text: "Got an invite code? Joining takes a minute. Already a member? Sign in with your email. No passwords."),
     ]
@@ -94,11 +93,18 @@ struct IntroTour: View {
     private let onMark: () -> Void
     private let onHelp: () -> Void
     @AppStorage("wp.introSeen") private var seen = false
+    /// The page the pager is first drawn on (the one it was opened on), kept so it doesn't change with each swipe.
+    @State private var startPage: Int
+    /// Whether the pager has been put on its first page yet (a box, so setting it doesn't redraw the tour).
+    @State private var placed = Placed()
+
+    private final class Placed { var done = false }
 
     init(position: Binding<Int?>, scroll: TourScroll, hadAccount: Bool, autoplay: Bool = false,
          onJoin: @escaping () -> Void, onSignIn: @escaping () -> Void,
          onMark: @escaping () -> Void, onHelp: @escaping () -> Void) {
         _position = position
+        _startPage = State(initialValue: min(max(position.wrappedValue ?? 0, 0), IntroPages.last))
         self.scroll = scroll
         self.hadAccount = hadAccount
         self.autoplay = autoplay
@@ -147,24 +153,39 @@ struct IntroTour: View {
     }
 
     private var pager: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 0) {
-                ForEach(IntroPages.all.indices, id: \.self) { i in
-                    IntroPageView(index: i, active: page == i, onMark: onMark)
-                        .containerRelativeFrame(.horizontal)
-                        .id(i)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(IntroPages.all.indices, id: \.self) { i in
+                        IntroPageView(index: i, active: page == i, onMark: onMark)
+                            .containerRelativeFrame(.horizontal)
+                            .id(i)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollIndicators(.hidden)
+            .scrollPosition(id: $position, anchor: .center)
+            // Opening on a later page (once the tour has been seen: the last one, Join or Sign in). The position alone
+            // didn't move a pager that wasn't laid out yet, so it showed the first page under the last page's buttons.
+            .defaultScrollAnchor(UnitPoint(x: CGFloat(startPage) / CGFloat(IntroPages.last), y: 0.5), for: .initialOffset)
+            .onScrollGeometryChange(for: TourGeometry.self) { g in
+                TourGeometry(x: g.contentOffset.x, width: g.containerSize.width)
+            } action: { _, g in
+                scroll.x = g.x
+                scroll.width = g.width
+                // If it still opened somewhere else: as soon as it has a size, move it to its page without a slide.
+                guard !placed.done, g.width > 0 else { return }
+                placed.done = true
+                let target = page
+                guard Int((g.x / g.width).rounded()) != target else { return }
+                DispatchQueue.main.async {
+                    var t = Transaction()
+                    t.disablesAnimations = true
+                    withTransaction(t) { proxy.scrollTo(target, anchor: .center) }
                 }
             }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.paging)
-        .scrollIndicators(.hidden)
-        .scrollPosition(id: $position, anchor: .center)
-        .onScrollGeometryChange(for: TourGeometry.self) { g in
-            TourGeometry(x: g.contentOffset.x, width: g.containerSize.width)
-        } action: { _, g in
-            scroll.x = g.x
-            scroll.width = g.width
         }
     }
 
@@ -220,7 +241,7 @@ private struct IntroPageView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(p.kicker)
                     .font(.caption.weight(.bold)).kerning(1.5)
-                    .foregroundStyle(p.tint)
+                    .foregroundStyle(IntroInk.faint)
                 Text(p.title)
                     .font(.title.weight(.bold))
                     .foregroundStyle(IntroInk.ink)
@@ -294,8 +315,8 @@ private struct PageDots: View {
 
 // MARK: - Backdrop
 
-/// Behind the tour and the sign-in steps: the board black, a soft light in the page's colour that follows the swipe,
-/// and a field of stars that drifts more slowly than the pages.
+/// Behind the tour and the sign-in steps: the board black, a soft white light that drifts across as the pages are
+/// swiped, and a field of stars that drifts more slowly than the pages.
 struct IntroBackdrop: View {
     private let scroll: TourScroll
 
@@ -317,15 +338,11 @@ private struct PageGlow: View {
     let scroll: TourScroll
 
     var body: some View {
-        let f = scroll.position
-        ZStack {
-            ForEach(IntroPages.all.indices, id: \.self) { i in
-                let c = IntroPages.all[i].glow
-                RadialGradient(colors: [c.opacity(0.22), c.opacity(0)],
-                               center: UnitPoint(x: 0.5, y: 0.27), startRadius: 0, endRadius: 380)
-                    .opacity(max(0, 1 - abs(f - Double(i))))
-            }
-        }
+        // From a little left of the middle on the first page to a little right of it on the last.
+        let last = Double(max(1, IntroPages.all.count - 1))
+        let t = min(1, max(0, scroll.position / last))
+        RadialGradient(colors: [Color.white.opacity(0.075), Color.white.opacity(0)],
+                       center: UnitPoint(x: 0.3 + 0.4 * t, y: 0.27), startRadius: 0, endRadius: 400)
     }
 }
 
@@ -373,8 +390,9 @@ private struct SeededRandom {
 
 // MARK: - Buttons
 
-/// The intro's buttons: primary = filled blue, secondary = a soft light tile, plain = words only. All 54 points tall,
-/// so swapping one kind for another never moves anything.
+/// The intro's buttons, shaped like the app's (WPButtonStyle): primary = filled blue, secondary = the app's grey tile
+/// with blue words, plain = words only. All 52 points tall (the website's main buttons), so swapping one kind for
+/// another never moves anything.
 struct IntroButtonStyle: ButtonStyle {
     enum Kind { case primary, secondary, plain }
     let kind: Kind
@@ -395,19 +413,19 @@ struct IntroButtonStyle: ButtonStyle {
         let shine: Bool
         @Environment(\.isEnabled) private var enabled
 
-        private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 14, style: .continuous) }
+        private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 12, style: .continuous) }
 
         var body: some View {
             configuration.label
                 .font(.headline)
                 .multilineTextAlignment(.center)
-                .foregroundStyle(kind == .primary ? Color.white : kind == .secondary ? IntroInk.ink : IntroInk.dim)
+                .foregroundStyle(kind == .primary ? Color.white : kind == .secondary ? IntroInk.blue : IntroInk.dim)
                 .padding(.horizontal, 16).padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 54)
+                .frame(maxWidth: .infinity, minHeight: 52)
                 .background {
                     switch kind {
                     case .primary: shape.fill(IntroInk.action)
-                    case .secondary: shape.fill(Color.white.opacity(0.10))
+                    case .secondary: shape.fill(IntroInk.sunken).overlay(shape.strokeBorder(IntroInk.edge))
                     case .plain: Color.clear
                     }
                 }
@@ -456,17 +474,18 @@ private struct ShineOnce: View {
 }
 
 extension View {
-    /// A text box on the dark intro: a soft light tint, 56 points tall, a blue edge while typing.
+    /// A text box on the dark intro, like the app's in dark mode: the grey tile with a thin edge, 52 points tall (as
+    /// tall as the buttons), a blue ring while typing.
     func introField(focused: Bool) -> some View {
         self
             .font(.body)
             .foregroundStyle(IntroInk.ink)
             .tint(IntroInk.blue)
             .padding(.horizontal, 16)
-            .frame(minHeight: 56)
-            .background(Color.white.opacity(0.07), in: .rect(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(focused ? IntroInk.blue : Color.white.opacity(0.08), lineWidth: focused ? 1.5 : 1))
+            .frame(minHeight: 52)
+            .background(IntroInk.sunken, in: .rect(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(focused ? IntroInk.blue : IntroInk.edge, lineWidth: focused ? 1.5 : 1))
             .animation(.easeOut(duration: 0.15), value: focused)
     }
 }
@@ -802,8 +821,8 @@ private struct LoadsStage: View {
                     .frame(width: 30, height: 30)
                     .background(IntroInk.raised, in: .circle)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("DL 88 · HKG → LAX").font(.system(size: 16, weight: .semibold)).foregroundStyle(IntroInk.ink)
-                    Text("Tomorrow · \(Clock.show("23:45"))").font(.system(size: 13)).foregroundStyle(IntroInk.dim)
+                    Text("DL 88").font(.system(size: 16, weight: .semibold)).foregroundStyle(IntroInk.ink)
+                    Text("HKG → LAX · Tomorrow · \(Clock.show("23:45"))").font(.system(size: 13)).foregroundStyle(IntroInk.dim)
                 }
                 Spacer(minLength: 4)
                 if step >= 4 {
@@ -828,9 +847,10 @@ private struct LoadsStage: View {
                     .frame(maxWidth: .infinity, minHeight: 36)
                     .background(IntroInk.action, in: .rect(cornerRadius: 10, style: .continuous))
                 Label("Flight", systemImage: "airplane")
-                    .foregroundStyle(IntroInk.ink)
+                    .foregroundStyle(IntroInk.blue)
                     .frame(maxWidth: .infinity, minHeight: 36)
-                    .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 10, style: .continuous))
+                    .background(IntroInk.sunken, in: .rect(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(IntroInk.edge))
             }
             .font(.system(size: 13, weight: .semibold))
             .padding(.top, 2)
@@ -891,10 +911,10 @@ private struct LiveStage: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            LinearGradient(colors: [Color(red: 0.13, green: 0.19, blue: 0.40), Color(red: 0.07, green: 0.10, blue: 0.22),
-                                    Color(red: 0.04, green: 0.05, blue: 0.08)],
+            LinearGradient(colors: [Color(red: 0.200, green: 0.212, blue: 0.239), Color(red: 0.102, green: 0.110, blue: 0.129),
+                                    IntroInk.deep],
                            startPoint: .top, endPoint: .bottom)
-            RadialGradient(colors: [IntroInk.blue.opacity(0.35), .clear], center: UnitPoint(x: 0.8, y: 0.05),
+            RadialGradient(colors: [Color.white.opacity(0.16), .clear], center: UnitPoint(x: 0.8, y: 0.05),
                            startRadius: 0, endRadius: 260)
             VStack(spacing: 0) {
                 Capsule().fill(.black).frame(width: 96, height: 28).padding(.top, 10)
