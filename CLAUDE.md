@@ -195,7 +195,7 @@ iPhone (often saved to the Home Screen).
   (.land-nav.over-hero, one IntersectionObserver on #top, no scroll listener). Flight screen: Check ticket price spans
   its card (.price-panel), the airline name sits under the flight number, sections inside a card are split by a thin
   line (.sub, was a 2px ink rule). Boards wrap the flight line between parts (DotLine: "DL100 · Boeing 737-900").
-  Close buttons (.pm-close) are grey. The dock's flight bar picks the longest wording that fits each line (useFitText:
+  Close buttons (.pm-close) are grey; the sign-in board is board black with neutral grey tiles, headings and lines (.board/.flap; the app's DepartureBoard the same; were navy). The dock's flight bar picks the longest wording that fits each line (useFitText:
   "Boarding now · Gate B10" → "Boarding · Gate B10" → "Boarding now"; "DL789 · ATL → LAX" → "DL789 · LAX") instead
   of cutting it with "…" when the bar sits beside the folded dock.
 - Older look (Nov 2026, based on a banking-app reference the user sent): every screen starts with a blue area
@@ -796,7 +796,8 @@ iPhone (often saved to the Home Screen).
   B?" → swipe right → B is Plan A), 3 shared loads (a request gets an answer, numbers count up), 4 Lock Screen (a Live
   Activity: boarding countdown, gate B12 → B14), 5 "Ready when you are" (arcs fly out from home; I have an invite code
   / Sign in, the other way round once wp.hadAccount). Each page's film plays once when shown (.film(active, times)),
-  resets when left and shows its last frame with Reduce Motion; nothing loops. wp.introSeen (last page reached or
+  resets when left and shows its last frame with Reduce Motion; nothing loops (the board moves 15 rows, 24 s, then
+  rests until the page is shown again). wp.introSeen (last page reached or
   signed in) opens on page 5 next time. Skip, and Help = SignInHelp (invitation only, no passwords, never logs in to
   the employee travel site, PublicHelpSection). Always dark (IntroInk = the board black and Theme's dark colours;
   filled buttons #2D5BE3 for white words), Dynamic Type capped at accessibility2 on the tour, each film scaled to fit

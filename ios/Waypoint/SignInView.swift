@@ -967,7 +967,7 @@ struct DepartureBoard: View {
                         Text(String(format: "%02d", c.minute ?? 0))
                     }
                     .font(.system(size: 15, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(Color(red: 0.91, green: 0.93, blue: 0.98))
+                    .foregroundStyle(IntroInk.ink)
                 }
             }
             .padding(.horizontal, 4).padding(.bottom, 10)
@@ -978,27 +978,27 @@ struct DepartureBoard: View {
                 Text("STATUS")
             }
             .font(.system(size: 10, weight: .semibold)).kerning(1.4)
-            .foregroundStyle(Color(red: 0.44, green: 0.50, blue: 0.63))
+            .foregroundStyle(Color(red: 0.498, green: 0.518, blue: 0.557))   // #7F848E
             .padding(.horizontal, 4).padding(.bottom, 6)
             ForEach(rows.indices, id: \.self) { i in
                 let r = rows[i]
                 HStack(spacing: 10) {
                     HStack(spacing: 2) {
                         FlapWord(text: String(r.time.prefix(2)), length: 2)
-                        Text(":").font(.system(size: 15, weight: .bold)).foregroundStyle(Color(red: 0.56, green: 0.60, blue: 0.70))
+                        Text(":").font(.system(size: 15, weight: .bold)).foregroundStyle(IntroInk.faint)
                         FlapWord(text: String(r.time.suffix(2)), length: 2)
                     }
                     .frame(width: 82, alignment: .leading)
                     VStack(alignment: .leading, spacing: 3) {
                         FlapWord(text: r.city, length: 9)
                         Text(r.flight).font(.system(size: 10, weight: .medium)).kerning(0.8)
-                            .foregroundStyle(Color(red: 0.49, green: 0.55, blue: 0.67))
+                            .foregroundStyle(IntroInk.faint)
                     }
                     Spacer(minLength: 0)
                     statusBadge(r)
                 }
                 .padding(.vertical, 6).padding(.horizontal, 4)
-                .overlay(alignment: .top) { Rectangle().fill(Color(red: 0.47, green: 0.63, blue: 0.9).opacity(0.09)).frame(height: 1) }
+                .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1) }
             }
         }
         .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 6)
@@ -1010,9 +1010,11 @@ struct DepartureBoard: View {
         .accessibilityHidden(true)
         .task(id: running) {
             guard running, !still else { return }
-            // Every 1.6 s move one row along: STANDBY → BOARDING → CLEARED → a new flight.
-            while !Task.isCancelled {
+            // Every 1.6 s move one row along: STANDBY → BOARDING → CLEARED → a new flight. 15 steps (24 s: each row
+            // goes round once), then the board rests, so nothing moves on and on; coming back to the page plays it again.
+            for _ in 0..<15 {
                 try? await Task.sleep(for: .milliseconds(1600))
+                guard !Task.isCancelled else { return }
                 let i = step % rows.count
                 step += 1
                 var r = rows[i]
@@ -1079,13 +1081,14 @@ private struct FlapTile: View {
 
     var body: some View {
         ZStack {
+            // Neutral grey halves on the board black (the website's .flap; they were navy).
             VStack(spacing: 0) {
-                Color(red: 0.10, green: 0.137, blue: 0.26)
-                Color(red: 0.078, green: 0.11, blue: 0.21)
+                Color(red: 0.153, green: 0.165, blue: 0.192)   // #272A31
+                Color(red: 0.125, green: 0.137, blue: 0.161)   // #202329
             }
             Text(String(shown))
                 .font(.system(size: 15, weight: .bold, design: .monospaced))
-                .foregroundStyle(Color(red: 0.96, green: 0.97, blue: 0.99))
+                .foregroundStyle(Color(red: 0.957, green: 0.961, blue: 0.969))   // #F4F5F7
                 .id(flips)
                 .transition(.asymmetric(insertion: .modifier(active: FlipIn(angle: 80), identity: FlipIn(angle: 0)), removal: .identity))
             Rectangle().fill(.black.opacity(0.55)).frame(height: 1)
