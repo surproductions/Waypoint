@@ -778,7 +778,10 @@ iPhone (often saved to the Home Screen).
   Debug simulator build, then each -wpShot screen on an iPhone 17-class simulator and an iPhone SE, plus a video of the
   tour; [intel] in the message uses the Intel Mac); the pictures go to the prerelease ios-shots (iPhone-17-Pro-tour1.png
   …) and the run's artifact. ios.yml skips [shots] pushes, so finish with a commit without it to build the .ipa. Each
-  macOS run costs about $1 of GitHub time.
+  macOS run costs about $1 of GitHub time. `gh release download` is refused here (it uses GraphQL): list the files
+  with gh api repos/surproductions/Waypoint/releases/tags/ios-shots (assets[].id, .name) and fetch each with
+  gh api -H "Accept: application/octet-stream" repos/surproductions/Waypoint/releases/assets/<id>. The tour video
+  (-wpShot auto) shows every page; the stills of tour1…tour4 check that the pager opens on the page it was given.
 - App splash (Dec 2026, the user asked for one; Splash.swift): iPhone's own launch screen (project.yml UILaunchScreen:
   colour SplashBackground #111318 in both modes, picture LaunchMark = the chart star, 84 pt @1x/2x/3x PNGs made from
   the website splash's SVG, centred in the full screen) and then SplashCurtain (UIViewRepresentable → SplashView, over

@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 env:
   SHOTS: tour0 tour1 tour2 tour3 tour4 join join-typing join-ok join-bad join-name join-email join-code signin cleared
-  SMALL_SHOTS: tour0 tour1 tour3 join-ok cleared
+  SMALL_SHOTS: tour0 tour1 tour3 tour4 join-ok signin cleared
 jobs:
   shots:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[shots]')
