@@ -88,16 +88,37 @@ final class AppState: ObservableObject {
             return
         }
         #endif
+        // Open on the account last signed in at once (Dec 2026): with no signal (on a plane) or while the free server
+        // wakes up, waiting for the check below put the intro and Sign in on screen instead of Home. The check still
+        // runs: a session that has ended signs out then.
+        if case .loading = phase, let saved = Self.remembered { signedIn(saved) }
         do {
             let me: Me = try await API.shared.get("api/auth/me")
-            if let u = me.user { signedIn(u) } else { phase = .signedOut }
+            if let u = me.user {
+                if user != u { signedIn(u) }
+            } else if case .signedIn = phase {
+                await endLocally()
+            } else {
+                phase = .signedOut
+            }
         } catch {
             // Offline: keep whoever was signed in rather than throwing them out.
             if case .loading = phase { phase = .signedOut }
         }
     }
 
+    /// The account last signed in on this iPhone (id, email, name), like the website's wp.me. Gone on sign-out.
+    private static let meKey = "wp.me"
+    private static var remembered: User? {
+        UserDefaults.standard.data(forKey: meKey).flatMap { try? JSONDecoder().decode(User.self, from: $0) }
+    }
+    private static func remember(_ u: User?) {
+        if let u, let data = try? JSONEncoder().encode(u) { UserDefaults.standard.set(data, forKey: meKey) }
+        else { UserDefaults.standard.removeObject(forKey: meKey) }
+    }
+
     func signedIn(_ u: User) {
+        Self.remember(u)
         phase = .signedIn(u)
         webReload += 1
         // After signing out, the intro opens on its last page with Sign in first.
@@ -129,6 +150,13 @@ final class AppState: ObservableObject {
         let _: Empty? = try? await API.shared.send("api/auth/signout")
         for c in HTTPCookieStorage.shared.cookies(for: Config.server) ?? [] { HTTPCookieStorage.shared.deleteCookie(c) }
         await WebCookies.clear()
+        await endLocally()
+    }
+
+    /// Signed out here: by the person, or because the server says the session has ended (revoked, expired).
+    private func endLocally() async {
+        Self.remember(nil)
+        HomeCache.clear()
         WatchLink.shared.push(signedIn: false, name: nil)
         await LiveActivities.shared.endAll()
         FlownMemory.forget()

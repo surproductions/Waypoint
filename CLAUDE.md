@@ -1138,6 +1138,27 @@ iPhone (often saved to the Home Screen).
   skips null subscriptions, Apple push goes out from the bell). Website-only settings are hidden when
   IN_APP: Add to Home Screen, Phone alerts (replaced by a pointer to the app's Notifications), Face ID
   (passkeys don't work in the app's web view).
+- App with no signal (Dec 2026, third debugging round): AppState remembers the signed-in account (UserDefaults wp.me,
+  JSON { id, email, name }, like the website's wp.me) and opens on it at once, then checks /api/auth/me; { user: null }
+  ends it here (endLocally: wp.me, HomeCache, the watch, Live Activities, FlownMemory), a failed check keeps it, and
+  the same user again doesn't run signedIn's work twice. Before, a launch with no signal or a sleeping server showed
+  the intro and Sign in. HomeCache (HomeView.swift) keeps the last GET /api/sync reply per account in Application
+  Support/home-cache (file protection until first unlock): Home shows it first, then the server's copy; deleted on
+  sign-out. "No connection right now. These are your trips as last saved on this iPhone." only when the server wasn't
+  reached (APIError status 0; a reply the app can't read is status 200). Other fixes that round: the Departures board
+  grouped "day|HH" with a split that dropped empty parts and could crash (now omittingEmptySubsequences: false, and an
+  empty date counts as missing, like the website's ||); dragging or swiping a trip option checks the row is still
+  where it was (a sync landing mid-gesture moved the wrong one); Requests and My map pull down for the plane
+  (.pullToRefresh) like Home (sheets, the bell and pushed pages keep .refreshable; Routes → Shared loads has no pull:
+  PullToRefresh changes structure when its action is nil, so turning it on per mode would rebuild the whole page and
+  the switch mid-slide, and the list re-reads the feed each time that mode opens); Requests → Ask uses the usual
+  airline. Server: /api/companions/notify and the admin's "Who can join" lists accept only real lists (a string `to`
+  crashed it with a 500); wrap() answers a slip in the code itself (TypeError, ReferenceError, RangeError,
+  SyntaxError) with "Something went wrong on Waypoint's side. Try again in a moment." instead of the program's own
+  words, and logs a deliberate 5xx HttpError ("not set up") as one line (method, path, message), not a stack trace.
+  Website: Routes and Settings name no data services to people (the timetable, not AirLabs; the AeroDataBox line,
+  the schedule check's reason and request counts are for the admin only); "Time corrected from the airline's
+  schedule (was 7:25 AM)"; "Couldn't check N connecting airports, so some trips may be missing."
 - Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
   inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or
   production); alerts.run calls updateActivities (la:all; liveActivityState in server.js from the cached

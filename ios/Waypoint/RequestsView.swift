@@ -74,7 +74,8 @@ struct RequestsView: View {
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
                 }
             }
-            .refreshable { await load() }
+            // Pull down for the plane, like Home (not the system spinner).
+            .pullToRefresh { await load() }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
             .task {
@@ -224,7 +225,8 @@ private struct AskSheet: View {
     let done: () async -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var byRoute = false
-    @State private var airline = "DL"
+    /// The usual airline (Settings), like the website's form; Delta when none is set.
+    @State private var airline = UserDefaults.standard.string(forKey: "wp.homeAirline").flatMap { $0.count == 2 ? $0 : nil } ?? "DL"
     @State private var number = ""
     @State private var from = ""
     @State private var to = ""

@@ -81,7 +81,8 @@ struct MyMapView: View {
             .toolbar(.hidden, for: .navigationBar)
             .keyboardDone()
             .task { await load() }
-            .refreshable { await load() }
+            // Pull down for the plane, like Home (not the system spinner).
+            .pullToRefresh { await load() }
             .onChange(of: homeCode) { _, _ in Task { await loadHome() } }
             .navigationDestination(item: $mapPage) { page in
                 switch page {

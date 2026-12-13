@@ -65,6 +65,13 @@ final class API {
         return try await run(req)
     }
 
+    /// The reply's bytes, for callers that keep a copy on the phone (Home's trips, HomeCache).
+    func getData(_ path: String, _ query: [String: String] = [:]) async throws -> Data {
+        var req = URLRequest(url: url(path, query))
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        return try await data(for: req)
+    }
+
     /// Raw JSON (for lists the app changes without knowing every field, like trips on Home).
     func json(_ path: String, _ query: [String: String] = [:]) async throws -> Any {
         var req = URLRequest(url: url(path, query))

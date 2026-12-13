@@ -56,7 +56,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.210';
+const VERSION = '2026-10-03.211';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -134,11 +134,15 @@ class HttpError extends Error {
   }
 }
 
+// A slip in the code itself (not a message written for people): its wording means nothing to someone on a phone.
+const isBug = err => err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError || err instanceof SyntaxError;
 const wrap = fn => (req, res) =>
   fn(req, res).catch(err => {
     const status = err.status || 500;
-    if (status >= 500) console.error(err);
-    res.status(status).json({ error: err.message || 'The server hit an unexpected error.' });
+    // A deliberate "not set up" / "service down" answer needs one line in the log; anything else the whole trace.
+    if (status >= 500) console.error(err instanceof HttpError ? `${req.method} ${req.path}: ${err.message}` : err);
+    const plain = !isBug(err) && err.message;
+    res.status(status).json({ error: plain || "Something went wrong on Waypoint's side. Try again in a moment." });
   });
 
 app.get('/api/auth/me', (req, res) => res.json({
@@ -1365,7 +1369,9 @@ app.post('/api/companions/notify', wrap(async (req, res) => {
   companionLimit(me.id);
   const what = req.body?.what === 'missed' ? 'missed' : 'on';
   const flight = String(req.body?.flight || '').slice(0, 8);
-  const ids = await accounts.activeIds([...new Set((req.body?.to || []).map(String))].filter(id => id !== me.id).slice(0, 10));
+  // `to` must be a list of account ids; anything else (a string, an object) used to crash this with a server error.
+  const to = Array.isArray(req.body?.to) ? req.body.to : [];
+  const ids = await accounts.activeIds([...new Set(to.map(String))].filter(id => id !== me.id).slice(0, 10));
   const title = what === 'on' ? `${me.name} got on ${flight}` : `${me.name} didn't get on ${flight}`;
   const body = what === 'on' ? 'They cleared the standby list.' : 'They are looking at the next options.';
   await Promise.all(ids.map(id => inbox.add(id, { title, body, url: '/?tab=plan' }, 'trip')));

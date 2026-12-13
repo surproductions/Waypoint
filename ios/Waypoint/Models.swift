@@ -26,7 +26,7 @@ struct Lossy<T: Decodable>: Decodable {
 
 // MARK: - Account
 
-struct User: Decodable, Equatable {
+struct User: Codable, Equatable {
     let id: String
     let email: String?
     let name: String?

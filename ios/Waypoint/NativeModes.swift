@@ -265,7 +265,10 @@ struct BoardView: View {
 
     private func timeOf(_ f: BoardFlight) -> String { arriving ? f.arrTime : f.depTime }
     private func otherOf(_ f: BoardFlight) -> String { arriving ? f.dep : f.arr }
-    private func dayOf(_ f: BoardFlight, _ d: String) -> String { (arriving ? f.arrDate : f.depDate) ?? d }
+    private func dayOf(_ f: BoardFlight, _ d: String) -> String {
+        let v = (arriving ? f.arrDate : f.depDate) ?? ""
+        return v.isEmpty ? d : v
+    }
     private func isPast(_ f: BoardFlight) -> Bool {
         guard let abs = arriving ? f.arrAbs : f.depAbs else { return false }
         let t = abs + (f.live?.delayed ?? 0) * 60000
@@ -359,9 +362,13 @@ struct BoardView: View {
             }
         }
         let groups = Dictionary(grouping: byDest && !arriving ? [] : shown) { "\(dayOf($0, q.date))|\(timeOf($0).prefix(2))" }
-        ForEach(groups.keys.sorted(), id: \.self) { k in
-            let parts = k.split(separator: "|").map(String.init)
-            Text((parts[0] != q.date ? Day.pretty(parts[0]) + " " : "") + Clock.show("\(parts[1]):00"))
+        // Flights with no time go last.
+        ForEach(groups.keys.sorted { a, b in a.hasSuffix("|") != b.hasSuffix("|") ? !a.hasSuffix("|") : a < b }, id: \.self) { k in
+            // "day|HH". A flight the board gives no time for has an empty hour: keep the empty parts (a plain split
+            // dropped them and reading the hour crashed), and head its group "Time not given".
+            let parts = k.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            let day = parts.first ?? q.date, hour = parts.count > 1 ? parts[1] : ""
+            Text((day != q.date ? Day.pretty(day) + " " : "") + (hour.count == 2 ? Clock.show("\(hour):00") : "Time not given"))
                 .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4).padding(.top, 6)
             ForEach(groups[k] ?? [], id: \.self) { f in
                 Button {

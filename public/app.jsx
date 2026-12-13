@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.210';
+const APP_VERSION = '2026-10-03.211';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -678,7 +678,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
       {odds && it.legs.length > 1 && <OddsTag odds={odds.legs[i]} compact />}
       {(() => { const a = latestAnswer(loadsFor(feed, toSeg(l))); return a ? <ChanceBadge a={a} compact /> : null; })()}
       {l.verified === 'corrected' && (
-        <span className="warn-text">Time corrected from airline schedule (AirLabs had {l.airlabsDep})</span>
+        <span className="warn-text">Time corrected from the airline's schedule (was {tm(l.airlabsDep)})</span>
       )}
       {l.verified === 'match' && <span className="ok-text">On airline schedule</span>}
       {l.updated && !l.verified && Date.now() - Date.parse(l.updated) > 30 * 86400000 && (
@@ -834,12 +834,15 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
         <p className="meta-line warn-text">{data.uncheckedNote}</p>
       )}
       {data.verify?.error && (
-        <p className="meta-line warn-text">{data.uncheckedNote || `Couldn't check the airline's schedule: ${data.verify.error}`}</p>
+        <p className="meta-line warn-text">
+          {data.uncheckedNote || "Couldn't check the airline's schedule for this date right now."}
+          {window.__wpAdmin && !data.uncheckedNote ? ` (${data.verify.error})` : ''}
+        </p>
       )}
       {data.staleSkipped > 0 && (
         <p className="meta-line">
-          Hid {data.staleSkipped} flight{data.staleSkipped === 1 ? '' : 's'} whose schedule AirLabs hasn't updated
-          in {query.maxAgeDays}+ days. These are often retimed or discontinued. Change this in Settings.
+          Hid {data.staleSkipped} flight{data.staleSkipped === 1 ? '' : 's'} whose timetable hasn't been updated
+          in {query.maxAgeDays}+ days. These often change times or stop flying. Change this in Settings.
         </p>
       )}
       {data.source === 'google' ? (
@@ -847,7 +850,9 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
           {data.warnings?.[0]}{data.googleLink && <> <a href={data.googleLink} target="_blank" rel="noopener">Open in Google Flights</a></>}
         </p>
       ) : data.warnings?.length > 0 && (
-        <p className="meta-line warn-text">{data.warnings.length} connecting airport lookup(s) failed and were skipped.</p>
+        <p className="meta-line warn-text">
+          Couldn't check {data.warnings.length} connecting airport{data.warnings.length === 1 ? '' : 's'}, so some trips may be missing.
+        </p>
       )}
       {list.length === 0 ? (
         <div className="empty">
@@ -1334,7 +1339,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
     } else setState({
       status: 'loading',
       message: maxStops >= 2
-        ? 'Searching connections. Multi-stop searches can take up to a minute the first time; repeats come from cache.'
+        ? 'Searching connections. Multi-stop searches can take up to a minute the first time; repeats are quicker.'
         : 'Searching routes…',
     });
     try {
@@ -1723,7 +1728,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
           </label>
         </div>
         <p className="hint">
-          {settings.hasAdb
+          {settings.hasAdb && window.__wpAdmin
             ? 'Times are local to the airport. Each 12 hours of the window uses one AeroDataBox request.'
             : 'Times are local to the airport.'}
         </p>
@@ -2207,7 +2212,7 @@ function ScheduleCheck({ e }) {
     return (
       <div className="error" role="alert">
         Airline schedule for this date: departs {tm(a.schedDep)}, arrives {tm(a.schedArr) || '?'}.
-        AirLabs shows {ours}, which is out of date.
+        Waypoint's timetable shows {tm(ours)}, which is out of date.
       </div>
     );
   }
@@ -4539,10 +4544,14 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
           {d.adbCheck?.found === false && (
             <div className="error" role="alert">
               The airline's schedule has no {d.flight} on {fmtDay(d.date)}. It probably doesn't operate that day,
-              and AirLabs' schedule is out of date.
+              and Waypoint's timetable is out of date.
             </div>
           )}
-          {d.adbCheck?.error && <p className="meta-line">Couldn't check the airline's schedule: {d.adbCheck.error}</p>}
+          {d.adbCheck?.error && (
+            <p className="meta-line">
+              Couldn't check the airline's schedule for this date right now.{window.__wpAdmin ? ` (${d.adbCheck.error})` : ''}
+            </p>
+          )}
           {d.legs.map((e, i) => <LegDetail key={i} e={e} flight={d.flight} checked={d.adbCheck?.found === true} settings={settings} />)}
           {d.runDays?.length > 0 && d.legs.length > 0 && (
             <p className="meta-line">Scheduled on: {d.runDays.map(x => x[0].toUpperCase() + x.slice(1)).join(', ')}</p>
@@ -9635,7 +9644,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
         </div>
         <div className="row single">
           <NumberField label="Hide schedules not updated in (days)" min={0} max={3650} value={settings.maxAgeDays}
-            hint="AirLabs schedules that haven't been refreshed recently are often flights the airline has retimed or dropped. 0 shows everything."
+            hint="Timetables that haven't been refreshed recently are often flights the airline has retimed or dropped. 0 shows everything."
             onChange={v => update({ maxAgeDays: v })} />
         </div>
         <label className="check">
@@ -9646,13 +9655,14 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
         <label className="check">
           <input type="checkbox" checked={settings.verifyRoutes}
             onChange={e => update({ verifyRoutes: e.target.checked })} />
-          Check route results against the airline's schedule (uses your AeroDataBox key, about 2 requests per new airport and date)
+          {admin ? "Check route results against the airline's schedule (uses the AeroDataBox key, about 2 requests per new airport and date)"
+            : "Check route results against the airline's schedule for that date"}
         </label>
         <div className="row single">
           <NumberField label="Max total trip (hours)" min={1} max={48} value={settings.maxHours}
             onChange={v => update({ maxHours: v })} />
           <NumberField label="Connecting airports to check" min={2} max={40} value={settings.breadth}
-            hint="For 2+ stops. Higher finds more options but uses more API requests."
+            hint="For 2+ stops. Higher finds more options but takes longer and uses more of the month's flight data."
             onChange={v => update({ breadth: v })} />
         </div>
       </section>

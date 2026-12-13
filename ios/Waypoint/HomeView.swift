@@ -773,8 +773,21 @@ struct HomeView: View {
     /// Runs each time Home appears. Only a real change is written back (Dec 2026, the user's screen recording): the
     /// same trips assigned again redrew all of Home just as the tab came back, a visible hitch.
     private func load() async {
+        // The trips last seen on this iPhone first (HomeCache), so Home opens with them at once, and still has them
+        // with no signal (on a plane); the server's copy replaces them a moment later.
+        if plans.isEmpty, let uid = app.user?.id, let data = HomeCache.load(for: uid),
+           let r = try? JSONDecoder().decode(SyncReply.self, from: data), !r.plans.isEmpty {
+            plans = r.plans
+            markLoaded()
+        }
         do {
-            let r: SyncReply = try await API.shared.get("api/sync", ["have": ""])
+            let data = try await API.shared.getData("api/sync", ["have": ""])
+            let r: SyncReply
+            do { r = try JSONDecoder().decode(SyncReply.self, from: data) } catch {
+                // A reply did come (status 200), so this isn't the "no connection" case below.
+                throw APIError(message: "Waypoint sent something the app didn't understand. Try again, or update the app.", status: 200)
+            }
+            if let uid = app.user?.id { HomeCache.save(data, for: uid) }
             let next = r.plans
             // Animated, so a removed trip or option closes up instead of vanishing.
             if next != plans { withAnimation(.wpSpring) { plans = next } }
@@ -783,7 +796,11 @@ struct HomeView: View {
             await loadWeather()
             Task { await TripAlerts.sync(upcoming) }
         } catch {
-            let e = error.localizedDescription
+            // No connection with trips on screen (kept on the phone): say they may be out of date. A reply from the
+            // server (status set) keeps its own words.
+            let offline = ((error as? APIError)?.status ?? 0) == 0
+            let e = !plans.isEmpty && offline ? "No connection right now. These are your trips as last saved on this iPhone."
+                : error.localizedDescription
             if self.error != e { self.error = e }
         }
         markLoaded()
@@ -1265,7 +1282,7 @@ private struct TripSection: View {
         Task {
             try? await Task.sleep(for: .milliseconds(320))
             var ids = rowItems.map(\.id)
-            guard ids.indices.contains(r.shown) else { drag = nil; return }
+            guard ids.indices.contains(r.shown), ids[r.shown] == r.id else { drag = nil; return }
             ids.remove(at: r.shown)
             ids.insert(r.id, at: max(0, min(j, ids.count)))
             var t = Transaction(); t.disablesAnimations = true
@@ -1277,8 +1294,9 @@ private struct TripSection: View {
 
     /// Swipe right on a backup: it becomes Plan A and the others move down one (the letters flip over).
     private func promote(_ r: RowItem) {
-        guard r.shown > 0 else { return }
         var ids = rowItems.map(\.id)
+        // The list may have changed under the finger (a sync landed): only a row that's still there moves.
+        guard r.shown > 0, ids.indices.contains(r.shown), ids[r.shown] == r.id else { return }
         ids.remove(at: r.shown)
         ids.insert(r.id, at: 0)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -1852,5 +1870,35 @@ struct TripHeading: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(from) to \(to)")
+    }
+}
+
+/// The last trips Home got from the server (GET /api/sync), kept on this iPhone: Home opens with them at once and still
+/// shows them with no signal, like the website's copy in the browser. One file per account in Application Support,
+/// all deleted on sign-out (AppState.endLocally), so the next person on this phone never sees them.
+enum HomeCache {
+    private static var dir: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("home-cache", isDirectory: true)
+    }
+
+    private static func file(_ uid: String) -> URL? {
+        let safe = uid.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+        guard !safe.isEmpty else { return nil }
+        return dir?.appendingPathComponent("plans-\(safe).json")
+    }
+
+    static func save(_ data: Data, for uid: String) {
+        guard let dir = dir, let url = file(uid) else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    static func load(for uid: String) -> Data? {
+        file(uid).flatMap { try? Data(contentsOf: $0) }
+    }
+
+    static func clear() {
+        if let dir = dir { try? FileManager.default.removeItem(at: dir) }
     }
 }
