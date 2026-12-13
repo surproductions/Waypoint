@@ -20,6 +20,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
+    # A push whose commit message says [shots] only takes simulator pictures (ios-shots.yml), no .ipa.
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[shots]')
     # Pushes use an Apple-chip Mac. When GitHub has none free (the job fails with "not acquired by Runner …
     # capacity constraints"), run this workflow by hand with runner macos-26-intel: an Intel Mac with the same
     # macOS 26 and Xcode 26, which still builds the app for iPhones.

@@ -1,0 +1,121 @@
+# Pictures of the iPhone app's intro and sign-in screens from an iPhone simulator, to check the design without a phone.
+# Runs on a push whose commit message has [shots] in it (ios.yml then skips its .ipa build for that push), or by hand.
+# The app is built for the simulator in Debug and launched with -wpShot <name> (SignInView.shot in the app), which opens
+# a given screen with made-up details; nothing is sent to Waypoint's server. The pictures and a short video of the tour
+# go to the "ios-shots" pre-release (replaced each run). Costs about as much GitHub Mac time as an .ipa build.
+name: iOS screenshots
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/ios-shots.yml']
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Which Mac (macos-26-intel when GitHub has no Apple-chip Mac free)
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
+      shots:
+        description: Screens to take (-wpShot names, space-separated)
+        default: ''
+permissions:
+  contents: write
+concurrency:
+  group: ios-shots-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SHOTS: tour0 tour1 tour2 tour3 tour4 join join-typing join-ok join-bad join-name join-email join-code signin cleared
+  SMALL_SHOTS: tour0 tour1 tour3 join-ok cleared
+jobs:
+  shots:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[shots]')
+    # [intel] in the commit message: an Intel Mac, for when GitHub has no Apple-chip Mac free.
+    runs-on: ${{ inputs.runner || (contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel') || 'macos-26' }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Apple Watch build tools (downloaded only if this Mac doesn't have them)
+        run: xcodebuild -showsdks | grep -qi watchsimulator || sudo xcodebuild -downloadPlatform watchOS
+      - name: Make the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Pick the simulators
+        run: |
+          xcrun simctl list runtimes
+          python3 - <<'EOF' >> "$GITHUB_ENV"
+          import json, subprocess
+          d = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))['devices']
+          phones = [x for rt, l in d.items() if 'iOS' in rt for x in l if x['name'].startswith('iPhone')]
+          pick = lambda names: next((x for n in names for x in phones if x['name'] == n), None)
+          big = pick(['iPhone 17 Pro', 'iPhone 16 Pro', 'iPhone 17']) or phones[-1]
+          print('UDID=' + big['udid'])
+          print('DEVICE=' + big['name'].replace(' ', '-'))
+          rts = [rt for rt in d if 'iOS' in rt]
+          print('RUNTIME=' + sorted(rts)[-1])
+          EOF
+          cat "$GITHUB_ENV"
+      - name: Build for the simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project Waypoint.xcodeproj -scheme Waypoint -configuration Debug \
+            -destination "id=$UDID" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || true
+          grep -E "error:|BUILD" build.log || true
+          grep -q "BUILD SUCCEEDED" build.log
+      - name: Show errors
+        if: failure()
+        working-directory: ios
+        run: grep -E "error:" -A3 ios/build.log build.log 2>/dev/null | head -150 || true
+      - name: Take the pictures
+        run: |
+          APP=ios/build/Build/Products/Debug-iphonesimulator/Waypoint.app
+          test -d "$APP"
+          LIST="${{ inputs.shots }}"
+          [ -n "$LIST" ] || LIST="$SHOTS"
+          mkdir -p shots
+          shoot() { # device-udid prefix names...
+            local U=$1 P=$2; shift 2
+            xcrun simctl boot "$U" || true
+            xcrun simctl bootstatus "$U" -b
+            xcrun simctl status_bar "$U" override --time 9:41 --dataNetwork wifi --wifiBars 3 --cellularBars 4 --batteryState charged --batteryLevel 100 || true
+            xcrun simctl install "$U" "$APP"
+            for s in "$@"; do
+              xcrun simctl launch --terminate-running-process "$U" app.waypoint.standby -wpShot "$s"
+              sleep 9
+              xcrun simctl io "$U" screenshot "shots/$P-$s.png"
+            done
+          }
+          shoot "$UDID" "$DEVICE" $LIST
+          # The whole tour as a video (one page every 6 seconds).
+          xcrun simctl io "$UDID" recordVideo --codec h264 --force "shots/$DEVICE-tour.mp4" &
+          REC=$!
+          sleep 2
+          xcrun simctl launch --terminate-running-process "$UDID" app.waypoint.standby -wpShot auto
+          sleep 34
+          kill -INT $REC
+          wait $REC || true
+          xcrun simctl shutdown "$UDID" || true
+          # A small iPhone too (iPhone SE size), if this Mac can make one.
+          SMALL=$(xcrun simctl create "Small iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$RUNTIME" 2>/dev/null || true)
+          if [ -n "$SMALL" ]; then shoot "$SMALL" iPhone-SE $SMALL_SHOTS; else echo "No small iPhone on this Mac"; fi
+          ls -lh shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-shots
+          path: shots
+          retention-days: 14
+      - name: Publish the pictures as a release download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ios-shots --yes --cleanup-tag || true
+          gh release create ios-shots shots/* --target "$GITHUB_SHA" --prerelease \
+            --title "iPhone app screenshots (${GITHUB_REF_NAME})" \
+            --notes "Simulator pictures of the intro and sign-in screens from $GITHUB_SHA."

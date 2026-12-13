@@ -81,6 +81,13 @@ final class AppState: ObservableObject {
     var user: User? { if case .signedIn(let u) = phase { return u } else { return nil } }
 
     func check() async {
+        #if DEBUG
+        // Simulator screenshots of the intro (-wpShot <name>, .github/workflows/ios-shots.yml): always signed out.
+        if UserDefaults.standard.string(forKey: "wpShot") != nil {
+            phase = .signedOut
+            return
+        }
+        #endif
         do {
             let me: Me = try await API.shared.get("api/auth/me")
             if let u = me.user { signedIn(u) } else { phase = .signedOut }
@@ -93,6 +100,8 @@ final class AppState: ObservableObject {
     func signedIn(_ u: User) {
         phase = .signedIn(u)
         webReload += 1
+        // After signing out, the intro opens on its last page with Sign in first.
+        if !UserDefaults.standard.bool(forKey: "wp.hadAccount") { UserDefaults.standard.set(true, forKey: "wp.hadAccount") }
         // Already allowed: register this phone. Not asked yet: MainView shows NotificationPrompt once.
         Task { await Notifications.shared.registerIfAllowed() }
         // Time format saved on the account (set on the website or another device).

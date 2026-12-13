@@ -1,216 +1,929 @@
 import SwiftUI
 
-/// Same sign-in and look as the website: the Waypoint mark, a split-flap departures board where rows go
-/// STANDBY → BOARDING → CLEARED, "Your seat is out there.", then a sheet: personal email → (invite code
-/// for new people) → 6-digit code. Tap the mark 7 times for the admin password.
+/// Signed out: the intro tour (Intro.swift), and from it Join with an invite code or Sign in (Dec 2026). Joining goes
+/// invite code → name → personal email → 6-digit code, ending on a "You're cleared" boarding pass; signing in is email →
+/// code. The invite code is checked on its own first (POST /api/auth/invite, nothing used up), so a wrong one is
+/// caught before any email is sent. Tap the Waypoint mark 7 times within 4 seconds for the admin password.
 struct SignInView: View {
-    @EnvironmentObject private var app: AppState
-
-    enum Step { case email, invite, code, admin }
-    @State private var step: Step = .email
-    @AppStorage("wp.email") private var email = ""
-    @State private var invite = ""
-    @State private var code = ""
-    @State private var name = ""
-    @State private var needsName = false
-    @State private var password = ""
-    @State private var busy = false
-    @State private var message: String?
-    @State private var taps: [Date] = []
-    @State private var showAbout = false
+    @AppStorage("wp.hadAccount") private var hadAccount = false
+    @State private var position: Int?
+    @State private var scroll: TourScroll
+    @State private var flow: AuthFlowView.Start?
+    @State private var preset: AuthFlowView.Preset?
+    @State private var autoplay = false
     @State private var showHelp = false
-    @FocusState private var focused: Bool
+    @State private var taps: [Date] = []
+
+    init() {
+        // Back after signing out (or after seeing the tour once): straight to the last page, Join or Sign in.
+        var page = UserDefaults.standard.bool(forKey: "wp.introSeen") ? IntroPages.last : 0
+        var flow: AuthFlowView.Start?
+        var preset: AuthFlowView.Preset?
+        var autoplay = false
+        #if DEBUG
+        if let name = UserDefaults.standard.string(forKey: "wpShot") {
+            (page, flow, preset, autoplay) = Self.shot(name)
+        }
+        #endif
+        _position = State(initialValue: page)
+        _scroll = State(initialValue: TourScroll(start: page))
+        _flow = State(initialValue: flow)
+        _preset = State(initialValue: preset)
+        _autoplay = State(initialValue: autoplay)
+    }
 
     var body: some View {
         ZStack {
-            RadialGradient(colors: [Color(red: 0.10, green: 0.11, blue: 0.14), Color(red: 0.067, green: 0.075, blue: 0.094),
-                                    Color(red: 0.043, green: 0.047, blue: 0.059)],
-                           center: UnitPoint(x: 0.5, y: 0.18), startRadius: 10, endRadius: 700)
-                .ignoresSafeArea()
-            GeometryReader { geo in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        hero.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 22)
-                        sheet
-                    }
-                    .frame(minHeight: geo.size.height, alignment: .bottom)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .scrollBounceBehavior(.basedOnSize)
+            IntroBackdrop(scroll: scroll)
+            if let flow {
+                AuthFlowView(start: flow, preset: preset, onClose: close, onMark: secretTap, onHelp: { showHelp = true })
+                    .id(flow)
+                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                            removal: .move(edge: .trailing).combined(with: .opacity)))
+            } else {
+                IntroTour(position: $position, scroll: scroll, hadAccount: hadAccount, autoplay: autoplay,
+                          onJoin: { open(.join) }, onSignIn: { open(.signIn) },
+                          onMark: secretTap, onHelp: { showHelp = true })
+                    .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity),
+                                            removal: .move(edge: .leading).combined(with: .opacity)))
             }
-            .ignoresSafeArea(.container, edges: .bottom)
         }
         .preferredColorScheme(.dark)
-        .animation(.easeInOut(duration: 0.25), value: focused)
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") { focused = false }
-            }
-        }
+        .sheet(isPresented: $showHelp) { SignInHelp() }
     }
 
-    private var hero: some View {
-        VStack(spacing: 0) {
-            Button { secretTap() } label: {
-                HStack(spacing: 6) {
-                    WaypointMark(size: 34)
-                    Text("WAYPOINT").font(.system(size: 22, weight: .bold)).kerning(4.8).foregroundStyle(.white)
-                }
-            }
-            .buttonStyle(.plain)
-            if !focused {
-                DepartureBoard().padding(.top, 16).transition(.opacity.combined(with: .move(edge: .top)))
-            }
-            Text("Your seat is out there")
-                .font(.system(size: 26, weight: .bold)).foregroundStyle(.white).padding(.top, 18)
-            Text("Plan trips, track flights, share loads with crew.")
-                .font(.subheadline).foregroundStyle(Color(red: 0.58, green: 0.64, blue: 0.76)).padding(.top, 6)
-        }
-        .multilineTextAlignment(.center)
+    private func open(_ start: AuthFlowView.Start) {
+        preset = nil
+        withAnimation(.wpSpring) { flow = start }
     }
 
-    private var sheet: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            switch step {
-            case .email:
-                header("Welcome", "Use your personal email (like Gmail or iCloud). We'll send a 6-digit code.")
-                input("you@gmail.com", text: $email, keyboard: .emailAddress).textContentType(.emailAddress)
-                primary(busy ? "Sending…" : "Continue", disabled: email.trimmingCharacters(in: .whitespaces).isEmpty) { await start() }
-            case .invite:
-                header("Enter your invite code", "Waypoint is invite-only. Enter the code the admin gave you (like ABCD-EFGH). You only need it once.")
-                input("ABCD-EFGH", text: $invite, keyboard: .asciiCapable, caps: true)
-                    .font(.system(size: 24, weight: .semibold, design: .monospaced)).multilineTextAlignment(.center)
-                primary(busy ? "Sending…" : "Continue", disabled: invite.filter { $0.isLetter || $0.isNumber }.count < 8) { await start() }
-                link("Use a different email") { step = .email }
-            case .code:
-                header("Check your email", nil)
-                Text("We sent a code to **\(email)**. It works for 15 minutes. Check junk if you don't see it.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                input("••••••", text: $code, keyboard: .numberPad)
-                    .textContentType(.oneTimeCode)
-                    .font(.system(size: 28, weight: .semibold, design: .monospaced)).kerning(10).multilineTextAlignment(.center)
-                if needsName { input("Your name (shown on requests)", text: $name, keyboard: .default, caps: true) }
-                primary(busy ? "Checking…" : "Sign in", disabled: code.count != 6 || (needsName && name.trimmingCharacters(in: .whitespaces).isEmpty)) { await verify() }
-                link("Use a different email") { step = .email }
-            case .admin:
-                header("Admin", "Enter the admin password.")
-                SecureField("Password", text: $password)
-                    .focused($focused)
-                    .font(.system(size: 18)).padding(.horizontal, 16).frame(height: 56)
-                    .background(Color.white.opacity(0.07), in: .rect(cornerRadius: 16))
-                primary(busy ? "Checking…" : "Sign in", disabled: password.isEmpty) { await adminIn() }
-                link("Back") { step = .email; password = "" }
-            }
-            if let message {
-                Text(message).font(.subheadline).foregroundStyle(Theme.warn)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.warn.opacity(0.14), in: .rect(cornerRadius: 12))
-            }
-            if step == .email {
-                Text("For airline employees and their families. New here? You'll need an invite code from the admin.")
-                    .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).multilineTextAlignment(.center)
-                    .padding(.top, 6)
-            }
-            if step == .email {
-                Button("What is Waypoint?") { showAbout = true }
-                    .font(.footnote.weight(.semibold)).frame(maxWidth: .infinity)
-                    .sheet(isPresented: $showAbout) { AboutWaypoint() }
-            }
-            // Help and a message to support (answered by email), on every step.
-            Button("Need help signing in?") { showHelp = true }
-                .font(.footnote.weight(.semibold)).frame(maxWidth: .infinity)
-                .sheet(isPresented: $showHelp) {
-                    NavigationStack {
-                        ScrollView { PublicHelpSection().padding(20) }
-                            .navigationTitle("Help")
-                            .navigationBarTitleDisplayMode(.inline)
-                            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showHelp = false } }.sharedBackgroundVisibility(.hidden) }
-                    }
-                }
-        }
-        .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 34)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
-        .onChange(of: code) { _, v in
-            let digits = String(v.filter(\.isNumber).prefix(6))
-            if digits != v { code = digits }
-        }
-    }
-
-    private func header(_ t: String, _ sub: String?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(t).font(.system(size: 28, weight: .bold))
-            if let sub { Text(sub).font(.subheadline).foregroundStyle(.secondary) }
-        }
-        .padding(.bottom, 6)
-    }
-
-    private func input(_ placeholder: String, text: Binding<String>, keyboard: UIKeyboardType, caps: Bool = false) -> some View {
-        TextField(placeholder, text: text)
-            .focused($focused)
-            .keyboardType(keyboard)
-            .textInputAutocapitalization(caps ? .characters : .never)
-            .autocorrectionDisabled()
-            .font(.system(size: 18))
-            .padding(.horizontal, 16).frame(height: 56)
-            .background(Color.white.opacity(0.07), in: .rect(cornerRadius: 16))
-    }
-
-    private func primary(_ label: String, disabled: Bool, action: @escaping () async -> Void) -> some View {
-        Button {
-            Task { busy = true; message = nil; await action(); busy = false }
-        } label: {
-            Text(label).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 36)
-        }
-        .buttonStyle(.wpProminent)
-        .disabled(disabled || busy)
-        .padding(.top, 4)
-    }
-
-    private func link(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(label) { message = nil; action() }
-            .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity)
+    private func close() {
+        withAnimation(.wpSpring) { flow = nil }
     }
 
     private func secretTap() {
         let now = Date()
         taps = taps.filter { now.timeIntervalSince($0) < 4 } + [now]
-        if taps.count >= 7 { taps = []; message = nil; step = .admin }
+        if taps.count >= 7 {
+            taps = []
+            open(.admin)
+        }
     }
 
-    private func start() async {
+    #if DEBUG
+    /// Screens for the simulator screenshots (.github/workflows/ios-shots.yml): the app is launched with -wpShot <name>.
+    private static func shot(_ name: String) -> (Int, AuthFlowView.Start?, AuthFlowView.Preset?, Bool) {
+        let last = IntroPages.last
+        switch name {
+        case "tour0", "tour1", "tour2", "tour3", "tour4": return (Int(name.dropFirst(4)) ?? 0, nil, nil, false)
+        case "auto": return (0, nil, nil, true)
+        case "join": return (last, .join, nil, false)
+        case "join-typing": return (last, .join, AuthFlowView.Preset(step: .invite, invite: "K7QM"), false)
+        case "join-ok": return (last, .join, AuthFlowView.Preset(step: .invite, invite: "K7QMX4PZ", inviteMark: .good), false)
+        case "join-bad":
+            return (last, .join, AuthFlowView.Preset(step: .invite, invite: "K7QMX4PA", inviteMark: .bad,
+                                       message: "That invite code isn't right, has been used, or has expired. Ask the admin for a new one."), false)
+        case "join-name": return (last, .join, AuthFlowView.Preset(step: .name, invite: "K7QMX4PZ", inviteMark: .good, name: "Alex"), false)
+        case "join-email": return (last, .join, AuthFlowView.Preset(step: .email, invite: "K7QMX4PZ", inviteMark: .good, name: "Alex"), false)
+        case "join-code":
+            return (last, .join, AuthFlowView.Preset(step: .code, invite: "K7QMX4PZ", inviteMark: .good, name: "Alex", code: "4821", isNew: true), false)
+        case "signin": return (last, .signIn, nil, false)
+        case "cleared":
+            return (last, .join, AuthFlowView.Preset(step: .code, invite: "K7QMX4PZ", inviteMark: .good, name: "Alex Morgan", isNew: true,
+                                       welcome: User(id: "shot", email: nil, name: "Alex Morgan")), false)
+        default: return (0, nil, nil, false)
+        }
+    }
+    #endif
+}
+
+// MARK: - Join and sign in
+
+struct AuthFlowView: View {
+    enum Start: Hashable { case join, signIn, admin }
+    enum Step: Hashable { case invite, name, email, code, admin }
+    enum Mark: Equatable { case none, good, bad }
+
+    /// A step filled in ahead (simulator screenshots only).
+    struct Preset {
+        var step: Step
+        var invite = ""
+        var inviteMark: Mark = .none
+        var name = ""
+        var code = ""
+        var isNew = false
+        var message: String?
+        var welcome: User?
+    }
+
+    private let onClose: () -> Void
+    private let onMark: () -> Void
+    private let onHelp: () -> Void
+
+    @EnvironmentObject private var app: AppState
+    @AppStorage("wp.email") private var email = ""
+    @AppStorage("wp.introSeen") private var introSeen = false
+    @State private var joining: Bool
+    @State private var step: Step
+    @State private var forward = true
+    @State private var invite: String
+    @State private var inviteMark: Mark
+    /// The code last sent to the server, so the same wrong one isn't checked again and again.
+    @State private var checkedInvite = ""
+    @State private var name: String
+    @State private var code: String
+    @State private var codeMark: Mark = .none
+    @State private var triedCode = ""
+    @State private var shake = 0
+    /// The server said this email has no account yet: the code makes one (and ends on the welcome).
+    @State private var isNew: Bool
+    @State private var password = ""
+    @State private var busy = false
+    @State private var message: String?
+    @State private var note: String?
+    @State private var sentAt: Date?
+    @State private var welcome: User?
+    @FocusState private var focus: Step?
+
+    init(start: Start, preset: Preset? = nil, onClose: @escaping () -> Void, onMark: @escaping () -> Void,
+         onHelp: @escaping () -> Void) {
+        self.onClose = onClose
+        self.onMark = onMark
+        self.onHelp = onHelp
+        _joining = State(initialValue: start == .join)
+        _step = State(initialValue: preset?.step ?? (start == .join ? .invite : start == .admin ? .admin : .email))
+        _invite = State(initialValue: preset?.invite ?? "")
+        _inviteMark = State(initialValue: preset?.inviteMark ?? .none)
+        _checkedInvite = State(initialValue: preset?.invite ?? "")
+        _name = State(initialValue: preset?.name ?? "")
+        _code = State(initialValue: preset?.code ?? "")
+        _isNew = State(initialValue: preset?.isNew ?? false)
+        _message = State(initialValue: preset?.message)
+        _welcome = State(initialValue: preset?.welcome)
+    }
+
+    /// The steps of this way in, in order (the bar at the top shows where you are).
+    private var steps: [Step] {
+        if step == .admin { return [.admin] }
+        if joining { return [.invite, .name, .email, .code] }
+        return isNew ? [.email, .name, .code] : [.email, .code]
+    }
+
+    private var cleanEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    private var emailReady: Bool { cleanEmail.contains("@") && cleanEmail.contains(".") && !cleanEmail.contains(" ") }
+    private var nameReady: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    var body: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                topBar
+                ScrollView {
+                    ZStack(alignment: .topLeading) {
+                        stepView
+                            .id(step)
+                            .transition(.asymmetric(
+                                insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
+                                removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)))
+                    }
+                    .frame(maxWidth: 520, alignment: .topLeading)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 14)
+                    .padding(.bottom, 30)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            .opacity(welcome == nil ? 1 : 0)
+            if let welcome {
+                ClearedMoment(user: welcome) { app.signedIn(welcome) }
+                    .transition(.opacity)
+            }
+        }
+        .onAppear { focusSoon(step) }
+        .onChange(of: invite) { _, v in
+            let c = Self.cleanInvite(v)
+            if c != v { invite = c; return }
+            if inviteMark != .none, c != checkedInvite {
+                withAnimation(.wpQuick) { inviteMark = .none }
+                message = nil
+            }
+            if c.count == 8, c != checkedInvite, !busy { Task { await checkInvite() } }
+        }
+        .onChange(of: code) { _, v in
+            let d = String(v.filter { $0.isASCII && $0.isNumber }.prefix(6))
+            if d != v { code = d; return }
+            if codeMark != .none, d != triedCode {
+                withAnimation(.wpQuick) { codeMark = .none }
+                message = nil
+            }
+            if d.count == 6, d != triedCode, !busy { Task { await verify() } }
+        }
+    }
+
+    // MARK: Top bar
+
+    private var topBar: some View {
+        HStack(spacing: 6) {
+            Button(action: back) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(IntroInk.ink)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back")
+            StepBar(count: steps.count, index: steps.firstIndex(of: step) ?? 0)
+                .frame(maxWidth: .infinity)
+                .opacity(steps.count > 1 ? 1 : 0)
+            // The mark again, for the admin's 7 taps.
+            Button(action: onMark) {
+                WaypointMark(size: 22)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 52)
+    }
+
+    // MARK: Steps
+
+    @ViewBuilder private var stepView: some View {
+        switch step {
+        case .invite: inviteStep
+        case .name: nameStep
+        case .email: emailStep
+        case .code: codeStep
+        case .admin: adminStep
+        }
+    }
+
+    private var inviteStep: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            heading("Join Waypoint", "Enter the invite code you were sent. It has 8 letters and numbers, like ABCD-EFGH.")
+            if let note { noteBox(note) }
+            CodeTiles(text: $invite, length: 8, split: 4, dash: true, mark: inviteMark, shake: shake, numeric: false,
+                      focus: $focus, field: .invite, label: "Invite code")
+            if busy {
+                status("Checking the code…", icon: nil, color: IntroInk.dim)
+            } else if inviteMark == .good {
+                status("Code accepted", icon: "checkmark.circle.fill", color: IntroInk.ok)
+            }
+            if let message { messageBox(message) }
+            Button(inviteMark == .good ? "Continue" : busy ? "Checking…" : "Check code") {
+                if inviteMark == .good { go(.name) } else { Task { await checkInvite() } }
+            }
+            .buttonStyle(IntroButtonStyle(.primary))
+            .disabled(busy || (inviteMark != .good && invite.count < 8))
+            Text("You can paste the whole invite message: the code is picked out of it. No code? Ask the person who invited you.")
+                .font(.footnote).foregroundStyle(IntroInk.faint)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 0) {
+                Button("I already have an account") { switchMode(join: false, to: .email) }
+                    .buttonStyle(IntroButtonStyle(.plain))
+                helpLink
+            }
+        }
+    }
+
+    private var nameStep: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            heading("What should we call you?", "Your name shows on the requests you post and the loads you share.")
+            TextField("", text: $name, prompt: Text("Your name").foregroundStyle(IntroInk.faint))
+                .textContentType(.name)
+                .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
+                .submitLabel(.continue)
+                .focused($focus, equals: .name)
+                .onSubmit { if nameReady { nameDone() } }
+                .introField(focused: focus == .name)
+            if let message { messageBox(message) }
+            Button("Continue") { nameDone() }
+                .buttonStyle(IntroButtonStyle(.primary))
+                .disabled(!nameReady)
+        }
+    }
+
+    private var emailStep: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if joining {
+                heading("Your personal email",
+                        "Use one you'll keep, like Gmail or iCloud, not a work email. We'll send a 6-digit code to sign in. No password needed.")
+            } else {
+                heading("Welcome back", "Enter the personal email you joined with. We'll send a 6-digit code. No password needed.")
+            }
+            TextField("", text: $email, prompt: Text("you@gmail.com").foregroundStyle(IntroInk.faint))
+                .keyboardType(.emailAddress)
+                .textContentType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.send)
+                .focused($focus, equals: .email)
+                .onSubmit { if emailReady { Task { await start() } } }
+                .introField(focused: focus == .email)
+            if let message { messageBox(message) }
+            Button(busy ? "Sending…" : "Send code") { Task { await start() } }
+                .buttonStyle(IntroButtonStyle(.primary))
+                .disabled(busy || !emailReady)
+            VStack(spacing: 0) {
+                if !joining {
+                    Button("New here? Join with an invite code") { switchMode(join: true, to: .invite) }
+                        .buttonStyle(IntroButtonStyle(.plain))
+                }
+                helpLink
+            }
+        }
+    }
+
+    private var codeStep: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Check your email").font(.title.weight(.bold)).foregroundStyle(IntroInk.ink)
+                Text("We sent a 6-digit code to **\(cleanEmail)**. It works for 15 minutes. Check junk if you don't see it.")
+                    .font(.body).foregroundStyle(IntroInk.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            CodeTiles(text: $code, length: 6, split: 3, dash: false, mark: codeMark, shake: shake, numeric: true,
+                      focus: $focus, field: .code, label: "6-digit code")
+            if busy { status("Checking…", icon: nil, color: IntroInk.dim) }
+            if let message { messageBox(message) }
+            Button(busy ? "Checking…" : isNew ? "Create my account" : "Sign in") { Task { await verify() } }
+                .buttonStyle(IntroButtonStyle(.primary))
+                .disabled(busy || code.count != 6)
+            VStack(spacing: 0) {
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    let left = sentAt.map { 30 - Int(ctx.date.timeIntervalSince($0)) } ?? 0
+                    Button(left > 0 ? "Send a new code in \(left) s" : "Send a new code") { Task { await start(again: true) } }
+                        .buttonStyle(IntroButtonStyle(.plain))
+                        .disabled(left > 0 || busy)
+                }
+                Button("Use a different email") { go(.email) }
+                    .buttonStyle(IntroButtonStyle(.plain))
+                helpLink
+            }
+        }
+    }
+
+    private var adminStep: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            heading("Admin", "Enter the admin password.")
+            SecureField("", text: $password, prompt: Text("Password").foregroundStyle(IntroInk.faint))
+                .textContentType(.password)
+                .submitLabel(.go)
+                .focused($focus, equals: .admin)
+                .onSubmit { if !password.isEmpty { Task { await adminIn() } } }
+                .introField(focused: focus == .admin)
+                .modifier(Shake(amount: CGFloat(shake)))
+            if let message { messageBox(message) }
+            Button(busy ? "Checking…" : "Sign in") { Task { await adminIn() } }
+                .buttonStyle(IntroButtonStyle(.primary))
+                .disabled(busy || password.isEmpty)
+        }
+    }
+
+    // MARK: Pieces
+
+    private func heading(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.title.weight(.bold)).foregroundStyle(IntroInk.ink)
+            Text(text).font(.body).foregroundStyle(IntroInk.dim)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func status(_ text: String, icon: String?, color: Color) -> some View {
+        HStack(spacing: 7) {
+            if let icon { Image(systemName: icon) } else { ProgressView().controlSize(.small).tint(IntroInk.dim) }
+            Text(text)
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(color)
+        .transition(.opacity)
+    }
+
+    private func messageBox(_ text: String) -> some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.circle.fill")
+        }
+        .font(.subheadline)
+        .foregroundStyle(IntroInk.warn)
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(IntroInk.warn.opacity(0.13), in: .rect(cornerRadius: 12, style: .continuous))
+    }
+
+    private func noteBox(_ text: String) -> some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "info.circle.fill")
+        }
+        .font(.subheadline)
+        .foregroundStyle(IntroInk.ink)
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.07), in: .rect(cornerRadius: 12, style: .continuous))
+    }
+
+    private var helpLink: some View {
+        Button("Need help?", action: onHelp)
+            .buttonStyle(IntroButtonStyle(.plain))
+    }
+
+    // MARK: Moving between steps
+
+    private func next(after s: Step) -> Step {
+        let order = steps
+        if let i = order.firstIndex(of: s), i + 1 < order.count { return order[i + 1] }
+        return s
+    }
+
+    private func go(_ s: Step) {
+        let order = steps
+        forward = (order.firstIndex(of: s) ?? 0) >= (order.firstIndex(of: step) ?? 0)
+        message = nil
+        // The direction first, so the step that leaves slides the right way; then the change.
+        DispatchQueue.main.async {
+            withAnimation(.wpSpring) {
+                note = nil
+                step = s
+            }
+            focusSoon(s)
+        }
+    }
+
+    /// Join ↔ Sign in, keeping the email typed so far.
+    private func switchMode(join: Bool, to s: Step, note text: String? = nil) {
+        forward = true
+        focus = nil
+        message = nil
+        DispatchQueue.main.async {
+            withAnimation(.wpSpring) {
+                joining = join
+                step = s
+                note = text
+            }
+            focusSoon(s)
+        }
+    }
+
+    private func back() {
+        focus = nil
+        let order = steps
+        guard step != .admin, let i = order.firstIndex(of: step), i > 0 else {
+            onClose()
+            return
+        }
+        go(order[i - 1])
+    }
+
+    private func focusSoon(_ s: Step) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(420))
+            if step == s, welcome == nil { focus = s }
+        }
+    }
+
+    private func nameDone() {
+        focus = nil
+        go(next(after: .name))
+    }
+
+    /// An invite code from whatever was typed or pasted: the code itself, "abcd efgh", the invite link
+    /// (…/?invite=ABCD-EFGH) or the whole invite message. Capitals and numbers only, 8 at most.
+    static func cleanInvite(_ raw: String) -> String {
+        var s = raw
+        if let r = s.range(of: "invite=", options: .caseInsensitive) {
+            s = String(s[r.upperBound...].prefix { !$0.isWhitespace && $0 != "&" && $0 != "#" })
+        } else if s.count > 9 {
+            // A message: the word that looks like a code (ABCD-EFGH, or 8 capitals and numbers).
+            let words = s.split { $0.isWhitespace || ",;:()\"'.".contains($0) }
+            let code = words.first { w in
+                let parts = w.split(separator: "-")
+                return parts.count == 2 && parts.allSatisfy { $0.count == 4 && $0.allSatisfy { $0.isLetter || $0.isNumber } }
+            } ?? words.first { w in
+                w.count == 8 && w == w.uppercased() && w.allSatisfy { $0.isLetter || $0.isNumber } && w.contains { $0.isNumber }
+            }
+            if let code { s = String(code) }
+        }
+        return String(s.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(8))
+    }
+
+    // MARK: Talking to the server
+
+    private func checkInvite() async {
+        let c = invite
+        guard c.count == 8, !busy else { return }
+        checkedInvite = c
+        busy = true
+        message = nil
         do {
-            var body: [String: Any] = ["email": email.trimmingCharacters(in: .whitespaces).lowercased()]
-            if step == .invite || !invite.isEmpty { body["invite"] = invite }
+            struct Reply: Decodable { let ok: Bool? }
+            let _: Reply = try await API.shared.send("api/auth/invite", body: ["invite": c])
+            busy = false
+            guard invite == c else { return }
+            withAnimation(.wpSpring) { inviteMark = .good }
+            Haptic.success()
+            focus = nil
+            try? await Task.sleep(for: .milliseconds(900))
+            if step == .invite, inviteMark == .good, invite == c { go(.name) }
+        } catch {
+            busy = false
+            guard invite == c else { return }
+            // A wrong code turns the tiles red; "too many tries" or no signal is only said in words.
+            if let e = error as? APIError, e.status == 400 || e.status == 403 {
+                withAnimation(.wpSpring) { inviteMark = .bad }
+                withAnimation(.linear(duration: 0.4)) { shake += 1 }
+            }
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            message = error.localizedDescription
+        }
+    }
+
+    private func start(again: Bool = false) async {
+        guard emailReady, !busy else { return }
+        busy = true
+        message = nil
+        do {
+            var body: [String: Any] = ["email": cleanEmail]
+            if joining, invite.count == 8 { body["invite"] = invite }
             let r: StartReply = try await API.shared.send("api/auth/start", body: body)
-            if r.needsInvite == true { step = .invite; return }
-            needsName = r.needsName ?? false
+            busy = false
+            if r.needsInvite == true {
+                // A new address and no invite code yet: join instead.
+                invite = ""
+                inviteMark = .none
+                checkedInvite = ""
+                switchMode(join: true, to: .invite,
+                           note: "There's no Waypoint account for \(cleanEmail) yet. Enter your invite code to join.")
+                return
+            }
+            isNew = r.needsName ?? false
+            sentAt = Date()
             code = ""
-            step = .code
-        } catch { message = error.localizedDescription }
+            codeMark = .none
+            triedCode = ""
+            if again {
+                Haptic.success()
+                focus = .code
+            } else {
+                go(next(after: .email))
+            }
+        } catch {
+            busy = false
+            message = error.localizedDescription
+        }
     }
 
     private func verify() async {
+        let c = code
+        guard c.count == 6, !busy else { return }
+        triedCode = c
+        busy = true
+        message = nil
         do {
             let r: VerifyReply = try await API.shared.send("api/auth/verify", body: [
-                "email": email.trimmingCharacters(in: .whitespaces).lowercased(), "code": code, "name": name, "invite": invite,
+                "email": cleanEmail, "code": c, "name": name.trimmingCharacters(in: .whitespaces), "invite": invite,
             ])
+            busy = false
             if r.needsPersonal == true {
                 message = "This account still uses a work email. Open Waypoint in Safari once to switch it to your personal email, then sign in here."
                 return
             }
-            if let u = r.user { app.signedIn(u) } else { await app.check() }
-        } catch { message = error.localizedDescription }
+            introSeen = true
+            guard let u = r.user else {
+                await app.check()
+                return
+            }
+            if isNew {
+                focus = nil
+                withAnimation(.easeOut(duration: 0.35)) { welcome = u }
+            } else {
+                app.signedIn(u)
+            }
+        } catch {
+            busy = false
+            withAnimation(.wpSpring) { codeMark = .bad }
+            withAnimation(.linear(duration: 0.4)) { shake += 1 }
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            message = error.localizedDescription
+        }
     }
 
     private func adminIn() async {
+        guard !password.isEmpty, !busy else { return }
+        busy = true
+        message = nil
         do {
             let _: Me = try await API.shared.send("api/auth/admin", body: ["password": password])
             password = ""
+            busy = false
             await app.check()
-        } catch { message = error.localizedDescription }
+        } catch {
+            busy = false
+            withAnimation(.linear(duration: 0.4)) { shake += 1 }
+            message = error.localizedDescription
+        }
+    }
+}
+
+/// Where you are in Join or Sign in: one short bar per step.
+private struct StepBar: View {
+    let count: Int
+    let index: Int
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(0..<count, id: \.self) { i in
+                Capsule()
+                    .fill(i <= index ? IntroInk.ink : Color.white.opacity(0.14))
+                    .frame(height: 4)
+            }
+        }
+        .frame(maxWidth: 220)
+        .animation(.wpSpring, value: index)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Step \(index + 1) of \(count)")
+    }
+}
+
+// MARK: - Code tiles
+
+/// Letter tiles over a hidden text box, so typing, pasting (press and hold) and iPhone's code suggestion from Mail or
+/// Messages all work: one tile per character, a blue edge on the next one, letters that flip in as they're typed,
+/// green when the code is right and red, with a shake, when it isn't.
+private struct CodeTiles: View {
+    @Binding var text: String
+    let length: Int
+    /// A gap after this many tiles (with a dash when `dash`).
+    let split: Int
+    var dash = false
+    var mark: AuthFlowView.Mark = .none
+    var shake = 0
+    var numeric = false
+    let focus: FocusState<AuthFlowView.Step?>.Binding
+    let field: AuthFlowView.Step
+    let label: String
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        let chars = Array(text)
+        let focused = focus.wrappedValue == field
+        ZStack {
+            // Tiny letters, so a tap anywhere puts the cursor at the end.
+            TextField("", text: $text)
+                .font(.system(size: 1))
+                .keyboardType(numeric ? .numberPad : .asciiCapable)
+                .textContentType(numeric ? .oneTimeCode : nil)
+                .textInputAutocapitalization(numeric ? .never : .characters)
+                .autocorrectionDisabled()
+                .focused(focus, equals: field)
+                .foregroundStyle(.clear)
+                .tint(.clear)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel(label)
+            HStack(spacing: numeric ? 8 : 6) {
+                ForEach(0..<length, id: \.self) { i in
+                    if i == split && split > 0 {
+                        if dash {
+                            Capsule().fill(IntroInk.faint).frame(width: 10, height: 2.5)
+                        } else {
+                            Color.clear.frame(width: 4, height: 1)
+                        }
+                    }
+                    tile(i < chars.count ? chars[i] : nil, index: i,
+                         current: focused && mark == .none && chars.count < length && i == chars.count)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .modifier(Shake(amount: CGFloat(shake)))
+        }
+        .frame(height: numeric ? 64 : 54)
+    }
+
+    private func tile(_ ch: Character?, index i: Int, current: Bool) -> some View {
+        let ink: Color = mark == .good ? IntroInk.ok : mark == .bad ? IntroInk.bad : IntroInk.ink
+        let fill: Color = mark == .good ? IntroInk.ok.opacity(0.14) : mark == .bad ? IntroInk.bad.opacity(0.12)
+            : Color.white.opacity(ch == nil ? 0.05 : 0.09)
+        let edge: Color = mark == .good ? IntroInk.ok : mark == .bad ? IntroInk.bad
+            : current ? IntroInk.blue : Color.white.opacity(ch == nil ? 0.10 : 0.18)
+        return ZStack {
+            if let ch {
+                Text(String(ch))
+                    .id(ch)
+                    .transition(still ? .opacity : .flap)
+            } else if current {
+                RoundedRectangle(cornerRadius: 1).fill(IntroInk.blue).frame(width: 2, height: numeric ? 26 : 22)
+            }
+        }
+        .font(.system(size: numeric ? 28 : 22, weight: .semibold, design: .monospaced))
+        .foregroundStyle(ink)
+        .frame(maxWidth: numeric ? 50 : 40)
+        .frame(height: numeric ? 64 : 54)
+        .background(fill, in: .rect(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(edge, lineWidth: current || mark != .none ? 1.5 : 1))
+        .animation(still ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78), value: ch)
+        .animation(.easeOut(duration: 0.25).delay(mark == .good ? Double(i) * 0.045 : 0), value: mark)
+    }
+}
+
+/// Side to side twice, for a wrong code or password.
+private struct Shake: GeometryEffect {
+    var amount: CGFloat
+    var animatableData: CGFloat {
+        get { amount }
+        set { amount = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 8 * sin(amount * .pi * 4), y: 0))
+    }
+}
+
+// MARK: - You're cleared
+
+/// The welcome for a new account: a boarding pass with your name whose status turns over from STANDBY to CLEARED.
+private struct ClearedMoment: View {
+    let user: User
+    let done: () -> Void
+    @State private var step = 0
+    @State private var top: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    private var first: String? {
+        user.name?.split(separator: " ").first.map(String.init)
+    }
+
+    var body: some View {
+        let cleared = step >= 2
+        ZStack {
+            RadialGradient(colors: [IntroInk.ok.opacity(cleared ? 0.20 : 0), .clear],
+                           center: UnitPoint(x: 0.5, y: 0.35), startRadius: 0, endRadius: 420)
+                .ignoresSafeArea()
+            VStack(spacing: 28) {
+                Spacer(minLength: 0)
+                pass(cleared: cleared)
+                VStack(spacing: 8) {
+                    Text("You're cleared").font(.largeTitle.weight(.bold)).foregroundStyle(IntroInk.ink)
+                    Text("Welcome to Waypoint\(first.map { ", \($0)" } ?? ""). Add your first trip and its backups, and Waypoint keeps an eye on them for you.")
+                        .font(.body).foregroundStyle(IntroInk.dim)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .opacity(cleared ? 1 : 0)
+                .offset(y: cleared ? 0 : 10)
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
+                Button("Let's go", action: done)
+                    .buttonStyle(IntroButtonStyle(.primary, shine: cleared))
+                    .opacity(cleared ? 1 : 0)
+                    .disabled(!cleared)
+            }
+            .frame(maxWidth: 520)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 10)
+        }
+        .task {
+            if still {
+                step = 2
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(80))
+            withAnimation(.spring(duration: 0.7, bounce: 0.22)) { step = 1 }
+            try? await Task.sleep(for: .milliseconds(1100))
+            withAnimation(.wpSpring) { step = 2 }
+            Haptic.success()
+        }
+    }
+
+    private func pass(cleared: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    HStack(spacing: 6) {
+                        WaypointMark(size: 18)
+                        Text("WAYPOINT").font(.system(size: 13, weight: .bold)).kerning(2.6).foregroundStyle(IntroInk.ink)
+                    }
+                    Spacer()
+                    Text("BOARDING PASS").font(.system(size: 10, weight: .bold)).kerning(1.4).foregroundStyle(IntroInk.faint)
+                }
+                item("PASSENGER", (user.name ?? "New member").uppercased(), size: 20)
+                HStack(alignment: .bottom) {
+                    item("FROM", "HERE", size: 24)
+                    Spacer()
+                    Image(systemName: "airplane").font(.system(size: 16, weight: .semibold)).foregroundStyle(IntroInk.faint)
+                        .padding(.bottom, 6)
+                    Spacer()
+                    item("TO", "ANYWHERE", size: 24, trailing: true)
+                }
+            }
+            .padding(20)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { top = $0 }
+            Line()
+                .stroke(Color.white.opacity(0.16), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
+                .frame(height: 1)
+                .padding(.horizontal, 22)
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("STATUS").font(.system(size: 10, weight: .bold)).kerning(1.2).foregroundStyle(IntroInk.faint)
+                    HStack(spacing: 7) {
+                        Circle().fill(cleared ? IntroInk.ok : IntroInk.gold).frame(width: 8, height: 8)
+                            .pulseRing(cleared ? 1 : 0, color: IntroInk.ok)
+                        FlapText(cleared ? "CLEARED" : "STANDBY")
+                            .font(.system(size: 22, weight: .bold, design: .monospaced))
+                            .foregroundStyle(cleared ? IntroInk.ok : IntroInk.gold)
+                    }
+                }
+                Spacer()
+                item("SEAT", cleared ? "1A" : "--", size: 22, trailing: true)
+            }
+            .padding(20)
+        }
+        .frame(maxWidth: 360)
+        .background(IntroInk.card, in: PassShape(notch: top))
+        .overlay(PassShape(notch: top).stroke(cleared ? IntroInk.ok.opacity(0.45) : Color.white.opacity(0.10), lineWidth: 1))
+        .shadow(color: cleared ? IntroInk.ok.opacity(0.22) : .black.opacity(0.4), radius: 30, y: 16)
+        .scaleEffect(step >= 1 ? 1 : 0.9)
+        .rotation3DEffect(.degrees(step >= 1 ? 0 : 16), axis: (x: 1, y: 0, z: 0))
+        .opacity(step >= 1 ? 1 : 0)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(cleared ? "Boarding pass: status cleared" : "Boarding pass: status standby")
+    }
+
+    private func item(_ label: String, _ value: String, size: CGFloat, trailing: Bool = false) -> some View {
+        VStack(alignment: trailing ? .trailing : .leading, spacing: 4) {
+            Text(label).font(.system(size: 10, weight: .bold)).kerning(1.2).foregroundStyle(IntroInk.faint)
+            FlapText(value)
+                .font(.system(size: size, weight: .bold, design: .monospaced))
+                .foregroundStyle(IntroInk.ink)
+        }
+    }
+}
+
+/// The boarding pass: a rounded card with a half-circle cut out of each side where the tear-off part starts.
+private struct PassShape: Shape {
+    var notch: CGFloat
+
+    func path(in r: CGRect) -> Path {
+        let card = Path(roundedRect: r, cornerRadius: 24, style: .continuous)
+        guard notch > 0 else { return card }
+        var cuts = Path()
+        cuts.addEllipse(in: CGRect(x: r.minX - 12, y: r.minY + notch - 12, width: 24, height: 24))
+        cuts.addEllipse(in: CGRect(x: r.maxX - 12, y: r.minY + notch - 12, width: 24, height: 24))
+        return card.subtracting(cuts)
+    }
+}
+
+private struct Line: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.midY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.midY))
+        return p
+    }
+}
+
+// MARK: - Help before signing in
+
+/// Help from the intro or a sign-in step: what Waypoint is in three lines, the public questions and a message form
+/// (answered by email).
+private struct SignInHelp: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Invitation only: new accounts need an invite code.", systemImage: "envelope")
+                        Label("No passwords: a 6-digit code to your personal email.", systemImage: "key")
+                        Label("Waypoint never logs in to your employee travel site. It only links to it.", systemImage: "hand.raised")
+                    }
+                    .font(.subheadline)
+                    PublicHelpSection()
+                    Text("Standby estimates are estimates, not load data. Waypoint is an independent tool and isn't affiliated with any airline.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(20)
+            }
+            .navigationTitle("Help")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                    .sharedBackgroundVisibility(.hidden)
+            }
+        }
     }
 }
 
@@ -231,10 +944,14 @@ private struct BoardRow: Equatable {
 }
 
 struct DepartureBoard: View {
+    /// Rows move along only while this is true (the intro's first page is on screen).
+    private let running: Bool
     @State private var rows: [BoardRow] = DepartureBoard.firstRows()
     @State private var step = 0
     @Environment(\.accessibilityReduceMotion) private var still
     private let gold = Color(red: 1, green: 0.79, blue: 0.30)
+
+    init(running: Bool = true) { self.running = running }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -242,7 +959,7 @@ struct DepartureBoard: View {
                 Label("DEPARTURES", systemImage: "airplane.departure")
                     .font(.system(size: 12, weight: .semibold)).kerning(2).foregroundStyle(gold)
                 Spacer()
-                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                TimelineView(.periodic(from: .now, by: running ? 1 : 3600)) { ctx in
                     let c = Calendar.current.dateComponents([.hour, .minute, .second], from: ctx.date)
                     HStack(spacing: 0) {
                         Text(String(format: "%02d", c.hour ?? 0))
@@ -291,8 +1008,8 @@ struct DepartureBoard: View {
         .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.08), lineWidth: 1))
         .shadow(color: .black.opacity(0.45), radius: 30, y: 24)
         .accessibilityHidden(true)
-        .task {
-            guard !still else { return }
+        .task(id: running) {
+            guard running, !still else { return }
             // Every 1.6 s move one row along: STANDBY → BOARDING → CLEARED → a new flight.
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(1600))
@@ -397,64 +1114,5 @@ private struct FlipIn: ViewModifier {
     let angle: Double
     func body(content: Content) -> some View {
         content.rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0)).opacity(angle > 0 ? 0.4 : 1)
-    }
-}
-
-/// "What is Waypoint?": the website's landing page, in short, for someone who hasn't signed in yet.
-struct AboutWaypoint: View {
-    @Environment(\.dismiss) private var dismiss
-    private let features: [(String, String, String)] = [
-        ("list.number", "Plan A, B and C", "Search any route and line up backups for the same day. Each flight gets a standby estimate from the day, season, time and plane size."),
-        ("bell", "Live, gate to gate", "Delays, gate changes, wheels up, the real landing time and your bag belt, with alerts on your iPhone and the Lock Screen."),
-        ("bubble.left.and.bubble.right", "Shared loads", "Ask, and another member shares the open seats and standby list they see. Deleted the day after the flight."),
-        ("person.3", "Family link", "One link shows your flights and live times, with no sign-in for them."),
-        ("bed.double", "Hotel and car", "Search with your dates filled in and keep what you booked on the trip, then save it all as a PDF."),
-        ("airplane.circle", "My flights", "A logbook of where you've been: miles, aircraft and a map."),
-    ]
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    VStack(spacing: 12) {
-                        WaypointMark(size: 64)
-                        Text("Your seat is out there").font(.system(size: 30, weight: .heavy)).multilineTextAlignment(.center)
-                        Text("Waypoint plans your standby day: the flight you want, the backups behind it, and live updates from the gate to the belt.")
-                            .font(.callout).multilineTextAlignment(.center).opacity(0.85)
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 30).padding(.horizontal, 20)
-                    .background(LinearGradient(colors: [Theme.heroA, Theme.heroB], startPoint: .top, endPoint: .bottom), in: .rect(cornerRadius: 26))
-
-                    ForEach(features, id: \.1) { f in
-                        HStack(alignment: .top, spacing: 14) {
-                            Image(systemName: f.0).font(.title3).foregroundStyle(Color.accentColor).frame(width: 30)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(f.1).font(.headline)
-                                Text(f.2).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("Invitation only: new accounts need an invite code.", systemImage: "envelope")
-                        Label("No passwords: a 6-digit code to your personal email.", systemImage: "key")
-                        Label("Waypoint never logs in to your employee travel site. It only links to it.", systemImage: "hand.raised")
-                    }
-                    .font(.subheadline)
-
-                    PublicHelpSection()
-                        .padding(.top, 6)
-
-                    Text("Standby estimates are estimates, not load data. Waypoint is an independent tool and isn't affiliated with any airline.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                .padding(20)
-            }
-            .navigationTitle("What is Waypoint?")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }.sharedBackgroundVisibility(.hidden) }
-        }
     }
 }

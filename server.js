@@ -148,6 +148,10 @@ app.get('/api/auth/me', (req, res) => res.json({
 app.post('/api/auth/start', wrap(async (req, res) => {
   res.json(await accounts.start(req.body?.email, ipOf(req), req.body?.invite));
 }));
+// The app's join screen: is this invite code good? Checked before it asks for an email; nothing is used up.
+app.post('/api/auth/invite', wrap(async (req, res) => {
+  res.json(await accounts.checkInvite(req.body?.invite, ipOf(req)));
+}));
 app.post('/api/auth/verify', wrap(async (req, res) => {
   const out = await accounts.verify(req.body?.email, req.body?.code, req.body?.name, req.get('user-agent'), req.body?.invite);
   if (out.needsWork) return res.json({ needsWork: true, ticket: out.ticket });
