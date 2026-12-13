@@ -3154,3 +3154,27 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .hist-done p { margin: 0; }
 .hist-done .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
 @media (prefers-reduced-motion: reduce) { .np-list { animation: none; } .np-box svg { transition: none; } }
+
+/* ---------- Design pass (Dec 2026): standby estimates look the same everywhere ----------
+   Home's meter colours (Light green, Moderate amber, Heavy red) for the small pills on boards and lists, and on
+   Routes results and the flight screen the meter + level with the reasons on a grey line (was a blue box). */
+.odds-light { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.odds-moderate { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.odds-heavy { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
+.odds-full { display: grid; gap: 3px; margin-top: 4px; }
+.odds-full .odds-level { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: var(--ink); }
+.odds-full .odds-why { font-size: 14px; line-height: 1.4; color: var(--ink-2); }
+.odds-row .odds-full { font-size: inherit; }
+/* Landing top bar over the dark hero in light mode: the hero's colours, then light again below it. */
+.landing.light .land-nav { transition: background-color .25s var(--ease), box-shadow .25s var(--ease); }
+.landing.light .land-nav.over-hero { background: color-mix(in srgb, #111318 70%, transparent); box-shadow: none;
+  --l-ink: #F2F3F5; --l-ink2: #A0A4AD; --l-card: #2A2D35; --l-shadow: rgba(0, 0, 0, .35); }
+@media (prefers-reduced-motion: reduce) { .landing.light .land-nav { transition: none; } }
+/* Flight screen: the ticket price button spans its card (it sat beside a stray "Price" label), the airline name sits
+   under the flight number instead of wrapping beside it, and sections inside a card are split by a thin line like
+   every other list (was a heavy 2px ink rule). */
+.price-panel .live-btn { width: 100%; }
+.fl-hero .fl-no small { display: block; margin-top: 1px; font-size: 13px; color: var(--ink-3); }
+.sub { border-top: 1px solid var(--rule); }
+/* Close buttons (profile menu, Ask Waypoint) are grey like the app's, not blue-tinted. */
+.pm-close { background: var(--field); color: var(--ink-2); }

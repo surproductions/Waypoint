@@ -15,6 +15,9 @@ iPhone (often saved to the Home Screen).
   that fills it in).
   POST /api/auth/start {email, invite} → { needsInvite } for a new address without one (no email sent);
   the code is checked at start and used up at verify (released if the account can't be made).
+  POST /api/auth/invite {invite} → { ok, code } checks a code on its own (the iPhone app's Join step, before it asks
+  for a name or email): nothing is sent or used up; 400 bad format, 403 unknown/used or accounts full, 503 no mail
+  set up; shares start's 10 tries an hour per IP (inv:<ip>).
   Addresses the admin approved need no code. The work-email confirmation step was dropped (Oct 2026:
   airline mail filters held the codes); /api/auth/work/* stay but the app no longer uses them, and
   accounts that confirmed one keep user.work { hash, domain }. Work-domain addresses (the "Who can
@@ -180,6 +183,21 @@ iPhone (often saved to the Home Screen).
     animation may run nonstop: it keeps the screen at its fastest rate and drains the battery (the dock flight bar's
     ring used to drain over each whole 15-second tick; now it eases for 0.6 s and rests). TimelineView(.animation) only
     for short moments (the "Updating" pill).
+- Design pass (Dec 2026, the user asked for design improvements; website, end of styles.css "Design pass"): standby
+  estimates look the same everywhere: OddsTag compact = a pill in Home's meter colours (Light green, Moderate amber,
+  Heavy red; Moderate was blue), full (Routes results, flight screen) = EstMeter + the level, the reasons on a grey line
+  below (was a blue box). Request counts, data sources and "add a key" tips are for the admin only (window.__wpAdmin,
+  set in App: Stats, the boards' AeroDataBox/gates line, the 50-row and partial-results boxes; everyone else gets
+  "Some departures may be missing"). Routes result cards show the date only when it isn't the day searched (day prop),
+  a single flight's length once (in the time line), and no "Schedule data from …" once the dated check confirmed the
+  flight (leg.verified). The Plan B box names the backup by its letter ("Plan B is below"). Home has no Estimate check
+  card until a flight is marked (like the app). Landing: in light mode the top bar is dark while over the dark hero
+  (.land-nav.over-hero, one IntersectionObserver on #top, no scroll listener). Flight screen: Check ticket price spans
+  its card (.price-panel), the airline name sits under the flight number, sections inside a card are split by a thin
+  line (.sub, was a 2px ink rule). Boards wrap the flight line between parts (DotLine: "DL100 · Boeing 737-900").
+  Close buttons (.pm-close) are grey. The dock's flight bar picks the longest wording that fits each line (useFitText:
+  "Boarding now · Gate B10" → "Boarding · Gate B10" → "Boarding now"; "DL789 · ATL → LAX" → "DL789 · LAX") instead
+  of cutting it with "…" when the bar sits beside the folded dock.
 - Older look (Nov 2026, based on a banking-app reference the user sent): every screen starts with a blue area
   (.hero, gradient --hero-a → --hero-b, full width, also the theme-color) and the content sits on a rounded
   sheet over it (main.stage). Light mode: #F3F5F8 page, white borderless cards with a soft shadow (--shadow,
@@ -756,6 +774,11 @@ iPhone (often saved to the Home Screen).
   "not acquired by Runner … capacity constraints"), run the workflow by hand on an Intel Mac (same macOS 26 and
   Xcode 26): gh api -X POST repos/surproductions/Waypoint/actions/workflows/ios.yml/dispatches -f ref=<branch>
   -f 'inputs[runner]=macos-26-intel'.
+  Screenshots without a phone: a push whose commit message has [shots] runs ios-shots.yml instead of ios.yml (a
+  Debug simulator build, then each -wpShot screen on an iPhone 17-class simulator and an iPhone SE, plus a video of the
+  tour; [intel] in the message uses the Intel Mac); the pictures go to the prerelease ios-shots (iPhone-17-Pro-tour1.png
+  …) and the run's artifact. ios.yml skips [shots] pushes, so finish with a commit without it to build the .ipa. Each
+  macOS run costs about $1 of GitHub time.
 - App splash (Dec 2026, the user asked for one; Splash.swift): iPhone's own launch screen (project.yml UILaunchScreen:
   colour SplashBackground #111318 in both modes, picture LaunchMark = the chart star, 84 pt @1x/2x/3x PNGs made from
   the website splash's SVG, centred in the full screen) and then SplashCurtain (UIViewRepresentable → SplashView, over
@@ -765,11 +788,30 @@ iPhone (often saved to the Home Screen).
   UIKit, so it stays smooth while the first screen builds) once the sign-in check is done: at once for the sign-in
   screen, and when signed in once Home's first trips are in (HomeView.markLoaded posts .wpHomeReady), 2 s at most;
   never before 0.8 s. If the star or the splash colours change, remake LaunchMark and keep SplashView in step.
+- App intro (Dec 2026, the user asked for "a good intro screen … quick tutorial and option to sign up with invite
+  code with cool animations"; Intro.swift + SignInView.swift): signed out, the app opens on IntroTour, five paged
+  screens (paging ScrollView + .scrollPosition; stars with parallax, a glow per page and the dots read TourScroll, an
+  @Observable that only they read, so the pages aren't redrawn during a swipe): 1 welcome (the split-flap
+  DepartureBoard; 7 taps on the mark = admin sign-in), 2 Plan A/B/C (a trip card plays: A cancelled → "Switch to Plan
+  B?" → swipe right → B is Plan A), 3 shared loads (a request gets an answer, numbers count up), 4 Lock Screen (a Live
+  Activity: boarding countdown, gate B12 → B14), 5 "Ready when you are" (arcs fly out from home; I have an invite code
+  / Sign in, the other way round once wp.hadAccount). Each page's film plays once when shown (.film(active, times)),
+  resets when left and shows its last frame with Reduce Motion; nothing loops. wp.introSeen (last page reached or
+  signed in) opens on page 5 next time. Skip, and Help = SignInHelp (invitation only, no passwords, never logs in to
+  the employee travel site, PublicHelpSection). Always dark (IntroInk = the board black and Theme's dark colours;
+  filled buttons #2D5BE3 for white words), Dynamic Type capped at accessibility2 on the tour, each film scaled to fit
+  (StageFit; hidden when there's no room). AuthFlowView = the steps with a StepBar and back chevron: Join = invite
+  (CodeTiles, 8 with a dash; checked by POST /api/auth/invite before anything else; pasted text and invite= links
+  are cleaned) → name → personal email → 6-digit code; Sign in = email → code (+ name when the server says
+  needsName); needsInvite on Sign in switches to Join at the invite step with a note. Wrong codes shake red, the 6th
+  digit verifies, Send again after 30 s. A new account ends on ClearedMoment (a boarding pass flips STANDBY →
+  CLEARED, "You're cleared", Let's go). DEBUG builds take -wpShot <tour0…tour4 | auto | join | join-typing | join-ok
+  | join-bad | join-name | join-email | join-code | signin | cleared> (AppState.check skips the session check), which
+  .github/workflows/ios-shots.yml photographs (see "iPhone app").
 - Native screens mirror the website's look and data (Components.swift: Pill, GateChip, RouteArc with
   PlaneShape, FlightCard = FlightHero/PlanFlightCard, WaypointMark, Panel; FlightKit.swift: FlightStatus =
   flightStatus, timeColor = timeTone, Odds = legOdds incl. holidays, LoadsFeed, Lounges, TripWx, inbox).
-  SignInView (WaypointMark + split-flap DepartureBoard + sheet; auth/start + verify, invite step, admin by
-  7 mark taps), HomeView (trips from GET /api/sync as PlanFlightCards, live status only in the live window
+  SignInView (the intro tour + AuthFlowView, see "App intro"), HomeView (trips from GET /api/sync as PlanFlightCards, live status only in the live window
   via FlightCache 5 min, weather via /api/trip-weather, bell = InboxView on /api/inbox), FlightsView /
   FlightDetailView (/api/flight: MapKit FlightMap with geodesic line and the plane always shown, card with
   gates/bags, Lock Screen + Add to Home + employee travel site, shared loads + ShareLoadsSheet → POST
@@ -793,8 +835,8 @@ iPhone (often saved to the Home Screen).
 - App parity with the website (Nov 2026): WaypointMark draws the app icon's exact shapes; FlightDetailView has the
   Flight time panel (Leg.airTime, same rules as the website's FlightTime); PlanFlightCard re-checks live status when
   the app comes back to the front (scenePhase) and redraws every 15 s; SettingsView's "Live counts" re-read
-  /api/quota and /api/credits every 20 s with "Renews in…" countdowns; SignInView has "What is Waypoint?" →
-  AboutWaypoint (the landing page in short). Not in the app: the landing page itself (the app opens on sign-in) and
+  /api/quota and /api/credits every 20 s with "Renews in…" countdowns; the intro tour (Intro.swift) stands in for
+  the landing page. Not in the app: the landing page itself (the app opens on the intro) and
   the iPad/desktop layouts (website only).
 - Live Activity content (ios/Shared/FlightAttributes.swift ContentState; the app fills it in Leg.activityState,
   the server in liveActivityState, same key names): status, live + crossed-out scheduled times, delay,
@@ -1019,8 +1061,8 @@ iPhone (often saved to the Home Screen).
   SupportListView / SupportThreadView (bubbles, reply bar, 30 s refresh, marks read) / SupportComposeView; opened from
   the profile menu (Help & support), Settings → Help and feedback (the admin also gets "Support messages (admin)" =
   the website's panel in a WebTab), and links via AppState.helpOpen (?support=<id|new|list>, ?tab=help). Signed out:
-  PublicHelpSection (public questions + contact form → /api/support/public) on "What is Waypoint?" and behind
-  "Need help signing in?" on SignInView.
+  PublicHelpSection (public questions + contact form → /api/support/public) in SignInHelp (the intro's Help and
+  AuthFlowView's "Need help?").
 - App look = the website's, not stock iOS (Nov 2026): SettingsView is HeroScreen + Panels (ModeSwitch pill switches
   for Appearance / Time format, fieldBox() inputs, CardRow rows); Home's profile picture opens ProfileSheet (not a
   system Menu). AskButton (chat bubble, Screen.swift) sits in every tab's blue top like the website and opens the

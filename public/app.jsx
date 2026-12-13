@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.208';
+const APP_VERSION = '2026-10-03.209';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -628,8 +628,12 @@ function Loading({ text }) {
   );
 }
 
+// Request counts are for the admin (who watches the monthly limits); everyone else only hears about trimmed results.
 function Stats({ stats, truncated, fromPhone }) {
   if (!stats) return null;
+  if (!window.__wpAdmin) {
+    return truncated ? <p className="meta-line warn-text">Some results were left out to keep this quick. Pick an airline to see them all.</p> : null;
+  }
   if (fromPhone) return <p className="meta-line">Saved on this phone, no requests used.</p>;
   return (
     <p className="meta-line">
@@ -648,7 +652,7 @@ const STOP_OPTIONS = [
 ];
 const PAGE = 40;
 
-function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDest, onAddPlan, added, feed, settings }) {
+function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDest, onAddPlan, added, feed, settings, day }) {
   const marks = React.useContext(MarksContext);
   const first = it.legs[0];
   const last = it.legs[it.legs.length - 1];
@@ -666,7 +670,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
         })} />
       {marks[segKey(toSeg(l))]?.checked && <span className="ok-text">Checked</span>}
       <RatingTag mark={marks[segKey(toSeg(l))]} />
-      <span>{fmtDur(l.duration)}</span>
+      {it.legs.length > 1 && <span>{fmtDur(l.duration)}</span>}
       {l.aircraft && <span>{l.aircraft}</span>}
       {l.depTerminal && <span>Terminal {l.depTerminal}</span>}
       {l.codeshareOf && <span>Operated as {l.codeshareOf}</span>}
@@ -677,7 +681,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
         <span className="warn-text">Time corrected from airline schedule (AirLabs had {l.airlabsDep})</span>
       )}
       {l.verified === 'match' && <span className="ok-text">On airline schedule</span>}
-      {l.updated && Date.now() - Date.parse(l.updated) > 30 * 86400000 && (
+      {l.updated && !l.verified && Date.now() - Date.parse(l.updated) > 30 * 86400000 && (
         <span className="warn-text">Schedule data from {fmtDay(l.updated)}</span>
       )}
     </div>
@@ -711,7 +715,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
       <TimeLine depTime={first.depTime} dep={first.dep} arrTime={`${last.arrTime}${last.arrUtc ? ' UTC' : ''}`} arr={last.arr}
         plus={totalDays} mid={<>{fmtDur(it.totalMin)}<small>{it.stops ? `${stopsLabel(it.stops)} · ${it.airports.slice(1, -1).join(', ')}` : 'Nonstop'}</small></>} />
       </button>
-      <div className="itin-span">{fmtDay(first.depDate)}</div>
+      {first.depDate !== day && <div className="itin-span">{fmtDay(first.depDate)}</div>}
       {settings?.hasLive && (
         <LivePrice compact dep={first.dep} arr={last.arr} date={first.depDate} flights={it.legs.map(l => l.flight)} settings={settings} />
       )}
@@ -857,7 +861,7 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
             <ItinCard key={it.id} it={it} onOpenFlight={onOpenFlight} onLoads={onLoads} feed={feed}
               onAddPlan={onAddPlan} added={inPlan ? inPlan(it.legs.map(toSeg)) : false}
               later={laterCount(it)} price={priceFor(it)} risk={risk} odds={oddsFor(it)}
-              showDest={query.to !== it.dest ? it.dest : null} settings={settings} />
+              showDest={query.to !== it.dest ? it.dest : null} day={query.date} settings={settings} />
           ))}
           </div>
           {shown < list.length && (
@@ -1744,7 +1748,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
             Tap a flight for details. {total} scheduled {word}{total === 1 ? '' : 's'}
             {state.data.live ? ', with live status for today' : ''}
           </p>
-          {state.data.provider === 'AeroDataBox' ? (
+          {!window.__wpAdmin ? null : state.data.provider === 'AeroDataBox' ? (
             <p className="meta-line">
               {state.data.fromPhone ? 'Saved on this phone, no requests used' : <>From AeroDataBox: {state.data.stats.adb || 0} new request{state.data.stats.adb === 1 ? '' : 's'}</>}
               {state.data.stats.cached ? ', from cache' : ''}
@@ -1762,17 +1766,20 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
           )}
           {state.data.staleSkipped > 0 && (
             <p className="meta-line">
-              Hid {state.data.staleSkipped} flight{state.data.staleSkipped === 1 ? '' : 's'} with outdated AirLabs
-              schedules (not updated in {settings.maxAgeDays}+ days).
+              Hid {state.data.staleSkipped} flight{state.data.staleSkipped === 1 ? '' : 's'} whose timetable
+              hasn't been updated in {settings.maxAgeDays}+ days.
             </p>
           )}
-          {state.data.freeCap && (
+          {(state.data.freeCap || state.data.truncated) && !window.__wpAdmin && (
+            <div className="error" role="alert">Some {word}s may be missing from this list.</div>
+          )}
+          {state.data.freeCap && window.__wpAdmin && (
             <div className="error" role="alert">
               AirLabs' free plan only returns 50 flights per search, so this list is incomplete.
               Add a free AeroDataBox key in Settings to see every {word}.
             </div>
           )}
-          {state.data.truncated && !state.data.freeCap && (
+          {state.data.truncated && !state.data.freeCap && window.__wpAdmin && (
             <div className="error" role="alert">
               AirLabs stopped sending results partway through
               {state.data.reachedDest ? ` (destinations up to ${state.data.reachedDest})` : ''}, so some
@@ -1849,12 +1856,14 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
                     })()}
                     <div>
                       <div className="dep-dest"><AirlineLogo code={f.airline} size={22} /> {arriving && <span className="dep-from">from</span>}{otherOf(f)}</div>
+                      {/* Wraps between parts (a plane name moves down whole), never inside "Boeing 737-900". */}
                       <div className="dep-sub">
-                        {f.flight}
-                        {!q.airline && AIRLINE_NAMES[f.airline] && ` ${airlineName(f.airline)}`}
-                        {f.aircraft && `, ${f.aircraft}`}
-                        {f.codeshareOf && `, operated as ${f.codeshareOf}`}
-                        {f.alsoSoldAs?.length > 0 && `, also ${f.alsoSoldAs.slice(0, 2).join(', ')}`}
+                        <DotLine parts={[
+                          `${f.flight}${!q.airline && AIRLINE_NAMES[f.airline] ? ` ${airlineName(f.airline)}` : ''}`,
+                          f.aircraft,
+                          f.codeshareOf && `Operated as ${f.codeshareOf}`,
+                          f.alsoSoldAs?.length > 0 && `Also ${f.alsoSoldAs.slice(0, 2).join(', ')}`,
+                        ]} />
                       </div>
                       {f.live && <div className="dep-status"><StatusPill small st={boardStatus(f, arriving)} /></div>}
                       {/* One line: terminal, gate (TBD until it's posted, for today) and the standby estimate. */}
@@ -4129,8 +4138,7 @@ function LegDetail({ e, checked, flight, actions, settings }) {
       </section>
     )}
     {flight && settings?.hasLive && (
-      <section className="panel">
-        <span className="lbl">Price</span>
+      <section className="panel price-panel">
         <LivePrice dep={e.dep} arr={e.arr} date={e.times.schedDep?.date} flights={[flight]} settings={settings} />
       </section>
     )}
@@ -4311,6 +4319,29 @@ function useFittingHint(ref, hints) {
     return () => ro.disconnect();
   }, []);
   return hint;
+}
+
+// useFittingHint for text that changes: the longest of `options` that fits the element on one line, measured again
+// when its width or the options change. For fixed-height lines (the dock's flight bar) that must not wrap or "…".
+function useFitText(ref, options) {
+  const key = options.join('\n');
+  const [pick, setPick] = useState(options[0]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !window.ResizeObserver) { setPick(options[0]); return undefined; }
+    const ctx = document.createElement('canvas').getContext('2d');
+    const fit = () => {
+      const cs = getComputedStyle(el);
+      ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const room = el.clientWidth - 2;
+      setPick(options.find(h => ctx.measureText(h).width <= room) || options[options.length - 1]);
+    };
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    fit();
+    return () => ro.disconnect();
+  }, [key]);
+  return pick;
 }
 
 function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFlown, hasAlerts, onFlightAlerts }) {
@@ -4638,12 +4669,29 @@ function legOdds(leg, ctx = {}) {
   return { score, level: level(score), reasons };
 }
 
+// The 3-step meter Home shows beside an estimate: Light = 3 green steps, Moderate = 2 amber, Heavy = 1 red.
+function EstMeter({ level }) {
+  const bars = level === 'light' ? 3 : level === 'heavy' ? 1 : 2;
+  const tone = level === 'light' ? 'ok' : level === 'heavy' ? 'bad' : 'warn';
+  return <span className={`tp-meter t-${tone}`} aria-hidden="true">{[0, 1, 2].map(k => <i key={k} className={k < bars ? 'on' : ''} />)}</span>;
+}
+
+// compact: a small pill (boards, lists). Otherwise the meter and the level, with the reasons on a grey line below,
+// the same colours as Home (Light green, Moderate amber, Heavy red).
 function OddsTag({ odds, compact, prefix }) {
   if (!odds) return null;
   const why = odds.reasons.slice(0, compact ? 2 : 4).map(r => r.text).join(', ');
+  if (compact) {
+    return (
+      <span className={`odds odds-${odds.level}`} title={why}>
+        {prefix && <i className="odds-pre">{prefix} </i>}{LEVEL_LABEL[odds.level]}
+      </span>
+    );
+  }
   return (
-    <span className={`odds odds-${odds.level}`} title={why}>
-      {prefix && <i className="odds-pre">{prefix} </i>}{LEVEL_LABEL[odds.level]}{!compact && why ? `: ${why}` : ''}
+    <span className={`odds-full lv-${odds.level}`}>
+      <span className="odds-level"><EstMeter level={odds.level} />{prefix && <i className="odds-pre">{prefix} </i>}{LEVEL_LABEL[odds.level]}</span>
+      {why && <span className="odds-why">{why[0].toUpperCase() + why.slice(1)}</span>}
     </span>
   );
 }
@@ -5054,16 +5102,13 @@ function EstimateCheck({ marks }) {
     if (m.outcome === 'on') r.on++;
   });
   const busy = Object.entries(routes).filter(([, r]) => r.n >= 2).sort((a, b) => b[1].n - a[1].n).slice(0, 5);
+  // Nothing logged yet: no card (like the app). How it works is in Help, and Got on / Didn't get on sit in the
+  // loads sheet itself, where people find them.
+  if (!logged.length) return null;
   return (
     <section className="panel">
       <h2>Estimate check</h2>
-      {!logged.length ? (
-        <p className="hint">
-          After you fly, open the trip's ••• → Loads and standby for these flights and tap Got on or Didn't get on. Waypoint then shows how often
-          its Light, Moderate and Heavy estimates were right. This stays on your phone and is never shared.
-        </p>
-      ) : (
-        <>
+      <>
           <dl className="kv">
             {rows.map(r => (
               <React.Fragment key={r.lv}>
@@ -5089,8 +5134,7 @@ function EstimateCheck({ marks }) {
             The estimate is working if Light flights mostly get you on and Heavy ones often don't.
             It takes about 10 flights in each group before this means much. Kept on this phone only.
           </p>
-        </>
-      )}
+      </>
     </section>
   );
 }
@@ -6143,7 +6187,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
                       return (
                         <div className={t.soft ? 'plan-b soft' : 'plan-b'}>
                           <b>Plan B</b>
-                          <span>{t.why[0].toUpperCase() + t.why.slice(1)}.{hasBackup ? ` Your Backup ${oi + 1} is below, or see` : ' See'} the next ways to {last.arr}.</span>
+                          <span>{t.why[0].toUpperCase() + t.why.slice(1)}.{hasBackup ? ` Plan ${String.fromCharCode(66 + oi)} is below, or see` : ' See'} the next ways to {last.arr}.</span>
                           <button type="button" className="loads-btn compact" data-haptic onClick={() => onLoads({ segments: segs, view: 'backups' })}>
                             Next flights to {last.arr}
                           </button>
@@ -10437,6 +10481,8 @@ function hhmmPlus(v, mins) {
 function Dock({ tabs, tab, onTab, plans, status, onOpenNext, badge }) {
   useLiveClock();
   const navRef = React.useRef(null);
+  const liveTextRef = React.useRef(null);
+  const liveTitleRef = React.useRef(null);
   const tileRef = React.useRef(null);
   const rects = React.useRef(null); // where each tab and the tile were last time
   const [folded, setFolded] = useState(false);
@@ -10527,11 +10573,19 @@ function Dock({ tabs, tab, onTab, plans, status, onOpenNext, badge }) {
   const lands = next && hhmmPlus((live && live.arrEst) || next.s.arrTime, 0);
   const boards = next && hhmmPlus(next.time, -boardingLead(next.s));
   const gate = live && live.gate ? `Gate ${live.gate}` : '';
-  const line2 = !soon ? '' : flying
-    ? [lands && `Lands ${lands}`, live && live.baggage ? `belt ${live.baggage}` : live && live.arrGate ? `gate ${live.arrGate}` : ''].filter(Boolean).join(' · ') || 'In the air'
+  const join = a => a.filter(Boolean).join(' · ');
+  // Longest first: the bar shows the longest that fits on one line (useFitText), never "…".
+  const line2s = !soon ? [''] : flying
+    ? (() => {
+      const after = live && live.baggage ? `belt ${live.baggage}` : live && live.arrGate ? `gate ${live.arrGate}` : '';
+      return lands ? [join([`Lands ${lands}`, after]), `Lands ${lands}`] : [after ? `In the air · ${after}` : 'In the air', 'In the air'];
+    })()
     : now < boardAbs
-      ? [boards && `Boards ~${boards}`, gate].filter(Boolean).join(' · ') || `Leaves ${untilText(next.dep - now)}`
-      : ['Boarding now', gate].filter(Boolean).join(' · ');
+      ? (boards ? [join([`Boards ~${boards}`, gate]), join([`~${boards}`, gate]), `Boards ~${boards}`] : [gate || `Leaves ${untilText(next.dep - now)}`])
+      : [join(['Boarding now', gate]), join(['Boarding', gate]), 'Boarding now'];
+  const line2 = line2s[0];
+  const line2Fit = useFitText(liveTextRef, line2s);
+  const line1Fit = useFitText(liveTitleRef, soon ? [`${next.s.flight} · ${next.s.dep} → ${next.s.arr}`, `${next.s.flight} · ${next.s.arr}`] : ['']);
   const ring = !soon ? 0 : flying
     ? (now - next.dep) / Math.max(1, next.arr - next.dep)
     : 1 - Math.min(1, (next.dep - now) / (24 * 3600e3));
@@ -10544,8 +10598,8 @@ function Dock({ tabs, tab, onTab, plans, status, onOpenNext, badge }) {
           <span className="dock-pulse" aria-hidden="true" />
           <AirlineLogo code={String(next.s.flight).slice(0, 2)} size={30} />
           <span className="dock-live-text">
-            <b>{next.s.flight} · {next.s.dep} → {next.s.arr}</b>
-            <small>{line2}</small>
+            <b ref={liveTitleRef}>{line1Fit}</b>
+            <small ref={liveTextRef}>{line2Fit}</small>
           </span>
           <span className="dock-ring" aria-hidden="true">
             <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" /><circle cx="18" cy="18" r="15" pathLength="100" style={{ strokeDasharray: `${Math.max(2, Math.round(ring * 100))} 100` }} /></svg>
@@ -10589,6 +10643,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   useEffect(() => { if (tab === 'departures') { setTab('flight'); setFlightMode('dep'); } }, [tab]);
   const [toast, setToast] = useState('');
   window.__wp24 = settings.clock === '24'; // set while rendering, so every screen below draws with it
+  window.__wpAdmin = !!admin; // request counts and data-source notes are for the admin only
   document.documentElement.classList.toggle('clock-12', !window.__wp24);
   useEffect(() => { window.__wpHaptics = settings.haptics !== false; }, [settings.haptics]);
   // Sync trips, My flights, My map and itineraries with the account (see syncStart).
@@ -11629,9 +11684,19 @@ function Landing({ onSignIn }) {
   useEffect(() => { window.hideSplash?.(); }, []);
   useReveal();
   const words = ['finds your backups', 'watches your flight', 'shares the loads', 'keeps family posted'];
+  // In light mode the top bar is dark while it sits over the dark hero (a white bar there read as a grey band) and
+  // turns light once the hero has scrolled away. One observer on the hero; no scroll listener.
+  const [overHero, setOverHero] = useState(true);
+  useEffect(() => {
+    const hero = document.getElementById('top');
+    if (!hero || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(([e]) => setOverHero(e.isIntersecting), { rootMargin: '-64px 0px 0px 0px' });
+    io.observe(hero);
+    return () => io.disconnect();
+  }, []);
   return (
     <div className={`landing${look.dark ? '' : ' light'}`}>
-      <header className="land-nav">
+      <header className={overHero ? 'land-nav over-hero' : 'land-nav'}>
         <a className="land-brand" href="#top" aria-label="Waypoint"><AppIcon size={34} /><span>WAYPOINT</span></a>
         <div className="land-nav-r">
           <button type="button" className="land-help-link" onClick={scrollToHelp} aria-label="Help" title="Help">

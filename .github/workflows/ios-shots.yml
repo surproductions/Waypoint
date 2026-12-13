@@ -74,6 +74,7 @@ jobs:
         working-directory: ios
         run: grep -E "error:" -A3 ios/build.log build.log 2>/dev/null | head -150 || true
       - name: Take the pictures
+        timeout-minutes: 25
         run: |
           APP=ios/build/Build/Products/Debug-iphonesimulator/Waypoint.app
           test -d "$APP"
@@ -93,28 +94,37 @@ jobs:
             done
           }
           shoot "$UDID" "$DEVICE" $LIST
-          # The whole tour as a video (one page every 6 seconds).
-          xcrun simctl io "$UDID" recordVideo --codec h264 --force "shots/$DEVICE-tour.mp4" &
+          # The whole tour as a video (one page every 6 seconds). recordVideo stops (and finishes the file) on Ctrl-C,
+          # but a script's background jobs ignore Ctrl-C, so perl puts it back before starting simctl itself (not
+          # through xcrun, so the signal reaches it). If it still hasn't stopped after 20 s, it's killed.
+          SIMCTL=$(xcrun -f simctl)
+          perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$SIMCTL" io "$UDID" recordVideo --codec h264 --force "shots/$DEVICE-tour.mp4" &
           REC=$!
           sleep 2
           xcrun simctl launch --terminate-running-process "$UDID" app.waypoint.standby -wpShot auto
           sleep 34
-          kill -INT $REC
+          kill -INT $REC || true
+          for i in $(seq 1 20); do kill -0 $REC 2>/dev/null || break; sleep 1; done
+          if kill -0 $REC 2>/dev/null; then echo "The recording didn't stop; ending it"; kill -KILL $REC || true; fi
           wait $REC || true
           xcrun simctl shutdown "$UDID" || true
           # A small iPhone too (iPhone SE size), if this Mac can make one.
           SMALL=$(xcrun simctl create "Small iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$RUNTIME" 2>/dev/null || true)
           if [ -n "$SMALL" ]; then shoot "$SMALL" iPhone-SE $SMALL_SHOTS; else echo "No small iPhone on this Mac"; fi
           ls -lh shots
+      # Whatever pictures were taken are kept even if a later one failed.
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: ios-shots
           path: shots
           retention-days: 14
       - name: Publish the pictures as a release download
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ls shots/* >/dev/null 2>&1 || { echo "No pictures to publish"; exit 0; }
           gh release delete ios-shots --yes --cleanup-tag || true
           gh release create ios-shots shots/* --target "$GITHUB_SHA" --prerelease \
             --title "iPhone app screenshots (${GITHUB_REF_NAME})" \
