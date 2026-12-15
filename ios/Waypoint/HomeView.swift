@@ -1157,7 +1157,7 @@ private struct BoardClock: View {
 
 /// A shortcut chip under the board (the website's .hero-act): blue for the main one, white with a line otherwise.
 /// It stretches to the width its row gives it (FillRow), words in the middle; its ideal width is still the words'
-/// plus 12 pt each side, which is what the row and ViewThatFits measure.
+/// plus 10 pt each side, which is what the row and ViewThatFits measure.
 private struct HeroAction: View {
     let title: String
     let icon: String
@@ -1171,7 +1171,9 @@ private struct HeroAction: View {
                 Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
             }
             .foregroundStyle(main ? Color.white : Color.primary)
-            .padding(.horizontal, 12)
+            // 10 pt each side is what the row measures; the row then shares out the rest, so on most phones each chip
+            // ends up roomier. 12 left the three short chips a point too wide for an iPhone SE, which stacked them.
+            .padding(.horizontal, 10)
             .frame(maxWidth: .infinity).frame(height: 38)
             .background(main ? Color.accentColor : Theme.card, in: .rect(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(main ? Color.clear : Theme.line))

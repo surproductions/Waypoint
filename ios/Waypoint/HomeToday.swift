@@ -57,6 +57,8 @@ struct NowStrip: View {
                 GateWas(was: GateMemory.was(g, flight: seg.flight, date: seg.date, airport: seg.dep), dim: Theme.boardDim)
                 HStack(spacing: 6) {
                     Text("GATE").font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
+                        // Never "GAT / E" on a narrow phone (iPhone SE screenshots): the countdown beside it wraps instead.
+                        .lineLimit(1).fixedSize()
                     FlapText(g, seam: true).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.boardInk)
                 }
                 .padding(.horizontal, 10).frame(height: 30)

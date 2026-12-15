@@ -341,8 +341,18 @@ struct NextFlightFace: View {
                     Text("\(f.flight) \(f.dep)–\(f.arr)").lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .font(.headline)
-                Text(phase(f) == .flying ? "Lands \(clock(f.arrTime))" : "Leaves \(clock(f.depTime))\(f.gate.map { " · Gate \($0)" } ?? "")")
-                    .lineLimit(1).minimumScaleFactor(0.8)
+                // The longest wording that fits on one line, never "Gate B…" (Dec 2026, the widget screenshots).
+                if phase(f) == .flying {
+                    Text("Lands \(clock(f.arrTime))").lineLimit(1).minimumScaleFactor(0.8)
+                } else if let gate = f.gate {
+                    ViewThatFits(in: .horizontal) {
+                        Text("Leaves \(clock(f.depTime)) · Gate \(gate)")
+                        Text("\(clock(f.depTime)) · Gate \(gate)")
+                        Text("Leaves \(clock(f.depTime))").lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                } else {
+                    Text("Leaves \(clock(f.depTime))").lineLimit(1).minimumScaleFactor(0.8)
+                }
                 Text(phase(f) == .flying ? f.lands : f.departs, style: .relative).lineLimit(1)
             } else {
                 Text("Waypoint").font(.headline)
