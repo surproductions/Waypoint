@@ -81,6 +81,10 @@ jobs:
           test -d "$APP"
           LIST="${{ inputs.shots }}"
           [ -n "$LIST" ] || LIST="$SHOTS"
+          # The app runs on Atlanta's time (simctl hands SIMCTL_CHILD_ variables to the app it launches), like the
+          # made-up trips, which leave from Atlanta: on this Mac's UTC clock Home said "Today, Tuesday" over a flight
+          # leaving Atlanta on Monday evening.
+          export SIMCTL_CHILD_TZ=America/New_York
           mkdir -p shots
           shoot() { # device-udid prefix names...
             local U=$1 P=$2; shift 2
