@@ -123,6 +123,6 @@ struct StandbyDayChart: View {
     /// "7 AM" / "19:00", following the time format.
     static func hourText(_ h: Int) -> String {
         if Clock.is24 { return String(format: "%02d:00", h) }
-        return "\(h % 12 == 0 ? 12 : h % 12) \(h < 12 ? "AM" : "PM")"
+        return "\(h % 12 == 0 ? 12 : h % 12)\(Clock.gap)\(h < 12 ? "AM" : "PM")"
     }
 }

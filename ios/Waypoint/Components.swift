@@ -175,6 +175,10 @@ struct FlightCard<Footer: View>: View {
                     if let minutes, minutes > 0 {
                         Text(fmtDuration(minutes)).font(.caption).foregroundStyle(.secondary)
                     }
+                    // Red-eye or overnight, from the timetable's times (a delay doesn't make a flight a red-eye).
+                    if let night = NightFlight.kind(dep: depSched ?? depBest, arr: arrSched ?? arrBest, plus: plus, minutes: minutes) {
+                        NightTag(kind: night).padding(.top, 2)
+                    }
                 }
                 .padding(.top, 2)
                 RouteEnd(code: arr, city: arrCity, best: arrBest, sched: arrSched, delay: arrDelay, plus: plus, trailing: true)

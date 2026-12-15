@@ -257,8 +257,8 @@ struct FlightDetailView: View {
                 plus: leg.plusDays, minutes: leg.duration, progress: leg.progress, status: leg.status2
             ) {
                 VStack(alignment: .leading, spacing: 10) {
-                    gateRow("Departs", terminal: leg.gates?.depTerminal, gate: leg.gates?.depGate, bags: nil)
-                    gateRow("Arrives", terminal: leg.gates?.arrTerminal, gate: leg.gates?.arrGate, bags: leg.gates?.baggage)
+                    gateRow("Departs", airport: leg.dep, terminal: leg.gates?.depTerminal, gate: leg.gates?.depGate, bags: nil)
+                    gateRow("Arrives", airport: leg.arr, terminal: leg.gates?.arrTerminal, gate: leg.gates?.arrGate, bags: leg.gates?.baggage)
                     // The two main actions, side by side: check loads (filled blue) and keep this flight as a
                     // trip on Home (blue tint, a tick once it's there).
                     HStack(spacing: 10) {
@@ -304,13 +304,14 @@ struct FlightDetailView: View {
         }
     }
 
-    private func gateRow(_ label: String, terminal: String?, gate: String?, bags: String?) -> some View {
+    private func gateRow(_ label: String, airport: String, terminal: String?, gate: String?, bags: String?) -> some View {
         HStack(spacing: 6) {
             Text(label).font(.caption.weight(.bold)).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
             Text("Terminal").font(.subheadline).foregroundStyle(.secondary)
             GateChip(value: terminal)
             Text("Gate").font(.subheadline).foregroundStyle(.secondary)
-            GateChip(value: gate, strong: true).copyOnTap(gate)
+            GateChip(value: gate, strong: true).copyOnTap(gate).gateTick(gate)
+            GateWas(was: GateMemory.was(gate, flight: ref.flight, date: ref.date, airport: airport, side: label == "Departs" ? "dep" : "arr"))
             if let bags {
                 Text("Bags").font(.subheadline).foregroundStyle(.secondary)
                 GateChip(value: bags, strong: true)
@@ -365,13 +366,13 @@ struct FlightDetailView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text((leg.depBest ?? leg.depScheduled).map { Clock.show($0) } ?? "—").font(.title2.weight(.bold))
                         .foregroundStyle(timeColor(best: leg.depBest, sched: leg.depScheduled, delay: leg.times?.depDelay))
-                    Text(untilText(leg.depAbs, prefix: "Departs") ?? "Departed").font(.footnote).foregroundStyle(.secondary)
+                    Text(untilText(leg.depAbs, prefix: "Departs") ?? "Departed").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
                     Text((leg.arrBest ?? leg.arrScheduled).map { Clock.show($0) } ?? "—").font(.title2.weight(.bold))
                         .foregroundStyle(timeColor(best: leg.arrBest, sched: leg.arrScheduled, delay: leg.times?.arrDelay))
-                    Text(untilText(leg.arrAbs, prefix: "Arrives") ?? "Arrived").font(.footnote).foregroundStyle(.secondary)
+                    Text(untilText(leg.arrAbs, prefix: "Arrives") ?? "Arrived").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
                 }
             }
             ProgressView(value: leg.progress).tint(leg.status2.color == .secondary ? Color.accentColor : leg.status2.color)

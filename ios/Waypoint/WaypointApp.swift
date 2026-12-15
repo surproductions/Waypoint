@@ -82,9 +82,16 @@ final class AppState: ObservableObject {
 
     func check() async {
         #if DEBUG
-        // Simulator screenshots of the intro (-wpShot <name>, .github/workflows/ios-shots.yml): always signed out.
+        // Simulator screenshots (-wpShot <name>, .github/workflows/ios-shots.yml): the intro and sign-in signed out,
+        // the signed-in app (demo-…) as a made-up person with made-up trips (Demo.swift).
         if UserDefaults.standard.string(forKey: "wpShot") != nil {
-            phase = .signedOut
+            if Demo.active {
+                Demo.prepare()
+                phase = .signedIn(Demo.user)
+                Demo.stage(self)
+            } else {
+                phase = .signedOut
+            }
             return
         }
         #endif
@@ -160,6 +167,8 @@ final class AppState: ObservableObject {
         WatchLink.shared.push(signedIn: false, name: nil)
         await LiveActivities.shared.endAll()
         FlownMemory.forget()
+        GateMemory.clear()
+        UserDefaults.standard.removeObject(forKey: Welcome.hiddenKey)
         phase = .signedOut
         tab = .home
     }
@@ -294,6 +303,12 @@ enum Theme {
     static let board = Color(uiColor: boardUI)
     static let boardLine = dyn(0x262931, 0x2A2D35)
     static let boardInk = Color(red: 0.949, green: 0.953, blue: 0.961)
+    /// Home's A/B/C plan tiles drawn as split-flap cards (Dec 2026): the top flap a touch lighter than the bottom one.
+    /// A is the dark tile (light in dark mode), B and C the grey ones.
+    static let tileATop = dyn(0x2A2D35, 0xF4F5F7)
+    static let tileABottom = dyn(0x14161B, 0xDCDEE2)
+    static let tileTop = dyn(0xF4F4F2, 0x262930)
+    static let tileBottom = dyn(0xE8E8E5, 0x1C1E24)
     static let boardDim = Color(red: 0.557, green: 0.573, blue: 0.604)
     /// Cards float on a soft shadow in light mode; dark mode has none.
     static let shadow = Color(uiColor: UIColor { t in

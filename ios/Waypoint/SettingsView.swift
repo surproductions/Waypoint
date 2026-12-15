@@ -277,7 +277,7 @@ struct SettingsView: View {
             Text("System follows your iPhone's light or dark setting.").font(.subheadline).foregroundStyle(.secondary)
             ModeSwitch(items: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selected: theme) { setTheme($0) }
             label("Time format")
-            ModeSwitch(items: [("12", "12-hour (1:05 PM)"), ("24", "24-hour (13:05)")], selected: clock) { setClock($0) }
+            ModeSwitch(items: [("12", "12-hour (1:05\u{202F}PM)"), ("24", "24-hour (13:05)")], selected: clock) { setClock($0) }
         }
     }
 
@@ -411,6 +411,7 @@ struct SettingsView: View {
         HStack(spacing: 6) {
             Circle().fill(Theme.ok).frame(width: 6, height: 6)
             Text("Renews in \(at, style: .relative) · \(at.timeIntervalSinceNow < 20 * 3600 ? at.formatted(date: .omitted, time: .shortened) : at.formatted(date: .abbreviated, time: .omitted))")
+                .monospacedDigit()
         }
         .font(.caption).foregroundStyle(.secondary)
     }

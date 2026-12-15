@@ -90,6 +90,10 @@ final class API {
     }
 
     private func data(for req: URLRequest) async throws -> Data {
+        #if DEBUG
+        // Simulator screenshots of the signed-in app (-wpShot demo-…): made-up answers, nothing sent.
+        if Demo.active { return try Demo.reply(req) }
+        #endif
         let data: Data
         let resp: URLResponse
         do {

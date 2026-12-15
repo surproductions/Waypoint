@@ -782,6 +782,11 @@ iPhone (often saved to the Home Screen).
   with gh api repos/surproductions/Waypoint/releases/tags/ios-shots (assets[].id, .name) and fetch each with
   gh api -H "Accept: application/octet-stream" repos/surproductions/Waypoint/releases/assets/<id>. The tour video
   (-wpShot auto) shows every page; the stills of tour1…tour4 check that the pager opens on the page it was given.
+  The signed-in app has made-up screens too (Demo.swift, DEBUG only): -wpShot demo-home | demo-details | demo-welcome |
+  demo-cleared | demo-missed | demo-flight. AppState.check signs in as a made-up person (no session check) and
+  API.data(for:) answers every request from Demo.reply (trips around the present moment: ATL → LAX in ~2 h with gate
+  B12 → B14 and two backups, two red-eyes home, a BOS → ATL that landed 25 min ago for demo-welcome); nothing is sent.
+  Demo.stage opens the moment 4 s in (the CLEARED pass, kept open; the Next up sheet; the flight screen).
 - App splash (Dec 2026, the user asked for one; Splash.swift): iPhone's own launch screen (project.yml UILaunchScreen:
   colour SplashBackground #111318 in both modes, picture LaunchMark = the chart star, 84 pt @1x/2x/3x PNGs made from
   the website splash's SVG, centred in the full screen) and then SplashCurtain (UIViewRepresentable → SplashView, over
@@ -1021,6 +1026,30 @@ iPhone (often saved to the Home Screen).
   Add flight / Find routes / Requests (or Get me home) under the board, which go one above the other with very large
   text; the website's .hero-act does the same with flex: 1 1 0 and min-width: max-content (a chip that wraps alone
   spans the row).
+- Little touches, phase 1 (Dec 2026, the user asked for "little touches … attention to detail"; app + website):
+  Times never split: Clock.show and the website's tm() put a narrow no-break space (U+202F, Clock.gap) before AM/PM, so
+  "10:15 AM" can't wrap between the number and AM; prefs.clockText (notifications) does the same; Clock.short strips
+  either space. Steady digits: countdowns and live times use monospaced digits (app .monospacedDigit(); website
+  tabular-nums on .plan-next, .pk-cells, .nd-card, .dock-ring, .fl-hero), so a ticking "Leaves in 42m" never nudges
+  what follows. Flip tiles with a seam: FlapText(seam: true) / .flapSeam() (Motion.swift) draw a hairline across the
+  middle like a split-flap tile (board cells, gate pills); Home's A/B/C option tiles are two-tone halves (Theme.tileATop
+  …). Haptics (Touches.swift, Core Haptics with a plain fallback): Haptic.touchdown() when a flight on Home lands (main
+  wheels, then nose wheel), Haptic.flaps() = three quick ticks when a shown gate changes (.gateTick(gate), 2 s apart at
+  most). Got on / Didn't get on (OptionMenu, Moments.swift): Got on → HomeMoments.cleared → ClearedPass (a dark boarding
+  pass flips STANDBY → CLEARED, closes itself after 2.6 s or on a tap); Didn't get on → NextUpSheet (the next option
+  whose first flight hasn't left: countdown, gate, standby, Check loads / Details; none left → Find other flights).
+  Welcome card (Moments.swift Welcome/WelcomeCard, on Home): for 60 min after landing (the option marked Got on, else
+  Plan A; landed by the live leg, or by the clock without one), "Welcome home" / "Welcome to <city>", the local time
+  there (Segment.arrivalOffset: arrival "HH:mm" against arrAbs, no time-zone lookup), the weather, Belt or Gate; ✕ hides
+  it (wp.welcomed). Gate history: GateMemory (UserDefaults wp.gates) / website gateWas (localStorage wp.gates), same
+  rules: key flight|date|airport|side, two days, "12" and "B12" count as the same gate; a change shows GateWas "was B12"
+  crossed out (board cells, NowStrip, peek sheet, Home cards, the flight screen); cleared on sign-out. Red-eye and
+  overnight: NightFlight.kind / website nightKind (keep in step): lands 4:00–11:59 AM after flying through the night
+  (+1, or leaving after midnight) → "Red-eye" when it leaves 9 PM–3 AM and takes 8 h or less (+1 only), else
+  "Overnight"; NightTag (a moon) on flight cards, route results and Home's trip rows (it wraps under the estimate when
+  both don't fit), a moon and "+1" by the arrival time on the boards. "+1" without a saved arrival date comes from
+  arrAbs + arrTime (Segment.arrivalDay / website arrDayNum). Phase 2 (time difference, board clock, day and night, icon
+  variants, widget, badge, VoiceOver board) follows.
 - Paid so far (Dec 2026): what a trip's booked stays (status booked = bought) add up to, by kind (Hotel / Rental car /
   Flights), plus chosen-not-booked as "Plus $N chosen … in all" and a note for bookings without a price. Website
   stayTotals + StayTotal (TripStaysSheet, SharedStays, printTrip's .pt-paid table and the "Paid so far" summary cell);

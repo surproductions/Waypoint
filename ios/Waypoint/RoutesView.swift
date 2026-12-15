@@ -634,6 +634,9 @@ private struct ItinRow: View {
                 VStack(spacing: 2) {
                     Text(duration).font(.subheadline.weight(.semibold))
                     Text(stopsText).font(.caption).foregroundStyle(it.stops == 0 ? Theme.ok : .secondary)
+                    if let night = NightFlight.kind(dep: first?.depTime, arr: last?.arrTime, plus: plusDays, minutes: Double(it.totalMin)) {
+                        NightTag(kind: night).padding(.top, 1)
+                    }
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {

@@ -1,0 +1,219 @@
+#if DEBUG
+import Foundation
+
+/// Simulator screenshots of the signed-in app (Dec 2026), with no account and no server: the app is launched with
+/// -wpShot demo-<name> (.github/workflows/ios-shots.yml), AppState.check signs in as a made-up person, and
+/// API.data(for:) answers from the made-up trips below. Nothing is sent anywhere. Debug builds only.
+///   demo-home      Home: the board with a gate change ("was B12"), the travel-day strip and the trips
+///   demo-details   Home with every flight as a full card (the red-eye's moon and +1)
+///   demo-welcome   Home 25 minutes after a flight landed (the welcome card)
+///   demo-cleared   "Got on": the boarding pass flips to CLEARED (kept open for the picture)
+///   demo-missed    "Didn't get on": the next backup
+///   demo-flight    The flight screen, with the gate change
+enum Demo {
+    static var shot: String? {
+        guard let s = UserDefaults.standard.string(forKey: "wpShot"), s.hasPrefix("demo-") else { return nil }
+        return s
+    }
+    static var active: Bool { shot != nil }
+
+    static let user = User(id: "demo", email: "sam@example.com", name: "Sam")
+
+    // MARK: Made-up trips around the present moment
+
+    private static let minute: Double = 60_000
+    /// Now, to the last five minutes, fixed for the whole run so every answer agrees.
+    private static let now: Double = (Date().timeIntervalSince1970 * 1000 / 300_000).rounded(.down) * 300_000
+    /// Each airport's offset from UTC in minutes (winter time) and its city.
+    private static let offsets: [String: Int] = ["ATL": -300, "LAX": -480, "BOS": -300, "MSP": -360]
+    private static let cities: [String: String] = ["ATL": "Atlanta", "LAX": "Los Angeles", "BOS": "Boston", "MSP": "Minneapolis"]
+
+    private static let utc: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f
+    }()
+
+    /// The local date and "HH:mm" at an airport for a moment in ms.
+    private static func local(_ ms: Double, _ code: String) -> (date: String, time: String) {
+        let s = utc.string(from: Date(timeIntervalSince1970: ms / 1000 + Double(offsets[code] ?? 0) * 60))
+        let p = s.split(separator: " ").map(String.init)
+        return (p.first ?? "", p.count > 1 ? p[1] : "")
+    }
+
+    private struct Flight {
+        let flight: String
+        let dep: String
+        let arr: String
+        let depAbs: Double
+        let minutes: Double
+        var gate: String = ""
+        var arrGate: String = ""
+        var belt: String = ""
+        var plane: String = "Boeing 737-900"
+        var arrAbs: Double { depAbs + minutes * 60_000 }
+    }
+
+    /// Today: the first choice leaves in about two hours (its gate moved from B12 to B14), with two backups.
+    private static let atlLax: [Flight] = [
+        Flight(flight: "DL1234", dep: "ATL", arr: "LAX", depAbs: now + 125 * minute, minutes: 290, gate: "B14", plane: "Airbus A321neo"),
+        Flight(flight: "DL2310", dep: "ATL", arr: "LAX", depAbs: now + 260 * minute, minutes: 285, gate: "B9"),
+        Flight(flight: "DL382", dep: "ATL", arr: "LAX", depAbs: now + 425 * minute, minutes: 295, gate: "A21", plane: "Boeing 757-200"),
+    ]
+
+    /// 10:20 PM in Los Angeles the night after today there: two red-eyes home.
+    private static var redEye: Double {
+        let day = local(now, "LAX").date
+        let base = (utc.date(from: "\(day) 22:20")?.timeIntervalSince1970 ?? now / 1000) * 1000
+        return base - Double(offsets["LAX"] ?? 0) * minute + 86_400_000
+    }
+    private static let laxAtl: [Flight] = [
+        Flight(flight: "DL1450", dep: "LAX", arr: "ATL", depAbs: redEye, minutes: 270, gate: "25"),
+        Flight(flight: "DL2398", dep: "LAX", arr: "ATL", depAbs: redEye + 55 * minute, minutes: 265, gate: "22"),
+    ]
+
+    /// Landed at home 25 minutes ago (the welcome card).
+    private static let bosAtl = Flight(flight: "DL1188", dep: "BOS", arr: "ATL", depAbs: now - 195 * minute, minutes: 170,
+                                       gate: "A12", arrGate: "A17", belt: "7", plane: "Airbus A320")
+
+    private static var flights: [Flight] { atlLax + laxAtl + [bosAtl] }
+
+    private static func segment(_ f: Flight) -> [String: Any] {
+        let d = local(f.depAbs, f.dep)
+        let a = local(f.arrAbs, f.arr)
+        return ["flight": f.flight, "airline": "DL", "dep": f.dep, "arr": f.arr, "date": d.date, "time": d.time,
+                "arrTime": a.time, "arrDate": a.date, "depAbs": f.depAbs, "arrAbs": f.arrAbs]
+    }
+
+    private static func plan(_ key: String, _ title: String, _ options: [[Flight]]) -> [String: Any] {
+        ["key": key, "title": title, "options": options.map { o -> [String: Any] in ["segments": o.map { segment($0) }] }]
+    }
+
+    private static var plans: [[String: Any]] {
+        var out = [plan("demo-atl-lax", "Atlanta to Los Angeles", atlLax.map { [$0] }),
+                   plan("demo-lax-atl", "Los Angeles to Atlanta", laxAtl.map { [$0] })]
+        if shot == "demo-welcome" { out.insert(plan("demo-bos-atl", "Boston to Atlanta", [[bosAtl]]), at: 0) }
+        return out
+    }
+
+    private static func leg(_ f: Flight) -> [String: Any] {
+        let d = local(f.depAbs, f.dep)
+        let a = local(f.arrAbs, f.arr)
+        let status = f.arrAbs <= now ? "landed" : f.depAbs <= now ? "active" : "scheduled"
+        var gates: [String: Any] = ["depTerminal": f.dep == "ATL" ? "S" : "2", "depGate": f.gate,
+                                    "arrTerminal": f.arr == "ATL" ? "N" : "3"]
+        if !f.arrGate.isEmpty { gates["arrGate"] = f.arrGate }
+        if !f.belt.isEmpty { gates["baggage"] = f.belt }
+        return [
+            "airline": "DL", "dep": f.dep, "arr": f.arr, "depAbs": f.depAbs, "arrAbs": f.arrAbs, "duration": f.minutes,
+            "status": status, "live": true,
+            "times": ["schedDep": ["date": d.date, "time": d.time], "schedArr": ["date": a.date, "time": a.time],
+                      "depDelay": 0, "arrDelay": 0] as [String: Any],
+            "gates": gates,
+            "aircraft": ["type": f.plane.hasPrefix("Airbus") ? "A321" : "B739", "name": f.plane, "reg": "N534DT"],
+            "airportNames": ["dep": cities[f.dep] ?? "", "arr": cities[f.arr] ?? ""],
+        ]
+    }
+
+    private static let weather: [String: [String: Any]] = [
+        "LAX": ["tempF": 71, "condition": "Sunny", "precipChance": 0],
+        "ATL": ["tempF": 54, "condition": "Partly cloudy", "precipChance": 10],
+    ]
+
+    // MARK: The made-up server
+
+    /// The answer to one request, as the server would give it; anything else isn't in the demo.
+    static func reply(_ req: URLRequest) throws -> Data {
+        guard let url = req.url, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            throw APIError(message: "Not in the demo.", status: 404)
+        }
+        let q = Dictionary((comps.queryItems ?? []).compactMap { i in i.value.map { (i.name, $0) } }, uniquingKeysWith: { a, _ in a })
+        let body: [String: Any]
+        switch comps.path {
+        case "/api/sync":
+            body = ["lists": ["plans": ["v": plans, "at": now] as [String: Any]]]
+        case "/api/flight":
+            let want = (q["flight"] ?? "").uppercased()
+            if let f = flights.first(where: { $0.flight == want }) {
+                body = ["flight": f.flight, "date": local(f.depAbs, f.dep).date, "legs": [leg(f)] as [[String: Any]]]
+            } else {
+                body = ["flight": want, "date": q["date"] ?? "", "legs": [] as [Any], "message": "Not in the demo."]
+            }
+        case "/api/trip-weather":
+            var out: [String: Any] = [:]
+            for key in (q["at"] ?? "").split(separator: ",").map(String.init) {
+                if let w = weather[String(key.prefix(3))] { out[key] = w }
+            }
+            body = out
+        case "/api/airports/list":
+            body = ["airports": [
+                ["ATL", "Atlanta", "Hartsfield-Jackson Atlanta International", "US", 200, 33.6407, -84.4277],
+                ["LAX", "Los Angeles", "Los Angeles International", "US", 180, 33.9416, -118.4085],
+                ["BOS", "Boston", "Boston Logan International", "US", 120, 42.3656, -71.0096],
+                ["MSP", "Minneapolis", "Minneapolis-Saint Paul International", "US", 140, 44.8848, -93.2223],
+            ] as [[Any]]]
+        case "/api/requests":
+            let f = atlLax[0]
+            body = ["requests": [[
+                "flight": f.flight, "date": local(f.depAbs, f.dep).date, "dep": f.dep, "byName": "Jordan",
+                "created": now - 50 * minute,
+                "answers": [["first": 1, "comfort": 4, "main": 11, "standby": 6, "byName": "Alex", "at": now - 18 * minute] as [String: Any]],
+            ] as [String: Any]] as [[String: Any]]]
+        case "/api/inbox":
+            body = ["items": [] as [Any], "unread": 0]
+        case "/api/prefs":
+            body = [:]
+        default:
+            throw APIError(message: "Not in the demo.", status: 404)
+        }
+        return try JSONSerialization.data(withJSONObject: body)
+    }
+
+    // MARK: Setting the scene
+
+    /// Before Home appears: no first-run questions, home in Atlanta, and the first choice's earlier gate remembered.
+    @MainActor static func prepare() {
+        let d = UserDefaults.standard
+        d.set(true, forKey: Notifications.askedKey)
+        d.set("ATL", forKey: "wp.homeAirport")
+        d.set("DL", forKey: "wp.homeAirline")
+        d.set("12", forKey: Clock.key)
+        d.set(shot == "demo-details", forKey: "wp.tripsExpanded")
+        d.set(["backups"], forKey: "wp.bagTipSeen")
+        d.removeObject(forKey: Welcome.hiddenKey)
+        d.removeObject(forKey: "wp.landedSeen")
+        GateMemory.clear()
+        let f = atlLax[0]
+        GateMemory.seed("B12", flight: f.flight, date: local(f.depAbs, f.dep).date, airport: f.dep)
+    }
+
+    /// A few seconds after Home is up: the moment the picture is of.
+    @MainActor static func stage(_ app: AppState) {
+        guard let shot else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            switch shot {
+            case "demo-cleared":
+                if let s: Segment = decode(segment(atlLax[0])) { HomeMoments.shared.cleared = s }
+            case "demo-missed":
+                if let p: Plan = decode(plans[0]), let s = p.options.first?.segments.first {
+                    HomeMoments.shared.missed = .init(plan: p, index: 0, seg: s)
+                }
+            case "demo-flight":
+                let f = atlLax[0]
+                app.open("/?flight=\(f.flight)&date=\(local(f.depAbs, f.dep).date)")
+            default:
+                break
+            }
+        }
+    }
+
+    private static func decode<T: Decodable>(_ v: Any) -> T? {
+        guard let data = try? JSONSerialization.data(withJSONObject: v) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+}
+#endif

@@ -218,6 +218,8 @@ private struct Countdown: View {
         .lineLimit(1)
         .minimumScaleFactor(0.8)
         .multilineTextAlignment(.center)
+        // Even-width digits, so the Lock Screen countdown doesn't wobble as it ticks.
+        .monospacedDigit()
     }
 }
 

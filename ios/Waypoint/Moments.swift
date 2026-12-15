@@ -1,0 +1,372 @@
+import SwiftUI
+
+// Moments on Home (Dec 2026, the user asked for little touches): what happens after "Got on" / "Didn't get on" in an
+// option's menu, and the welcome card after landing. Nothing here asks for more flight data than Home already does.
+
+/// What Home is showing right now after an estimate-check tap. Observed only by MomentsHost, so setting it redraws
+/// nothing else.
+@Observable @MainActor
+final class HomeMoments {
+    static let shared = HomeMoments()
+    struct Missed: Identifiable {
+        let id = UUID()
+        let plan: Plan
+        let index: Int
+        let seg: Segment
+    }
+    /// "Got on": the boarding pass that flips to CLEARED.
+    var cleared: Segment?
+    /// "Didn't get on": the next backup, straight away.
+    var missed: Missed?
+}
+
+/// Sits over Home: the CLEARED pass (with the dock out of the way) and the "Next up" sheet.
+struct MomentsHost: View {
+    let onOpen: (FlightRef) -> Void
+    @Environment(\.dock) private var dock
+
+    var body: some View {
+        @Bindable var m = HomeMoments.shared
+        ZStack {
+            if let s = m.cleared {
+                Color.black.opacity(0.5).ignoresSafeArea()
+                    .onTapGesture { HomeMoments.shared.cleared = nil }
+                    .transition(.opacity)
+                ClearedPass(seg: s) { HomeMoments.shared.cleared = nil }
+                    .padding(.horizontal, 24)
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+            }
+        }
+        .animation(.wpSpring, value: m.cleared)
+        .onChange(of: m.cleared) { _, s in dock?.set(hidden: s != nil) }
+        .sheet(item: $m.missed) { x in NextUpSheet(missed: x, onOpen: onOpen) }
+    }
+}
+
+// MARK: - Got on: the boarding pass flips to CLEARED
+
+private struct ClearedPass: View {
+    let seg: Segment
+    let onDone: () -> Void
+    @State private var cleared = false
+    @State private var depCity = ""
+    @State private var arrCity = ""
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    HStack(spacing: 6) {
+                        WaypointMark(size: 16)
+                        Text("WAYPOINT").font(.system(size: 12, weight: .bold)).kerning(2.4).foregroundStyle(IntroInk.ink)
+                    }
+                    Spacer()
+                    Text("BOARDING PASS").font(.system(size: 10, weight: .bold)).kerning(1.4).foregroundStyle(IntroInk.faint)
+                }
+                HStack(alignment: .bottom) {
+                    end("FROM", seg.dep, depCity)
+                    Spacer(minLength: 8)
+                    Image(systemName: "airplane").font(.system(size: 15, weight: .semibold)).foregroundStyle(IntroInk.faint)
+                        .padding(.bottom, 22)
+                    Spacer(minLength: 8)
+                    end("TO", seg.arr, arrCity, trailing: true)
+                }
+            }
+            .padding(20)
+            Rectangle().fill(.clear).frame(height: 1)
+                .overlay { Line().stroke(Color.white.opacity(0.16), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5])) }
+                .padding(.horizontal, 20)
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("STATUS").font(.system(size: 10, weight: .bold)).kerning(1.2).foregroundStyle(IntroInk.faint)
+                    HStack(spacing: 8) {
+                        Circle().fill(cleared ? IntroInk.ok : IntroInk.gold).frame(width: 8, height: 8)
+                            .pulseRing(cleared ? 1 : 0, color: IntroInk.ok)
+                        FlapText(cleared ? "CLEARED" : "STANDBY", seam: true)
+                            .font(.system(size: 22, weight: .bold, design: .monospaced))
+                            .foregroundStyle(cleared ? IntroInk.ok : IntroInk.gold)
+                    }
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 5) {
+                    Text("FLIGHT").font(.system(size: 10, weight: .bold)).kerning(1.2).foregroundStyle(IntroInk.faint)
+                    Text(seg.flight).font(.system(size: 20, weight: .bold, design: .monospaced)).foregroundStyle(IntroInk.ink)
+                }
+            }
+            .padding(20)
+            Text("You're on. Have a good flight.")
+                .font(.subheadline.weight(.medium)).foregroundStyle(IntroInk.dim)
+                .padding(.horizontal, 20).padding(.bottom, 20)
+                .opacity(cleared ? 1 : 0)
+        }
+        .frame(maxWidth: 360)
+        .background(IntroInk.card, in: .rect(cornerRadius: 24))
+        .overlay(RoundedRectangle(cornerRadius: 24).stroke(cleared ? IntroInk.ok.opacity(0.45) : Color.white.opacity(0.1), lineWidth: 1))
+        .shadow(color: cleared ? IntroInk.ok.opacity(0.22) : .black.opacity(0.4), radius: 30, y: 16)
+        .environment(\.colorScheme, .dark)
+        .contentShape(.rect)
+        .onTapGesture(perform: onDone)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Cleared on \(seg.flight), \(seg.dep) to \(seg.arr). Have a good flight.")
+        .accessibilityAddTraits(.isButton)
+        .task {
+            depCity = await Airports.shared.get(seg.dep)?.city ?? ""
+            arrCity = await Airports.shared.get(seg.arr)?.city ?? ""
+        }
+        .task {
+            if !still { try? await Task.sleep(for: .milliseconds(650)) }
+            withAnimation(.wpSpring) { cleared = true }
+            Haptic.success()
+            try? await Task.sleep(for: .seconds(2.6))
+            #if DEBUG
+            if Demo.active { return } // the screenshot (-wpShot demo-cleared) keeps it open
+            #endif
+            onDone()
+        }
+    }
+
+    private func end(_ label: String, _ code: String, _ city: String, trailing: Bool = false) -> some View {
+        VStack(alignment: trailing ? .trailing : .leading, spacing: 3) {
+            Text(label).font(.system(size: 10, weight: .bold)).kerning(1.2).foregroundStyle(IntroInk.faint)
+            Text(code).font(.system(size: 30, weight: .bold, design: .monospaced)).foregroundStyle(IntroInk.ink)
+            Text(city.isEmpty ? " " : city).font(.caption).foregroundStyle(IntroInk.dim).lineLimit(1)
+        }
+    }
+}
+
+/// A straight line across the middle of its frame (the dashed tear line on the pass).
+private struct Line: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.midY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.midY))
+        return p
+    }
+}
+
+// MARK: - Didn't get on: the next backup at once
+
+private struct NextUpSheet: View {
+    let missed: HomeMoments.Missed
+    let onOpen: (FlightRef) -> Void
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var leg: Leg?
+
+    /// The next option after the one missed whose first flight hasn't left yet.
+    private var next: (index: Int, seg: Segment)? {
+        let now = Date().timeIntervalSince1970 * 1000
+        let opts = missed.plan.options
+        guard missed.index + 1 < opts.count else { return nil }
+        for i in (missed.index + 1)..<opts.count {
+            if let s = opts[i].segments.first, (s.depAbs ?? .infinity) > now - 10 * 60000, s.flight != missed.seg.flight {
+                return (i, s)
+            }
+        }
+        return nil
+    }
+
+    var body: some View {
+        let n = next
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Didn't get on \(missed.seg.flight)").font(.subheadline).foregroundStyle(.secondary)
+            if let n {
+                Text("Next up: Plan \(String(UnicodeScalar(UInt8(65 + min(n.index, 25)))))").font(.title2.weight(.bold))
+                board(n.seg)
+                HStack(spacing: 10) {
+                    Button { TravelSite.open(n.seg) } label: {
+                        Label("Check loads", systemImage: "arrow.up.right").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.wpProminent)
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onOpen(n.seg.ref) }
+                    } label: {
+                        Text("Details").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.wp)
+                }
+                Text("Check loads copies \(n.seg.flight) and opens your employee travel site.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                let from = missed.seg.dep, to = missed.plan.options.first?.segments.last?.arr ?? missed.seg.arr
+                Text("That was your last option").font(.title2.weight(.bold))
+                Text("There are no more backups on this trip. Look for other flights from \(from) to \(to).")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    dismiss()
+                    app.openRoute = ["from": from, "to": to]
+                    app.tab = .routes
+                } label: {
+                    Label("Find other flights \(from) → \(to)", systemImage: "magnifyingglass").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.wpProminent)
+            }
+        }
+        .padding(.horizontal, 22).padding(.top, 26).padding(.bottom, 12)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .presentationDetents([.height(n == nil ? 260 : 400)])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.card)
+        .task(id: n?.seg) {
+            guard let s = n?.seg, s.inLiveWindow else { return }
+            leg = try? await FlightCache.shared.leg(s.ref)
+        }
+    }
+
+    /// The backup on the black board: when it leaves (with the countdown), its gate and the standby estimate.
+    private func board(_ s: Segment) -> some View {
+        TimelineView(.periodic(from: .now, by: 15)) { ctx in
+            let now = ctx.date.timeIntervalSince1970 * 1000
+            let depAbs = leg?.depAbs ?? s.depAbs
+            let time = leg?.depBest ?? leg?.depScheduled ?? s.time
+            let odds = Odds.estimate(date: s.date, time: s.time, aircraft: leg?.aircraft?.type)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("\(s.flight) · \(s.dep) → \(s.arr)").font(.headline)
+                    Spacer(minLength: 6)
+                    if let d = depAbs, d > now {
+                        Text("in \(fmtDuration((d - now) / 60000))").font(.subheadline.weight(.semibold)).monospacedDigit()
+                            .foregroundStyle(Theme.boardDim)
+                    }
+                }
+                Rectangle().fill(Theme.boardLine).frame(height: 1)
+                HStack(alignment: .top, spacing: 0) {
+                    cell("LEAVES", time.map { Clock.show($0) } ?? "—")
+                    cell("GATE", leg?.gates?.depGate ?? "—",
+                         was: GateMemory.was(leg?.gates?.depGate, flight: s.flight, date: s.date, airport: s.dep))
+                    cell("STANDBY", odds?.level.rawValue ?? "—")
+                }
+            }
+            .foregroundStyle(Theme.boardInk)
+            .padding(18)
+            .background(Theme.board, in: .rect(cornerRadius: 18))
+        }
+    }
+
+    private func cell(_ k: String, _ v: String, was: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
+            FlapText(v, seam: true).font(.system(size: 18, weight: .semibold))
+            GateWas(was: was, dim: Theme.boardDim)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Welcome card after landing
+
+/// A flight on Home that landed within the hour (Dec 2026): the one you marked "Got on" in its trip, else the first
+/// choice. Live status (the same 5-minute FlightCache) gives the real landing time and the bag belt.
+struct Welcome: Equatable {
+    let seg: Segment
+    let leg: Leg?
+    let landedAt: Double
+
+    static let hiddenKey = "wp.welcomed"
+
+    static func find(_ plans: [Plan]) async -> Welcome? {
+        let now = Date().timeIntervalSince1970 * 1000
+        let hidden = (UserDefaults.standard.string(forKey: hiddenKey) ?? "").split(separator: ",").map(String.init)
+        var best: Welcome?
+        for p in plans {
+            guard !p.options.isEmpty else { continue }
+            let flew = p.options.first { $0.segments.contains { Marks.get($0) == "on" } } ?? p.options[0]
+            guard let s = flew.segments.last, let sched = s.arrAbs,
+                  now > sched - 45 * 60000, now < sched + 5 * 3600e3,
+                  !hidden.contains("\(s.flight)|\(s.date)") else { continue }
+            let leg = s.inLiveWindow ? try? await FlightCache.shared.leg(s.ref) : nil
+            let landed: Double?
+            if let leg {
+                let st = (leg.status ?? "").lowercased()
+                if st.hasPrefix("cancel") || st == "diverted" { landed = nil }
+                else if leg.phase == "landed" { landed = min(now, leg.arrAbs ?? sched) }
+                else { landed = nil }
+            } else {
+                landed = now > sched ? sched : nil
+            }
+            guard let at = landed, now - at < 3600e3 else { continue }
+            if best == nil || at > best!.landedAt { best = Welcome(seg: s, leg: leg, landedAt: at) }
+        }
+        return best
+    }
+
+    static func hide(_ s: Segment) {
+        var ids = (UserDefaults.standard.string(forKey: hiddenKey) ?? "").split(separator: ",").map(String.init)
+        ids.append("\(s.flight)|\(s.date)")
+        UserDefaults.standard.set(ids.suffix(12).joined(separator: ","), forKey: hiddenKey)
+    }
+}
+
+/// "Welcome to Los Angeles" on the black board: the local time there, the weather Home already has for the landing,
+/// and the bag belt (or the arrival gate). "Welcome home" at your home airport. ✕ puts it away for that flight.
+struct WelcomeCard: View {
+    let welcome: Welcome
+    let weather: TripWx?
+    let home: String
+    let onClose: () -> Void
+    @State private var city = ""
+
+    private var seg: Segment { welcome.seg }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            let athome = !home.isEmpty && seg.arr == home.uppercased()
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("ARRIVED · \(seg.flight)").font(.system(size: 11.5, weight: .semibold)).tracking(1.4)
+                            .foregroundStyle(Theme.boardDim)
+                        Text(athome ? "Welcome home" : "Welcome to \(city.isEmpty ? seg.arr : city)")
+                            .font(.system(size: 24, weight: .semibold)).tracking(-0.3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Button(action: onClose) {
+                        Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.boardDim)
+                            .frame(width: 32, height: 32).background(Color.white.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(PressStyle(scale: 0.9))
+                    .accessibilityLabel("Put this away")
+                }
+                Rectangle().fill(Theme.boardLine).frame(height: 1).padding(.top, 14)
+                HStack(alignment: .top, spacing: 0) {
+                    cell("LOCAL TIME", localTime(ctx.date) ?? "—")
+                    cell("WEATHER", weather?.tempF.map { "\(Int($0.rounded()))°F" } ?? "—", sub: weather?.condition)
+                    if let belt = welcome.leg?.gates?.baggage {
+                        cell("BAGS", "Belt \(belt)")
+                    } else {
+                        cell("GATE", welcome.leg?.gates?.arrGate ?? "—")
+                    }
+                }
+                .padding(.top, 12)
+            }
+            .foregroundStyle(Theme.boardInk)
+            .padding(.horizontal, 18).padding(.vertical, 16)
+            .background(Theme.board, in: .rect(cornerRadius: 18))
+            .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
+        }
+        .task(id: seg) { city = await Airports.shared.get(seg.arr)?.city ?? "" }
+    }
+
+    /// The time now where the flight landed: the arrival's offset from UTC (Segment.arrivalOffset), no lookup.
+    private func localTime(_ now: Date) -> String? {
+        guard let off = seg.arrivalOffset else { return nil }
+        let m = ((Int((now.timeIntervalSince1970 / 60).rounded(.down)) + off) % 1440 + 1440) % 1440
+        return Clock.show(String(format: "%02d:%02d", m / 60, m % 60))
+    }
+
+    private func cell(_ k: String, _ v: String, sub: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
+            FlapText(v, seam: true).font(.system(size: 17, weight: .semibold))
+            if let sub, !sub.isEmpty {
+                Text(sub).font(.caption).foregroundStyle(Theme.boardDim).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

@@ -32,6 +32,7 @@ struct FlightPeekSheet: View {
         let status = leg?.status2 ?? FlightStatus.of(status: nil, depAbs: depAbs, arrAbs: arrAbs, depDelay: nil, arrDelay: nil, live: false)
         let depTime = leg?.depBest ?? leg?.depScheduled ?? seg.time
         let arrTime = leg?.arrBest ?? leg?.arrScheduled ?? seg.arrTime
+        let plus = leg?.plusDays ?? seg.plusDays
         let lead = boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name)
         let now = Date().timeIntervalSince1970 * 1000
         let boardAt = depAbs.map { $0 - Double(lead) * 60000 }
@@ -53,7 +54,7 @@ struct FlightPeekSheet: View {
                     .frame(width: 40, height: 40).background(.white.opacity(0.08), in: .rect(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(seg.flight).font(.system(size: 20, weight: .semibold)).copyOnTap(seg.flight)
-                    if !sub.isEmpty { Text(sub.joined(separator: " · ")).font(.subheadline).foregroundStyle(dim).lineLimit(1) }
+                    if !sub.isEmpty { Text(sub.joined(separator: " · ")).font(.subheadline).monospacedDigit().foregroundStyle(dim).lineLimit(1) }
                 }
                 Spacer(minLength: 6)
                 HStack(spacing: 6) {
@@ -73,7 +74,12 @@ struct FlightPeekSheet: View {
                     .overlay(alignment: .bottomTrailing) { Circle().fill(ink).frame(width: 9, height: 9).padding(.bottom, 22).padding(.trailing, 2) }
                 VStack(alignment: .trailing, spacing: 4) {
                     Text(seg.arr).font(.system(size: 44, weight: .semibold))
-                    FlapText(arrTime.map { Clock.show($0) } ?? " ").font(.subheadline).foregroundStyle(dim)
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        if let night = seg.night { Image(systemName: "moon.stars").font(.system(size: 11, weight: .semibold)).accessibilityLabel(night) }
+                        FlapText(arrTime.map { Clock.show($0) } ?? " ")
+                        if plus > 0 { Text("+\(plus)").font(.caption2.weight(.bold)) }
+                    }
+                    .font(.subheadline).foregroundStyle(dim)
                 }
             }
             .padding(.top, 22)
@@ -93,7 +99,9 @@ struct FlightPeekSheet: View {
                         cell("LANDS IN", arrAbs.map { fmtDuration(max(1, ($0 - now) / 60000)) } ?? "—")
                     }
                 } else {
-                    cell("GATE", leg?.gates?.depGate ?? "—").copyOnTap(leg?.gates?.depGate)
+                    cell("GATE", leg?.gates?.depGate ?? "—",
+                         was: GateMemory.was(leg?.gates?.depGate, flight: seg.flight, date: seg.date, airport: seg.dep))
+                        .copyOnTap(leg?.gates?.depGate).gateTick(leg?.gates?.depGate)
                     cell("BOARDS", depTime.flatMap { boardsTime($0, lead) }.map { "~\($0)" } ?? "—")
                     VStack(alignment: .leading, spacing: 4) {
                         Text("STANDBY").font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(dim)
@@ -140,10 +148,11 @@ struct FlightPeekSheet: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private func cell(_ k: String, _ v: String) -> some View {
+    private func cell(_ k: String, _ v: String, was: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(dim)
-            FlapText(v).font(.system(size: 19, weight: .semibold))
+            FlapText(v, seam: true).font(.system(size: 19, weight: .semibold))
+            GateWas(was: was, dim: dim)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

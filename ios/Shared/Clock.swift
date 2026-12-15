@@ -13,6 +13,10 @@ enum Clock {
         return UserDefaults.standard.string(forKey: key) == "24"
     }
 
+    /// The space between a time and AM/PM: narrow and unbreakable, like iPhone's own clock, so "10:15 AM" is never
+    /// split over two lines (Dec 2026).
+    static let gap = "\u{202F}"
+
     /// "13:05" → "1:05 PM" unless 24-hour is chosen. Anything that isn't "HH:mm" comes back unchanged.
     static func show(_ t: String) -> String {
         if is24 { return t }
@@ -20,12 +24,15 @@ enum Clock {
         guard p.count == 2, p[0].count <= 2, p[1].count == 2, let h = Int(p[0]), let m = Int(p[1]),
               (0..<24).contains(h), (0..<60).contains(m) else { return t }
         let h12 = h % 12 == 0 ? 12 : h % 12
-        return "\(h12):\(String(p[1])) \(h < 12 ? "AM" : "PM")"
+        return "\(h12):\(String(p[1]))\(gap)\(h < 12 ? "AM" : "PM")"
     }
 
-    /// "1:05 PM" → "1:05", for tight spots like the Dynamic Island.
+    /// "1:05 PM" → "1:05", for tight spots like the Dynamic Island. Takes either space (times from the server's
+    /// Live Activity updates use a plain one).
     static func short(_ t: String) -> String {
-        t.replacingOccurrences(of: " AM", with: "").replacingOccurrences(of: " PM", with: "")
+        var s = t
+        for sp in [" ", gap, "\u{00A0}"] { for ap in ["AM", "PM"] { s = s.replacingOccurrences(of: sp + ap, with: "") } }
+        return s
     }
 }
 

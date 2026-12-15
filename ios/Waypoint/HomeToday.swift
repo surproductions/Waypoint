@@ -41,7 +41,8 @@ struct NowStrip: View {
         HStack(spacing: 8) {
             Image(systemName: icon).font(.system(size: 13, weight: .semibold)).frame(width: 18)
             // Two lines rather than "…": the countdown and the loads line are never cut off.
-            Text(text).font(.system(size: 14.5, weight: .medium)).lineLimit(2).minimumScaleFactor(0.85)
+            // Even-width digits: the countdown ticks without the words after it shifting.
+            Text(text).font(.system(size: 14.5, weight: .medium)).monospacedDigit().lineLimit(2).minimumScaleFactor(0.85)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(tint)
@@ -49,14 +50,19 @@ struct NowStrip: View {
 
     @ViewBuilder private var gate: some View {
         if let g = leg?.gates?.depGate {
-            HStack(spacing: 6) {
-                Text("GATE").font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
-                FlapText(g).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.boardInk)
+            HStack(spacing: 8) {
+                // The gate it had before, crossed out, beside the new one.
+                GateWas(was: GateMemory.was(g, flight: seg.flight, date: seg.date, airport: seg.dep), dim: Theme.boardDim)
+                HStack(spacing: 6) {
+                    Text("GATE").font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
+                    FlapText(g, seam: true).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.boardInk)
+                }
+                .padding(.horizontal, 10).frame(height: 30)
+                .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 8))
+                .copyOnTap(g)
+                .accessibilityLabel("Gate \(g)")
+                .gateTick(g)
             }
-            .padding(.horizontal, 10).frame(height: 30)
-            .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 8))
-            .copyOnTap(g)
-            .accessibilityLabel("Gate \(g)")
         } else {
             Text(seg.inLiveWindow ? "Gate not posted yet" : "Gate later")
                 .font(.system(size: 13)).foregroundStyle(Theme.boardDim)

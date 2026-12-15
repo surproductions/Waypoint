@@ -112,7 +112,7 @@ private func clockText(_ t: String) -> String {
     let p = t.split(separator: ":")
     guard p.count == 2, p[1].count == 2, let h = Int(p[0]), Int(p[1]) != nil, (0..<24).contains(h) else { return t }
     let h12 = h % 12 == 0 ? 12 : h % 12
-    return "\(h12):\(String(p[1])) \(h < 12 ? "AM" : "PM")"
+    return "\(h12):\(String(p[1]))\u{202F}\(h < 12 ? "AM" : "PM")"
 }
 
 private func timeColor(_ best: String?, _ delay: Double?) -> Color {
@@ -239,9 +239,9 @@ private struct FlightDetailView: View {
         if s == "landed" || s.hasPrefix("cancel") {
             EmptyView()
         } else if flying, let a = arrDate, a > Date() {
-            Text("Lands in \(a, style: .relative)").font(.footnote.weight(.semibold))
+            Text("Lands in \(a, style: .relative)").font(.footnote.weight(.semibold)).monospacedDigit()
         } else if let d = depDate, d > Date() {
-            Text("Leaves in \(d, style: .relative)").font(.footnote.weight(.semibold))
+            Text("Leaves in \(d, style: .relative)").font(.footnote.weight(.semibold)).monospacedDigit()
         }
     }
 

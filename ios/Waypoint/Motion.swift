@@ -11,14 +11,21 @@ import UIKit
 /// becoming Plan A). The first time it shows it simply appears. Use it for short values only.
 struct FlapText: View {
     let text: String
-    init(_ text: String) { self.text = text }
+    /// Draw the split across the letters like a real flap (Dec 2026): on the black board's bigger letters only.
+    var seam = false
+    init(_ text: String, seam: Bool = false) { self.text = text; self.seam = seam }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        if seam { letters.flapSeam(lower: 0.8) } else { letters }
+    }
+
+    private var letters: some View {
         HStack(spacing: 0) {
             ForEach(Array(text.enumerated()), id: \.offset) { i, ch in
                 ZStack {
-                    Text(String(ch))
+                    // Every digit the same width, so a time or gate that changes never shifts the letters after it.
+                    Text(String(ch)).monospacedDigit()
                         .lineLimit(1)
                         .id(ch)
                         .transition(reduceMotion ? .opacity : .flap)
@@ -31,6 +38,29 @@ struct FlapText: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text)
     }
+}
+
+/// The split across a split-flap card (Dec 2026): a hairline gap through the middle, where the top flap meets the bottom
+/// one, and the lower half a shade dimmer (on light letters over the black board, dimmer reads as darker). A mask, so it
+/// suits any background: the card or board behind shows through the gap. The middle of the line box is the middle of
+/// capitals and digits in the system font, so the gap crosses them where a real flap folds.
+private struct FlapSeam: ViewModifier {
+    let lower: Double
+    @Environment(\.displayScale) private var scale
+
+    func body(content: Content) -> some View {
+        content.mask {
+            VStack(spacing: max(0.5, 2 / scale)) {
+                Rectangle()
+                Rectangle().opacity(lower)
+            }
+        }
+    }
+}
+
+extension View {
+    /// See FlapSeam. `lower` < 1 dims the bottom half too.
+    func flapSeam(lower: Double = 1) -> some View { modifier(FlapSeam(lower: lower)) }
 }
 
 private struct FlapTurn: ViewModifier {

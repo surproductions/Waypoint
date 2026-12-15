@@ -471,6 +471,8 @@ struct HomeView: View {
     @AppStorage(Beta.welcomeKey) private var welcomeSeen = false
     @AppStorage(Beta.surveyLaterKey) private var surveyLater: Double = 0
     @AppStorage(Notifications.askedKey) private var notifyAsked = false
+    /// The welcome card: a flight on Home that landed within the hour.
+    @State private var welcome: Welcome?
 
     /// The survey card: open, not answered, and "Later" was more than 3 days ago.
     private var showSurveyCard: Bool {
@@ -519,6 +521,12 @@ struct HomeView: View {
         guard code != home, now > at, now - at < 4 * 86400e3 else { return nil }
         if let n = nextFlight, n.dep == code { return nil }
         return code
+    }
+
+    /// The landing weather Home already fetched for this flight (same key as the trip cards).
+    private func weatherAt(_ s: Segment) -> TripWx? {
+        guard let a = s.arrAbs else { return nil }
+        return weather["\(s.arr)@\(Int((a / 3600e3).rounded() * 3600e3))"]
     }
 
     /// The backup named under the board: the first backup of the next flight's trip that hasn't left yet.
@@ -598,6 +606,13 @@ struct HomeView: View {
                     if !loaded {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
                     } else {
+                        if let w = welcome {
+                            WelcomeCard(welcome: w, weather: weatherAt(w.seg), home: homeAirport) {
+                                Welcome.hide(w.seg)
+                                withAnimation(.wpSpring) { welcome = nil }
+                            }
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
                         let g = groups
                         if g.week.isEmpty && g.later.isEmpty {
                             EmptyState(icon: "airplane.departure", title: g.flown.isEmpty ? "No trips yet" : "No trips coming up",
@@ -629,6 +644,14 @@ struct HomeView: View {
             .pullToRefresh { await refresh() }
             .task { await load() }
             .task { await commutes.load() }
+            // The welcome card after landing: checked when the trips change and once a minute while Home is open.
+            .task(id: plans) {
+                while !Task.isCancelled {
+                    let w = await Welcome.find(upcoming)
+                    if w != welcome { withAnimation(.wpSpring) { welcome = w } }
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
             .task {
                 // The bell, checked once a minute while Home is showing (like the website).
                 while !Task.isCancelled {
@@ -659,6 +682,8 @@ struct HomeView: View {
                 .animation(.spring(response: 0.45, dampingFraction: 0.86), value: showProfile)
             }
             .toolbar(.hidden, for: .tabBar)
+            // "Got on" / "Didn't get on" answer back: the CLEARED pass and the next backup (Moments.swift).
+            .overlay { MomentsHost { ref in path.append(ref) } }
             .onChange(of: showProfile) { _, v in dock?.set(hidden: v) }
             .onChange(of: nextFlight, initial: true) { _, s in if app.nextSeg != s { app.nextSeg = s } }
             .sheet(item: $app.helpOpen) { start in HelpView(start: start) }
@@ -946,7 +971,15 @@ private struct HomeHero: View {
                 Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 3) {
                     Text(s.arr).font(.system(size: 38, weight: .semibold)).monospacedDigit()
-                    FlapText(s.arrTime.map { Clock.show($0) } ?? " ").font(.footnote).foregroundStyle(Theme.boardDim)
+                    // A moon for a red-eye, and "+1" when it lands the next day.
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        if let night = s.night {
+                            Image(systemName: "moon.stars").font(.system(size: 10, weight: .semibold)).accessibilityLabel(night)
+                        }
+                        FlapText(s.arrTime.map { Clock.show($0) } ?? " ")
+                        if s.plusDays > 0 { Text("+\(s.plusDays)").font(.caption2.weight(.bold)) }
+                    }
+                    .font(.footnote).foregroundStyle(Theme.boardDim)
                 }
             }
             .padding(.vertical, 14)
@@ -961,7 +994,7 @@ private struct HomeHero: View {
                         else if let d = dep, d > now { Text(d, style: .relative) }
                         else { Text("—") }
                     }
-                    .font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                    .font(.system(size: 15, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -981,8 +1014,8 @@ private struct HomeHero: View {
     private func cell(_ k: String, _ v: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
-            // Split-flap: a new value riffles in letter by letter, like the departures board.
-            FlapText(v).font(.system(size: 15, weight: .semibold))
+            // Split-flap: a new value riffles in letter by letter, like the departures board, with the flap's seam.
+            FlapText(v, seam: true).font(.system(size: 15, weight: .semibold))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1428,11 +1461,19 @@ private struct TripOptionRow: View {
             TimelineView(.periodic(from: .now, by: 15)) { _ in
                 HStack(spacing: 12) {
                     // The letter flips over when the option moves (B becomes A).
+                    // A split-flap card: lighter top flap, darker bottom one, a hairline where they meet.
                     FlapText(String(UnicodeScalar(UInt8(65 + min(index, 25)))))
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(index == 0 ? Theme.background : Theme.ink2)
                         .frame(width: 28, height: 28)
-                        .background(index == 0 ? Color.primary : Theme.sunken, in: .rect(cornerRadius: 7))
+                        .background {
+                            VStack(spacing: 0) {
+                                index == 0 ? Theme.tileATop : Theme.tileTop
+                                index == 0 ? Theme.tileABottom : Theme.tileBottom
+                            }
+                        }
+                        .flapSeam()
+                        .clipShape(.rect(cornerRadius: 7))
                     VStack(alignment: .leading, spacing: 5) {
                         // "DL100 + DL200 · 7:00 AM" on one line when it fits, else the time goes under the
                         // flights (like the website's DotLine), never cut off with "…".
@@ -1446,17 +1487,20 @@ private struct TripOptionRow: View {
                             }
                         }
                         .font(.system(size: 17, weight: .semibold))
-                        if let odds {
-                            HStack(spacing: 6) {
-                                HStack(spacing: 3) {
-                                    ForEach(0..<3, id: \.self) { k in
-                                        Capsule().fill(k < filled(odds) ? odds.color : Theme.line).frame(width: 14, height: 4)
-                                    }
+                        let night = option.night
+                        if odds != nil || night != nil {
+                            // A moon for a red-eye or overnight trip, so it's clear before you open it: beside the
+                            // estimate when both fit, else on the line under it.
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 10) {
+                                    if let odds { oddsMeter(odds) }
+                                    if let night { NightTag(kind: night, tint: Theme.ink2) }
                                 }
-                                Text(odds.level.rawValue).font(.subheadline).foregroundStyle(Theme.ink2)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    if let odds { oddsMeter(odds) }
+                                    if let night { NightTag(kind: night, tint: Theme.ink2) }
+                                }
                             }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityLabel("Standby estimate \(odds.level.rawValue)")
                         }
                     }
                     Spacer(minLength: 6)
@@ -1487,16 +1531,31 @@ private struct TripOptionRow: View {
             guard let s, s.inLiveWindow else { return }
             Task { if let l = try? await FlightCache.shared.leg(s.ref) { leg = l } }
         }
-        // The landed moment: one green pulse and a light tap, once per flight on this iPhone.
+        // The landed moment: one green pulse and a touchdown you can feel (main wheels, then the nose wheel), once
+        // per flight on this iPhone.
         .onChange(of: leg?.phase) { _, phase in
             guard phase == "landed", let s, LandedMoments.first("\(s.flight)|\(s.date)") else { return }
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Haptic.touchdown()
             pulse += 1
         }
     }
 
     private func filled(_ o: Odds) -> Int {
         switch o.level { case .light: return 3; case .moderate: return 2; case .heavy: return 1 }
+    }
+
+    /// The three-step standby meter and its word ("Light", "Moderate", "Heavy").
+    private func oddsMeter(_ odds: Odds) -> some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 3) {
+                ForEach(0..<3, id: \.self) { k in
+                    Capsule().fill(k < filled(odds) ? odds.color : Theme.line).frame(width: 14, height: 4)
+                }
+            }
+            Text(odds.level.rawValue).font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1).fixedSize()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Standby estimate \(odds.level.rawValue)")
     }
 }
 
@@ -1520,7 +1579,7 @@ struct PlanFlightCard: View {
                 depCity: depCity, arrCity: arrCity,
                 depBest: leg?.depBest, depSched: leg?.depScheduled ?? seg.time, depDelay: leg?.times?.depDelay,
                 arrBest: leg?.arrBest, arrSched: leg?.arrScheduled ?? seg.arrTime, arrDelay: leg?.times?.arrDelay,
-                plus: leg?.plusDays ?? 0,
+                plus: leg?.plusDays ?? seg.plusDays,
                 minutes: leg?.duration ?? (depAbs != nil && arrAbs != nil ? (arrAbs! - depAbs!) / 60000 : nil),
                 progress: leg?.progress ?? clockProgress(depAbs, arrAbs),
                 status: status
@@ -1532,7 +1591,8 @@ struct PlanFlightCard: View {
                         if let g = leg?.gates, g.depGate != nil || g.depTerminal != nil {
                             Text("Departs \(seg.dep)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             if let t = g.depTerminal { GateChip(value: t) }
-                            GateChip(value: g.depGate, strong: true).copyOnTap(g.depGate)
+                            GateChip(value: g.depGate, strong: true).copyOnTap(g.depGate).gateTick(g.depGate)
+                            GateWas(was: GateMemory.was(g.depGate, flight: seg.flight, date: seg.date, airport: seg.dep))
                         }
                         Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
                     }

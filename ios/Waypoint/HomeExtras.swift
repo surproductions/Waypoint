@@ -159,11 +159,18 @@ struct OptionMenu: View {
         }
         a.append(.header("Estimate check · only on this iPhone"))
         for s in option.segments {
+            // Each answers back (Dec 2026): "Got on" flips a boarding pass to CLEARED, "Didn't get on" shows the next
+            // backup at once. Tapping a ticked one again just clears the mark.
             a.append(WPAction("Got on \(s.flight)", icon: "checkmark.circle", checked: Marks.get(s) == "on") {
-                Marks.set(s, Marks.get(s) == "on" ? nil : "on")
+                let on = Marks.get(s) != "on"
+                Marks.set(s, on ? "on" : nil)
+                if on { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { HomeMoments.shared.cleared = s } }
             })
             a.append(WPAction("Didn't get on \(s.flight)", icon: "xmark.circle", checked: Marks.get(s) == "off") {
-                Marks.set(s, Marks.get(s) == "off" ? nil : "off")
+                let off = Marks.get(s) != "off"
+                Marks.set(s, off ? "off" : nil)
+                let plan = plan, index = index
+                if off { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { HomeMoments.shared.missed = .init(plan: plan, index: index, seg: s) } }
             })
         }
         a.append(.divider)

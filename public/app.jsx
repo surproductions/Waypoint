@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.211';
+const APP_VERSION = '2026-10-03.212';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -618,6 +618,125 @@ function saveHomeStatus(status, keep) {
   } catch {}
 }
 
+// Gate history (Dec 2026): each flight's gate is remembered on this phone (wp.gates, two days), so when it changes the
+// new gate shows "was B12" with the old one crossed out. Same rules as the app's GateMemory (Touches.swift).
+const GATES_KEY = 'wp.gates';
+let gatesMemo = null;
+function cleanGate(g) {
+  let s = String(g || '').trim().toUpperCase();
+  if (s.startsWith('GATE ')) s = s.slice(5);
+  s = s.replace(/\s+/g, '');
+  return !s || ['TBD', '-', '—', 'N/A'].includes(s) ? '' : s;
+}
+// The same gate written two ways ("12" from one source, "B12" from another) isn't a change.
+function sameGate(a, b) {
+  if (a === b) return true;
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  return !!short && long.endsWith(short) && /^\p{L}*$/u.test(long.slice(0, long.length - short.length));
+}
+// Remembers this flight's gate at this airport and gives the one before it if it changed ('' otherwise). The airport
+// is part of the key, so a flight number that stops on the way can't show a false change. Safe to call while
+// drawing: it writes only when something changed (or twice a day, so a flight days away isn't forgotten).
+function gateWas(gate, flight, date, airport, side = 'dep') {
+  const g = cleanGate(gate);
+  if (!g || !flight) return '';
+  const id = `${flight}|${date || ''}|${airport || ''}|${side}`;
+  if (!gatesMemo) {
+    try { gatesMemo = JSON.parse(localStorage.getItem(GATES_KEY) || '{}') || {}; } catch { gatesMemo = {}; }
+  }
+  const all = gatesMemo;
+  const now = Date.now();
+  const s = all[id];
+  if (s && sameGate(s.gate, g)) {
+    if (!(g.length > s.gate.length || now - s.at > 12 * 3600e3)) return s.was || '';
+    all[id] = { ...s, gate: g.length > s.gate.length ? g : s.gate, at: now };
+  } else {
+    all[id] = s ? { gate: g, was: s.gate, at: now } : { gate: g, at: now };
+  }
+  for (const k of Object.keys(all)) if (!(now - (all[k] && all[k].at) < 2 * 86400e3)) delete all[k];
+  try { localStorage.setItem(GATES_KEY, JSON.stringify(all)); } catch {}
+  return (all[id] && all[id].was) || '';
+}
+function forgetGates() {
+  gatesMemo = {};
+  try { localStorage.removeItem(GATES_KEY); } catch {}
+}
+// A gate chip with "was B12" under it when the gate changed (the flight screen and Home's cards).
+function GateStack({ was, children }) {
+  if (!was) return children;
+  return <span className="gate-stack">{children}<GateWas was={was} /></span>;
+}
+// "was B12" under or beside a gate that changed.
+function GateWas({ was }) {
+  if (!was) return null;
+  return (
+    <small className="gate-was">
+      <span className="sr-only">Gate changed from {was}</span>
+      <span aria-hidden="true">was <s>{was}</s></span>
+    </small>
+  );
+}
+
+// Red-eye and overnight flights (Dec 2026): "Red-eye" when it leaves late (9 PM to 3 AM) and lands in the morning,
+// "Overnight" for a longer one that leaves earlier and lands the next morning (the evening flights to Europe).
+// From the local "HH:MM" times, the days between them (the "+1") and the whole length in minutes when known.
+// Same as the app's NightFlight.kind (Touches.swift).
+function hhmmMin(t) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(t || ''));
+  if (!m || +m[1] > 23 || +m[2] > 59) return null;
+  return +m[1] * 60 + +m[2];
+}
+function nightKind(dep, arr, plus, total) {
+  const d = hhmmMin(dep);
+  const a = hhmmMin(arr);
+  if (d == null || a == null || a < 4 * 60 || a >= 12 * 60) return '';
+  const overnight = plus >= 1 || (plus === 0 && d < 3 * 60 && a > d);
+  if (!overnight) return '';
+  const long = (total != null && total > 8 * 60) || plus >= 2;
+  return !long && (d >= 21 * 60 || d < 3 * 60) ? 'Red-eye' : 'Overnight';
+}
+// The arrival's local date as a day number, without a time-zone lookup: the arrival's local "HH:MM" minus its time in
+// UTC is the airport's offset (rounded to 15 minutes, read as -11 to +13 hours). The app's Segment.arrivalDay.
+function arrDayNum(s) {
+  if (s.arrDate) return Math.round(Date.parse(`${s.arrDate}T00:00:00Z`) / 864e5);
+  const a = hhmmMin(s.arrTime);
+  if (!s.arrAbs || a == null) return null;
+  const utcMin = ((Math.floor(s.arrAbs / 60000) % 1440) + 1440) % 1440;
+  let off = Math.round((a - utcMin) / 15) * 15;
+  while (off > 780) off -= 1440;
+  while (off <= -660) off += 1440;
+  return Math.floor((s.arrAbs + off * 60000) / 864e5);
+}
+// Days from the first flight's date to the last one's local arrival (the "+1"), and the trip's night kind.
+function segsPlus(segs) {
+  const f = segs[0];
+  const l = segs[segs.length - 1];
+  const a = l ? arrDayNum(l) : null;
+  if (!f || !f.date || a == null) return 0;
+  return Math.max(0, a - Math.round(Date.parse(`${f.date}T00:00:00Z`) / 864e5));
+}
+function segsNight(segs) {
+  const f = segs[0];
+  const l = segs[segs.length - 1];
+  if (!f || !l) return '';
+  return nightKind(f.time, l.arrTime, segsPlus(segs), f.depAbs && l.arrAbs ? (l.arrAbs - f.depAbs) / 60000 : null);
+}
+const MoonGlyph = () => (
+  <svg className="moon-glyph" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M15.2 3.3A8.8 8.8 0 1 0 20.7 15.2 7 7 0 0 1 15.2 3.3Z" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" />
+  </svg>
+);
+function NightTag({ kind }) {
+  if (!kind) return null;
+  return (
+    <span className="night-tag">
+      <MoonGlyph />
+      <span className="sr-only">{kind === 'Red-eye' ? 'Red-eye flight' : 'Overnight flight'}</span>
+      <span aria-hidden="true">{kind}</span>
+    </span>
+  );
+}
+
 /* ---------- small pieces ---------- */
 function Loading({ text }) {
   return (
@@ -657,6 +776,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
   const first = it.legs[0];
   const last = it.legs[it.legs.length - 1];
   const totalDays = dayDiff(first.depDate, last.arrDate);
+  const night = !last.arrUtc && nightKind(first.depTime, last.arrTime, totalDays, it.totalMin);
   const legMeta = (l, i) => (
     <div className="leg-meta">
       <AirlineLogo code={l.airline} size={18} />
@@ -715,7 +835,9 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
       <TimeLine depTime={first.depTime} dep={first.dep} arrTime={`${last.arrTime}${last.arrUtc ? ' UTC' : ''}`} arr={last.arr}
         plus={totalDays} mid={<>{fmtDur(it.totalMin)}<small>{it.stops ? `${stopsLabel(it.stops)} · ${it.airports.slice(1, -1).join(', ')}` : 'Nonstop'}</small></>} />
       </button>
-      {first.depDate !== day && <div className="itin-span">{fmtDay(first.depDate)}</div>}
+      {(first.depDate !== day || night) && (
+        <div className="itin-span">{first.depDate !== day && fmtDay(first.depDate)}<NightTag kind={night} /></div>
+      )}
       {settings?.hasLive && (
         <LivePrice compact dep={first.dep} arr={last.arr} date={first.depDate} flights={it.legs.map(l => l.flight)} settings={settings} />
       )}
@@ -2123,15 +2245,17 @@ function Tick({ v, className }) {
   useEffect(() => { prev.current = v; });
   return <span key={v} className={`${className || ''}${changed ? ' tick-in' : ''}`}>{v}</span>;
 }
+// The space before AM/PM is narrow and unbreakable (U+202F, like iPhone's own clock), so "10:15 AM" never splits
+// over two lines (Dec 2026).
 const tm = v => {
   if (!v || window.__wp24 || typeof v !== 'string') return v;
-  return v.replace(/^(\d{1,2}):(\d{2})(?=$|\s)/, (_, h, m) => `${Number(h) % 12 || 12}:${m} ${Number(h) < 12 ? 'AM' : 'PM'}`);
+  return v.replace(/^(\d{1,2}):(\d{2})(?=$|\s)/, (_, h, m) => `${Number(h) % 12 || 12}:${m}\u202f${Number(h) < 12 ? 'AM' : 'PM'}`);
 };
 // tm() with a smaller AM/PM (.ap) in 12-hour mode, for big times in tight rows (the departures board's time column,
 // TimeLine), so "10:15 AM" fits instead of running into what's beside it.
 const tmSmall = v => {
   const s = tm(v);
-  const m = typeof s === 'string' && s.match(/^(\d{1,2}:\d{2}) (AM|PM)(.*)$/);
+  const m = typeof s === 'string' && s.match(/^(\d{1,2}:\d{2})[ \u202f](AM|PM)(.*)$/);
   return m ? <>{m[1]}<small className="ap">{m[2]}</small>{m[3]}</> : s;
 };
 // "DL100 + DL200 · 7:00 AM": parts split by middle dots. When the line is too narrow it wraps between parts (never
@@ -2347,6 +2471,7 @@ function FlightHero({ e, flight, children }) {
   const statusLabel = e.status ? STATUS[e.status] || e.status : null;
   const clock = flightClock(e);
   const plus = t.schedDep && t.schedArr ? dayDiff(t.schedDep.date, t.schedArr.date) : 0;
+  const day = e.date || (t.schedDep && t.schedDep.date) || '';
   const city = c => ap[c]?.city || e.airportNames?.[c === e.dep ? 'dep' : 'arr'] || '';
   const gate = (v, isGate) => <span className={`gate-chip${isGate ? ' gate' : ''}${v ? '' : ' tbd'}`}>{v || 'TBD'}</span>;
   return (
@@ -2365,6 +2490,7 @@ function FlightHero({ e, flight, children }) {
         <div className="fl-arc">
           <RouteArc progress={clock.progress} />
           {e.duration && <span>{fmtDur(e.duration)}</span>}
+          <NightTag kind={nightKind(depSched, arrSched, plus, e.duration)} />
         </div>
         <div className="fl-r">
           <div className="fl-code">{e.arr}</div>
@@ -2373,8 +2499,10 @@ function FlightHero({ e, flight, children }) {
         </div>
       </div>
       <div className="fl-gates">
-        <div><span className="lbl">Departs</span> Terminal {gate(e.gates.depTerminal)} Gate {gate(e.gates.depGate, true)}</div>
-        <div><span className="lbl">Arrives</span> Terminal {gate(e.gates.arrTerminal)} Gate {gate(e.gates.arrGate, true)}
+        <div><span className="lbl">Departs</span> Terminal {gate(e.gates.depTerminal)} Gate{' '}
+          <GateStack was={gateWas(e.gates.depGate, flight, day, e.dep, 'dep')}>{gate(e.gates.depGate, true)}</GateStack></div>
+        <div><span className="lbl">Arrives</span> Terminal {gate(e.gates.arrTerminal)} Gate{' '}
+          <GateStack was={gateWas(e.gates.arrGate, flight, day, e.arr, 'arr')}>{gate(e.gates.arrGate, true)}</GateStack>
           {e.gates.baggage && <> Bags {gate(e.gates.baggage, true)}</>}</div>
       </div>
       {children}
@@ -5466,7 +5594,7 @@ function PlanFlightCard({ s, st, mark, onOpen, picked, wx, tripDate }) {
   const arr = live && live.arrAbs ? live.arrAbs : arrAbs ? arrAbs + ((live && live.arrDelay) ?? delay) * 60000 : null;
   const mins = (live && live.duration) || (depAbs && arrAbs ? Math.round((arrAbs - depAbs) / 60000) : 0);
   const progress = dep && arr && arr > dep ? Math.min(1, Math.max(0, (now - dep) / (arr - dep))) : 0;
-  const plus = s.arrDate && s.arrDate !== s.date ? dayDiff(s.date, s.arrDate) : 0;
+  const plus = segsPlus([s]);
   const st2 = live ? flightStatus({ status: live.status, depAbs, arrAbs, depDelay: live.delay, arrDelay: live.arrDelay, live: true, schedArrAbs: live.schedArrAbs })
     : flightStatus({ depAbs, arrAbs });
   const city = c => ap[c]?.city || '';
@@ -5509,6 +5637,7 @@ function PlanFlightCard({ s, st, mark, onOpen, picked, wx, tripDate }) {
         <span className="fl-arc">
           <RouteArc progress={progress} />
           {mins > 0 ? <span>{fmtDur(mins)}</span> : null}
+          <NightTag kind={nightKind(depSched, arrSched, plus, mins || null)} />
         </span>
         <span className="fl-r">
           <span className="fl-code">{s.arr}</span>
@@ -5530,13 +5659,13 @@ function PlanFlightCard({ s, st, mark, onOpen, picked, wx, tripDate }) {
               <span className="plan-gates">
                 <span className="plan-gates-label">Arrives</span>
                 {live.arrTerminal && <>Terminal {gate(live.arrTerminal)}</>}
-                {live.arrGate && <>Gate {gate(live.arrGate, true)}</>}
+                {live.arrGate && <>Gate <GateStack was={gateWas(live.arrGate, s.flight, s.date, s.arr, 'arr')}>{gate(live.arrGate, true)}</GateStack></>}
                 {live.baggage && <>Belt {gate(live.baggage)}</>}
               </span>
             ) : gates ? (
               <span className="plan-gates">
                 {live.terminal && <>Terminal {gate(live.terminal)}</>}
-                Gate {gate(live.gate, true)}
+                Gate <GateStack was={gateWas(live.gate, s.flight, s.date, s.dep)}>{gate(live.gate, true)}</GateStack>
               </span>
             ) : null}
             {wx && (
@@ -5743,6 +5872,8 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
   const sub = [plane, flying ? (arrAbs ? `Lands in ${fmtDur(Math.max(1, Math.round((arrAbs - now) / 60000)))}` : 'In the air')
     : boardAt && boardAt > now ? `Boards in ${fmtDur(Math.max(1, Math.round((boardAt - now) / 60000)))}` : boardAt && depAbs > now ? 'Boarding now' : ''].filter(Boolean).join(' · ');
   const airline = seg.airline || seg.flight.slice(0, 2);
+  const plus = segsPlus([seg]);
+  const night = segsNight([seg]);
   return ReactDOM.createPortal(
     <div className="sheet-wrap" role="dialog" aria-modal="true" aria-label={`Flight ${seg.flight}`} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="sheet peek">
@@ -5757,13 +5888,15 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
             <path d="M8 42 Q100 -14 192 42" fill="none" stroke="currentColor" strokeWidth="1.6" strokeDasharray="4 5" />
             <circle cx="8" cy="42" r="4.5" className="pk-a" /><circle cx="192" cy="42" r="4.5" className="pk-b" />
           </svg>
-          <span className="pk-end right"><b>{seg.arr}</b><small>{tm(arrTime) || ''}</small></span>
+          <span className="pk-end right"><b>{seg.arr}</b>
+            <small>{night && <MoonGlyph />}{tm(arrTime) || ''}{plus > 0 && <sup>+{plus}</sup>}</small></span>
         </div>
         <div className="pk-cities"><span>{(ap[seg.dep] && ap[seg.dep].city) || ''}</span><span>{(ap[seg.arr] && ap[seg.arr].city) || ''}</span></div>
         <div className="nd-cells pk-cells">
           {left ? (
             <>
-              <span><i>{landed ? 'Arrived' : 'Arrives'}</i><b>{arrGate ? `Gate ${arrGate}` : '—'}</b></span>
+              <span><i>{landed ? 'Arrived' : 'Arrives'}</i><b>{arrGate ? `Gate ${arrGate}` : '—'}</b>
+                <GateWas was={gateWas(arrGate, seg.flight, seg.date, seg.arr, 'arr')} /></span>
               {landed ? <span><i>Bags</i><b>{belt ? `Belt ${belt}` : '—'}</b></span>
                 : <span><i>Lands</i><b>{tm(arrTime) || '—'}</b></span>}
               {landed ? <span><i>Landed</i><b>{tm(arrTime) || '—'}</b></span>
@@ -5771,7 +5904,8 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
             </>
           ) : (
             <>
-              <span><i>Gate</i><b>{(live && live.gate) || '—'}</b></span>
+              <span><i>Gate</i><b>{(live && live.gate) || '—'}</b>
+                <GateWas was={gateWas(live && live.gate, seg.flight, seg.date, seg.dep)} /></span>
               <span><i>Boards</i><b>{boards ? `~${boards}` : '—'}</b></span>
               <span><i>Standby</i><b className={`pk-est t-${est === 'Light' ? 'ok' : est === 'Moderate' ? 'warn' : 'bad'}`}>{est || '—'}</b></span>
             </>
@@ -6159,6 +6293,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
                             <span className={`tp-meter t-${tone}`} aria-hidden="true">{[0, 1, 2].map(k => <i key={k} className={k < bars ? 'on' : ''} />)}</span>
                             {est}{o.segments.length > 1 ? ` · ${o.segments.length - 1} stop${o.segments.length > 2 ? 's' : ''}` : ''}
                             {onFlew && isFlown(o.segments) ? ' · ✓ Flown' : ''}
+                            <NightTag kind={segsNight(o.segments)} />
                           </span>
                         </span>
                         <span className={`tp-status t-${st2.tone}`}>{st2.label}</span>
@@ -9525,7 +9660,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
         </div>
         <span className="lbl" id="clock-label" style={{ marginTop: 14, display: 'block' }}>Time format</span>
         <div className="segmented" role="radiogroup" aria-labelledby="clock-label">
-          {[['12', '12-hour · 1:05 PM'], ['24', '24-hour · 13:05']].map(([v, label]) => (
+          {[['12', '12-hour · 1:05\u202fPM'], ['24', '24-hour · 13:05']].map(([v, label]) => (
             <button type="button" key={v} role="radio" aria-selected={(settings.clock || '12') === v} aria-checked={(settings.clock || '12') === v}
               onClick={() => { update({ clock: v }); postJSON('/api/prefs', { clock: v }, 'PUT').catch(() => {}); }}>{label}</button>
           ))}
@@ -10393,9 +10528,12 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
     }, now);
     const lands = hhmmPlus((live && live.arrEst) || next.s.arrTime, 0);
     const boards = hhmmPlus(next.time, -boardingLead(next.s));
+    const plus = segsPlus([next.s]);
+    const night = segsNight([next.s]);
     const cells = [
       ['Flight', next.s.flight],
-      [flying ? 'Arrives' : 'Gate', flying ? ((live && (live.arrGate || live.baggage)) ? (live.arrGate ? `Gate ${live.arrGate}` : `Belt ${live.baggage}`) : '—') : ((live && live.gate) || '—')],
+      [flying ? 'Arrives' : 'Gate', flying ? ((live && (live.arrGate || live.baggage)) ? (live.arrGate ? `Gate ${live.arrGate}` : `Belt ${live.baggage}`) : '—') : ((live && live.gate) || '—'),
+        flying ? gateWas(live && live.arrGate, next.s.flight, next.s.date, next.s.arr, 'arr') : gateWas(live && live.gate, next.s.flight, next.s.date, next.s.dep)],
       flying ? ['Lands', lands || '—'] : ['Boards', boards ? `~${boards}` : '—'],
       [flying ? 'Lands in' : (next.dep - now > 0 ? 'Departs' : 'Leaving'), next.cancelled ? '—' : untilText(flying ? next.arr - now : next.dep - now).replace(/^in /, '')],
     ];
@@ -10409,10 +10547,11 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
         <span className="nd-route">
           <span className="nd-end"><b>{next.s.dep}</b><small><DotLine parts={[next.time && tm(next.time), city(next.s.dep)]} /></small></span>
           <span className="nd-line" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor">{ICON.flights}</svg></span>
-          <span className="nd-end right"><b>{next.s.arr}</b><small><DotLine right parts={[lands, city(next.s.arr)]} /></small></span>
+          <span className="nd-end right"><b>{next.s.arr}</b>
+            <small><DotLine right parts={[lands && <>{night && <MoonGlyph />}{lands}{plus > 0 && <sup>+{plus}</sup>}</>, city(next.s.arr)]} /></small></span>
         </span>
         <span className="nd-cells">
-          {cells.map(([k, v]) => <span key={k}><i>{k}</i><b>{v}</b></span>)}
+          {cells.map(([k, v, was]) => <span key={k}><i>{k}</i><b>{v}</b>{was ? <GateWas was={was} /> : null}</span>)}
         </span>
       </button>
     );
@@ -11866,6 +12005,7 @@ function Root() {
   const signOut = async () => {
     await fetch('/api/auth/signout', { method: 'POST' }).catch(() => {});
     try { localStorage.removeItem('wp.me'); } catch {}
+    forgetGates();
     resetRouteSearch();
     setMe(m => ({ ...m, user: null, admin: false }));
   };

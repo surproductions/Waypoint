@@ -1,7 +1,8 @@
-# Pictures of the iPhone app's intro and sign-in screens from an iPhone simulator, to check the design without a phone.
+# Pictures of the iPhone app from an iPhone simulator, to check the design without a phone: the intro and sign-in
+# screens, and the signed-in app with made-up trips (demo-…, Demo.swift: Home, a gate change, a red-eye, a landing).
 # Runs on a push whose commit message has [shots] in it (ios.yml then skips its .ipa build for that push), or by hand.
 # The app is built for the simulator in Debug and launched with -wpShot <name> (SignInView.shot in the app), which opens
-# a given screen with made-up details; nothing is sent to Waypoint's server. The pictures and a short video of the tour
+# a given screen with made-up details; nothing is sent to Waypoint's server (demo-… screens answer from Demo.swift). The pictures and a short video of the tour
 # go to the "ios-shots" pre-release (replaced each run). Costs about as much GitHub Mac time as an .ipa build.
 name: iOS screenshots
 on:
@@ -23,8 +24,8 @@ concurrency:
   group: ios-shots-${{ github.ref }}
   cancel-in-progress: true
 env:
-  SHOTS: tour0 tour1 tour2 tour3 tour4 join join-typing join-ok join-bad join-name join-email join-code signin cleared
-  SMALL_SHOTS: tour0 tour1 tour3 tour4 join-ok signin cleared
+  SHOTS: tour0 tour1 tour2 tour3 tour4 join join-typing join-ok join-bad join-name join-email join-code signin cleared demo-home demo-details demo-welcome demo-cleared demo-missed demo-flight
+  SMALL_SHOTS: tour0 tour1 tour3 tour4 join-ok signin cleared demo-home demo-details demo-missed
 jobs:
   shots:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[shots]')
@@ -128,4 +129,4 @@ jobs:
           gh release delete ios-shots --yes --cleanup-tag || true
           gh release create ios-shots shots/* --target "$GITHUB_SHA" --prerelease \
             --title "iPhone app screenshots (${GITHUB_REF_NAME})" \
-            --notes "Simulator pictures of the intro and sign-in screens from $GITHUB_SHA."
+            --notes "Simulator pictures of the intro, sign-in and (made-up) signed-in screens from $GITHUB_SHA."

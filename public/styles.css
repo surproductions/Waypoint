@@ -3187,3 +3187,29 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .board-dest small { color: #8E929A; }
 .board-time i { color: #8E929A; }
 .board-clock { color: #F2F3F5; }
+/* Little touches (Dec 2026). Countdowns and live times keep every digit the same width, so a ticking "Leaves in 42m"
+   or a changed gate never nudges the words after it (the app does the same with monospaced digits). */
+.plan-next, .pk-no small, .pk-cells, .nd-card, .dock-ring, .fl-hero { font-variant-numeric: tabular-nums; }
+
+/* Gate history: "was B12" with the old gate crossed out, beside a gate that changed (under it in the board's cells). */
+.gate-was { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--ink-2); white-space: nowrap; }
+.gate-was s { text-decoration-thickness: 1.5px; }
+.nd-cells .gate-was { margin-left: 0; font-size: 11.5px; color: var(--board-2); }
+
+/* Red-eye and overnight flights: a small moon tag, and a moon by the landing time on the boards. */
+.moon-glyph { width: 1em; height: 1em; flex: none; vertical-align: -0.14em; margin-right: 3px; }
+.night-tag, .tl-mid .night-tag, .fl-arc .night-tag {
+  display: inline-flex; flex-direction: row; align-items: center; gap: 0; margin: 0;
+  font-size: 11.5px; font-weight: 600; line-height: 1.2; color: var(--ink-2); white-space: nowrap; font-variant-numeric: normal;
+}
+.night-tag .moon-glyph { width: 12px; height: 12px; }
+.fl-arc .night-tag { margin-top: 3px; }
+.tl-mid .night-tag { margin-top: 2px; }
+.tp-est { flex-wrap: wrap; row-gap: 2px; }
+.tp-est .night-tag { font-size: 12.5px; }
+.nd-end small .moon-glyph, .pk-end small .moon-glyph { color: var(--board-2); }
+.gate-stack { display: inline-flex; flex-direction: column; align-items: center; }
+.gate-stack .gate-was { margin: 3px 0 0; font-size: 11.5px; line-height: 1.15; }
+.itin-span { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 4px; }
+.itin-span .night-tag { font-size: 13px; }
+.itin-span .night-tag .moon-glyph { width: 13px; height: 13px; }
