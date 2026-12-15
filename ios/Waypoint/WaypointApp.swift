@@ -175,6 +175,7 @@ final class AppState: ObservableObject {
         await LiveActivities.shared.endAll()
         FlownMemory.forget()
         GateMemory.clear()
+        LiveLandings.shared.clear()
         NextFlights.clear()
         AppBadge.clear()
         UserDefaults.standard.removeObject(forKey: Welcome.hiddenKey)
@@ -187,7 +188,9 @@ final class AppState: ObservableObject {
     /// A notification's link: "/?flight=DL123&date=2026-10-09", "/?tab=requests", ...
     func open(_ link: String) {
         guard let comps = URLComponents(string: link.hasPrefix("http") ? link : Config.server.absoluteString + link) else { return }
-        let q = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).compactMap { i in i.value.map { (i.name, $0) } })
+        // The first of a name given twice ("?tab=a&tab=b"): uniqueKeysWithValues stopped the app on such a link, and
+        // anything can open the app's own address (app.waypoint.standby://open?…).
+        let q = Dictionary((comps.queryItems ?? []).compactMap { i in i.value.map { (i.name, $0) } }, uniquingKeysWith: { a, _ in a })
         if let f = q["flight"], let d = q["date"] {
             tab = .flights
             openFlight = FlightRef(flight: f, date: d)

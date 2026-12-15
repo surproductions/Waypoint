@@ -163,8 +163,16 @@ private struct FlightDetailView: View {
     @State private var busy = false
 
     private var live: WLive? { store.live[flight.key] }
-    private var depDate: Date? { (live?.depAbs ?? flight.depAbs).map { Date(timeIntervalSince1970: $0 / 1000 + (live?.depDelay ?? 0) * 60) } }
-    private var arrDate: Date? { (live?.arrAbs ?? flight.arrAbs).map { Date(timeIntervalSince1970: $0 / 1000 + (live?.arrDelay ?? live?.depDelay ?? 0) * 60) } }
+    // A live report's times already include its delay (as on the phone); the delay is added only to the saved
+    // timetable times. Adding it to both counted a 40-minute delay as 80 in "Leaves in".
+    private var depDate: Date? {
+        if let d = live?.depAbs { return Date(timeIntervalSince1970: d / 1000) }
+        return flight.depAbs.map { Date(timeIntervalSince1970: $0 / 1000 + (live?.depDelay ?? 0) * 60) }
+    }
+    private var arrDate: Date? {
+        if let a = live?.arrAbs { return Date(timeIntervalSince1970: a / 1000) }
+        return flight.arrAbs.map { Date(timeIntervalSince1970: $0 / 1000 + (live?.arrDelay ?? live?.depDelay ?? 0) * 60) }
+    }
     private var flying: Bool {
         let s = (live?.status ?? "").lowercased()
         if s == "active" || s == "en-route" || s == "started" { return (arrDate.map { Date() < $0.addingTimeInterval(45 * 60) }) ?? true }
@@ -214,7 +222,7 @@ private struct FlightDetailView: View {
                     fact("Date", wDay(flight.date))
                 }
                 if live == nil {
-                    Text(flight.inLiveWindow ? "Getting live status…" : "Live times and gates show from 6 hours before departure.")
+                    Text(store.wanted(flight) ? "Getting live status…" : "Live times and gates show from 6 hours before departure until 2 hours after landing.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Button {
@@ -231,7 +239,7 @@ private struct FlightDetailView: View {
             .padding(.horizontal, 4)
         }
         .navigationTitle(flight.flight)
-        .task { if flight.inLiveWindow { await store.loadLive(flight) } }
+        .task { if store.wanted(flight) { await store.loadLive(flight) } }
     }
 
     @ViewBuilder private var countdown: some View {

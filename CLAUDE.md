@@ -301,8 +301,9 @@ iPhone (often saved to the Home Screen).
   step with Home (watchSig: trips and their flights), saves plan.watch, and deletes watches for trips
   that left Home. iPhone only asks permission from a tap, so adding a flight (addToPlan) asks once;
   trips without a watch show "Turn on phone alerts". To save AirLabs requests, alerts.run checks a flight
-  every 30 min while it's more than 3h before departure or cruising with 1h+ to go (lastCheck, per flight),
-  else every 10 min. Flights not on Home: "🔔 Alert me about this
+  every 30 min while it's more than 3h before departure or cruising with 1h+ to go (lastCheck, per flight; both
+  counted from the times plus the last known delay), else every 10 min, until an hour after it really lands (endOf).
+  Flights not on Home: "🔔 Alert me about this
   flight" on a Flights lookup (flightAlerts screen key, its own one-option watch); hidden for flights
   already on Home.
 - Tab bar = the Departure dock (Dock in app.jsx, styles.css "Departure dock", Dec 2026): a dark floating dock in the
@@ -331,8 +332,8 @@ iPhone (often saved to the Home Screen).
   it (goUrl: ?tab=requests or ?flight=&date=); ✕ deletes one, "Clear all" (confirm) and "Mark all as
   read". Polled once a minute while the app is visible. Notifications about a flight carry expires =
   2 hours after it lands (flightEndsAt in server.js: real arrAbs for watched-trip alerts, else the
-  departure in the airport's time zone plus flying time by distance at ~480 mph + 30 min) and leave
-  the bell then, like flights on Home; others keep 30 days.
+  departure in the airport's time zone plus flying time by distance at ~480 mph + 30 min; never less than 2 hours
+  from when it's sent) and leave the bell then, like flights on Home; others keep 30 days.
 - Ask Waypoint (Assistant, chat-bubble icon in the header on every screen): a rule-based helper,
   no AI and no key. It matches words to: next/last flights on a route after/before a time
   (apiCached /api/search, nonstop unless "1 stop"), a flight's status (apiCached /api/flight),
@@ -876,7 +877,8 @@ iPhone (often saved to the Home Screen).
   WatchLink (WatchConnectivity updateApplicationContext) hands over { token = wp_session cookie, server, name }
   on sign-in and each time the app comes to the front, and an empty token on sign-out. WatchStore then reads
   GET /api/sync (trips, kept on the watch for offline) and GET /api/flight for flights in the live window
-  (6 h before to 2 h after, 5-minute memory, max 8, counts toward the person's daily lookups like the phone).
+  (6 h before to 2 h after landing, stretched by the last report's landing; the last report per flight is kept on
+  the watch, wp.live; 5-minute memory, max 8, counts toward the person's daily lookups like the phone).
   Screens: trip list (first choice + backups, status pill, time, gate) and a flight screen (progress, times,
   countdown, terminals, gates, belt, plane, height/speed, Refresh). Its own small JSON models (it shares no
   code with the iPhone target). Read-only: adding and deleting stay on the phone.
@@ -1274,15 +1276,37 @@ iPhone (often saved to the Home Screen).
   away at landing, even when nothing else redraws the tabs. KeyedLeg + FlightCache.live(seg, lookup:)
   (HomePremium.swift): a live report kept with the flight it belongs to, so the board, NowStrip and DockFlightBar
   never show the previous flight's gate or countdown after the next flight changes (they did when the new one wasn't
-  in its live window yet). It looks up only in the live window; outside it (which ends 2 h after the timetable's
-  landing) it gives the session's last report, so a flight delayed longer than that stays "in the air" instead of
-  going back to the timetable. FlightCache shares a lookup already on its way
+  in its live window yet). It looks up only in the live window; outside it it gives the session's last report, so a
+  flight's last state stays instead of going back to the timetable (the window itself now stretches with a long
+  delay, see the fifth round). FlightCache shares a lookup already on its way
   (pending tasks: Home's row, board, strip and bar all asked for the same flight at once) and posts .wpFlightCached
   ("FLIGHT|DATE") when a report comes in: the board, strip, bar, liveEnds and the widget re-read the cache (no
   lookups of their own; Home's rows still look every 5 minutes). Also: the "Got on" pass closed early no longer flips
   and taps afterwards (the cancelled task stops); signing out also forgets wp.lastLanded (else someone else signing in
   on that iPhone got the previous person's "Get me home"). Website: sign-out clears the icon number; the board's
   sentence says "In the air" once.
+- Fifth debugging round (Dec 2026; server, website, app, watch), mostly long delays. The live window (6 h before
+  departure to 2 h after landing) now ends 2 h after the later of the timetable's landing and the one the flight's last
+  live report gave: website PlanTab isLiveWindow (Home's saved status); app Segment.inLiveWindow + LiveLandings
+  (Models.swift: "FLIGHT|DATE|DEP" → live arrAbs, noted by FlightCache for live legs, nil when cancelled, UserDefaults
+  wp.liveLand for a day, cleared on sign-out; Home's Recently flown waits for it too); watch WatchStore.wanted (its last
+  report per flight is now kept on the watch, wp.live, two days, so it survives the watch app closing). A flight
+  delayed past its timetable landing stopped updating everywhere, so "Landed", the arrival gate and the belt never
+  came. Server lib/alerts.js the same way: endOf(f, st) = timetable landing + the last status's delay (lateBy) + 1 h
+  (3 h more while "active" with no delay) decides when a flight stops being checked and when a watch is done (watches
+  were deleted mid-flight); due() adds the delay to its 3-hour and cruising windows; notes are delivered with the
+  flight shifted by its delay (shifted / at, for the bell's expires), and inbox.add keeps a note about a flight at
+  least 2 h from when it's sent (a late "Landed" left the bell at once). Connections are judged against the next
+  flight's own report (two flights an hour late each read as a missed connection): alerts.run reads every due flight
+  first, then compares (spare = next's live departure − this one's live landing); the website's optionTrouble and the
+  trip's "connection will be missed" line (liveOfSeg / segLandsAt / segLeavesAt) and the app's PlanBBox (looks the
+  next flight up in its live window) likewise. alerts changes(): gate "12" vs "B12" (another provider answering) is no
+  change (sameGate, like GateMemory). Watch: its flight screen added the delay to live times that already include it
+  (a 40-minute delay counted 80 in "Leaves in"). App: AppState.open survives a link naming something twice
+  (Dictionary(uniqueKeysWithValues:) crashed; anything can open app.waypoint.standby://); Day.iso follows the iPhone
+  into a new time zone (NSSystemTimeZoneDidChange / significant time change; "today" stayed the zone the app opened
+  in). The overnight card's "tomorrow" and the website's "Tomorrow" label use the calendar's next day (24 hours on
+  skipped a day the night the clocks change).
 - Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
   inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or
   production); alerts.run calls updateActivities (la:all; liveActivityState in server.js from the cached

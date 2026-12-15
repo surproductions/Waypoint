@@ -531,7 +531,8 @@ struct OvernightCard: View {
 
     private var from: String { plan.options.first?.segments.first?.dep ?? "" }
     private var to: String { plan.options.first?.segments.last?.arr ?? "" }
-    private var tomorrow: String { Day.iso.string(from: Date().addingTimeInterval(86400)) }
+    // The calendar's next day: 24 hours on from late evening skipped a day when the clocks went forward.
+    private var tomorrow: String { Day.iso.string(from: Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date().addingTimeInterval(86400)) }
     private var nextLetter: String { String(UnicodeScalar(UInt8(65 + min(plan.options.count, 25)))) }
 
     var body: some View {

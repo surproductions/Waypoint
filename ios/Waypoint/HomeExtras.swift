@@ -238,8 +238,15 @@ struct PlanBBox: View {
             let st = (leg.status ?? "").lowercased()
             if st.hasPrefix("cancel") { why = "\(s.flight) is cancelled"; at = s.dep; return }
             let flying = ["active", "en-route", "started", "landed", "arrived"].contains(st)
-            if k + 1 < segs.count, let nd = segs[k + 1].depAbs, let lands = leg.arrAbs, (nd - lands) / 60000 < 0 {
-                why = "the connection in \(s.arr) will likely be missed"; at = s.arr; return
+            // Against the next flight's own live departure: it is often late too (same storm, same airport), and its
+            // timetable time called two flights an hour late each a missed connection.
+            if k + 1 < segs.count, let lands = leg.arrAbs {
+                let n = segs[k + 1]
+                var nextLeg: Leg?
+                if n.inLiveWindow { nextLeg = try? await FlightCache.shared.leg(n.ref) }
+                if let nd = nextLeg?.depAbs ?? n.depAbs, (nd - lands) / 60000 < 0 {
+                    why = "the connection in \(s.arr) will likely be missed"; at = s.arr; return
+                }
             }
             let late = Int((flying ? leg.times?.arrDelay : leg.times?.depDelay) ?? 0)
             if late >= 30 { why = flying ? "\(s.flight) is landing \(late) min late" : "\(s.flight) is \(late) min late"; at = s.dep; return }

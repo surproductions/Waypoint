@@ -628,7 +628,8 @@ struct HomeView: View {
     static func flown(_ p: Plan, now: Double) -> Bool {
         let segs = p.options.flatMap(\.segments)
         return !segs.isEmpty && segs.allSatisfy { s in
-            if let a = s.arrAbs ?? s.depAbs.map({ $0 + 3 * 3600e3 }) { return a + 3600e3 < now }
+            // By the later of the timetable's landing and the last live report's: a long delay stays in This week.
+            if let a = s.arrAbs ?? s.depAbs.map({ $0 + 3 * 3600e3 }) { return max(a, LiveLandings.shared.get(s.ref.id) ?? 0) + 3600e3 < now }
             return s.date < Day.today
         }
     }

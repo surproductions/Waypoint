@@ -59,8 +59,9 @@ struct WTrip: Identifiable, Hashable {
     }
 }
 
-/// Live details for one flight (GET /api/flight), kept 5 minutes like on the phone.
-struct WLive: Hashable {
+/// Live details for one flight (GET /api/flight), kept 5 minutes like on the phone. The last one per flight is also
+/// saved on the watch (wp.live, two days), so a long delay still counts after the watch app was closed.
+struct WLive: Hashable, Codable {
     var status: String?
     var live = false
     var depBest: String?
@@ -201,6 +202,10 @@ final class WatchStore: ObservableObject {
            let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
             trips = list.compactMap(WTrip.init(json:))
         }
+        if let data = defaults.data(forKey: "wp.live"), let saved = try? JSONDecoder().decode([String: WLive].self, from: data) {
+            let cutoff = Date().addingTimeInterval(-2 * 86400)
+            live = saved.filter { $0.value.at > cutoff }
+        }
         link.start()
     }
 
@@ -217,6 +222,7 @@ final class WatchStore: ObservableObject {
             trips = []
             live = [:]
             defaults.removeObject(forKey: "wp.trips")
+            defaults.removeObject(forKey: "wp.live")
         } else if changed {
             Task { await refresh() }
         }
@@ -270,8 +276,23 @@ final class WatchStore: ObservableObject {
             self.error = "Couldn't update."
         }
         var seen = Set<String>()
-        let flights = trips.flatMap { $0.options.flatMap(\.flights) }.filter { $0.inLiveWindow && seen.insert($0.key).inserted }
+        let flights = trips.flatMap { $0.options.flatMap(\.flights) }.filter { wanted($0) && seen.insert($0.key).inserted }
         for f in flights.prefix(8) { await loadLive(f, fresh: fresh) }
+    }
+
+    /// Worth a live look: the timetable's window (6 hours before departure to 2 hours after landing), stretched to
+    /// 2 hours after the landing the last report gave. A flight delayed past its timetable landing kept the last
+    /// report it got before then (often still at the gate) and was never looked at again; the phone does the same.
+    func wanted(_ f: WFlight) -> Bool {
+        if f.inLiveWindow { return true }
+        guard let l = live[f.key], let a = l.arrAbs, !(l.status ?? "").lowercased().hasPrefix("cancel") else { return false }
+        let now = Date().timeIntervalSince1970 * 1000
+        return now > (l.depAbs ?? a) - 6 * 3600e3 && now < a + 2 * 3600e3
+    }
+
+    private func saveLive() {
+        let cutoff = Date().addingTimeInterval(-2 * 86400)
+        if let data = try? JSONEncoder().encode(live.filter { $0.value.at > cutoff }) { defaults.set(data, forKey: "wp.live") }
     }
 
     /// Live status for one flight (also used when a flight is opened).
@@ -283,6 +304,7 @@ final class WatchStore: ObservableObject {
             let legs = raw?["legs"] as? [[String: Any]] ?? []
             if let leg = legs.first(where: { wStr($0["dep"]) == f.dep }) ?? legs.first {
                 live[f.key] = WLive(leg: leg)
+                saveLive()
                 self.error = nil
             }
         } catch WError.signedOut {

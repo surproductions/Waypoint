@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.216';
+const APP_VERSION = '2026-10-03.217';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -5969,18 +5969,33 @@ function Companions({ plan, onChange }) {
   );
 }
 
+/* Home's saved live report for a flight (null when there is none, or the lookup failed), and when it lands and
+   leaves by that report. A connection is judged against the next flight's own report: it is often late too (same
+   storm, same airport), and its timetable time called two flights an hour late each a missed connection. */
+function liveOfSeg(status, s) { const st = status[segKey(s)]; return st && !st.error && !st.missing ? st : null; }
+function isFlying(live) { return Boolean(live) && /active|en-route|started|landed|arrived/i.test(String(live.status || '')); }
+function segLandsAt(s, live) {
+  // Once it has left, what counts is when it lands (late departures often make the time up in the air).
+  if (live && live.arrAbs) return live.arrAbs;
+  return s.arrAbs ? s.arrAbs + ((live && (isFlying(live) ? live.arrDelay : live.delay)) || 0) * 60000 : null;
+}
+function segLeavesAt(s, live) {
+  if (live && live.depAbs) return live.depAbs;
+  return s.depAbs ? s.depAbs + ((live && live.delay) || 0) * 60000 : null;
+}
+
 // Plan B: is this option in trouble? Cancelled, 30+ min late, a missed/tight connection, or a Heavy estimate.
 function optionTrouble(o, status, settings) {
   for (let k = 0; k < o.segments.length; k++) {
-    const s = o.segments[k], st = status[segKey(s)];
-    const live = st && !st.error && !st.missing ? st : null;
+    const s = o.segments[k];
+    const live = liveOfSeg(status, s);
     if (live && (live.status === 'cancelled' || live.cancelled)) return { why: `${s.flight} is cancelled`, from: k };
     const next = o.segments[k + 1];
-    // Once it has left, what counts is when it lands (late departures often make the time up in the air).
-    const flying = live && /active|en-route|started|landed|arrived/i.test(String(live.status || ''));
-    const landsAt = live && live.arrAbs ? live.arrAbs : s.arrAbs ? s.arrAbs + ((live && (flying ? live.arrDelay : live.delay)) || 0) * 60000 : null;
-    if (live && next && landsAt && next.depAbs) {
-      const spare = (next.depAbs - landsAt) / 60000;
+    const flying = isFlying(live);
+    const landsAt = segLandsAt(s, live);
+    const leavesAt = next && segLeavesAt(next, liveOfSeg(status, next));
+    if (live && next && landsAt && leavesAt) {
+      const spare = (leavesAt - landsAt) / 60000;
       if (spare < 0) return { why: `the connection in ${s.arr} will likely be missed`, from: k + 1, at: s.arr };
     }
     const late = flying ? (live.arrDelay || 0) : (live && live.delay) || 0;
@@ -6183,10 +6198,15 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
 
   // Flights around now (from 6 hours before departure until 2 hours after landing) update
   // by themselves when Home is open: once on opening, then every 5 minutes, reusing the
-  // phone's 5-minute cache so it costs no more than opening the flight.
+  // phone's 5-minute cache so it costs no more than opening the flight. Landing = the later of the
+  // timetable's and the one Home's last report gave: a flight delayed past its timetable landing
+  // stopped updating, so "Landed", the arrival gate and the bag belt never came.
   const isLiveWindow = s => {
     const now = Date.now();
-    return s.depAbs && s.arrAbs && now > s.depAbs - 6 * 3600e3 && now < s.arrAbs + 2 * 3600e3;
+    if (!s.depAbs || !s.arrAbs) return false;
+    const v = liveOfSeg(status, s);
+    const lands = Math.max(s.arrAbs, (v && !/cancel/i.test(String(v.status || '')) && v.arrAbs) || 0);
+    return now > s.depAbs - 6 * 3600e3 && now < lands + 2 * 3600e3;
   };
   const liveKey = plans.flatMap(p => p.options.flatMap(o => o.segments)).filter(isLiveWindow).map(segKey).join(',');
   useEffect(() => {
@@ -6304,7 +6324,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
     const d = new Date(`${f.date}T12:00:00Z`);
     const part = o => d.toLocaleDateString(undefined, { timeZone: 'UTC', ...o });
     const today = new Date(); const iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-    const tomorrow = new Date(today.getTime() + 86400e3);
+    const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1); // the calendar's next day (24 hours on missed it the night the clocks change)
     // "Today"/"Tomorrow" from when the flight really leaves on this phone's clock (a Hong Kong morning
     // departure is still this evening in Los Angeles), and "In the air" while it's flying.
     const lv = s2 => { const v = status[segKey(s2)]; return v && !v.error && !v.missing ? v : null; };
@@ -6452,12 +6472,16 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
                       </button>
                     </Hold>
                     {o.segments.map(s => {
-                      // Delay rescue: does a late flight break the next connection?
-                      const st = status[segKey(s)];
+                      // Delay rescue: does a late flight break the next connection? By when it really lands (its
+                      // report's landing time, not the timetable plus the departure delay) and when the next one
+                      // really leaves (late too, often).
+                      const st = liveOfSeg(status, s);
                       const k = o.segments.indexOf(s);
                       const next = o.segments[k + 1];
-                      if (!st || !st.delay || !next || !s.arrAbs || !next.depAbs) return null;
-                      const spare = (next.depAbs - (s.arrAbs + st.delay * 60000)) / 60000;
+                      if (!st || !next || !((st.delay || 0) > 0 || (st.arrDelay || 0) > 0)) return null;
+                      const lands = segLandsAt(s, st), leaves = segLeavesAt(next, liveOfSeg(status, next));
+                      if (!lands || !leaves) return null;
+                      const spare = (leaves - lands) / 60000;
                       if (spare >= (settings.minConnect || 45)) return null;
                       const rest = o.segments.slice(k + 1);
                       return (

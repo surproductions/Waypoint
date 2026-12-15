@@ -78,11 +78,13 @@ struct Segment: Decodable, Hashable {
     var ref: FlightRef { FlightRef(flight: flight, date: date, dep: dep) }
     var airlineCode: String { airline ?? String(flight.prefix(2)) }
 
-    /// Live status is worth asking for from 6 hours before departure until 2 hours after landing.
+    /// Live status is worth asking for from 6 hours before departure until 2 hours after landing: the later of the
+    /// timetable's landing and the one its last live report gave (LiveLandings), so a long delay keeps updating.
     var inLiveWindow: Bool {
         let now = Date().timeIntervalSince1970 * 1000
         guard let d = depAbs else { return date == Day.today }
-        let end = arrAbs ?? d + 6 * 3600e3
+        var end = arrAbs ?? d + 6 * 3600e3
+        if let late = LiveLandings.shared.get(ref.id) { end = max(end, late) }
         return now > d - 6 * 3600e3 && now < end + 2 * 3600e3
     }
 }
@@ -446,6 +448,48 @@ actor Airports {
     }
 }
 
+/// When each flight's last live report says it lands ("FLIGHT|DATE|DEP" → ms), kept on this iPhone for a day and
+/// readable at once from anywhere. Segment.inLiveWindow runs to 2 hours after the later of this and the timetable's
+/// landing: a flight delayed past its timetable landing was no longer looked up, so "Landed", the arrival gate and
+/// the bag belt never came. (The website does the same with Home's saved reports.)
+final class LiveLandings: @unchecked Sendable {
+    static let shared = LiveLandings()
+    private let lock = NSLock()
+    private let key = "wp.liveLand"
+    private var ends: [String: Double]
+
+    private init() {
+        let now = Date().timeIntervalSince1970 * 1000
+        let saved = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
+        ends = saved.filter { $0.value > now - 86400e3 }
+    }
+
+    func get(_ id: String) -> Double? {
+        lock.lock(); defer { lock.unlock() }
+        return ends[id]
+    }
+
+    /// A new report's landing time (nil for a cancelled flight). Written to UserDefaults only when it changed.
+    func note(_ id: String, _ landing: Double?) {
+        let now = Date().timeIntervalSince1970 * 1000
+        lock.lock()
+        let changed = ends[id] != landing
+        if changed {
+            ends[id] = landing
+            ends = ends.filter { $0.value > now - 86400e3 }
+        }
+        let copy = ends
+        lock.unlock()
+        if changed { UserDefaults.standard.set(copy, forKey: key) }
+    }
+
+    /// Signing out.
+    func clear() {
+        lock.lock(); ends = [:]; lock.unlock()
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+}
+
 /// Five-minute memory of flight lookups, like the website's apiCached (saves flight-data quota).
 actor FlightCache {
     static let shared = FlightCache()
@@ -466,6 +510,9 @@ actor FlightCache {
             let r = try await t.value
             store[k] = (Date(), r)
             pending[k] = nil
+            for l in r.allLegs where l.live {
+                LiveLandings.shared.note("\(ref.flight)|\(ref.date)|\(l.dep)", (l.status ?? "").lowercased().hasPrefix("cancel") ? nil : l.arrAbs)
+            }
             // Home's board and the dock's flight bar re-read the cache (no lookup of their own).
             Task { @MainActor in NotificationCenter.default.post(name: .wpFlightCached, object: k) }
             return r
@@ -493,6 +540,14 @@ enum Day {
         f.calendar = Calendar(identifier: .gregorian)
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
+        // Follow the iPhone into a new time zone (people land in one): a formatter kept for the whole session can
+        // keep the zone the app opened in, and "today" would then be tomorrow on a late evening out west.
+        for name in [Notification.Name.NSSystemTimeZoneDidChange, Notification.Name("UIApplicationSignificantTimeChangeNotification")] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                NSTimeZone.resetSystemTimeZone()
+                f.timeZone = .current
+            }
+        }
         return f
     }()
     static var today: String { iso.string(from: Date()) }
