@@ -88,7 +88,8 @@ struct WPActionSheet: View {
     }
 
     private func row(_ a: WPAction) -> some View {
-        let tint = a.destructive ? Theme.bad : Color.accentColor
+        // Colorful: each choice's icon in its own colour (IconPaint), as in Settings.
+        let tint = a.destructive ? Theme.bad : a.icon.flatMap(IconPaint.tint) ?? Color.accentColor
         return HStack(spacing: 14) {
             if let icon = a.icon {
                 Image(systemName: icon).font(.system(size: 17, weight: .medium)).foregroundStyle(tint).frame(width: 24)

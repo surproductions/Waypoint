@@ -109,7 +109,7 @@ private struct DockLayer: View {
                 DockFlightBar(seg: s) { openBar(s) }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            Dock(tab: $tab, active: !away)
+            Dock(tab: $tab, active: !away, look: Look.current)
                 .frame(height: 62).frame(maxWidth: 440)
                 .padding(.horizontal, 12).padding(.bottom, 2)
         }
@@ -137,6 +137,8 @@ struct Dock: UIViewRepresentable {
     @Binding var tab: AppTab
     /// false while the dock is tucked away (scrolling, the profile menu, the keyboard): no taps then.
     var active = true
+    /// The chosen theme: the dock's colours (Colorful gives every tab its own).
+    var look: Look = .classic
 
     final class Coordinator {
         var tab: Binding<AppTab>?
@@ -146,7 +148,7 @@ struct Dock: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> DockView {
-        let v = DockView(selected: DockView.items.firstIndex { $0.tab == tab } ?? 0)
+        let v = DockView(selected: DockView.items.firstIndex { $0.tab == tab } ?? 0, look: look)
         let c = context.coordinator
         v.onPick = { t in
             c.pending = t
@@ -168,6 +170,7 @@ struct Dock: UIViewRepresentable {
         let c = context.coordinator
         c.tab = $tab
         v.isUserInteractionEnabled = active
+        v.wear(look)
         if let p = c.pending {
             guard p == tab else { return }
             c.pending = nil
@@ -179,7 +182,9 @@ struct Dock: UIViewRepresentable {
 
 /// The dock itself: the dark board, the grey icons, the light tile, and on top the dark icons and names, seen only
 /// through the tile (a mask that moves with it), so whatever the tile passes over turns dark at once and nothing
-/// fades through grey on the way.
+/// fades through grey on the way. The colours are the theme's (DockStyle, Themes.swift): in Colorful every tab has
+/// its own, bright on the board and a deeper tile with white words when chosen, and the tile changes colour as it
+/// glides.
 final class DockView: UIView {
     struct Item { let tab: AppTab; let label: String; let icon: String }
     static let items: [Item] = [
@@ -213,8 +218,14 @@ final class DockView: UIView {
     private static let side: CGFloat = 16
     private static let between: CGFloat = 7
 
-    init(selected: Int) {
+    /// The theme the dock is wearing, and its colours.
+    private var look: Look
+    private var style: DockStyle
+
+    init(selected: Int, look: Look) {
         self.selected = selected
+        self.look = look
+        style = look.palette.dock
         super.init(frame: .zero)
         isMultipleTouchEnabled = false
         // The board's shadow follows its rounded shape (shadowPath, set in layoutSubviews), so it costs nothing per frame.
@@ -222,7 +233,7 @@ final class DockView: UIView {
         layer.shadowOpacity = 0.22
         layer.shadowRadius = 16
         layer.shadowOffset = CGSize(width: 0, height: 8)
-        board.backgroundColor = Theme.boardUI
+        board.backgroundColor = style.board
         board.layer.cornerRadius = 22
         board.layer.cornerCurve = .continuous
         board.layer.borderWidth = 1
@@ -231,24 +242,24 @@ final class DockView: UIView {
         addSubview(board)
         let symbol = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
         let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 15, weight: .semibold), maximumPointSize: 20)
-        for item in Self.items {
+        for (i, item) in Self.items.enumerated() {
             let image = UIImage(systemName: item.icon, withConfiguration: symbol)
             let dim = UIImageView(image: image)
-            dim.tintColor = UIColor(white: 0.6, alpha: 1)
+            dim.tintColor = style.dim[i]
             dims.append(dim)
             addSubview(dim)
             let dark = UIImageView(image: image)
-            dark.tintColor = DockView.inkColor
+            dark.tintColor = style.ink[i]
             darks.append(dark)
             let name = UILabel()
             name.text = item.label
             name.font = font
             name.adjustsFontForContentSizeCategory = true
-            name.textColor = DockView.inkColor
+            name.textColor = style.ink[i]
             name.lineBreakMode = .byTruncatingTail
             names.append(name)
         }
-        tile.backgroundColor = DockView.tileColor
+        tile.backgroundColor = style.tile[selected]
         tile.layer.cornerRadius = 16
         tile.layer.cornerCurve = .continuous
         tile.isUserInteractionEnabled = false
@@ -268,8 +279,24 @@ final class DockView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private static let tileColor = UIColor(red: 0.949, green: 0.953, blue: 0.961, alpha: 1)
-    private static let inkColor = UIColor(red: 0.067, green: 0.075, blue: 0.094, alpha: 1)
+    /// Puts on a theme's colours (a short cross-fade, like the rest of the app).
+    func wear(_ new: Look) {
+        guard new != look else { return }
+        look = new
+        style = new.palette.dock
+        let paint = {
+            self.board.backgroundColor = self.style.board
+            for i in Self.items.indices {
+                self.dims[i].tintColor = self.style.dim[i]
+                self.darks[i].tintColor = self.style.ink[i]
+                self.names[i].textColor = self.style.ink[i]
+            }
+            self.tile.backgroundColor = self.style.tile[self.selected]
+        }
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled else { return paint() }
+        UIView.transition(with: self, duration: 0.3, options: [.transitionCrossDissolve, .allowUserInteraction,
+                                                               .beginFromCurrentState], animations: paint)
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -302,6 +329,7 @@ final class DockView: UIView {
         selected = i
         guard animated, window != nil, bounds.width > 0, !UIAccessibility.isReduceMotionEnabled else {
             for (n, name) in names.enumerated() { name.alpha = n == i ? 1 : 0 }
+            tile.backgroundColor = style.tile[i]
             place()
             return
         }
@@ -310,7 +338,11 @@ final class DockView: UIView {
         UIView.animate(withDuration: 0.22, delay: 0.04, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut],
                        animations: { self.names[i].alpha = 1 }, completion: nil)
         UIView.animate(springDuration: 0.42, bounce: 0.16, initialSpringVelocity: 0, delay: 0,
-                       options: [.beginFromCurrentState, .allowUserInteraction], animations: { self.place() }, completion: nil)
+                       options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+            self.place()
+            // Colorful: the tile takes on the colour of the tab it glides to.
+            self.tile.backgroundColor = self.style.tile[i]
+        }, completion: nil)
     }
 
     /// Where each item sits when `sel` is chosen: the chosen one as wide as its icon and name, the others sharing
@@ -718,6 +750,11 @@ struct HomeView: View {
             // "Got on" / "Didn't get on" answer back: the CLEARED pass and the next backup (Moments.swift).
             .overlay { MomentsHost { ref in path.append(ref) } }
             .onChange(of: showProfile) { _, v in dock?.set(hidden: v) }
+            #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: Demo.openProfile)) { _ in
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { showProfile = true }
+            }
+            #endif
             .onChange(of: nextFlight, initial: true) { _, s in if app.nextSeg != s { app.nextSeg = s } }
             // The next-flight widget follows Home's first choices (and the time format); live times and the gate come
             // from lookups Home already made, never a new one.
@@ -1168,6 +1205,8 @@ private struct HeroAction: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 13, weight: .semibold))
+                    // Colorful: the icon in its own colour (IconPaint), the words stay ink.
+                    .foregroundStyle(main ? Color.white : IconPaint.tint(icon) ?? Color.primary)
                 Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
             }
             .foregroundStyle(main ? Color.white : Color.primary)

@@ -10,8 +10,9 @@ struct FlightPeekSheet: View {
     @State private var depCity = ""
     @State private var arrCity = ""
 
-    private let ink = Theme.boardInk
-    private let dim = Theme.boardDim
+    private var ink: Color { Theme.boardInk }
+    /// Read where it's drawn, so the sheet follows a change of theme.
+    private var dim: Color { Theme.boardDim }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { _ in content }

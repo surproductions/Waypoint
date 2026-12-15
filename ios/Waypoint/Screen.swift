@@ -382,7 +382,9 @@ struct ModeSwitch: View {
         .coordinateSpace(.named("wp.modeswitch"))
         .background {
             ZStack {
-                GlidePill(link: link, spot: spots[shown], index: at, count: items.count) { gliding = false }
+                GlidePill(link: link, spot: spots[shown], index: at, count: items.count, color: Theme.segmentUI) {
+                    gliding = false
+                }
                 GeometryReader { g in
                     let w = g.size.width / CGFloat(max(items.count, 1))
                     let r = spots[shown] ?? CGRect(x: w * CGFloat(at), y: 0, width: w, height: g.size.height)
@@ -433,17 +435,21 @@ private struct GlidePill: UIViewRepresentable {
     let spot: CGRect?
     let index: Int
     let count: Int
+    /// The segment's colour in the chosen theme.
+    let color: UIColor
     /// The slide has landed: SwiftUI's segment takes over again.
     let landed: () -> Void
     func makeUIView(context: Context) -> GlidePillView {
         let v = GlidePillView()
         link.view = v
         v.landed = landed
+        v.paint(color)
         return v
     }
     func updateUIView(_ v: GlidePillView, context: Context) {
         link.view = v
         v.landed = landed
+        v.paint(color)
         v.follow(spot: spot, index: index, count: count)
     }
 }
@@ -481,6 +487,11 @@ final class GlidePillView: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// The segment's colour in the chosen theme (a theme change hands over a new one).
+    func paint(_ color: UIColor) {
+        if pill.backgroundColor != color { pill.backgroundColor = color }
+    }
 
     /// Where SwiftUI's segment rests: the hidden pill waits on the same spot, so a tap's slide starts from there.
     /// Changes nothing when a slide is already on its way to it.
@@ -662,10 +673,12 @@ struct WPSegmented<T: Hashable>: View {
     }
 }
 
-/// The icon at the start of a settings row (Settings' list and panels, the profile menu): a thin grey outline symbol
-/// on a soft grey tile, like the user's Settings mock-up (Dec 2026: the list had coloured iPhone-style tiles and the
-/// rows below it blue ones, so the same row looked different from screen to screen). Use outline symbols, never
-/// .fill ones. The only colour is red, for Sign out.
+/// The icon at the start of a settings row (Settings' list and panels, the profile menu): in Classic a thin grey
+/// outline symbol on a soft grey tile, like the user's Settings mock-up (Dec 2026: the list had coloured iPhone-style
+/// tiles and the rows below it blue ones, so the same row looked different from screen to screen); Midnight and Sand
+/// tint it; Colorful (the user asked for coloured icons like iPhone's Settings) gives each a white symbol on a tile of
+/// its own colour, the same colour on every screen (IconPaint). Pass outline symbols, never .fill ones: Colorful picks
+/// the filled ones itself. Sign out is red in every theme.
 struct RowIcon: View {
     let symbol: String
     var danger = false
@@ -673,13 +686,9 @@ struct RowIcon: View {
     /// Tile plus the gap after it: where a row's text starts, and where the line between rows starts.
     static let textInset: CGFloat = size + 14
 
+    /// In the chosen theme (IconTile, Themes.swift): Colorful puts a white symbol on a tile of its own colour.
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 15, weight: .regular))
-            .foregroundStyle(danger ? Theme.bad : Theme.ink2)
-            .frame(width: Self.size, height: Self.size)
-            .background(danger ? AnyShapeStyle(Theme.bad.opacity(0.12)) : AnyShapeStyle(Theme.sunken),
-                        in: .rect(cornerRadius: 8, style: .continuous))
+        IconTile(symbol: symbol, danger: danger, look: Look.current, size: Self.size)
             .accessibilityHidden(true)
     }
 }

@@ -125,7 +125,7 @@ iPhone (often saved to the Home Screen).
   thin grey outline icon on a soft grey 30 pt tile (#EFEFEC / dark #1D1F25, icon #5F636C / #A0A4AD, the user's mock-up),
   the line between rows starting at the words, red only for Sign out. App: RowIcon, RowDivider, CardRow (title, detail
   line, value, danger) and ToggleRow in Screen.swift for the index, every panel and the profile menu; outline SF Symbols,
-  never .fill. Website: ROW_ICON + RowIcon (.si-ic) in SettingsIndex and ProfileMenu's links. The app's dock carries the flight bar too (DockFlightBar, AppState.nextSeg published by Home;
+  never .fill (that's Classic; the other themes colour these tiles, see Themes). Website: ROW_ICON + RowIcon (.si-ic) in SettingsIndex and ProfileMenu's links. The app's dock carries the flight bar too (DockFlightBar, AppState.nextSeg published by Home;
   24 h before the next first-choice flight until it lands, on every tab except Home).
   App clean-up (Dec 2026, from the user's screenshots): Home's content is a plain VStack (not Lazy); the dock and flight
   bar hide while the keyboard is up (MainView keyboardUp), and tuck away while scrolling down, back on scrolling up or
@@ -1093,6 +1093,29 @@ iPhone (often saved to the Home Screen).
   setBadgeCount from Home's once-a-minute bell check and after the bell closes, adopts the account's setting from
   /api/inbox and /api/prefs, 0 on sign-out. Website: an App effect sets navigator.setAppBadge (not IN_APP), and sw.js
   sets it on each push from GET /api/inbox 1.5 s later.
+- Themes (Dec 2026, the user asked for "different themes for the app especially a more colorful version where there are
+  colored icons like in the settings and tabs"; app + website, keep the colours in step): Classic (the premium neutral
+  look, default), Colorful (Classic's pages; each Settings icon a white symbol on its own coloured tile like iPhone's
+  Settings, each dock tab its own colour: Home blue, Routes green, Flights orange, Map teal, Requests purple, bright on
+  the board and a deeper tile with white words when chosen, checked at 5:1+; coloured icons on Home's shortcuts, the
+  flight screen's chips and menu choices), Midnight (navy pages, cards, board and dock, blue icons) and Sand (warm paper,
+  brown icons, warm black board and dock). Each has light and dark; buttons stay blue (AccentColor) and status colours
+  (Theme.ok/warn/bad) never change. Kept per device like Appearance, not on the account. App: Themes.swift = Look (wp.look
+  in UserDefaults), LookWatch (@Observable, like ClockWatch: a view that reads Look.current, or any Theme colour, redraws
+  when it changes; never .id() rebuilds), Palette (every Theme colour is now a computed var from Look.current.palette, so
+  read them where they're drawn, never in a static let or a stored property), DockStyle (DockView.wear(look), the tile
+  takes each tab's colour as it glides), IconPaint (symbol → filled white symbol + tile colour; tint(symbol) for
+  coloured icons outside tiles, nil outside Colorful), IconTile (RowIcon draws it), ThemePicker (Settings → Appearance →
+  Theme: a small picture of each theme). Settings index "Theme" row, the profile menu's THEME switch; GlidePill takes
+  the segment colour; WebTab copies wp.look into the site's settings.look, follows .wpLook (window.__wpSetLook and the
+  web view's background) and takes { look } back from the site. Website: settings.look → html[data-look] (applyLook in
+  index.html before the first paint, also the theme-color metas per look, now restored to media queries on System);
+  styles.css "Themes" (last block): variable sets per look for :root and .look-scope[data-look] (the picker's small
+  pictures), .si-ic[data-ic] tiles (RowIcon adds data-ic; ROW_ICON.palette), dock button[data-tab] colours, svg[data-icon]
+  (Icon / InlineIcon add data-icon) on .hero-act and .quick-act; ThemePicker + LOOKS/lookOf/lookName in app.jsx, the
+  profile menu's Theme chips (.theme-pick.looks). Feature counts theme:classic|colorful|midnight|sand; Help "themes".
+  Screenshots: any demo shot takes a theme and "dark" after its name (demo-home-colorful, demo-themes-midnight-dark);
+  demo-settings, demo-themes (Settings scrolled to the picker) and demo-profile (the profile menu) are staged in Demo.
 - Paid so far (Dec 2026): what a trip's booked stays (status booked = bought) add up to, by kind (Hotel / Rental car /
   Flights), plus chosen-not-booked as "Plus $N chosen … in all" and a note for bookings without a price. Website
   stayTotals + StayTotal (TripStaysSheet, SharedStays, printTrip's .pt-paid table and the "Paid so far" summary cell);

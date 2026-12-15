@@ -12,12 +12,29 @@ import SwiftUI
 ///   demo-missed    "Didn't get on": the next backup
 ///   demo-flight    The flight screen, with the gate change and the time difference
 ///   demo-widget    The next-flight widget's faces (DemoWidgetGallery below)
+///   demo-settings  Settings, its list of rows at the top
+///   demo-themes    Settings → Appearance: the theme picker
+///   demo-profile   The profile menu dropped down over Home
+/// A theme's name and then "dark" may follow any of them: demo-home-colorful, demo-settings-midnight-dark.
 enum Demo {
+    /// The screen asked for, without the theme and dark-mode words.
     static var shot: String? {
+        guard let s = raw else { return nil }
+        var parts = s.split(separator: "-").map(String.init)
+        while parts.count > 2, let last = parts.last, Look(rawValue: last) != nil || last == "dark" { parts.removeLast() }
+        return parts.joined(separator: "-")
+    }
+    static var active: Bool { shot != nil }
+    private static var raw: String? {
         guard let s = UserDefaults.standard.string(forKey: "wpShot"), s.hasPrefix("demo-") else { return nil }
         return s
     }
-    static var active: Bool { shot != nil }
+    /// The theme the picture is in (Classic unless the name says another) and whether it's in dark mode.
+    static var look: Look { raw?.split(separator: "-").compactMap { Look(rawValue: String($0)) }.last ?? .classic }
+    static var dark: Bool { raw?.hasSuffix("-dark") ?? false }
+    /// Opens the profile menu over Home, and scrolls Settings to the theme picker.
+    static let openProfile = Notification.Name("wpDemoProfile")
+    static let openThemes = Notification.Name("wpDemoThemes")
 
     static let user = User(id: "demo", email: "sam@example.com", name: "Sam")
 
@@ -192,6 +209,8 @@ enum Demo {
         d.set("ATL", forKey: "wp.homeAirport")
         d.set("DL", forKey: "wp.homeAirline")
         d.set("12", forKey: Clock.key)
+        d.set(look.rawValue, forKey: Look.key)
+        d.set(dark ? "dark" : "system", forKey: "wp.theme")
         d.set(shot == "demo-details", forKey: "wp.tripsExpanded")
         d.set(["backups"], forKey: "wp.bagTipSeen")
         d.removeObject(forKey: Welcome.hiddenKey)
@@ -205,8 +224,18 @@ enum Demo {
     @MainActor static func stage(_ app: AppState) {
         guard let shot else { return }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(4))
+            // Settings and the profile menu wait less: the picture is taken 9 seconds after the app opens.
+            let quick = ["demo-settings", "demo-themes", "demo-profile"].contains(shot)
+            try? await Task.sleep(for: .seconds(quick ? 2.5 : 4))
             switch shot {
+            case "demo-settings":
+                app.showSettings = true
+            case "demo-themes":
+                app.showSettings = true
+                try? await Task.sleep(for: .seconds(1.2))
+                NotificationCenter.default.post(name: openThemes, object: nil)
+            case "demo-profile":
+                NotificationCenter.default.post(name: openProfile, object: nil)
             case "demo-cleared":
                 if let s: Segment = decode(segment(atlLax[0])) { HomeMoments.shared.cleared = s }
             case "demo-missed":

@@ -37,19 +37,42 @@
     @media (prefers-reduced-motion: reduce) { #splash svg, #splash .word { animation: none; } }
   </style>
   <script>
-    // Appearance: 'system' (default), 'light' or 'dark', applied before anything draws.
-    window.applyTheme = function (theme) {
-      var root = document.documentElement;
-      // Changing the look later (not at start-up) fades the colors instead of snapping.
+    // Appearance: 'system' (default), 'light' or 'dark', and the theme: 'classic' (default), 'colorful', 'midnight' or
+    // 'sand' (styles.css "Themes"), applied before anything draws.
+    var LOOK_PAGE = { classic: ['#F5F5F3', '#0B0C0F'], colorful: ['#F5F5F3', '#0B0C0F'], midnight: ['#EEF2F9', '#070B16'], sand: ['#F4F0E8', '#0F0E0C'] };
+    // Changing them later (not at start-up) fades the colors instead of snapping.
+    var fade = function (root) {
       if (document.body) { root.classList.add('theming'); setTimeout(function () { root.classList.remove('theming'); }, 450); }
-      if (theme === 'light' || theme === 'dark') root.setAttribute('data-theme', theme);
-      else root.removeAttribute('data-theme');
-      var dark = theme === 'dark' || (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
-        if (theme === 'light' || theme === 'dark') { m.removeAttribute('media'); m.setAttribute('content', dark ? '#0B0C0F' : '#F5F5F3'); }
+    };
+    // The browser's bars take the page colour of the theme, for light and dark (or the one chosen).
+    var paintBars = function () {
+      var root = document.documentElement, theme = root.getAttribute('data-theme');
+      var c = LOOK_PAGE[root.getAttribute('data-look')] || LOOK_PAGE.classic;
+      document.querySelectorAll('meta[name="theme-color"]').forEach(function (m, i) {
+        if (theme === 'light' || theme === 'dark') { m.removeAttribute('media'); m.setAttribute('content', c[theme === 'dark' ? 1 : 0]); }
+        else { m.setAttribute('media', '(prefers-color-scheme: ' + (i ? 'dark' : 'light') + ')'); m.setAttribute('content', c[i ? 1 : 0]); }
       });
     };
-    try { window.applyTheme((JSON.parse(localStorage.getItem('waypoint.settings.v1') || '{}').theme) || 'system'); } catch (e) {}
+    window.applyTheme = function (theme) {
+      var root = document.documentElement;
+      fade(root);
+      if (theme === 'light' || theme === 'dark') root.setAttribute('data-theme', theme);
+      else root.removeAttribute('data-theme');
+      paintBars();
+    };
+    window.applyLook = function (look) {
+      var root = document.documentElement;
+      if ((root.getAttribute('data-look') || 'classic') === (LOOK_PAGE[look] ? look : 'classic')) return;
+      fade(root);
+      if (LOOK_PAGE[look] && look !== 'classic') root.setAttribute('data-look', look);
+      else root.removeAttribute('data-look');
+      paintBars();
+    };
+    try {
+      var saved = JSON.parse(localStorage.getItem('waypoint.settings.v1') || '{}');
+      window.applyLook(saved.look || 'classic');
+      window.applyTheme(saved.theme || 'system');
+    } catch (e) {}
     // Sign-in boxes: when the keyboard opens, make room and slide the box you're typing in to the middle of
     // what's left of the screen, so it's never hidden behind the keyboard.
     (function () {

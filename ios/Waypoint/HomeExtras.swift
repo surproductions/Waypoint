@@ -696,6 +696,8 @@ struct FlightExtras: View {
     private func chipFace(_ t: String, _ icon: String, on: Bool) -> some View {
         VStack(spacing: 5) {
             Image(systemName: icon).font(.system(size: 17, weight: .semibold))
+                // Colorful: the icon in its own colour (IconPaint), the words stay ink.
+                .foregroundStyle(on ? Color.white : IconPaint.tint(icon) ?? Color.primary)
             Text(t).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
         }
         .foregroundStyle(on ? Color.white : Color.primary)

@@ -57,7 +57,7 @@ extension Notification.Name {
     static let wpCloseAsk = Notification.Name("wpCloseAsk")
 }
 
-/// The web page posts { theme, homeAirport } here (app.jsx); a weak hop avoids a retain cycle.
+/// The web page posts { theme, look, homeAirport… } here (app.jsx); a weak hop avoids a retain cycle.
 private final class WeakHandler: NSObject, WKScriptMessageHandler {
     weak var target: WKScriptMessageHandler?
     init(_ t: WKScriptMessageHandler) { target = t }
@@ -85,8 +85,9 @@ private struct WebPage: UIViewRepresentable {
         cfg.userContentController.addUserScript(WKUserScript(source: Self.settingsScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = WKWebView(frame: .zero, configuration: cfg)
         web.isOpaque = false
-        web.backgroundColor = UIColor(named: "LaunchBackground")
-        web.scrollView.backgroundColor = UIColor(named: "LaunchBackground")
+        // The page colour of the chosen theme, so nothing flashes a different colour while the page loads.
+        web.backgroundColor = Look.current.palette.pageUI
+        web.scrollView.backgroundColor = Look.current.palette.pageUI
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
         if pullReloads {
@@ -105,7 +106,8 @@ private struct WebPage: UIViewRepresentable {
     static func settingsScript() -> String {
         let d = UserDefaults.standard
         var native: [String: String] = [:]
-        for (key, field) in [("wp.theme", "theme"), (Clock.key, "clock"), ("wp.homeAirport", "homeAirport"), ("wp.homeAirline", "homeAirline"), ("wp.loadsUrl", "loadsUrl")] {
+        for (key, field) in [("wp.theme", "theme"), (Look.key, "look"), (Clock.key, "clock"), ("wp.homeAirport", "homeAirport"),
+                             ("wp.homeAirline", "homeAirline"), ("wp.loadsUrl", "loadsUrl")] {
             if let v = d.string(forKey: key) { native[field] = v }
         }
         let json = (try? JSONSerialization.data(withJSONObject: native)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
@@ -127,6 +129,7 @@ private struct WebPage: UIViewRepresentable {
         var page = ""
         var query: [String: String] = [:]
         private var themeObserver: NSObjectProtocol?
+        private var lookObserver: NSObjectProtocol?
         private var clockObserver: NSObjectProtocol?
 
         override init() {
@@ -135,6 +138,16 @@ private struct WebPage: UIViewRepresentable {
                 guard let t = n.object as? String, ["system", "light", "dark"].contains(t) else { return }
                 MainActor.assumeIsolated {
                     self?.web?.evaluateJavaScript("window.__wpSetTheme && window.__wpSetTheme('\(t)')")
+                }
+            }
+            // A new theme (Themes.swift): the page wears it too, and so does what shows behind the page.
+            lookObserver = NotificationCenter.default.addObserver(forName: .wpLook, object: nil, queue: .main) { [weak self] n in
+                guard let l = n.object as? String, let look = Look(rawValue: l) else { return }
+                MainActor.assumeIsolated {
+                    guard let web = self?.web else { return }
+                    web.backgroundColor = look.palette.pageUI
+                    web.scrollView.backgroundColor = look.palette.pageUI
+                    web.evaluateJavaScript("window.__wpSetLook && window.__wpSetLook('\(look.rawValue)')")
                 }
             }
             clockObserver = NotificationCenter.default.addObserver(forName: .wpClock, object: nil, queue: .main) { [weak self] n in
@@ -162,6 +175,8 @@ private struct WebPage: UIViewRepresentable {
             if let t = body["theme"] as? String, ["system", "light", "dark"].contains(t) {
                 UserDefaults.standard.set(t, forKey: "wp.theme")
             }
+            // Chosen on the website's Settings inside the app: the app's own screens follow.
+            if let l = body["look"] as? String, let look = Look(rawValue: l), look != Look.current { Look.set(look) }
             if let c = body["clock"] as? String, ["12", "24"].contains(c), UserDefaults.standard.string(forKey: Clock.key) != c {
                 UserDefaults.standard.set(c, forKey: Clock.key)
             }

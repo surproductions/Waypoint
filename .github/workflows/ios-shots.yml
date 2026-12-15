@@ -24,8 +24,8 @@ concurrency:
   group: ios-shots-${{ github.ref }}
   cancel-in-progress: true
 env:
-  SHOTS: tour0 tour1 tour2 tour3 tour4 join join-typing join-ok join-bad join-name join-email join-code signin cleared demo-home demo-details demo-welcome demo-cleared demo-missed demo-flight demo-widget
-  SMALL_SHOTS: tour0 tour1 tour3 tour4 join-ok signin cleared demo-home demo-details demo-missed
+  SHOTS: tour0 tour1 tour2 tour3 tour4 join join-typing join-ok join-bad join-name join-email join-code signin cleared demo-home demo-details demo-welcome demo-cleared demo-missed demo-flight demo-widget demo-settings-colorful demo-themes demo-themes-midnight-dark demo-profile-colorful demo-home-colorful demo-home-midnight demo-home-sand-dark demo-flight-colorful demo-settings-sand
+  SMALL_SHOTS: tour0 tour1 tour3 tour4 join-ok signin cleared demo-home demo-details demo-missed demo-home-colorful demo-profile-colorful demo-themes
 jobs:
   shots:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[shots]')

@@ -112,6 +112,9 @@ struct SettingsView: View {
                             .frame(maxWidth: .infinity)
                     }
                 }
+                #if DEBUG
+                .onReceive(NotificationCenter.default.publisher(for: Demo.openThemes)) { _ in jump("appearance", proxy) }
+                #endif
                 }
             }
             .keyboardDone()
@@ -144,7 +147,7 @@ struct SettingsView: View {
 
     private static let words: [String: String] = [
         "account": "account name email sign in profile",
-        "appearance": "appearance theme dark light mode time format clock 12 24 hour",
+        "appearance": "appearance theme themes colorful colourful color colour icons midnight sand classic dark light mode time format clock 12 24 hour",
         "travel": "travel home airport airline usual employee site loads",
         "commutes": "commute commuting route routes regular days",
         "help": "help feedback support survey privacy",
@@ -199,9 +202,11 @@ struct SettingsView: View {
                 .contentShape(.rect)
             }
             .buttonStyle(PressStyle(scale: 0.98))
-            // The user's mock-up: thin grey outline icons on soft grey tiles (RowIcon), the same as every row below.
+            // The user's mock-up: thin grey outline icons on soft grey tiles (RowIcon), the same as every row below
+            // (Colorful: a white symbol on a tile of its own colour, like iPhone's Settings).
             group([
                 ("moon", "Appearance", ["light": "Light", "dark": "Dark"][theme] ?? "Automatic", { jump("appearance", proxy) }),
+                ("paintpalette", "Theme", Look.current.name, { jump("appearance", proxy) }),
                 ("bell", "Notifications", autoAlerts ? "On" : "Off", { jump("notifications", proxy) }),
                 ("airplane", "Travel preferences", travelValue, { jump("travel", proxy) }),
                 ("clock", "Time format", clock == "24" ? "24-hour" : "12-hour", { jump("appearance", proxy) }),
@@ -276,6 +281,9 @@ struct SettingsView: View {
         Panel(title: "Appearance") {
             Text("System follows your iPhone's light or dark setting.").font(.subheadline).foregroundStyle(.secondary)
             ModeSwitch(items: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selected: theme) { setTheme($0) }
+            label("Theme")
+            Text("Each theme has a light and a dark look.").font(.subheadline).foregroundStyle(.secondary)
+            ThemePicker()
             label("Time format")
             ModeSwitch(items: [("12", "12-hour (1:05\u{202F}PM)"), ("24", "24-hour (13:05)")], selected: clock) { setClock($0) }
         }
@@ -467,8 +475,8 @@ struct Device: Decodable, Identifiable {
     }
 }
 
-/// The profile picture's sheet on Home (like the website's profile menu): who you are, appearance, time format,
-/// and the way into notifications, help, feedback, all settings and signing out.
+/// The profile picture's sheet on Home (like the website's profile menu): who you are, appearance, theme, time
+/// format, and the way into notifications, help, feedback, all settings and signing out.
 struct ProfileSheet: View {
     let onNotifications: () -> Void
     let onSignOut: () -> Void
@@ -504,6 +512,12 @@ struct ProfileSheet: View {
                 ModeSwitch(items: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selected: theme) { t in
                     theme = t; NotificationCenter.default.post(name: .wpTheme, object: t)
                 }
+                Text("THEME").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                ModeSwitch(items: Look.allCases.map { (id: $0.rawValue, label: $0.name) }, selected: Look.current.rawValue) { id in
+                    guard let look = Look(rawValue: id) else { return }
+                    Look.set(look)
+                    Usage.track("theme:\(look.rawValue)")
+                }
                 Text("TIME FORMAT").font(.caption.weight(.bold)).foregroundStyle(.secondary)
                 ModeSwitch(items: [("12", "12-hour"), ("24", "24-hour")], selected: clock) { c in
                     clock = c
@@ -511,7 +525,8 @@ struct ProfileSheet: View {
                     WatchLink.shared.push(signedIn: true, name: app.user?.name)
                     Task { let _: Empty? = try? await API.shared.send("api/prefs", method: "PUT", body: ["clock": c]) }
                 }
-                // The same rows as Settings (RowIcon tiles, lines from the words): only Sign out is coloured.
+                // The same rows as Settings (RowIcon tiles, lines from the words): only Sign out is coloured, except in
+                // Colorful, where every icon has its own colour.
                 Panel {
                     CardRow(icon: "bell", title: "Notifications", action: onNotifications)
                     RowDivider()

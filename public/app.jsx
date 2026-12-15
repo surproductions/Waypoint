@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.214';
+const APP_VERSION = '2026-10-03.215';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -7536,6 +7536,16 @@ function ProfileMenu({ account, admin, settings, update, onSettings, onFeedback,
         </div>
 
         <div className="pm-section">
+          <span className="lbl">Theme</span>
+          <div className="theme-pick looks" role="group" aria-label="Theme">
+            {LOOKS.map(([v, label]) => (
+              <button type="button" key={v} className="chip" aria-pressed={lookOf(settings.look) === v}
+                onClick={() => { update({ look: v }); track(`theme:${v}`); }}>{label}</button>
+            ))}
+          </div>
+        </div>
+
+        <div className="pm-section">
           <span className="lbl">Your defaults</span>
           <div className="row">
             <CodeField kind="airport" label="Home airport" value={settings.homeAirport} onChange={v => update({ homeAirport: v })} placeholder="ATL" />
@@ -7544,7 +7554,7 @@ function ProfileMenu({ account, admin, settings, update, onSettings, onFeedback,
         </div>
 
         <div className="pm-links">
-          {/* The same rows as Settings (RowIcon tiles): only Sign out is coloured. */}
+          {/* The same rows as Settings (RowIcon tiles): only Sign out is coloured, except in Colorful. */}
           <button type="button" onClick={onSettings}>
             <RowIcon name="sliders" />
             All settings<span className="seg-chev" aria-hidden="true">›</span>
@@ -9685,6 +9695,47 @@ function AdminBroadcast({ active }) {
    to the full panels below (Appearance, alerts, travel preferences, time format, travel site, lookups, help). */
 // Settings rows and the profile menu (Dec 2026, the user's mock-up): thin grey outline icons on soft grey tiles (.si-ic),
 // the same as the iPhone app's RowIcon (Screen.swift). Red (danger) only for Sign out. Stroke 1.6 on a 24 grid.
+// Themes (Dec 2026, the user asked for "different themes … especially a more colorful version where there are colored
+// icons like in the settings and tabs"): settings.look → html[data-look] (window.applyLook in index.html; styles.css
+// "Themes"). The iPhone app has the same four (Themes.swift) and they pass the choice to each other inside the app.
+const LOOKS = [
+  ['classic', 'Classic', 'Calm greys and one blue'],
+  ['colorful', 'Colorful', 'A color for every icon and tab'],
+  ['midnight', 'Midnight', 'Navy and cool blues'],
+  ['sand', 'Sand', 'Warm and soft, like paper'],
+];
+const lookOf = v => (LOOKS.some(l => l[0] === v) ? v : 'classic');
+const lookName = v => LOOKS.find(l => l[0] === lookOf(v))[1];
+// Settings → Appearance → Theme: a small picture of each theme (a card with two Settings rows and the dock, drawn in
+// that theme's colours by .look-scope), its name and what it's like.
+function ThemePicker({ value, onPick }) {
+  const chosen = lookOf(value);
+  return (
+    <div className="look-grid" role="radiogroup" aria-labelledby="look-label">
+      {LOOKS.map(([id, name, blurb]) => (
+        <button type="button" key={id} className="look-card" role="radio" aria-checked={chosen === id} data-haptic
+          aria-label={`${name} theme: ${blurb}`} onClick={() => chosen !== id && onPick(id)}>
+          <span className="look-mini look-scope" data-look={id} aria-hidden="true">
+            <span className="look-sheet">
+              <span className="look-row"><i className="look-ic" /><span className="look-bars"><i /><i /></span></span>
+              <span className="look-line" />
+              <span className="look-row"><i className="look-ic" /><span className="look-bars"><i /><i /></span></span>
+            </span>
+            <span className="look-dock"><i className="look-tile" /><i className="look-dot" /><i className="look-dot" /><i className="look-dot" /><i className="look-dot" /></span>
+          </span>
+          <span className="look-name">
+            <b>{name}</b>
+            <span className="look-check" aria-hidden="true">
+              {chosen === id && <svg viewBox="0 0 24 24"><path d="M6.5 12.5l3.8 3.8 7.2-8" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+            </span>
+          </span>
+          <small>{blurb}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const ROW_ICON = {
   moon: <path d="M19.6 14.6A8.2 8.2 0 0 1 9.4 4.4a8.2 8.2 0 1 0 10.2 10.2Z" />,
   bell: <><path d="M4.25 17.65 5.75 10.15C6.44 6.72 8.72 3.9 12 3.9C15.28 3.9 17.56 6.72 18.25 10.15L19.75 17.65Z" /><path d="M9.5 17.65C9.5 19.031 10.619 20.15 12 20.15C13.381 20.15 14.5 19.031 14.5 17.65" /></>,
@@ -9697,10 +9748,13 @@ const ROW_ICON = {
   sliders: <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4" />,
   feedback: <><path d="M12 3.8c4.7 0 8.4 3.1 8.4 7s-3.7 7-8.4 7c-.9 0-1.8-.1-2.6-.35L5.6 19.6c-.4.2-.8-.1-.7-.55l.6-2.9C4.3 14.9 3.6 13 3.6 10.8c0-3.9 3.7-7 8.4-7Z" /><path d="M8.6 9.4h6.8M8.6 12.4h4.4" /></>,
   signout: <path d="M10 5H5v14h5M15 8l4 4-4 4M19 12H9" />,
+  palette: <><path d="M12 3.5c-4.9 0-8.6 3.6-8.6 8.3 0 4.6 3.7 8.7 8.3 8.7 1.3 0 2.1-.8 2.1-1.9 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1 .8-1.9 1.9-1.9h2.2c2.6 0 4.6-2 4.6-4.5 0-4-4.3-6.1-9.5-6.1Z" /><circle cx="7.7" cy="12.2" r="1.15" /><circle cx="8.9" cy="8" r="1.15" /><circle cx="13" cy="6.9" r="1.15" /><circle cx="17.2" cy="8.6" r="1.15" /></>,
 };
+// In the chosen theme (styles.css "Themes"): Colorful gives each icon a white symbol on a tile of its own colour,
+// picked by data-ic, like the iPhone app's IconPaint.
 function RowIcon({ name, danger }) {
   return (
-    <span className={danger ? 'si-ic danger' : 'si-ic'} aria-hidden="true">
+    <span className={danger ? 'si-ic danger' : 'si-ic'} data-ic={name} aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">{ROW_ICON[name]}</svg>
     </span>
   );
@@ -9753,6 +9807,7 @@ function SettingsIndex({ settings, account, active, onSignOut, onHelp }) {
         </button>
         <ul className="list-panel">
           {row('moon', 'Appearance', theme, () => jump('Appearance'))}
+          {row('palette', 'Theme', lookName(settings.look), () => jump('Appearance'))}
           {row('bell', 'Notifications', settings.autoAlerts === false ? 'Off' : 'On', () => jump('Phone alerts'))}
           {row('plane', 'Travel preferences', travel, () => jump('Defaults'))}
           {row('clock', 'Time format', settings.clock === '24' ? '24-hour' : '12-hour', () => jump('Appearance'))}
@@ -9810,6 +9865,9 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
               onClick={() => update({ theme: v })}>{label}</button>
           ))}
         </div>
+        <span className="lbl" id="look-label" style={{ marginTop: 14, display: 'block' }}>Theme</span>
+        <p className="hint" style={{ margin: '2px 0 0' }}>Each theme has a light and a dark look.</p>
+        <ThemePicker value={settings.look} onPick={v => { update({ look: v }); track(`theme:${v}`); }} />
         <span className="lbl" id="clock-label" style={{ marginTop: 14, display: 'block' }}>Time format</span>
         <div className="segmented" role="radiogroup" aria-labelledby="clock-label">
           {[['12', '12-hour · 1:05\u202fPM'], ['24', '24-hour · 13:05']].map(([v, label]) => (
@@ -10571,9 +10629,9 @@ const ICON = {
   person: <path d="M12 3.2a4.2 4.2 0 1 1 0 8.4 4.2 4.2 0 0 1 0-8.4ZM3.8 19.4c0-3.5 3.7-6.1 8.2-6.1s8.2 2.6 8.2 6.1c0 .75-.6 1.4-1.35 1.4H5.15c-.75 0-1.35-.65-1.35-1.4Z" />,
   check: <path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />,
 };
-const Icon = ({ name }) => <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{ICON[name]}</svg>;
+const Icon = ({ name }) => <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" data-icon={name}>{ICON[name]}</svg>;
 // The same solid icons inside buttons and text, in the text's own color (instead of colored emoji).
-const InlineIcon = ({ name }) => <svg className="inline-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{ICON[name]}</svg>;
+const InlineIcon = ({ name }) => <svg className="inline-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" data-icon={name}>{ICON[name]}</svg>;
 
 /* ---------- shell ---------- */
 const TABS = [
@@ -11563,6 +11621,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     setToast(`Copied ${seg.flight}. Search ${seg.dep} to ${seg.arr}, ${fmtDay(seg.date)} on your travel site.`);
   };
   useEffect(() => { window.applyTheme?.(stored.theme || 'system'); }, [stored.theme]);
+  useEffect(() => { window.applyLook?.(lookOf(stored.look)); }, [stored.look]);
   const update = patch => setSettings(s => {
     const next = { ...s, ...patch };
     saveSettings(next);
@@ -11571,9 +11630,14 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   // iPhone app: tell it the Appearance and home airport (its own screens follow them), and let its
   // Appearance menu change ours.
   useEffect(() => {
-    try { window.webkit?.messageHandlers?.wp?.postMessage({ theme: stored.theme || 'system', homeAirport: stored.homeAirport || '', homeAirline: stored.homeAirline || '', loadsUrl: stored.loadsUrl || '', avatarColor: avatarColor(stored, account), clock: stored.clock || '12' }); } catch {}
-  }, [stored.theme, stored.homeAirport, stored.homeAirline, stored.loadsUrl, stored.avatarColor, stored.clock, account?.id]);
-  useEffect(() => { if (IN_APP) { window.__wpSetTheme = t => update({ theme: t }); window.__wpSetClock = c => update({ clock: c === '24' ? '24' : '12' }); } }, []);
+    try { window.webkit?.messageHandlers?.wp?.postMessage({ theme: stored.theme || 'system', look: lookOf(stored.look), homeAirport: stored.homeAirport || '', homeAirline: stored.homeAirline || '', loadsUrl: stored.loadsUrl || '', avatarColor: avatarColor(stored, account), clock: stored.clock || '12' }); } catch {}
+  }, [stored.theme, stored.look, stored.homeAirport, stored.homeAirline, stored.loadsUrl, stored.avatarColor, stored.clock, account?.id]);
+  useEffect(() => {
+    if (!IN_APP) return;
+    window.__wpSetTheme = t => update({ theme: t });
+    window.__wpSetClock = c => update({ clock: c === '24' ? '24' : '12' });
+    window.__wpSetLook = l => update({ look: lookOf(l) });
+  }, []);
   // Time format is saved on the account (it also decides how notifications are written), so pick up a
   // change made on another device or in the iPhone app.
   useEffect(() => {

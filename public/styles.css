@@ -3229,3 +3229,192 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .nd-probe-box { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
 .nd-probe { display: inline-flex; align-items: center; gap: 10px; width: max-content; white-space: nowrap; }
 .nd-probe .nd-clock { margin-left: 0; }
+
+/* ---------- Themes (Dec 2026) ----------
+   The user asked for "different themes … especially a more colorful version where there are colored icons like in the
+   settings and tabs". settings.look → html[data-look] (window.applyLook in index.html, before the first paint); no
+   data-look = Classic, the premium neutral look above. The iPhone app has the same four (Themes.swift): keep the
+   colours in step. Buttons stay blue and the status colours stay the same in every theme.
+     colorful  Classic's pages; each Settings icon a white symbol on its own coloured tile (data-ic), each dock tab in
+               its own colour (data-tab), coloured icons on Home's shortcuts and the flight screen's actions (data-icon)
+     midnight  navy pages, cards, board and dock; blue icons
+     sand      warm paper pages; warm brown icons; a warm black board and dock
+   A .look-scope[data-look] element wears its own theme whatever the page wears (the theme picker's small pictures). */
+:root, .look-scope:is([data-look="classic"], [data-look="colorful"]) {
+  --paper: #F5F5F3; --sheet: #FFFFFF; --ink-2: #5F636C; --ink-3: #8E929A;
+  --rule: #E6E6E2; --rule-2: #EFEFEB; --sunken: #EFEFEC;
+  --board: #111318; --board-2: #8E929A; --board-line: #262931;
+  --hero-a: #F5F5F3; --hero-b: #F5F5F3; --card-line: transparent;
+  --shadow: 0 1px 2px rgba(20, 22, 27, .04), 0 4px 12px rgba(20, 22, 27, .05);
+  --field: #FFFFFF; --field-line: #E6E6E2;
+  --ic-tile: #EFEFEC; --ic-ink: #5F636C; --look-tile: #F2F3F5; --look-tile-ink: #111318;
+}
+:root[data-theme="dark"], :root[data-theme="dark"] .look-scope:is([data-look="classic"], [data-look="colorful"]) {
+  --paper: #0B0C0F; --sheet: #141519; --ink-2: #A0A4AD; --ink-3: #70747D;
+  --rule: #24262C; --rule-2: #1D1F25; --sunken: #1D1F25;
+  --board: #17191E; --board-2: #8E929A; --board-line: #2A2D35;
+  --hero-a: #0B0C0F; --hero-b: #0B0C0F; --card-line: #24262C; --shadow: none;
+  --field: #1D1F25; --field-line: #2A2D34;
+  --ic-tile: #1D1F25; --ic-ink: #A0A4AD;
+}
+:root[data-look="midnight"], .look-scope[data-look="midnight"] {
+  --paper: #EEF2F9; --sheet: #FFFFFF; --ink-2: #55607A; --ink-3: #8890A4;
+  --rule: #DAE1EE; --rule-2: #E6EBF5; --sunken: #E3E9F4;
+  --board: #0E1730; --board-2: #8E99B5; --board-line: #22305A;
+  --hero-a: #EEF2F9; --hero-b: #EEF2F9; --card-line: transparent;
+  --shadow: 0 1px 2px rgba(15, 30, 70, .05), 0 4px 12px rgba(15, 30, 70, .06);
+  --field: #FFFFFF; --field-line: #DAE1EE;
+  --ic-tile: #E3EAFB; --ic-ink: #2D5BE3; --look-tile: #2D5BE3; --look-tile-ink: #FFFFFF;
+}
+:root[data-theme="dark"][data-look="midnight"], :root[data-theme="dark"] .look-scope[data-look="midnight"] {
+  --paper: #070B16; --sheet: #101830; --ink-2: #9DA9C4; --ink-3: #6F7A93;
+  --rule: #1F2A45; --rule-2: #18223C; --sunken: #18223C;
+  --board: #121C38; --board-2: #8E99B5; --board-line: #26345C;
+  --hero-a: #070B16; --hero-b: #070B16; --card-line: #1F2A45; --shadow: none;
+  --field: #18223C; --field-line: #26324F;
+  --ic-tile: #1A2648; --ic-ink: #8CA6F7;
+}
+:root[data-look="sand"], .look-scope[data-look="sand"] {
+  --paper: #F4F0E8; --sheet: #FFFDF9; --ink-2: #6B6358; --ink-3: #958B7E;
+  --rule: #E3DCCF; --rule-2: #EEE9DF; --sunken: #ECE6DB;
+  --board: #1C1A17; --board-2: #9A9286; --board-line: #34302A;
+  --hero-a: #F4F0E8; --hero-b: #F4F0E8; --card-line: transparent;
+  --shadow: 0 1px 2px rgba(60, 45, 20, .05), 0 4px 12px rgba(60, 45, 20, .06);
+  --field: #FFFDF9; --field-line: #E3DCCF;
+  --ic-tile: #F1E6D5; --ic-ink: #8A5A2B; --look-tile: #F6F1E8; --look-tile-ink: #1C1A17;
+}
+:root[data-theme="dark"][data-look="sand"], :root[data-theme="dark"] .look-scope[data-look="sand"] {
+  --paper: #0F0E0C; --sheet: #1A1815; --ink-2: #ABA398; --ink-3: #7A7266;
+  --rule: #2D2924; --rule-2: #24211D; --sunken: #24211D;
+  --board: #201E1B; --board-2: #9A9286; --board-line: #38342D;
+  --hero-a: #0F0E0C; --hero-b: #0F0E0C; --card-line: #2D2924; --shadow: none;
+  --field: #24211D; --field-line: #34302A;
+  --ic-tile: #2E2619; --ic-ink: #D2A774;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]), :root:not([data-theme="light"]) .look-scope:is([data-look="classic"], [data-look="colorful"]) {
+    --paper: #0B0C0F; --sheet: #141519; --ink-2: #A0A4AD; --ink-3: #70747D;
+    --rule: #24262C; --rule-2: #1D1F25; --sunken: #1D1F25;
+    --board: #17191E; --board-2: #8E929A; --board-line: #2A2D35;
+    --hero-a: #0B0C0F; --hero-b: #0B0C0F; --card-line: #24262C; --shadow: none;
+    --field: #1D1F25; --field-line: #2A2D34;
+    --ic-tile: #1D1F25; --ic-ink: #A0A4AD;
+  }
+  :root:not([data-theme="light"])[data-look="midnight"], :root:not([data-theme="light"]) .look-scope[data-look="midnight"] {
+    --paper: #070B16; --sheet: #101830; --ink-2: #9DA9C4; --ink-3: #6F7A93;
+    --rule: #1F2A45; --rule-2: #18223C; --sunken: #18223C;
+    --board: #121C38; --board-2: #8E99B5; --board-line: #26345C;
+    --hero-a: #070B16; --hero-b: #070B16; --card-line: #1F2A45; --shadow: none;
+    --field: #18223C; --field-line: #26324F;
+    --ic-tile: #1A2648; --ic-ink: #8CA6F7;
+  }
+  :root:not([data-theme="light"])[data-look="sand"], :root:not([data-theme="light"]) .look-scope[data-look="sand"] {
+    --paper: #0F0E0C; --sheet: #1A1815; --ink-2: #ABA398; --ink-3: #7A7266;
+    --rule: #2D2924; --rule-2: #24211D; --sunken: #24211D;
+    --board: #201E1B; --board-2: #9A9286; --board-line: #38342D;
+    --hero-a: #0F0E0C; --hero-b: #0F0E0C; --card-line: #2D2924; --shadow: none;
+    --field: #24211D; --field-line: #34302A;
+    --ic-tile: #2E2619; --ic-ink: #D2A774;
+  }
+}
+
+/* Settings icons: Classic grey, Midnight blue, Sand brown, on a soft tile; Colorful below. */
+.si-ic:not(.danger) { background: var(--ic-tile); color: var(--ic-ink); }
+
+/* The dock in navy (Midnight) or warm black (Sand); the chosen tab's tile blue or cream. */
+:root[data-look="midnight"] .dock-wrap { --dock-bg: #0E1730; --dock-ink: #8E99B5; --dock-tile: #2D5BE3; --dock-tile-ink: #FFFFFF; }
+:root[data-look="sand"] .dock-wrap { --dock-bg: #1C1A17; --dock-ink: #9A9286; --dock-tile: #F6F1E8; --dock-tile-ink: #1C1A17; }
+:root[data-theme="dark"][data-look="midnight"] .dock-wrap { --dock-bg: #142046; --dock-line: rgba(255, 255, 255, .1); }
+:root[data-theme="dark"][data-look="sand"] .dock-wrap { --dock-bg: #24211D; --dock-line: rgba(255, 255, 255, .1); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"])[data-look="midnight"] .dock-wrap { --dock-bg: #142046; --dock-line: rgba(255, 255, 255, .1); }
+  :root:not([data-theme="light"])[data-look="sand"] .dock-wrap { --dock-bg: #24211D; --dock-line: rgba(255, 255, 255, .1); }
+}
+:root[data-look="midnight"] .dock-wrap .dock-tile { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 3px 10px rgba(0, 0, 0, .28); }
+:root:is([data-look="midnight"], [data-look="sand"]) .dock-wrap .tabbar.dock button:not([aria-current]):hover { color: #D5D9E2; }
+
+/* Colorful: each dock tab in its own colour, bright on the black dock; the chosen one on a deeper tile of its colour
+   with white words (white keeps 5:1 or better on every tile). */
+.dock-wrap .tabbar.dock button[data-tab="plan"] { --tab-dim: #4F94FF; --tab-tile: #2D5BE3; }
+.dock-wrap .tabbar.dock button[data-tab="routes"] { --tab-dim: #34C759; --tab-tile: #1A7F45; }
+.dock-wrap .tabbar.dock button[data-tab="flight"] { --tab-dim: #FF9F0A; --tab-tile: #B95000; }
+.dock-wrap .tabbar.dock button[data-tab="map"] { --tab-dim: #40C8E0; --tab-tile: #0E7490; }
+.dock-wrap .tabbar.dock button[data-tab="requests"] { --tab-dim: #BF5AF2; --tab-tile: #8B3FD9; }
+:root[data-look="colorful"] .dock-wrap .tabbar.dock button,
+:root[data-look="colorful"] .dock-wrap .tabbar.dock button:hover { color: var(--tab-dim, var(--dock-ink)); }
+:root[data-look="colorful"] .dock-wrap .tabbar.dock button[aria-current="page"] { color: #FFFFFF; }
+:root[data-look="colorful"] .dock-wrap .tabbar.dock button[aria-current="page"] .dock-tile {
+  background: var(--tab-tile, var(--dock-tile)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 3px 10px rgba(0, 0, 0, .28);
+}
+:root[data-look="colorful"] .dock-wrap .tabbar.dock button[aria-current="page"] .dock-badge { box-shadow: 0 0 0 2px var(--tab-tile, var(--dock-tile)); }
+
+/* Colorful: Settings icons like iPhone's Settings, a white symbol (filled where it reads better) on a coloured tile. */
+:root[data-look="colorful"] .si-ic { --ic: #2F7BF5; background: var(--ic); color: #FFFFFF; }
+:root[data-look="colorful"] .si-ic svg { stroke-width: 1.9; }
+:root[data-look="colorful"] .si-ic:is(.danger, [data-ic="bell"], [data-ic="signout"]) { --ic: #E5483D; }
+:root[data-look="colorful"] .si-ic[data-ic="moon"] { --ic: #5B57D6; }
+:root[data-look="colorful"] .si-ic[data-ic="palette"] { --ic: #E8466E; }
+:root[data-look="colorful"] .si-ic[data-ic="plane"] { --ic: #F08A00; }
+:root[data-look="colorful"] .si-ic[data-ic="globe"] { --ic: #1E9BB0; }
+:root[data-look="colorful"] .si-ic:is([data-ic="chart"], [data-ic="feedback"]) { --ic: #2FA84F; }
+:root[data-look="colorful"] .si-ic[data-ic="sliders"] { --ic: #8A8E96; }
+:root[data-look="colorful"] .si-ic:is([data-ic="moon"], [data-ic="plane"], [data-ic="shield"], [data-ic="palette"]) path,
+:root[data-look="colorful"] .si-ic[data-ic="bell"] path:first-child,
+:root[data-look="colorful"] .si-ic[data-ic="chart"] rect,
+:root[data-look="colorful"] .si-ic:is([data-ic="clock"], [data-ic="feedback"]) svg > :first-child { fill: currentColor; }
+:root[data-look="colorful"] .si-ic:is([data-ic="clock"], [data-ic="feedback"]) svg > :not(:first-child) { stroke: var(--ic); }
+:root[data-look="colorful"] .si-ic[data-ic="palette"] circle { fill: var(--ic); stroke: none; }
+:root[data-look="colorful"] .si-ic[data-ic="help"] circle { stroke: none; }
+:root[data-look="colorful"] .si-ic[data-ic="help"] path { stroke-width: 2.2; }
+
+/* Colorful: the icons of Home's shortcuts and the flight screen's small actions in their colours (the words stay ink). */
+svg[data-icon="bell"] { --ic: #E5483D; }
+svg:is([data-icon="plus"], [data-icon="info"], [data-icon="home"]) { --ic: #2F7BF5; }
+svg[data-icon="routes"] { --ic: #2FA84F; }
+svg:is([data-icon="flights"], [data-icon="clock"]) { --ic: #F08A00; }
+svg[data-icon="map"] { --ic: #5B57D6; }
+svg[data-icon="requests"] { --ic: #A452D6; }
+:root[data-look="colorful"] :is(.hero-act:not(.main), .quick-act:not(.added)) svg[data-icon] { color: var(--ic, currentColor); }
+
+/* The profile menu's theme chips, two by two. */
+.theme-pick.looks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* Settings → Appearance → Theme: a small picture of each theme, its name and what it's like. */
+.look-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.look-card {
+  display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px; margin: 0;
+  border: 1px solid var(--rule); border-radius: 16px; background: var(--sheet); color: var(--ink);
+  font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: transform .2s var(--spring), border-color .2s ease, box-shadow .2s ease;
+}
+.look-card:active { transform: scale(.97); }
+.look-card[aria-checked="true"] { border-color: var(--airway); box-shadow: inset 0 0 0 1px var(--airway); }
+.look-card:focus-visible { outline: 2px solid var(--airway); outline-offset: 2px; }
+.look-mini { display: flex; flex-direction: column; gap: 7px; padding: 8px; border-radius: 12px; background: var(--paper); border: 1px solid var(--rule); }
+.look-sheet { display: block; border-radius: 9px; background: var(--sheet); box-shadow: var(--shadow); border: 1px solid var(--card-line); }
+.look-row { display: flex; align-items: center; gap: 6px; padding: 6px; }
+.look-ic { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; background: var(--ic-tile); }
+.look-ic::after { content: ''; width: 6px; height: 6px; border-radius: 50%; border: 1.5px solid var(--ic-ink); }
+.look-bars { display: grid; gap: 3px; }
+.look-bars i { display: block; width: 44px; max-width: 100%; height: 4px; border-radius: 2px; background: var(--ink-2); opacity: .55; }
+.look-bars i + i { width: 28px; opacity: .25; }
+.look-line { display: block; height: 1px; margin-left: 30px; background: var(--rule); }
+.look-dock { display: flex; align-items: center; justify-content: space-between; height: 20px; padding: 0 6px 0 4px; border-radius: 7px; background: var(--board); }
+.look-tile { position: relative; width: 26px; height: 12px; border-radius: 4px; background: var(--look-tile); }
+.look-tile::after { content: ''; position: absolute; left: 5px; top: 3.5px; width: 5px; height: 5px; border-radius: 50%; background: var(--look-tile-ink); }
+.look-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--board-2); }
+.look-scope[data-look="colorful"] { --look-tile: #2D5BE3; --look-tile-ink: #FFFFFF; }
+.look-scope[data-look="colorful"] .look-row:first-child .look-ic { background: #E5483D; }
+.look-scope[data-look="colorful"] .look-row:last-child .look-ic { background: #F08A00; }
+.look-scope[data-look="colorful"] .look-ic::after { border-color: #FFFFFF; background: #FFFFFF; }
+.look-scope[data-look="colorful"] .look-dot:nth-child(2) { background: #34C759; }
+.look-scope[data-look="colorful"] .look-dot:nth-child(3) { background: #FF9F0A; }
+.look-scope[data-look="colorful"] .look-dot:nth-child(4) { background: #40C8E0; }
+.look-scope[data-look="colorful"] .look-dot:nth-child(5) { background: #BF5AF2; }
+.look-name { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 2px; }
+.look-name b { font-size: 15px; font-weight: 600; }
+.look-check { flex: none; display: grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; border: 1.5px solid var(--rule); color: var(--on-airway); }
+.look-check svg { width: 13px; height: 13px; }
+.look-card[aria-checked="true"] .look-check { border-color: var(--airway); background: var(--airway); }
+.look-card small { padding: 0 2px; font-size: 13px; line-height: 1.3; color: var(--ink-2); }
+@media (prefers-reduced-motion: reduce) { .look-card { transition: none; } .look-card:active { transform: none; } }

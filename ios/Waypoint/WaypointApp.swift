@@ -290,42 +290,44 @@ struct RootView: View {
 }
 
 enum Theme {
-    static let background = Color("LaunchBackground")
     private static func dynUI(_ light: UInt32, _ dark: UInt32) -> UIColor {
         func ui(_ v: UInt32) -> UIColor { UIColor(red: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) }
         return UIColor { t in t.userInterfaceStyle == .dark ? ui(dark) : ui(light) }
     }
     private static func dyn(_ light: UInt32, _ dark: UInt32) -> Color { Color(uiColor: dynUI(light, dark)) }
-    /// The premium neutral look (Dec 2026, same as the website): white cards on a light neutral page,
-    /// near-black in dark mode with outlined cards.
-    static let card = dyn(0xFFFFFF, 0x141519)
-    static let sunken = dyn(0xEFEFEC, 0x1D1F25)
-    static let line = dyn(0xE6E6E2, 0x24262C)
+    /// The chosen theme's colours (Themes.swift: Classic = the premium neutral look of Dec 2026, Colorful, Midnight,
+    /// Sand). Reading one inside a view makes that view follow a change of theme, so these are read where they're
+    /// drawn, never kept in a `static let` or a stored property of a long-lived object.
+    private static var p: Palette { Look.current.palette }
+    /// The page.
+    static var background: Color { p.page }
+    static var card: Color { p.card }
+    static var sunken: Color { p.sunken }
+    static var line: Color { p.line }
     /// The chosen segment of a switch: white on the grey track (lighter grey in dark mode).
-    static let segmentUI = dynUI(0xFFFFFF, 0x2A2D35)
-    static let segment = Color(uiColor: segmentUI)
+    static var segmentUI: UIColor { p.segmentUI }
+    static var segment: Color { p.segment }
     /// Cards have no outline in light mode and a thin one in dark mode.
-    static let cardLine = Color(uiColor: UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 0.141, green: 0.149, blue: 0.173, alpha: 1) : .clear })
-    static let ink2 = dyn(0x5F636C, 0xA0A4AD)
-    /// The top of each screen is now the page colour (the website's header has no blue area any more).
-    static let heroA = background
-    static let heroB = background
-    /// Home's next-departure board, in the dock's black.
-    static let boardUI = dynUI(0x111318, 0x17191E)
-    static let board = Color(uiColor: boardUI)
-    static let boardLine = dyn(0x262931, 0x2A2D35)
+    static var cardLine: Color { p.cardLine }
+    static var ink2: Color { p.ink2 }
+    /// The top of each screen is the page colour (the website's header has no blue area any more).
+    static var heroA: Color { p.page }
+    static var heroB: Color { p.page }
+    /// Home's next-departure board, in the dock's colour.
+    static var boardUI: UIColor { p.boardUI }
+    static var board: Color { p.board }
+    static var boardLine: Color { p.boardLine }
     static let boardInk = Color(red: 0.949, green: 0.953, blue: 0.961)
     /// Home's A/B/C plan tiles drawn as split-flap cards (Dec 2026): the top flap a touch lighter than the bottom one.
     /// A is the dark tile (light in dark mode), B and C the grey ones.
-    static let tileATop = dyn(0x2A2D35, 0xF4F5F7)
-    static let tileABottom = dyn(0x14161B, 0xDCDEE2)
-    static let tileTop = dyn(0xF4F4F2, 0x262930)
-    static let tileBottom = dyn(0xE8E8E5, 0x1C1E24)
-    static let boardDim = Color(red: 0.557, green: 0.573, blue: 0.604)
+    static var tileATop: Color { p.tileATop }
+    static var tileABottom: Color { p.tileABottom }
+    static var tileTop: Color { p.tileTop }
+    static var tileBottom: Color { p.tileBottom }
+    static var boardDim: Color { p.boardDim }
     /// Cards float on a soft shadow in light mode; dark mode has none.
-    static let shadow = Color(uiColor: UIColor { t in
-        t.userInterfaceStyle == .dark ? .clear : UIColor(red: 0.08, green: 0.086, blue: 0.106, alpha: 0.07)
-    })
+    static var shadow: Color { p.shadow }
+    /// The status colours are the same in every theme, so they always mean the same thing.
     static let ok = dyn(0x17794D, 0x4FC48A)
     static let warn = dyn(0x9C5A00, 0xE3A64A)
     static let bad = dyn(0xBE3A1E, 0xF27A60)
