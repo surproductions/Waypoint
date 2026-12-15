@@ -484,6 +484,36 @@ struct HomeView: View {
         return plans.filter { $0.lastDate >= cutoff }.sorted { $0.firstDate < $1.firstDate }
     }
 
+    /// First choices still to land, soonest first (six at most): the next-flight widget's list.
+    private var widgetSegments: [Segment] {
+        let now = Date().timeIntervalSince1970 * 1000
+        return Array(upcoming.compactMap { $0.options.first }.flatMap(\.segments)
+            .filter { s in s.depAbs.map { (s.arrAbs ?? $0 + 3 * 3_600_000) > now } ?? false }
+            .sorted { ($0.depAbs ?? 0) < ($1.depAbs ?? 0) }
+            .prefix(6))
+    }
+
+    private var widgetKey: String {
+        widgetSegments.map { "\($0.flight)|\($0.date)|\($0.dep)|\($0.time ?? "")" }.joined(separator: ",") + (Clock.is24 ? "|24" : "|12")
+    }
+
+    /// Hands Home's next first choices to the widget (NextFlights only reloads it when something changed).
+    private func writeWidget() async {
+        guard loaded else { return }
+        var list: [NextFlight] = []
+        for s in widgetSegments {
+            guard let dep = s.depAbs else { continue }
+            let leg = await FlightCache.shared.peek(s.ref)
+            let depCity = await Airports.shared.get(s.dep)?.city
+            let arrCity = await Airports.shared.get(s.arr)?.city
+            list.append(NextFlight(flight: s.flight, dep: s.dep, arr: s.arr, depCity: depCity, arrCity: arrCity, date: s.date,
+                                   depTime: leg?.depBest ?? s.time, arrTime: leg?.arrBest ?? s.arrTime,
+                                   depAbs: leg?.depAbs ?? dep, arrAbs: leg?.arrAbs ?? s.arrAbs, gate: leg?.gates?.depGate,
+                                   boardLead: boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name)))
+        }
+        NextFlights.save(list, is24: Clock.is24)
+    }
+
     /// The next flight among first choices (still to leave, or in the air), for the blue area.
     private var nextFlight: Segment? {
         let now = Date().timeIntervalSince1970 * 1000
@@ -655,7 +685,10 @@ struct HomeView: View {
             .task {
                 // The bell, checked once a minute while Home is showing (like the website).
                 while !Task.isCancelled {
-                    if let r: InboxReply = try? await API.shared.get("api/inbox"), (r.unread ?? 0) != unread { unread = r.unread ?? 0 }
+                    if let r: InboxReply = try? await API.shared.get("api/inbox") {
+                        if (r.unread ?? 0) != unread { unread = r.unread ?? 0 }
+                        AppBadge.show(r.unread ?? 0, badge: r.badge)
+                    }
                     try? await Task.sleep(for: .seconds(60))
                 }
             }
@@ -686,6 +719,10 @@ struct HomeView: View {
             .overlay { MomentsHost { ref in path.append(ref) } }
             .onChange(of: showProfile) { _, v in dock?.set(hidden: v) }
             .onChange(of: nextFlight, initial: true) { _, s in if app.nextSeg != s { app.nextSeg = s } }
+            // The next-flight widget follows Home's first choices (and the time format); live times and the gate come
+            // from lookups Home already made, never a new one.
+            .task(id: widgetKey) { await writeWidget() }
+            .onReceive(NotificationCenter.default.publisher(for: .wpLiveRefreshed)) { _ in Task { await writeWidget() } }
             .sheet(item: $app.helpOpen) { start in HelpView(start: start) }
             .sheet(item: $app.betaSheet) { s in
                 switch s {
@@ -708,7 +745,7 @@ struct HomeView: View {
             .wpActions("Sign out of Waypoint on this iPhone?", isPresented: $confirmSignOut) {
                 [WPAction("Sign out", icon: "rectangle.portrait.and.arrow.right", destructive: true) { Task { await app.signOut() } }]
             }
-            .sheet(isPresented: $showBell, onDismiss: { Task { if let r: InboxReply = try? await API.shared.get("api/inbox") { unread = r.unread ?? 0 } } }) {
+            .sheet(isPresented: $showBell, onDismiss: { Task { if let r: InboxReply = try? await API.shared.get("api/inbox") { unread = r.unread ?? 0; AppBadge.show(r.unread ?? 0, badge: r.badge) } } }) {
                 InboxView()
             }
         }
@@ -868,6 +905,11 @@ private struct HomeHero: View {
     let onRoutes: () -> Void
     let onRequests: () -> Void
     var onGetHome: () -> Void = {}
+    /// The board's airports: time zones for its clock, city names for VoiceOver (looked up once, no flight lookups).
+    @State private var zones: [String: TimeZone] = [:]
+    @State private var cities: [String: String] = [:]
+    /// Gates by "flight|date" once the travel-day strip has the live flight (for VoiceOver's sentence).
+    @State private var gates: [String: String] = [:]
 
     static func greeting(_ name: String?) -> String {
         let h = Calendar.current.component(.hour, from: Date())
@@ -892,6 +934,10 @@ private struct HomeHero: View {
             Group {
                 if let s = next {
                     NavigationLink(value: s.ref) { board(s) }.buttonStyle(PressStyle(scale: 0.98))
+                        // VoiceOver reads the board as one sentence instead of its pieces one by one ("ATL", "11:35 PM"…).
+                        .accessibilityLabel(spoken(s))
+                        .accessibilityHint("Opens the flight")
+                        .task(id: "\(s.dep)>\(s.arr)") { await lookUp(s) }
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("YOUR TRIPS").font(.system(size: 11.5, weight: .semibold)).tracking(1.4).foregroundStyle(Theme.boardDim)
@@ -950,16 +996,25 @@ private struct HomeHero: View {
             let m = ((p[0] * 60 + p[1] - boardingLead(nil)) % 1440 + 1440) % 1440
             return Clock.show(String(format: "%02d:%02d", m / 60, m % 60))
         }
+        let label = flying ? "IN THE AIR" : day.map { "NEXT DEPARTURE · \($0.uppercased())" } ?? "NEXT DEPARTURE"
+        // The local time in the corner, like an airport's departures board: where it leaves, or once it's in the air,
+        // where it lands. It gives way to the label when both don't fit (a far-off date on a small iPhone).
+        let clockAt = flying ? s.arr : s.dep
+        let clockZone = zones[clockAt]
+        let clockOffset = flying ? s.arrivalOffset : s.departureOffset
+        let labelOnly = HStack(spacing: 0) { boardLabel(label, flying: flying); Spacer(minLength: 0) }
         return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(flying ? "IN THE AIR" : day.map { "NEXT DEPARTURE · \($0.uppercased())" } ?? "NEXT DEPARTURE")
-                    .font(.system(size: 11.5, weight: .semibold)).tracking(1.4).foregroundStyle(Theme.boardDim)
-                Spacer()
-                HStack(spacing: 6) {
-                    Circle().frame(width: 7, height: 7)
-                    Text(flying ? "In the air" : "Scheduled").font(.footnote.weight(.semibold))
+            if clockZone != nil || clockOffset != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        boardLabel(label, flying: flying)
+                        Spacer(minLength: 12)
+                        BoardClock(code: clockAt, zone: clockZone, offset: clockOffset)
+                    }
+                    labelOnly
                 }
-                .foregroundStyle(flying ? Color(red: 0.56, green: 0.69, blue: 1) : Theme.boardDim)
+            } else {
+                labelOnly
             }
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -995,13 +1050,15 @@ private struct HomeHero: View {
                         else { Text("—") }
                     }
                     .font(.system(size: 15, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                    // The same flap seam as the two cells beside it.
+                    .flapSeam(lower: 0.8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.top, 12)
             if soon {
                 Rectangle().fill(Theme.boardLine).frame(height: 1).padding(.top, 14)
-                NowStrip(seg: s, backup: backup).padding(.top, 12)
+                NowStrip(seg: s, backup: backup, gates: $gates).padding(.top, 12)
             }
         }
         .foregroundStyle(Theme.boardInk)
@@ -1018,6 +1075,83 @@ private struct HomeHero: View {
             FlapText(v, seam: true).font(.system(size: 15, weight: .semibold))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The board's label; in the air with a blue dot (the status that used to sit where the clock is now).
+    private func boardLabel(_ text: String, flying: Bool) -> some View {
+        HStack(spacing: 6) {
+            if flying { Circle().fill(Color(red: 0.56, green: 0.69, blue: 1)).frame(width: 7, height: 7) }
+            Text(text).font(.system(size: 11.5, weight: .semibold)).tracking(1.4).foregroundStyle(Theme.boardDim)
+                .lineLimit(1)
+        }
+    }
+
+    /// The board as one sentence for VoiceOver (Dec 2026, little touches phase 2): "Next departure today: Delta 1234,
+    /// Atlanta to Los Angeles, leaves 11:35 PM, boards about 10:55 PM, gate B14."
+    private func spoken(_ s: Segment) -> String {
+        let flying = s.depAbs.map { $0 <= Date().timeIntervalSince1970 * 1000 } ?? false
+        let code = s.airlineCode
+        let number = s.flight.hasPrefix(code) ? String(s.flight.dropFirst(code.count)) : s.flight
+        let flight = AirlineNames.name(code).map { "\($0) \(number)" } ?? s.flight
+        let from = cities[s.dep] ?? s.dep, to = cities[s.arr] ?? s.arr
+        var parts: [String] = []
+        if flying {
+            parts.append("In the air: \(flight), \(from) to \(to)")
+            if let a = s.arrTime { parts.append("lands \(Clock.show(a))" + (s.plusDays > 0 ? " the next day" : "")) }
+        } else {
+            let day = s.date == Day.today ? "today" : Day.pretty(s.date)
+            parts.append("Next departure \(day): \(flight), \(from) to \(to)")
+            if let t = s.time { parts.append("leaves \(Clock.show(t))") }
+            if let t = s.time, let m = Self.minutes(t) {
+                let b = ((m - boardingLead(nil)) % 1440 + 1440) % 1440
+                parts.append("boards about \(Clock.show(String(format: "%02d:%02d", b / 60, b % 60)))")
+            }
+            if let g = gates["\(s.flight)|\(s.date)"] { parts.append("gate \(g)") }
+        }
+        return parts.joined(separator: ", ") + "."
+    }
+
+    private static func minutes(_ t: String) -> Int? {
+        let p = t.prefix(5).split(separator: ":").compactMap { Int($0) }
+        return p.count == 2 ? p[0] * 60 + p[1] : nil
+    }
+
+    /// Time zones (the clock) and city names (VoiceOver) of the board's two airports: only changes are written.
+    private func lookUp(_ s: Segment) async {
+        var z = zones, c = cities
+        for code in [s.dep, s.arr] {
+            if z[code] == nil, let tz = await Airports.shared.timeZone(code) { z[code] = tz }
+            if c[code] == nil, let a = await Airports.shared.get(code), !a.city.isEmpty { c[code] = a.city }
+        }
+        if z != zones { zones = z }
+        if c != cities { cities = c }
+    }
+}
+
+/// The local time at an airport in the corner of Home's board (Dec 2026, little touches phase 2), like the clock on
+/// an airport's departures board: "ATL 9:41 PM". The minute turns over like the board's letters, once a minute, and
+/// only while the board is on screen (TimelineView). The airport's time zone when known, else its offset at the flight.
+private struct BoardClock: View {
+    let code: String
+    let zone: TimeZone?
+    let offset: Int?
+
+    var body: some View {
+        TimelineView(.everyMinute) { ctx in
+            let t = Self.time(ctx.date, zone: zone, offset: offset)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(code).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
+                FlapText(t).font(.footnote.weight(.semibold)).foregroundStyle(Theme.boardInk)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Local time at \(code): \(t)")
+        }
+    }
+
+    static func time(_ d: Date, zone: TimeZone?, offset: Int?) -> String {
+        let off = zone.map { $0.secondsFromGMT(for: d) / 60 } ?? offset ?? 0
+        let m = ((Int((d.timeIntervalSince1970 / 60).rounded(.down)) + off) % 1440 + 1440) % 1440
+        return Clock.show(String(format: "%02d:%02d", m / 60, m % 60))
     }
 }
 

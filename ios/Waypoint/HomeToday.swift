@@ -12,6 +12,8 @@ import UIKit
 struct NowStrip: View {
     let seg: Segment
     let backup: Segment?
+    /// Live gates by "flight|date", handed up to the board for VoiceOver's sentence.
+    @Binding var gates: [String: String]
     @State private var leg: Leg?
     @State private var loads: String?
     private let amber = Color(red: 0.94, green: 0.69, blue: 0.35)
@@ -79,6 +81,8 @@ struct NowStrip: View {
 
     private func load() async {
         if seg.inLiveWindow { leg = try? await FlightCache.shared.leg(seg.ref) }
+        let key = "\(seg.flight)|\(seg.date)"
+        if gates[key] != leg?.gates?.depGate { gates[key] = leg?.gates?.depGate }
         if let r = await LoadsFeed.shared.request(flight: seg.flight, date: seg.date, dep: seg.dep), let a = r.answers.last {
             let seats = [a.first, a.comfort, a.main].compactMap { $0 }
             if !seats.isEmpty {

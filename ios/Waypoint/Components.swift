@@ -114,11 +114,14 @@ struct RouteEnd: View {
     let delay: Double?
     var plus = 0
     var trailing = false
+    /// Daylight or dark where it lands, at that moment (a small sun, sunrise, sunset or moon by the time).
+    var light: Sun.Light? = nil
 
     var body: some View {
         VStack(alignment: trailing ? .trailing : .leading, spacing: 2) {
             Text(code).font(.system(size: 34, weight: .bold, design: .rounded))
             HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if let light { DayGlyph(light: light).font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
                 FlapText((best ?? sched).map { Clock.show($0) } ?? "—")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(timeColor(best: best, sched: sched, delay: delay))
@@ -153,6 +156,9 @@ struct FlightCard<Footer: View>: View {
     let minutes: Double?
     let progress: Double
     let status: FlightStatus
+    /// The flight screen adds daylight at landing and the time difference ("Paris is 6 hours ahead").
+    var light: Sun.Light? = nil
+    var zone: [String]? = nil
     @ViewBuilder let footer: () -> Footer
 
     var body: some View {
@@ -181,8 +187,9 @@ struct FlightCard<Footer: View>: View {
                     }
                 }
                 .padding(.top, 2)
-                RouteEnd(code: arr, city: arrCity, best: arrBest, sched: arrSched, delay: arrDelay, plus: plus, trailing: true)
+                RouteEnd(code: arr, city: arrCity, best: arrBest, sched: arrSched, delay: arrDelay, plus: plus, trailing: true, light: light)
             }
+            if let zone { ZoneNoteLine(parts: zone) }
             footer()
         }
         .padding(18)

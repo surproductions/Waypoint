@@ -3213,3 +3213,19 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .itin-span { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 4px; }
 .itin-span .night-tag { font-size: 13px; }
 .itin-span .night-tag .moon-glyph { width: 13px; height: 13px; }
+
+/* Little touches, phase 2 (Dec 2026). Daylight or dark where a flight lands (a small sun, sunrise, sunset or moon by
+   the landing time), and the time difference under the route ("Lands Wed 7:25 AM · Paris is 6 hours ahead"). */
+.day-glyph { width: 0.82em; height: 0.82em; flex: none; vertical-align: -0.08em; margin-right: 5px; color: var(--ink-2); }
+.zone-note { display: flex; align-items: flex-start; gap: 7px; margin: 12px 0 0; font-size: 14px; line-height: 1.35; color: var(--ink-2); }
+.zone-note svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+.zone-note .dotline { flex: 1; min-width: 0; }
+.peek .zone-note { margin: -6px 0 14px; font-size: 13px; color: var(--board-2); }
+/* The board clock: the local time at the airport, beside the status when the whole line fits (BoardTop measures a
+   hidden copy of the line in .nd-probe). */
+.nd-top { position: relative; }
+.nd-clock { margin-left: auto; display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; font-size: 13px; font-weight: 600; color: #F2F3F5; font-variant-numeric: tabular-nums; }
+.nd-clock i { font-style: normal; font-size: 10.5px; font-weight: 600; letter-spacing: .12em; color: var(--board-2); }
+.nd-probe-box { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+.nd-probe { display: inline-flex; align-items: center; gap: 10px; width: max-content; white-space: nowrap; }
+.nd-probe .nd-clock { margin-left: 0; }

@@ -221,7 +221,7 @@ struct FlightDetailView: View {
         .navigationTitle(ref.flight)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load(fresh: true) }
-        .task { Usage.track("flight:open"); await load(fresh: false) }
+        .task { Usage.track("flight:open"); await load(fresh: false); await checkTrips() }
         .onChange(of: legIndex) { _, _ in Task { await loadAirports() } }
     }
 
@@ -254,7 +254,9 @@ struct FlightDetailView: View {
                 depCity: depAirport?.city ?? leg.airportNames?.dep, arrCity: arrAirport?.city ?? leg.airportNames?.arr,
                 depBest: leg.depBest, depSched: leg.depScheduled, depDelay: leg.times?.depDelay,
                 arrBest: leg.arrBest, arrSched: leg.arrScheduled, arrDelay: leg.times?.arrDelay,
-                plus: leg.plusDays, minutes: leg.duration, progress: leg.progress, status: leg.status2
+                plus: leg.plusDays, minutes: leg.duration, progress: leg.progress, status: leg.status2,
+                light: arrAirport.flatMap { a in leg.arrDate.map { Sun.light(a.coordinate, at: $0) } },
+                zone: leg.zoneNote(arrCity: arrAirport?.city ?? leg.airportNames?.arr ?? leg.arr)
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     gateRow("Departs", airport: leg.dep, terminal: leg.gates?.depTerminal, gate: leg.gates?.depGate, bags: nil)
@@ -548,6 +550,19 @@ struct FlightDetailView: View {
 
     // MARK: add to Home
 
+    /// "In your trips" from the start when this flight is already one of the options on Home (one read of the synced
+    /// trips, no flight lookup), not only after a tap on Add to trips.
+    private func checkTrips() async {
+        guard !onTrips, let plans = try? await HomeSync.plans() else { return }
+        let found = plans.contains { p in
+            ((p["options"] as? [[String: Any]]) ?? []).contains { o in
+                let segs = (o["segments"] as? [[String: Any]]) ?? []
+                return segs.count == 1 && (segs[0]["flight"] as? String) == ref.flight && (segs[0]["date"] as? String) == ref.date
+            }
+        }
+        if found { onTrips = true }
+    }
+
     /// Adds this flight as a new trip (or option) on Home, through the same synced list the website uses.
     private func addToHome(_ leg: Leg) async {
         do {
@@ -790,9 +805,15 @@ struct FlightMap: View {
     let leg: Leg
     let dep: Airport
     let arr: Airport
+    /// The dark side of the earth (Dec 2026): three soft steps (sunset, then 6° and 12° below the horizon), at the
+    /// plane's moment: when it leaves before take-off, now while it flies, when it landed afterwards.
+    @State private var night: [[CLLocationCoordinate2D]] = []
 
     var body: some View {
         Map(initialPosition: .rect(region)) {
+            ForEach(Array(night.enumerated()), id: \.offset) { _, piece in
+                MapPolygon(coordinates: piece).foregroundStyle(Color.black.opacity(0.13))
+            }
             MapPolyline(coordinates: [dep.coordinate, arr.coordinate], contourStyle: .geodesic)
                 .stroke(Color.accentColor.opacity(0.9), style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [2, 7]))
             Annotation(dep.code, coordinate: dep.coordinate) { dot }
@@ -807,6 +828,17 @@ struct FlightMap: View {
         }
         .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
         .mapControlVisibility(.hidden)
+        .task(id: Int(moment.timeIntervalSince1970 / 300)) {
+            let at = moment
+            night = [-0.833, -6, -12].flatMap { Sun.pieces(Sun.nightRing(at: at, below: $0)) }
+        }
+    }
+
+    private var moment: Date {
+        let now = Date()
+        if let d = leg.depDate, now < d { return d }
+        if let a = leg.arrDate, now > a { return a }
+        return now
     }
 
     private var dot: some View {

@@ -6,6 +6,7 @@ import WidgetKit
 struct WaypointWidgets: WidgetBundle {
     var body: some Widget {
         FlightLiveActivity()
+        NextFlightWidget()
     }
 }
 

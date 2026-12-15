@@ -159,6 +159,25 @@ struct NotificationPrompt: View {
     }
 }
 
+/// The red number on the app icon = notifications in the bell not yet read (Dec 2026, little touches phase 2). On
+/// unless turned off (Notifications → Number on the app icon). Saved on the account as prefs badge, so the server's
+/// Apple pushes carry the same number (and 0 when it's off) and the website's Home Screen icon follows it too.
+enum AppBadge {
+    static let key = "wp.badge"
+    static var on: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+    /// The bell's latest count (badge: the account's setting, when the reply had one).
+    static func show(_ unread: Int, badge: Bool? = nil) {
+        if let badge, badge != on { UserDefaults.standard.set(badge, forKey: key) }
+        UNUserNotificationCenter.current().setBadgeCount(on ? max(0, unread) : 0) { _ in }
+    }
+    static func clear() { UNUserNotificationCenter.current().setBadgeCount(0) { _ in } }
+    /// After the switch changes: the number now, from the bell.
+    static func refresh() async {
+        if !on { clear(); return }
+        if let r: InboxReply = try? await API.shared.get("api/inbox") { show(r.unread ?? 0) }
+    }
+}
+
 /// Profile picture → Notifications: on/off for this iPhone, a test, and where to fix it if iPhone blocks them.
 struct NotificationSettingsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -169,7 +188,9 @@ struct NotificationSettingsView: View {
     @State private var busy = false
     /// "Last call to check loads" about 45 minutes before a first choice leaves (saved on the account, on unless off).
     @State private var lastCall = true
-    private struct Prefs: Decodable { let lastCall: Bool? }
+    /// The red number of unread notifications on the app icon (saved on the account, on unless off).
+    @State private var badge = AppBadge.on
+    private struct Prefs: Decodable { let lastCall: Bool?; let badge: Bool? }
 
     private var blocked: Bool { system == .denied }
     private var allowed: Bool { system == .authorized || system == .provisional || system == .ephemeral }
@@ -210,6 +231,24 @@ struct NotificationSettingsView: View {
                     Text("About 45 minutes before your first choice leaves, a reminder to check loads one more time. Tapping it opens your employee travel site with the flight number copied.")
                 }
                 Section {
+                    Toggle("Number on the app icon", isOn: Binding(get: { badge }, set: { v in
+                        badge = v
+                        UserDefaults.standard.set(v, forKey: AppBadge.key)
+                        Task {
+                            await AppBadge.refresh()
+                            let r: Prefs? = try? await API.shared.send("api/prefs", method: "PUT", body: ["badge": v])
+                            if r == nil {
+                                badge = !v
+                                UserDefaults.standard.set(!v, forKey: AppBadge.key)
+                                await AppBadge.refresh()
+                                message = "Couldn't save that. Try again."
+                            }
+                        }
+                    }))
+                } footer: {
+                    Text("A red number on Waypoint's icon on your Home Screen: how many notifications you haven't read yet.")
+                }
+                Section {
                     Button {
                         Task { busy = true; message = await Notifications.shared.sendTest(); busy = false }
                     } label: { Label("Send a test notification", systemImage: "paperplane") }
@@ -233,6 +272,11 @@ struct NotificationSettingsView: View {
     private func refresh() async {
         system = await Notifications.shared.status()
         on = Notifications.shared.wanted
-        if let p: Prefs = try? await API.shared.get("api/prefs") { lastCall = p.lastCall ?? true }
+        if let p: Prefs = try? await API.shared.get("api/prefs") {
+            lastCall = p.lastCall ?? true
+            let b = p.badge ?? true
+            if b != badge { badge = b }
+            if b != AppBadge.on { UserDefaults.standard.set(b, forKey: AppBadge.key); await AppBadge.refresh() }
+        }
     }
 }

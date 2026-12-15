@@ -382,5 +382,7 @@ struct InboxItem: Decodable, Identifiable, Hashable {
 struct InboxReply: Decodable {
     let items: [Lossy<InboxItem>]?
     let unread: Int?
+    /// The account's "Number on the app icon" setting (prefs badge; false = off).
+    let badge: Bool?
     var list: [InboxItem] { items?.compactMap(\.value) ?? [] }
 }

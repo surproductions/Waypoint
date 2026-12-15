@@ -87,6 +87,10 @@ struct FlightPeekSheet: View {
                 Text(depCity); Spacer(); Text(arrCity)
             }
             .font(.footnote).foregroundStyle(dim).padding(.top, 2)
+            // The time difference: "Los Angeles is 3 hours behind", "Lands Wed 7:25 AM · Paris is 6 hours ahead".
+            if let zone = seg.zoneNote(arrCity: arrCity.isEmpty ? seg.arr : arrCity) {
+                ZoneNoteLine(parts: zone, tint: dim).padding(.top, 10)
+            }
             Rectangle().fill(Theme.boardLine).frame(height: 1).padding(.top, 16)
             HStack(alignment: .top, spacing: 0) {
                 if left {

@@ -54,12 +54,29 @@ self.addEventListener('fetch', event => {
 self.addEventListener('push', event => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { data = { title: 'Waypoint', body: event.data?.text() }; }
-  event.waitUntil(self.registration.showNotification(data.title || 'Waypoint', {
-    body: data.body || '',
-    tag: data.tag,
-    data: { url: data.url || '/' },
-  }));
+  event.waitUntil(Promise.all([
+    self.registration.showNotification(data.title || 'Waypoint', {
+      body: data.body || '',
+      tag: data.tag,
+      data: { url: data.url || '/' },
+    }),
+    updateBadge(),
+  ]));
 });
+
+// The red number on the Home Screen icon = unread notifications in the bell (unless turned off in Settings).
+// Read a moment after the push, since the bell's copy is saved alongside it.
+async function updateBadge() {
+  if (!self.navigator || !('setAppBadge' in self.navigator)) return;
+  try {
+    await new Promise(r => setTimeout(r, 1500));
+    const r = await fetch('/api/inbox', { credentials: 'same-origin', cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    const n = d.badge !== false ? d.unread || 0 : 0;
+    await (n ? self.navigator.setAppBadge(n) : self.navigator.clearAppBadge());
+  } catch {}
+}
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();

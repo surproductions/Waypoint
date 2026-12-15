@@ -234,10 +234,13 @@ struct Leg: Decodable, Hashable {
     let airlineSchedule: AirlineSchedule?
     let airportNames: AirportNames?
     let codeshareOf: String?
+    /// Each airport's offset from UTC in minutes (the server's, the one its local times use).
+    let depOff: Int?
+    let arrOff: Int?
 
     enum CodingKeys: String, CodingKey {
         case airline, dep, arr, depAbs, arrAbs, duration, status, live, times, gates, position, aircraft
-        case cabin, weather, inbound, airlineSchedule, airportNames, codeshareOf, airTime
+        case cabin, weather, inbound, airlineSchedule, airportNames, codeshareOf, airTime, depOff, arrOff
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -258,6 +261,16 @@ struct Leg: Decodable, Hashable {
         airportNames = try? c.decodeIfPresent(AirportNames.self, forKey: .airportNames)
         codeshareOf = c.str(.codeshareOf)
         airTime = try? c.decodeIfPresent(AirTime.self, forKey: .airTime)
+        depOff = c.num(.depOff).map { Int($0) }
+        arrOff = c.num(.arrOff).map { Int($0) }
+    }
+
+    /// "Lands Wed 7:25 AM · Paris is 6 hours ahead" (the time difference on the flight screen), or nil.
+    func zoneNote(arrCity: String?) -> [String]? {
+        guard let a = times?.schedArr ?? times?.estArr, let d = times?.schedDep?.date ?? times?.estDep?.date else { return nil }
+        let days = Day.number(a.date ?? "").flatMap { ad in Day.number(d).map { ad - $0 } } ?? 0
+        return TimeZoneNote.parts(depOffset: depOff, arrOffset: arrOff, days: days,
+                                  arrTime: arrBest ?? arrScheduled, arrDay: arrDate, arrCity: arrCity)
     }
 
     // Best known local times ("HH:mm"), and the scheduled ones to strike through when they differ.
@@ -393,10 +406,29 @@ actor Airports {
     static let shared = Airports()
     private var byCode: [String: Airport] = [:]
     private var loading: Task<Void, Never>?
+    /// Time zone names by airport code (wp.tz), kept on the iPhone: an airport's zone doesn't change.
+    private var zones: [String: String] = UserDefaults.standard.dictionary(forKey: "wp.tz") as? [String: String] ?? [:]
+    private var asking: Set<String> = []
 
     func get(_ code: String) async -> Airport? {
         if byCode.isEmpty { await load() }
         return byCode[code]
+    }
+
+    private struct ZoneRow: Decodable { let tz: String? }
+
+    /// An airport's time zone (Dec 2026, the clock on Home's board): asked once per airport from /api/airport (the
+    /// server's airport file, no flight lookups), so daylight saving time comes out right on any date.
+    func timeZone(_ code: String) async -> TimeZone? {
+        if let id = zones[code] { return TimeZone(identifier: id) }
+        guard code.count == 3, !asking.contains(code) else { return nil }
+        asking.insert(code)
+        defer { asking.remove(code) }
+        guard let reply: [String: ZoneRow?] = try? await API.shared.get("api/airport", ["codes": code]),
+              let id = reply[code]??.tz, let tz = TimeZone(identifier: id) else { return nil }
+        zones[code] = id
+        UserDefaults.standard.set(zones, forKey: "wp.tz")
+        return tz
     }
 
     private func load() async {
@@ -429,6 +461,12 @@ actor FlightCache {
 
     func leg(_ ref: FlightRef, fresh: Bool = false) async throws -> Leg? {
         let legs = try await reply(ref, fresh: fresh).allLegs
+        return legs.first { $0.dep == ref.dep } ?? legs.first
+    }
+
+    /// The last lookup of a flight in this session, however old, without a new one (the widget's gate and times).
+    func peek(_ ref: FlightRef) -> Leg? {
+        guard let legs = store["\(ref.flight)|\(ref.date)"]?.reply.allLegs else { return nil }
         return legs.first { $0.dep == ref.dep } ?? legs.first
     }
 }

@@ -3,7 +3,7 @@ const express = require('express');
 const path = require('path');
 const {
   findItineraries, departuresForDay, arrivalsForDay, localParts, dayStart,
-  normalizeRoute, operatesOn, instanceOn, hhmm, isStale, DAYS,
+  normalizeRoute, operatesOn, instanceOn, hhmm, isStale, DAYS, utcOffset,
 } = require('./lib/engine');
 const weather = require('./lib/weather');
 const adb = require('./lib/aerodatabox');
@@ -17,7 +17,8 @@ const inbox = require('./lib/inbox');
 const prefs = require('./lib/prefs');
 const apns = require('./lib/apns');
 // Every bell notification also goes to the person's iPhones (the iOS app; needs the APNS_* keys).
-inbox.onAdd((uid, item) => apns.notify(uid, item).catch(() => {}));
+inbox.onAdd((uid, item, unread) => apns.notify(uid, item, unread).catch(() => {}));
+inbox.onRead((uid, unread) => apns.badge(uid, unread).catch(() => {}));
 const credits = require('./lib/credits');
 const livePrice = require('./lib/liveprice');
 const flightAware = require('./lib/flightaware');
@@ -56,7 +57,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.212';
+const VERSION = '2026-10-03.213';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -249,7 +250,7 @@ app.put('/api/prefs', wrap(async (req, res) => {
   if (!req.auth) throw new HttpError('Please sign in.', 401);
   const b = req.body || {};
   try {
-    res.json(await prefs.set(req.auth.user.id, { clock: b.clock, homeAirport: b.homeAirport, homeAirline: b.homeAirline, lastCall: b.lastCall, commutes: b.commutes }));
+    res.json(await prefs.set(req.auth.user.id, { clock: b.clock, homeAirport: b.homeAirport, homeAirline: b.homeAirline, lastCall: b.lastCall, commutes: b.commutes, badge: b.badge }));
   } catch (e) { throw new HttpError(e.message, e.status || 400); }
 }));
 
@@ -1771,6 +1772,8 @@ function cabinFor(airline, type) {
 }
 
 const localPart = s => (s ? { date: s.slice(0, 10), time: s.slice(11, 16) } : null);
+// An airport's offset from UTC in minutes from a live record's local and UTC times ("2026-12-15 10:15").
+const utcOffsetOf = (local, utc) => (local && utc ? utcOffset(String(local).slice(11, 16), String(utc).slice(11, 16)) : null);
 // Minutes late at landing. Some records carry an estimated landing time but no arr_delayed (AeroDataBox through
 // adbToLive, sometimes AirLabs): work it out from the estimate, so "In the air · 70m late" still shows.
 function arrDelayOf(lv) {
@@ -1970,6 +1973,10 @@ app.get('/api/flight', wrap(async (req, res) => {
       liveSource: lv ? (lv._source || 'AirLabs') : null,
       schedArrAbs: lv?.arr_time_utc ? Date.parse(lv.arr_time_utc.replace(' ', 'T') + 'Z') : inst?.arrAbs ?? null,
       schedDepAbs: lv?.dep_time_utc ? Date.parse(lv.dep_time_utc.replace(' ', 'T') + 'Z') : inst?.depAbs ?? null,
+      // Each airport's offset from UTC in minutes (the same one its local times above use), for the time
+      // difference on the flight screen ("Paris is 6 hours ahead").
+      depOff: l ? l.depOff : utcOffsetOf(lv?.dep_time, lv?.dep_time_utc),
+      arrOff: l ? l.arrOff : utcOffsetOf(lv?.arr_time, lv?.arr_time_utc),
       actDepAbs: lv?.dep_actual_utc ? Date.parse(lv.dep_actual_utc.replace(' ', 'T') + 'Z') : null,
       flightIcao: lv?.flight_icao || null,
       // Runway times (wheels up / down) and gate times when a service reports them; see airTimeFor().

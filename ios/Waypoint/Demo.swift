@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import SwiftUI
 
 /// Simulator screenshots of the signed-in app (Dec 2026), with no account and no server: the app is launched with
 /// -wpShot demo-<name> (.github/workflows/ios-shots.yml), AppState.check signs in as a made-up person, and
@@ -9,7 +10,8 @@ import Foundation
 ///   demo-welcome   Home 25 minutes after a flight landed (the welcome card)
 ///   demo-cleared   "Got on": the boarding pass flips to CLEARED (kept open for the picture)
 ///   demo-missed    "Didn't get on": the next backup
-///   demo-flight    The flight screen, with the gate change
+///   demo-flight    The flight screen, with the gate change and the time difference
+///   demo-widget    The next-flight widget's faces (DemoWidgetGallery below)
 enum Demo {
     static var shot: String? {
         guard let s = UserDefaults.standard.string(forKey: "wpShot"), s.hasPrefix("demo-") else { return nil }
@@ -109,6 +111,7 @@ enum Demo {
         if !f.belt.isEmpty { gates["baggage"] = f.belt }
         return [
             "airline": "DL", "dep": f.dep, "arr": f.arr, "depAbs": f.depAbs, "arrAbs": f.arrAbs, "duration": f.minutes,
+            "depOff": offsets[f.dep] ?? 0, "arrOff": offsets[f.arr] ?? 0,
             "status": status, "live": true,
             "times": ["schedDep": ["date": d.date, "time": d.time], "schedArr": ["date": a.date, "time": a.time],
                       "depDelay": 0, "arrDelay": 0] as [String: Any],
@@ -155,6 +158,14 @@ enum Demo {
                 ["BOS", "Boston", "Boston Logan International", "US", 120, 42.3656, -71.0096],
                 ["MSP", "Minneapolis", "Minneapolis-Saint Paul International", "US", 140, 44.8848, -93.2223],
             ] as [[Any]]]
+        case "/api/airport":
+            // Time zones for the board's clock.
+            let zones = ["ATL": "America/New_York", "BOS": "America/New_York", "LAX": "America/Los_Angeles", "MSP": "America/Chicago"]
+            var out: [String: Any] = [:]
+            for c in (q["codes"] ?? "").split(separator: ",").map(String.init) {
+                out[c] = zones[c].map { ["code": c, "tz": $0] as [String: Any] } ?? NSNull()
+            }
+            body = out
         case "/api/requests":
             let f = atlLax[0]
             body = ["requests": [[
@@ -211,9 +222,67 @@ enum Demo {
         }
     }
 
+    /// The next-flight widget's flights, as Home hands them over (the gallery below).
+    static var widgetFlights: [NextFlight] {
+        [atlLax[0], laxAtl[0]].map { f in
+            let d = local(f.depAbs, f.dep), a = local(f.arrAbs, f.arr)
+            return NextFlight(flight: f.flight, dep: f.dep, arr: f.arr, depCity: cities[f.dep], arrCity: cities[f.arr],
+                              date: d.date, depTime: d.time, arrTime: a.time, depAbs: f.depAbs, arrAbs: f.arrAbs,
+                              gate: f.gate, boardLead: 40)
+        }
+    }
+
     private static func decode<T: Decodable>(_ v: Any) -> T? {
         guard let data = try? JSONSerialization.data(withJSONObject: v) else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
+    }
+}
+
+/// -wpShot demo-widget: the next-flight widget's faces, since the simulator can't put a widget on a Home Screen for a
+/// picture. Home Screen small and medium before boarding, small in the air, the Lock Screen ones, and the empty faces.
+struct DemoWidgetGallery: View {
+    var body: some View {
+        let list = Demo.widgetFlights
+        let state = NextFlights.State.flights(list)
+        let now = Date()
+        let flying = (list.first?.departs ?? now).addingTimeInterval(80 * 60)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Next flight widget").font(.title2.weight(.bold)).padding(.top, 8)
+                HStack(spacing: 16) {
+                    face(.small, now: now, state: state)
+                    face(.small, now: flying, state: state)
+                }
+                face(.medium, now: now, state: state)
+                Text("Lock Screen").font(.headline).padding(.top, 4)
+                VStack(alignment: .leading, spacing: 12) {
+                    NextFlightFace(size: .inline, now: now, state: state, is24: false).font(.subheadline.weight(.semibold))
+                    HStack(spacing: 14) {
+                        NextFlightFace(size: .rectangular, now: now, state: state, is24: false).frame(width: 172, height: 72)
+                        NextFlightFace(size: .circular, now: now, state: state, is24: false).frame(width: 72, height: 72)
+                            .background(.white.opacity(0.16), in: .circle)
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(LinearGradient(colors: [Color(red: 0.2, green: 0.25, blue: 0.4), Color(red: 0.05, green: 0.06, blue: 0.1)],
+                                           startPoint: .top, endPoint: .bottom), in: .rect(cornerRadius: 22))
+                Text("No flights, and a copy that can't share yet").font(.headline).padding(.top, 4)
+                HStack(spacing: 16) {
+                    face(.small, now: now, state: .flights([]))
+                    face(.small, now: now, state: .cantShare)
+                }
+            }
+            .padding(.horizontal, 20).padding(.bottom, 40)
+        }
+        .background(Theme.background.ignoresSafeArea())
+    }
+
+    private func face(_ size: NextFlightFace.Size, now: Date, state: NextFlights.State) -> some View {
+        NextFlightFace(size: size, now: now, state: state, is24: false)
+            .frame(width: size == .medium ? 356 : 170, height: 170)
+            .background(NextFlightFace.board, in: .rect(cornerRadius: 22))
     }
 }
 #endif

@@ -256,6 +256,16 @@ extension Segment {
         return off
     }
 
+    /// The departure airport's offset from UTC in minutes, from the saved date, time and moment (exact, with the date).
+    var departureOffset: Int? { TimeZoneNote.offset(date: date, time: time, abs: depAbs) }
+
+    /// "Lands Wed 7:25 AM · Paris is 6 hours ahead", "You land the day before you left", or nil.
+    func zoneNote(arrCity: String?) -> [String]? {
+        guard let a = arrivalDay, let d = Day.number(date) else { return nil }
+        return TimeZoneNote.parts(depOffset: departureOffset, arrOffset: arrivalOffset, days: a - d, arrTime: arrTime,
+                                  arrDay: arrAbs.map { Date(timeIntervalSince1970: $0 / 1000) }, arrCity: arrCity)
+    }
+
     /// Days between the departure date and the local arrival date (the "+1").
     var plusDays: Int {
         guard let a = arrivalDay, let d = Day.number(date) else { return 0 }

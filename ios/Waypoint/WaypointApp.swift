@@ -13,6 +13,11 @@ struct WaypointApp: App {
                 .environmentObject(app.tabs)
                 .toggleStyle(WPToggleStyle())
                 .tint(Color.accentColor)
+                // The next-flight widget's tap: "app.waypoint.standby://open?flight=DL1234&date=…" opens that flight.
+                .onOpenURL { url in
+                    guard url.scheme == "app.waypoint.standby" else { return }
+                    app.open("/?" + (url.query ?? ""))
+                }
         }
     }
 }
@@ -134,9 +139,11 @@ final class AppState: ObservableObject {
         Task { await Notifications.shared.registerIfAllowed() }
         // Time format saved on the account (set on the website or another device).
         Task {
-            struct Prefs: Decodable { let clock: String?; let homeAirport: String?; let homeAirline: String? }
+            struct Prefs: Decodable { let clock: String?; let homeAirport: String?; let homeAirline: String?; let badge: Bool? }
             guard let p: Prefs = try? await API.shared.get("api/prefs") else { return }
             let d = UserDefaults.standard
+            // The number on the app icon (on unless turned off here, on the website or another iPhone).
+            if (p.badge ?? true) != AppBadge.on { d.set(p.badge ?? true, forKey: AppBadge.key); await AppBadge.refresh() }
             if let c = p.clock, ["12", "24"].contains(c), d.string(forKey: Clock.key) != c {
                 d.set(c, forKey: Clock.key)
                 WatchLink.shared.push(signedIn: true, name: u.name)
@@ -168,6 +175,8 @@ final class AppState: ObservableObject {
         await LiveActivities.shared.endAll()
         FlownMemory.forget()
         GateMemory.clear()
+        NextFlights.clear()
+        AppBadge.clear()
         UserDefaults.standard.removeObject(forKey: Welcome.hiddenKey)
         phase = .signedOut
         tab = .home
@@ -255,6 +264,9 @@ struct RootView: View {
                     MainView().preferredColorScheme(appearance)
                 }
             }
+            #if DEBUG
+            if Demo.shot == "demo-widget", case .signedIn = app.phase { DemoWidgetGallery() }
+            #endif
             if splash {
                 SplashCurtain(stage: splashStage) { splash = false }
                     .ignoresSafeArea()

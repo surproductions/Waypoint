@@ -45,10 +45,17 @@ targets:
         CADisableMinimumFrameDurationOnPhone: true
         ITSAppUsesNonExemptEncryption: false
         WPServerURL: https://waypoint-025t.onrender.com
+        # The next-flight widget's tap opens the app with "app.waypoint.standby://open?flight=…&date=…".
+        CFBundleURLTypes:
+          - CFBundleURLName: app.waypoint.standby
+            CFBundleURLSchemes: [app.waypoint.standby]
     entitlements:
       path: Waypoint/Waypoint.entitlements
       properties:
         aps-environment: development
+        # Shared with the widgets (the next-flight widget reads Home's next flights from it): register the group on
+        # both app ids when the app is signed with the Apple Developer account (ios/README.md).
+        com.apple.security.application-groups: [group.app.waypoint.standby]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.waypoint.standby
@@ -72,6 +79,10 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: WaypointWidgets/WaypointWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.waypoint.standby]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.waypoint.standby.widgets

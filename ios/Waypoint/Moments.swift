@@ -153,6 +153,9 @@ private struct NextUpSheet: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
     @State private var leg: Leg?
+    /// The sheet is as tall as what it says (a fixed height left a gap under it, and cut it off with very large text).
+    @State private var contentHeight: CGFloat = 0
+    @State private var bottomInset: CGFloat = 0
 
     /// The next option after the one missed whose first flight hasn't left yet.
     private var next: (index: Int, seg: Segment)? {
@@ -169,6 +172,24 @@ private struct NextUpSheet: View {
 
     var body: some View {
         let n = next
+        ScrollView {
+            content(n)
+                .padding(.horizontal, 22).padding(.top, 26).padding(.bottom, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
+        .presentationDetents([.height(contentHeight > 0 ? contentHeight + bottomInset : (n == nil ? 260 : 400))])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.card)
+        .task(id: n?.seg) {
+            guard let s = n?.seg, s.inLiveWindow else { return }
+            leg = try? await FlightCache.shared.leg(s.ref)
+        }
+    }
+
+    @ViewBuilder private func content(_ n: (index: Int, seg: Segment)?) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Didn't get on \(missed.seg.flight)").font(.subheadline).foregroundStyle(.secondary)
             if let n {
@@ -204,15 +225,6 @@ private struct NextUpSheet: View {
                 }
                 .buttonStyle(.wpProminent)
             }
-        }
-        .padding(.horizontal, 22).padding(.top, 26).padding(.bottom, 12)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .presentationDetents([.height(n == nil ? 260 : 400)])
-        .presentationDragIndicator(.visible)
-        .presentationBackground(Theme.card)
-        .task(id: n?.seg) {
-            guard let s = n?.seg, s.inLiveWindow else { return }
-            leg = try? await FlightCache.shared.leg(s.ref)
         }
     }
 

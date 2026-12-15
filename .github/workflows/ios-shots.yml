@@ -24,7 +24,7 @@ concurrency:
   group: ios-shots-${{ github.ref }}
   cancel-in-progress: true
 env:
-  SHOTS: tour0 tour1 tour2 tour3 tour4 join join-typing join-ok join-bad join-name join-email join-code signin cleared demo-home demo-details demo-welcome demo-cleared demo-missed demo-flight
+  SHOTS: tour0 tour1 tour2 tour3 tour4 join join-typing join-ok join-bad join-name join-email join-code signin cleared demo-home demo-details demo-welcome demo-cleared demo-missed demo-flight demo-widget
   SMALL_SHOTS: tour0 tour1 tour3 tour4 join-ok signin cleared demo-home demo-details demo-missed
 jobs:
   shots:
@@ -41,6 +41,11 @@ jobs:
           xcodebuild -version
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: App icon from the website's icon (as in ios.yml; the icon set also has dark and tinted versions)
+        run: |
+          sips -s format jpeg public/icon-512.png --out /tmp/icon.jpg
+          sips -s format png -z 1024 1024 /tmp/icon.jpg --out ios/Waypoint/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          cp ios/Waypoint/Assets.xcassets/AppIcon.appiconset/AppIcon.png ios/WaypointWatch/Assets.xcassets/AppIcon.appiconset/AppIcon.png
       - name: Apple Watch build tools (downloaded only if this Mac doesn't have them)
         run: xcodebuild -showsdks | grep -qi watchsimulator || sudo xcodebuild -downloadPlatform watchOS
       - name: Make the Xcode project

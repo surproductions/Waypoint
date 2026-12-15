@@ -783,7 +783,8 @@ iPhone (often saved to the Home Screen).
   gh api -H "Accept: application/octet-stream" repos/surproductions/Waypoint/releases/assets/<id>. The tour video
   (-wpShot auto) shows every page; the stills of tour1…tour4 check that the pager opens on the page it was given.
   The signed-in app has made-up screens too (Demo.swift, DEBUG only): -wpShot demo-home | demo-details | demo-welcome |
-  demo-cleared | demo-missed | demo-flight. AppState.check signs in as a made-up person (no session check) and
+  demo-cleared | demo-missed | demo-flight | demo-widget (DemoWidgetGallery: the widget's faces drawn on a page, since a
+  simulator can't photograph a Home Screen widget). AppState.check signs in as a made-up person (no session check) and
   API.data(for:) answers every request from Demo.reply (trips around the present moment: ATL → LAX in ~2 h with gate
   B12 → B14 and two backups, two red-eyes home, a BOS → ATL that landed 25 min ago for demo-welcome); nothing is sent.
   Demo.stage opens the moment 4 s in (the CLEARED pass, kept open; the Next up sheet; the flight screen).
@@ -1048,8 +1049,50 @@ iPhone (often saved to the Home Screen).
   (+1, or leaving after midnight) → "Red-eye" when it leaves 9 PM–3 AM and takes 8 h or less (+1 only), else
   "Overnight"; NightTag (a moon) on flight cards, route results and Home's trip rows (it wraps under the estimate when
   both don't fit), a moon and "+1" by the arrival time on the boards. "+1" without a saved arrival date comes from
-  arrAbs + arrTime (Segment.arrivalDay / website arrDayNum). Phase 2 (time difference, board clock, day and night, icon
-  variants, widget, badge, VoiceOver board) follows.
+  arrAbs + arrTime (Segment.arrivalDay / website arrDayNum). Phase 2 is the next bullet.
+- Little touches, phase 2 (Dec 2026; app + website, keep the two in step):
+  Time difference: /api/flight legs carry depOff / arrOff (each airport's minutes east of UTC: the engine leg's, else
+  utcOffsetOf on the live record's local and UTC times). engine.utcOffset folds into (-660, 780] (was (-720, 840]):
+  only clock times are known, so -10 and +14 look alike, and the old window made Honolulu departures after 2 PM +14
+  and Auckland mornings -11 (absolute times a day off). Under the route on the flight screen (website FlightHero,
+  app FlightCard zone:) and in the peek sheet (FlightPeek / FlightPeekSheet, from the saved segment: departure offset
+  from date + time + depAbs, arrival offset from arrTime + arrAbs): "Lands Wed 8:05 AM · Paris is 6 hours ahead",
+  "Los Angeles is 3 hours behind", "You land the day before you left"; nothing when same day and zone. Website
+  utcOffsetAt / arrOffsetOf / hoursText / zoneParts / ZoneNote (DotLine), app TimeZoneNote + ZoneNoteLine
+  (DayNight.swift). Day and night: sunAt (NOAA's short formulas) → daylight (sun 4°+ up = day, below -6° = night,
+  else sunrise/sunset by the hour angle) → DayGlyph (sun, sunrise, sunset, moon; spoken "Lands after dark"…) by the
+  landing time on the flight screen; nightRing = the dark cap around the point opposite the sun (closed at ±85° over
+  a pole) drawn three times (sunset, -6°, -12°; black 13%) on the flight map at the plane's moment (departure before
+  take-off, now while flying, landing after): website Leaflet polygons with copies at ±360° (after near()), app
+  MapPolygon pieces clipped to ±180 (Sun.pieces). Website sunAt/daylight/nightRing and app Sun are the same steps.
+  Board clock: the local time at the departure airport (arrival once in the air) in the board's top line, the minute
+  flipping when it changes: website BoardClock (useMinuteClock, its own timer to the minute, stops while hidden;
+  airportTime: Intl with the airport's tz from /api/airport, else the offset) inside BoardTop, which shows it only
+  when label + clock + status fit on one line (a hidden copy in .nd-probe is measured); app BoardClock
+  (TimelineView(.everyMinute), the zone from Airports.timeZone = GET /api/airport?codes=X → tz, kept in UserDefaults
+  wp.tz; ViewThatFits drops it). The app's board lost its old "● Scheduled" text (a sky dot marks IN THE AIR).
+  VoiceOver: the board is one sentence (website aria-label via spokenFlight/spokenStatus, "Delayed 25 minutes"; app
+  spoken(_:)): "Next departure today: Delta Air Lines 1234, Atlanta to Los Angeles, leaves 11:35 PM, boards about
+  10:55 PM, gate B14, On time."
+  App icon: AppIcon-dark.png (the star on transparent) and AppIcon-tinted.png (white star on black, grayscale) in
+  AppIcon.appiconset with luminosity appearances; AppIcon.png is still made by the workflow.
+  Next flight widget (iPhone app; NextFlight.swift in Shared, NextFlightWidget.swift in WaypointWidgets): Home writes
+  the next 6 first choices not landed (NextFlights.save, only when changed: flight, cities, times, live depAbs/arrAbs,
+  gate, boardLead) on each change and after a refresh (.wpLiveRefreshed); the widget's timeline has entries at boards,
+  departs and lands + 1 min for two days, so it moves to the next flight by itself. Faces (NextFlightFace, board
+  black): small, medium, Lock Screen rectangular / inline / circular; tap = app.waypoint.standby://open?flight=&date=
+  (CFBundleURLTypes in project.yml → .onOpenURL → AppState.open). Storage: the App Group group.app.waypoint.standby
+  (entitlements in project.yml for the app and the widget), else a shared keychain group (<team>.app.waypoint.shared,
+  probed at first use), else the widget says "This copy of Waypoint can't share flights with widgets yet": the CI
+  build is unsigned (CODE_SIGNING_ALLOWED=NO), so a sideloaded install may only work once it's signed with the
+  Apple Developer account (ios/README.md). Cleared on sign-out.
+  Number on the app icon = unread bell items: prefs badge (on unless false; app Notifications → "Number on the app
+  icon", website Settings → Phone alerts checkbox where the Badging API exists). Server: inbox.add's hook passes the
+  unread count and apns.notify sets aps.badge (0 when off); inbox.markRead/remove call onRead → apns.badge, a silent
+  badge-only push (priority 5) when the number changed; GET /api/inbox adds badge. App AppBadge (Notifications.swift):
+  setBadgeCount from Home's once-a-minute bell check and after the bell closes, adopts the account's setting from
+  /api/inbox and /api/prefs, 0 on sign-out. Website: an App effect sets navigator.setAppBadge (not IN_APP), and sw.js
+  sets it on each push from GET /api/inbox 1.5 s later.
 - Paid so far (Dec 2026): what a trip's booked stays (status booked = bought) add up to, by kind (Hotel / Rental car /
   Flights), plus chosen-not-booked as "Plus $N chosen … in all" and a note for bookings without a price. Website
   stayTotals + StayTotal (TripStaysSheet, SharedStays, printTrip's .pt-paid table and the "Paid so far" summary cell);

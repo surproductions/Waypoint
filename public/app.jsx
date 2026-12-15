@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.212';
+const APP_VERSION = '2026-10-03.213';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -697,15 +697,19 @@ function nightKind(dep, arr, plus, total) {
 }
 // The arrival's local date as a day number, without a time-zone lookup: the arrival's local "HH:MM" minus its time in
 // UTC is the airport's offset (rounded to 15 minutes, read as -11 to +13 hours). The app's Segment.arrivalDay.
-function arrDayNum(s) {
-  if (s.arrDate) return Math.round(Date.parse(`${s.arrDate}T00:00:00Z`) / 864e5);
+function arrOffsetOf(s) {
   const a = hhmmMin(s.arrTime);
   if (!s.arrAbs || a == null) return null;
   const utcMin = ((Math.floor(s.arrAbs / 60000) % 1440) + 1440) % 1440;
   let off = Math.round((a - utcMin) / 15) * 15;
   while (off > 780) off -= 1440;
   while (off <= -660) off += 1440;
-  return Math.floor((s.arrAbs + off * 60000) / 864e5);
+  return off;
+}
+function arrDayNum(s) {
+  if (s.arrDate) return Math.round(Date.parse(`${s.arrDate}T00:00:00Z`) / 864e5);
+  const off = arrOffsetOf(s);
+  return off == null ? null : Math.floor((s.arrAbs + off * 60000) / 864e5);
 }
 // Days from the first flight's date to the last one's local arrival (the "+1"), and the trip's night kind.
 function segsPlus(segs) {
@@ -734,6 +738,131 @@ function NightTag({ kind }) {
       <span className="sr-only">{kind === 'Red-eye' ? 'Red-eye flight' : 'Overnight flight'}</span>
       <span aria-hidden="true">{kind}</span>
     </span>
+  );
+}
+
+// Day and night (Dec 2026, little touches phase 2; the app's Sun in DayNight.swift does the same steps): where the
+// sun is overhead at a moment (NOAA's short formulas, within a fraction of a degree), the light where a flight lands
+// and the dark side of the earth on the flight map. No API calls.
+const DEG = Math.PI / 180;
+function sunAt(ms) {
+  const d = ms / 86400000 - 10957.5; // days since noon UTC on 1 January 2000
+  const g = (357.529 + 0.98560028 * d) * DEG;
+  const q = 280.459 + 0.98564736 * d;
+  const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * DEG;
+  const e = (23.439 - 0.00000036 * d) * DEG;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)) / DEG;
+  const dec = Math.asin(Math.sin(e) * Math.sin(L)) / DEG;
+  const gmst = 280.46061837 + 360.98564736629 * d;
+  return { dec, lon: ((((ra - gmst) % 360) + 540) % 360) - 180 };
+}
+// 'day', 'sunrise', 'sunset' or 'night' at a place and moment (sun 4° up or more = day; below -6° = night).
+function daylight(lat, lon, ms) {
+  if (lat == null || lon == null || !ms) return null;
+  const s = sunAt(ms);
+  const h = Math.asin(Math.sin(lat * DEG) * Math.sin(s.dec * DEG) + Math.cos(lat * DEG) * Math.cos(s.dec * DEG) * Math.cos((lon - s.lon) * DEG)) / DEG;
+  if (h >= 4) return 'day';
+  if (h < -6) return 'night';
+  const ha = ((((lon - s.lon) % 360) + 540) % 360) - 180; // above 0: the sun has passed overhead (evening)
+  return ha > 0 ? 'sunset' : 'sunrise';
+}
+// Where the sun is lower than `below` degrees: a ring of [lat, lon] around the point opposite the sun, longitudes
+// without jumps, closed along the map's top or bottom edge (±85°) when it covers a pole.
+function nightRing(ms, below = 0, steps = 240) {
+  const s = sunAt(ms);
+  const latC = -s.dec;
+  const lonC = s.lon + 180;
+  let rad = 90 + below;
+  const toN = 90 - latC;
+  const toS = 90 + latC;
+  if (Math.abs(toN - rad) < 0.4) rad = toN + (rad >= toN ? 0.4 : -0.4);
+  if (Math.abs(toS - rad) < 0.4) rad = toS + (rad >= toS ? 0.4 : -0.4);
+  const p1 = latC * DEG;
+  const l1 = lonC * DEG;
+  const dd = rad * DEG;
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const b = (i / steps) * 2 * Math.PI;
+    const p2 = Math.asin(Math.sin(p1) * Math.cos(dd) + Math.cos(p1) * Math.sin(dd) * Math.cos(b));
+    const l2 = l1 + Math.atan2(Math.sin(b) * Math.sin(dd) * Math.cos(p1), Math.cos(dd) - Math.sin(p1) * Math.sin(p2));
+    pts.push([p2 / DEG, l2 / DEG]);
+  }
+  for (let i = 1; i < pts.length; i++) {
+    while (pts[i][1] - pts[i - 1][1] > 180) pts[i][1] -= 360;
+    while (pts[i][1] - pts[i - 1][1] < -180) pts[i][1] += 360;
+  }
+  const out = pts.map(([a, o]) => [Math.max(-85, Math.min(85, a)), o]);
+  if (toN < rad || toS < rad) {
+    const edge = toN < rad ? 85 : -85;
+    out.push([edge, out[out.length - 1][1]], [edge, out[0][1]]);
+  }
+  return out;
+}
+const LIGHT_WORDS = { day: 'Lands in daylight', sunrise: 'Lands around sunrise', sunset: 'Lands around sunset', night: 'Lands after dark' };
+function DayGlyph({ light }) {
+  if (!light) return null;
+  const horizon = <path d="M3 19h18M7.5 19a4.5 4.5 0 0 1 9 0M12 9.5v1.7M5.6 13.2l1.2 1.2M18.4 13.2l-1.2 1.2" />;
+  const shape = {
+    day: <><circle cx="12" cy="12" r="4" /><path d="M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M5.5 18.5l1.4-1.4M17.1 6.9l1.4-1.4" /></>,
+    sunrise: <>{horizon}<path d="M9.8 5.2 12 3l2.2 2.2" /></>,
+    sunset: <>{horizon}<path d="M9.8 3.8 12 6l2.2-2.2" /></>,
+    night: <path d="M15.2 3.3A8.8 8.8 0 1 0 20.7 15.2 7 7 0 0 1 15.2 3.3Z" />,
+  }[light];
+  return (
+    <svg className="day-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+      role="img" aria-label={LIGHT_WORDS[light]}><title>{LIGHT_WORDS[light]}</title>{shape}</svg>
+  );
+}
+// The time difference on a flight (Dec 2026): each airport's offset from UTC, worked out from a local time and the
+// same moment (no time-zone lookup), in the app's words (TimeZoneNote in DayNight.swift): "Lands Wed 7:25 AM ·
+// Paris is 6 hours ahead", "Los Angeles is 3 hours behind", "You land the day before you left". Nothing when it
+// lands the same day in the same time zone.
+function utcOffsetAt(date, time, abs) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || ''));
+  const t = /^(\d{1,2}):(\d{2})/.exec(String(time || ''));
+  if (!m || !t || !abs) return null;
+  const off = Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3], +t[1], +t[2]) - abs) / 60000 / 15) * 15;
+  return off > 14 * 60 || off < -12 * 60 ? null : off;
+}
+function hoursText(min) {
+  const a = Math.abs(min);
+  const h = Math.floor(a / 60);
+  const m = a % 60;
+  if (!m) return `${h} hour${h === 1 ? '' : 's'}`;
+  if (!h) return `${m} minutes`;
+  if (m === 30) return `${h}½ hours`;
+  return `${h} h ${m} min`;
+}
+function zoneParts({ depOff, arrOff, days, arrTime, arrAbs, arrCity }) {
+  if (depOff == null || arrOff == null) return null;
+  const diff = arrOff - depOff;
+  const out = [];
+  if (days < 0) out.push('You land the day before you left');
+  else if (days > 0 && arrTime) {
+    const wd = arrAbs ? `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(arrAbs + arrOff * 60000).getUTCDay()]} ` : '';
+    out.push(`Lands ${wd}${tm(arrTime)}`);
+  }
+  if (diff) out.push(`${arrCity || 'It'} is ${hoursText(diff)} ${diff > 0 ? 'ahead' : 'behind'}`);
+  return out.length ? out : null;
+}
+// A saved flight on Home: offsets from its timetable times (departure date + time; arrival time against arrAbs).
+function segZoneParts(seg, arrCity) {
+  const a = arrDayNum(seg);
+  if (a == null || !seg.date) return null;
+  return zoneParts({
+    depOff: utcOffsetAt(seg.date, seg.time, seg.depAbs), arrOff: arrOffsetOf(seg), arrTime: seg.arrTime, arrAbs: seg.arrAbs,
+    days: a - Math.round(Date.parse(`${seg.date}T00:00:00Z`) / 864e5), arrCity,
+  });
+}
+function ZoneNote({ parts }) {
+  if (!parts) return null;
+  return (
+    <p className="zone-note">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="8.6" /><path d="M12 7.4V12l3 1.9" />
+      </svg>
+      <DotLine parts={parts} />
+    </p>
   );
 }
 
@@ -2474,6 +2603,14 @@ function FlightHero({ e, flight, children }) {
   const day = e.date || (t.schedDep && t.schedDep.date) || '';
   const city = c => ap[c]?.city || e.airportNames?.[c === e.dep ? 'dep' : 'arr'] || '';
   const gate = (v, isGate) => <span className={`gate-chip${isGate ? ' gate' : ''}${v ? '' : ' tbd'}`}>{v || 'TBD'}</span>;
+  // Daylight or dark where it lands, at that moment, and the time difference (the app's flight screen does the same).
+  const light = daylight(ap[e.arr]?.lat, ap[e.arr]?.lon, e.arrAbs);
+  const dA = t.schedArr || t.estArr;
+  const dD = (t.schedDep || t.estDep)?.date;
+  const zone = zoneParts({
+    depOff: e.depOff, arrOff: e.arrOff, days: dA?.date && dD ? dayDiff(dD, dA.date) : 0,
+    arrTime: arrBest || arrSched, arrAbs: e.arrAbs, arrCity: city(e.arr) || e.arr,
+  });
   return (
     <section className="panel fl-hero">
       <div className="fl-top">
@@ -2494,10 +2631,11 @@ function FlightHero({ e, flight, children }) {
         </div>
         <div className="fl-r">
           <div className="fl-code">{e.arr}</div>
-          <div className="fl-time"><Tick className={timeTone(arrBest, arrSched, t.arrDelay)} v={tm(arrBest || arrSched) || '—'} />{plus > 0 && <sup>+{plus}</sup>}{arrBest && arrSched && arrBest !== arrSched && <s>{tm(arrSched)}</s>}</div>
+          <div className="fl-time"><DayGlyph light={light} /><Tick className={timeTone(arrBest, arrSched, t.arrDelay)} v={tm(arrBest || arrSched) || '—'} />{plus > 0 && <sup>+{plus}</sup>}{arrBest && arrSched && arrBest !== arrSched && <s>{tm(arrSched)}</s>}</div>
           <div className="fl-city">{city(e.arr)}</div>
         </div>
       </div>
+      <ZoneNote parts={zone} />
       <div className="fl-gates">
         <div><span className="lbl">Departs</span> Terminal {gate(e.gates.depTerminal)} Gate{' '}
           <GateStack was={gateWas(e.gates.depGate, flight, day, e.dep, 'dep')}>{gate(e.gates.depGate, true)}</GateStack></div>
@@ -2665,6 +2803,18 @@ function FlightMap({ e }) {
       }
       const midLon = (pts[0][1] + pts[pts.length - 1][1]) / 2;
       const near = lon => { let x = lon; while (x - midLon > 180) x -= 360; while (x - midLon < -180) x += 360; return x; };
+      // The dark side of the earth (Dec 2026): three soft steps (sunset, then 6° and 12° below the horizon) at the
+      // plane's moment: when it leaves before take-off, now while it flies, when it landed afterwards (like the app).
+      // Drawn first so the route sits on top, with copies a world to each side for routes across the date line.
+      const nowMs = Date.now();
+      const at = e.depAbs && nowMs < e.depAbs ? e.depAbs : e.arrAbs && nowMs > e.arrAbs ? e.arrAbs : nowMs;
+      const shift = near(sunAt(at).lon + 180) - (sunAt(at).lon + 180);
+      for (const below of [-0.833, -6, -12]) {
+        const ring = nightRing(at, below);
+        for (const k of [-360, 0, 360]) {
+          L.polygon(ring.map(([la, lo]) => [la, lo + shift + k]), { stroke: false, fillColor: '#000', fillOpacity: 0.13, interactive: false }).addTo(map);
+        }
+      }
       const prog = e.position?.percent != null ? Math.min(1, Math.max(0, e.position.percent / 100)) : flightClock(e).progress;
       const k = Math.round(prog * (pts.length - 1));
       // Flown part solid, the rest dashed; a soft glow underneath like Apple's route lines.
@@ -5892,6 +6042,8 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
             <small>{night && <MoonGlyph />}{tm(arrTime) || ''}{plus > 0 && <sup>+{plus}</sup>}</small></span>
         </div>
         <div className="pk-cities"><span>{(ap[seg.dep] && ap[seg.dep].city) || ''}</span><span>{(ap[seg.arr] && ap[seg.arr].city) || ''}</span></div>
+        {/* The time difference: "Los Angeles is 3 hours behind", "Lands Wed 7:25 AM · Paris is 6 hours ahead". */}
+        <ZoneNote parts={segZoneParts(seg, (ap[seg.arr] && ap[seg.arr].city) || seg.arr)} />
         <div className="nd-cells pk-cells">
           {left ? (
             <>
@@ -9737,6 +9889,13 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
             onChange={e => { const v = e.target.checked; update({ lastCall: v }); postJSON('/api/prefs', { lastCall: v }, 'PUT').catch(() => {}); }} />
           <span>Last call to check loads, about 45 minutes before your first choice leaves</span>
         </label>
+        {'setAppBadge' in navigator && (
+          <label className="check">
+            <input type="checkbox" checked={settings.badge !== false}
+              onChange={e => { const v = e.target.checked; update({ badge: v }); postJSON('/api/prefs', { badge: v }, 'PUT').catch(() => {}); }} />
+            <span>Number on the app icon: how many notifications you haven't read (when Waypoint is on your Home Screen)</span>
+          </label>
+        )}
         <p className="hint">For a flight that isn't on Home, look it up in Flights and tap Alert me. If your first choice is cancelled, late or will miss its connection, the alert also says which backup to try.</p>
         <p>The test checks this phone, your notification permission and the server, then sends a test notification.</p>
         <div className="actions">
@@ -10510,6 +10669,82 @@ function HomeCityLine({ code }) {
   return <>Every way from {(ap[code] && ap[code].city) || code}</>;
 }
 
+// The board clock (Dec 2026, little touches phase 2; the app's BoardClock): the local time where the next flight
+// leaves from (where it lands once it's in the air), like the clock on a departures board. Its own timer flips the
+// minute right when it changes, and stops while the page is in the background.
+function useMinuteClock() {
+  const [, force] = useState(0);
+  useEffect(() => {
+    let t = null;
+    const arm = () => {
+      clearTimeout(t);
+      if (document.visibilityState === 'visible') t = setTimeout(() => { force(n => n + 1); arm(); }, 60000 - (Date.now() % 60000) + 50);
+    };
+    const back = () => { force(n => n + 1); arm(); };
+    arm();
+    document.addEventListener('visibilitychange', back);
+    return () => { clearTimeout(t); document.removeEventListener('visibilitychange', back); };
+  }, []);
+}
+function airportTime(now, zone, offset) {
+  if (zone) {
+    try {
+      const p = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(now));
+      const h = p.find(x => x.type === 'hour')?.value;
+      const m = p.find(x => x.type === 'minute')?.value;
+      if (h && m) return tm(`${h === '24' ? '00' : h.padStart(2, '0')}:${m}`);
+    } catch {}
+  }
+  if (offset == null) return '';
+  const t = (((Math.floor(now / 60000) + offset) % 1440) + 1440) % 1440;
+  return tm(`${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`);
+}
+function BoardClock({ code, zone, offset }) {
+  useMinuteClock();
+  const t = airportTime(Date.now(), zone, offset);
+  if (!t) return null;
+  return <span className="nd-clock" aria-label={`Local time at ${code}: ${t}`}><i>{code}</i><Tick v={t} /></span>;
+}
+// The board's top line: the label, then the clock and the status on the right; the clock only when all three fit on
+// one line (a hidden copy measures them), so it never pushes the status or the label onto a second line.
+function BoardTop({ label, clock, status }) {
+  const rowRef = React.useRef(null);
+  const probeRef = React.useRef(null);
+  const [fits, setFits] = useState(false);
+  const check = () => {
+    const row = rowRef.current;
+    const probe = probeRef.current;
+    if (row && probe) setFits(probe.offsetWidth <= row.clientWidth);
+  };
+  React.useLayoutEffect(check);
+  useEffect(() => {
+    if (!window.ResizeObserver || !rowRef.current) return undefined;
+    const ro = new ResizeObserver(check);
+    ro.observe(rowRef.current);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <span className="nd-top" ref={rowRef}>
+      <span className="nd-label">{label}</span>
+      {clock && fits && clock}
+      {status}
+      {clock && (
+        <span className="nd-probe-box" aria-hidden="true">
+          <span className="nd-probe" ref={probeRef}><span className="nd-label">{label}</span>{clock}{status}</span>
+        </span>
+      )}
+    </span>
+  );
+}
+// What VoiceOver reads for the board: one sentence ("Next departure today: Delta 1234, Atlanta to Los Angeles,
+// leaves 11:35 PM, boards about 10:55 PM, gate B14, on time"), like the app's board.
+const spokenStatus = label => String(label || '').replace(/(\d+)h\b/g, '$1 hours').replace(/(\d+)m\b/g, '$1 minutes').replace(/ · /g, ', ');
+function spokenFlight(s) {
+  const code = s.airline || String(s.flight || '').slice(0, 2);
+  const num = String(s.flight || '').startsWith(code) ? s.flight.slice(code.length) : s.flight;
+  return AIRLINE_NAMES[code] ? `${airlineName(code)} ${num}` : s.flight;
+}
+
 function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) {
   useLiveClock();
   const now = Date.now();
@@ -10537,13 +10772,19 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
       flying ? ['Lands', lands || '—'] : ['Boards', boards ? `~${boards}` : '—'],
       [flying ? 'Lands in' : (next.dep - now > 0 ? 'Departs' : 'Leaving'), next.cancelled ? '—' : untilText(flying ? next.arr - now : next.dep - now).replace(/^in /, '')],
     ];
+    const at = flying ? next.s.arr : next.s.dep;
+    const offset = flying ? arrOffsetOf(next.s) : utcOffsetAt(next.s.date, next.s.time, next.s.depAbs);
+    const clock = !next.cancelled && (ap[at]?.tz || offset != null) ? <BoardClock code={at} zone={ap[at]?.tz} offset={offset} /> : null;
+    const from = city(next.s.dep) || next.s.dep;
+    const to = city(next.s.arr) || next.s.arr;
+    const spoken = next.cancelled ? `Cancelled: ${spokenFlight(next.s)}, ${from} to ${to}`
+      : flying ? [`In the air: ${spokenFlight(next.s)}, ${from} to ${to}`, lands && `lands ${lands}${plus > 0 ? ' the next day' : ''}`, spokenStatus(st.label)].filter(Boolean).join(', ')
+        : [`Next departure ${next.s.date === todayISO() ? 'today' : fmtDay(next.s.date)}: ${spokenFlight(next.s)}, ${from} to ${to}`,
+          next.time && `leaves ${tm(next.time)}`, boards && `boards about ${boards}`, live && live.gate && `gate ${live.gate}`, spokenStatus(st.label)].filter(Boolean).join(', ');
     board = (
-      <button type="button" className="nd-card" onClick={() => onOpen(next.s)}
-        aria-label={`${flying ? 'In the air' : 'Next departure'}: ${next.s.flight}, ${next.s.dep} to ${next.s.arr}, ${st.label}. Open it.`}>
-        <span className="nd-top">
-          <span className="nd-label">{next.cancelled ? 'Cancelled' : flying ? 'In the air' : next.s.date === todayISO() ? 'Next departure' : `Next departure · ${fmtDay(next.s.date)}`}</span>
-          <span className={`nd-status t-${st.tone}`}>{st.label}</span>
-        </span>
+      <button type="button" className="nd-card" onClick={() => onOpen(next.s)} aria-label={`${spoken}. Opens the flight.`}>
+        <BoardTop label={next.cancelled ? 'Cancelled' : flying ? 'In the air' : next.s.date === todayISO() ? 'Next departure' : `Next departure · ${fmtDay(next.s.date)}`}
+          clock={clock} status={<span className={`nd-status t-${st.tone}`}>{st.label}</span>} />
         <span className="nd-route">
           <span className="nd-end"><b>{next.s.dep}</b><small><DotLine parts={[next.time && tm(next.time), city(next.s.dep)]} /></small></span>
           <span className="nd-line" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor">{ICON.flights}</svg></span>
@@ -10861,6 +11102,13 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const [assistOpen, setAssistOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const notes = useInbox();
+  // The red number of unread notifications on Waypoint's Home Screen icon (Settings → Phone alerts; saved on the
+  // account too, so the service worker sets it when a push arrives). The iPhone app keeps its own.
+  useEffect(() => {
+    if (IN_APP || !('setAppBadge' in navigator)) return;
+    const n = stored.badge !== false ? notes.unread || 0 : 0;
+    Promise.resolve(n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+  }, [notes.unread, stored.badge]);
   // Open what a notification points at: '/?tab=requests' or '/?flight=DL123&date=2026-10-09'.
   const goUrl = url => {
     let qs;
@@ -11340,6 +11588,8 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       if (typeof p.homeAirline === 'string') patch.homeAirline = p.homeAirline;
       // "Last call to check loads" is on unless turned off (here or in the iPhone app).
       if (typeof p.lastCall === 'boolean') patch.lastCall = p.lastCall;
+      // So is the number on the app icon.
+      if (typeof p.badge === 'boolean') patch.badge = p.badge;
       const missing = {};
       if (p.homeAirport === undefined && stored.homeAirport) missing.homeAirport = stored.homeAirport;
       if (p.homeAirline === undefined && stored.homeAirline !== undefined) missing.homeAirline = stored.homeAirline || '';
