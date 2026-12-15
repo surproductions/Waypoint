@@ -331,36 +331,65 @@ enum RecentRoutes {
     }
 }
 
+/// A flight's live report kept with the flight it belongs to (Dec 2026, round 4): a view that moves on to another
+/// flight (the next one on Home, the dock's flight bar) never shows the last one's gate or times while the new
+/// report is on its way.
+struct KeyedLeg: Equatable {
+    let id: String
+    let leg: Leg
+    /// The report when it belongs to this flight, else nothing.
+    func of(_ s: Segment) -> Leg? { id == s.ref.id ? leg : nil }
+}
+
+extension FlightCache {
+    /// The live report Home shows for a flight: in its live window the 5-minute memory, else one lookup (shared with
+    /// any other view asking at the same moment); otherwise, or when the lookup fails, the last report this session.
+    /// The window ends 2 hours after the timetable's landing, so a flight delayed longer keeps its last report (still
+    /// in the air) instead of going back to the timetable (landed). lookup: false only reads what's already here
+    /// (after a report came in for it: .wpFlightCached).
+    static func live(_ s: Segment, lookup: Bool = true) async -> KeyedLeg? {
+        var l: Leg?
+        if lookup, s.inLiveWindow { l = try? await shared.leg(s.ref) }
+        if l == nil { l = await shared.peek(s.ref) }
+        return l.map { KeyedLeg(id: s.ref.id, leg: $0) }
+    }
+}
+
 /// The website's flight bar above the Departure dock: from 24 h before the next first-choice flight until it lands,
 /// "DL1234 · ATL → LAX", "Boards ~5:20 PM · Gate B12" (or "Lands …" in the air) and a countdown ring. Tap opens the
-/// flight. The gate comes from the same 5-minute FlightCache Home uses, only inside the live window.
+/// flight. Times and the gate come from the same 5-minute FlightCache Home uses, only inside the live window: a delay
+/// moves the countdown, and "Lands" shows only once the flight has really left (it went by the timetable).
 struct DockFlightBar: View {
     let seg: Segment
     let onOpen: () -> Void
-    @State private var leg: Leg?
+    @State private var live: KeyedLeg?
 
     var body: some View {
+        let leg = live?.of(seg)
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
             let now = ctx.date.timeIntervalSince1970 * 1000
-            let dep = seg.depAbs ?? 0
-            let arr = seg.arrAbs ?? dep
-            let flying = now >= dep
+            // Live times include a delay; the timetable's otherwise.
+            let dep = leg?.depAbs ?? seg.depAbs ?? 0
+            let arr = leg?.arrAbs ?? seg.arrAbs ?? dep
+            let cancelled = (leg?.status ?? "").lowercased().hasPrefix("cancel")
+            let flying = now >= dep && !cancelled
             let target = flying ? arr : dep
             let mins = max(0, Int((target - now) / 60000))
             // The ring drains: the time left of the last 24 hours before take-off, then of the flight itself.
             let span = flying ? max(1, arr - dep) : 24 * 3600 * 1000
-            let left = min(1, max(0, (target - now) / span))
+            let left = cancelled ? 0 : min(1, max(0, (target - now) / span))
+            let lead = boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name)
             // Amber from 15 minutes before boarding until take-off.
-            let boardAt = dep - Double(boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name)) * 60000
-            let soon = !flying && now >= boardAt - 15 * 60000
-            let gate = leg?.gates?.depGate
+            let boardAt = dep - Double(lead) * 60000
+            let soon = !flying && !cancelled && now >= boardAt - 15 * 60000
+            let text = line(leg: leg, flying: flying, cancelled: cancelled, lead: lead)
             Button(action: onOpen) {
                 HStack(spacing: 12) {
                     Image(systemName: "airplane").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 32, height: 32).background(Color.accentColor, in: .circle)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(seg.flight) · \(seg.dep) → \(seg.arr)").font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
-                        Text(line(flying: flying, gate: gate)).font(.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.85)
+                        Text(text).font(.caption).foregroundStyle(cancelled ? Theme.bad : Theme.ink2).lineLimit(1).minimumScaleFactor(0.85)
                     }
                     Spacer(minLength: 6)
                     ZStack {
@@ -372,7 +401,7 @@ struct DockFlightBar: View {
                             // fastest refresh rate for a movement too small to see.)
                             .animation(.easeOut(duration: 0.6), value: left)
                             .animation(.easeInOut(duration: 0.6), value: soon)
-                        Text(mins >= 60 ? "\(mins / 60)h" : "\(mins)m").font(.system(size: 11, weight: .bold)).monospacedDigit()
+                        Text(cancelled ? "—" : mins >= 60 ? "\(mins / 60)h" : "\(mins)m").font(.system(size: 11, weight: .bold)).monospacedDigit()
                             .foregroundStyle(soon ? Theme.warn : Color.primary)
                             .contentTransition(.numericText(countsDown: true))
                             .animation(.wpSpring, value: mins)
@@ -386,21 +415,30 @@ struct DockFlightBar: View {
                 .contentShape(.rect)
             }
             .buttonStyle(PressStyle(scale: 0.97))
-            .accessibilityLabel("Next flight \(seg.flight), \(line(flying: flying, gate: gate))")
+            .accessibilityLabel("Next flight \(seg.flight), \(text)")
         }
         .frame(maxWidth: 440)
         .padding(.horizontal, 12)
-        .task(id: seg) { if seg.inLiveWindow { leg = try? await FlightCache.shared.leg(seg.ref) } }
+        .task(id: seg) {
+            let k = await FlightCache.live(seg)
+            if k != live { live = k }
+        }
+        // A newer report for this flight (Home's rows look again every 5 minutes): follow it, no lookup here.
+        .onReceive(NotificationCenter.default.publisher(for: .wpFlightCached)) { n in
+            guard (n.object as? String) == "\(seg.flight)|\(seg.date)" else { return }
+            Task { if let k = await FlightCache.live(seg, lookup: false), k != live { live = k } }
+        }
     }
 
-    private func line(flying: Bool, gate: String?) -> String {
+    private func line(leg: Leg?, flying: Bool, cancelled: Bool, lead: Int) -> String {
+        if cancelled { return "Cancelled" }
         var parts: [String] = []
         if flying {
-            if let t = seg.arrTime { parts.append("Lands \(Clock.show(t))") } else { parts.append("In the air") }
-        } else if let t = seg.time, let b = boardsTime(t, boardingLead(leg?.aircraft?.name)) {
+            if let t = leg?.arrBest ?? seg.arrTime { parts.append("Lands \(Clock.show(t))") } else { parts.append("In the air") }
+        } else if let t = leg?.depBest ?? seg.time, let b = boardsTime(t, lead) {
             parts.append("Boards ~\(b)")
         }
-        if !flying, let gate, !gate.isEmpty { parts.append("Gate \(gate)") }
+        if !flying, let gate = leg?.gates?.depGate, !gate.isEmpty { parts.append("Gate \(gate)") }
         return parts.joined(separator: " · ")
     }
 }

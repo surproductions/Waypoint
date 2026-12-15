@@ -16,12 +16,38 @@ struct MainView: View {
     /// Tucked away while scrolling down (dockFollowsScroll in Screen.swift), back when scrolling up. Held, not
     /// watched, here: only DockLayer redraws when it changes.
     @State private var dock = DockModel()
+    /// The bar's flight's live landing time, from the flight cache (Dec 2026, round 4; no lookups of its own): a delayed
+    /// flight keeps its bar until it really lands (it went at the timetable's landing). Key: FlightRef.id.
+    @State private var liveEnd: [String: Double] = [:]
+    /// Bumped when the bar should come (24 h before departure) or go (landing), so it does even when nothing else
+    /// redraws the tabs.
+    @State private var barClock = 0
+
+    /// When the bar's flight lands: live when known, else the timetable's.
+    private var barEnd: Double? {
+        guard let s = app.nextSeg, let dep = s.depAbs else { return nil }
+        return liveEnd[s.ref.id] ?? s.arrAbs ?? dep
+    }
+
+    /// When the bar comes and goes.
+    private var barTimes: [Double]? {
+        guard let dep = app.nextSeg?.depAbs, let end = barEnd else { return nil }
+        return [dep - 24 * 3600 * 1000, end]
+    }
 
     /// The flight bar shows from 24 h before Home's next first-choice flight until it lands, on every tab but Home.
     private var barSeg: Segment? {
-        guard tabs.tab != .home, let s = app.nextSeg, let dep = s.depAbs else { return nil }
+        _ = barClock // read here, so a bump redraws the tabs' frame
+        guard tabs.tab != .home, let s = app.nextSeg, let dep = s.depAbs, let end = barEnd else { return nil }
         let now = Date().timeIntervalSince1970 * 1000
-        return dep - now < 24 * 3600 * 1000 && (s.arrAbs ?? dep) > now ? s : nil
+        return dep - now < 24 * 3600 * 1000 && end > now ? s : nil
+    }
+
+    /// Reads the bar's flight's landing time from the last report this session (only a change is written).
+    private func readLiveEnd() async {
+        var ends: [String: Double] = [:]
+        if let s = app.nextSeg, let a = await FlightCache.shared.peek(s.ref)?.arrAbs { ends[s.ref.id] = a }
+        if ends != liveEnd { liveEnd = ends }
     }
 
     var body: some View {
@@ -63,6 +89,23 @@ struct MainView: View {
             if let n = name[t] { Usage.track("tab:\(n)") }
         }
         .onAppear { UsageQueue.shared.opened() }
+        // The bar's flight's live landing time: read when the flight changes and whenever a report for it comes in
+        // (Home's rows, the bar's own first look). No lookups here.
+        .task(id: app.nextSeg) { await readLiveEnd() }
+        .onReceive(NotificationCenter.default.publisher(for: .wpFlightCached)) { n in
+            guard let s = app.nextSeg, (n.object as? String) == "\(s.flight)|\(s.date)" else { return }
+            Task { await readLiveEnd() }
+        }
+        // Brings the bar in 24 h before departure and takes it away at landing (one sleep to the next of the two).
+        .task(id: barTimes) {
+            while !Task.isCancelled, let t = barTimes {
+                let now = Date().timeIntervalSince1970 * 1000
+                guard let next = t.filter({ $0 > now }).min() else { return }
+                try? await Task.sleep(for: .milliseconds(Int(next - now) + 500))
+                guard !Task.isCancelled else { return }
+                barClock += 1
+            }
+        }
         .task {
             // First open after signing in: explain notifications, then iPhone asks (once).
             let asked = UserDefaults.standard.bool(forKey: Notifications.askedKey)
@@ -505,6 +548,10 @@ struct HomeView: View {
     @AppStorage(Notifications.askedKey) private var notifyAsked = false
     /// The welcome card: a flight on Home that landed within the hour.
     @State private var welcome: Welcome?
+    /// When first choices in their live window really land, from the flight cache (Dec 2026, round 4; no lookups of
+    /// its own): a delayed flight stays the next one, on the board, the dock's bar and the widget, until it lands,
+    /// like the website's nextFlightOf. Key: FlightRef.id.
+    @State private var liveEnds: [String: Double] = [:]
 
     /// The survey card: open, not answered, and "Later" was more than 3 days ago.
     private var showSurveyCard: Bool {
@@ -516,11 +563,24 @@ struct HomeView: View {
         return plans.filter { $0.lastDate >= cutoff }.sorted { $0.firstDate < $1.firstDate }
     }
 
+    /// When a first choice lands: its live landing time when Home has one, else the timetable's.
+    private func landsAt(_ s: Segment) -> Double? { liveEnds[s.ref.id] ?? s.arrAbs }
+
+    /// Reads the live landing times of first choices that were looked up this session (only changes are written).
+    /// Not only in the live window: a flight delayed past it keeps its last report's landing time.
+    private func readLiveEnds() async {
+        var ends: [String: Double] = [:]
+        for s in upcoming.compactMap({ $0.options.first }).flatMap(\.segments) {
+            if let a = await FlightCache.shared.peek(s.ref)?.arrAbs { ends[s.ref.id] = a }
+        }
+        if ends != liveEnds { liveEnds = ends }
+    }
+
     /// First choices still to land, soonest first (six at most): the next-flight widget's list.
     private var widgetSegments: [Segment] {
         let now = Date().timeIntervalSince1970 * 1000
         return Array(upcoming.compactMap { $0.options.first }.flatMap(\.segments)
-            .filter { s in s.depAbs.map { (s.arrAbs ?? $0 + 3 * 3_600_000) > now } ?? false }
+            .filter { s in s.depAbs.map { (landsAt(s) ?? $0 + 3 * 3_600_000) > now } ?? false }
             .sorted { ($0.depAbs ?? 0) < ($1.depAbs ?? 0) }
             .prefix(6))
     }
@@ -546,11 +606,11 @@ struct HomeView: View {
         NextFlights.save(list, is24: Clock.is24)
     }
 
-    /// The next flight among first choices (still to leave, or in the air), for the blue area.
+    /// The next flight among first choices (still to leave, or in the air), for the board.
     private var nextFlight: Segment? {
         let now = Date().timeIntervalSince1970 * 1000
         return upcoming.compactMap { $0.options.first }.flatMap(\.segments)
-            .filter { s in s.depAbs.map { (s.arrAbs ?? $0) > now } ?? false }
+            .filter { s in s.depAbs.map { (landsAt(s) ?? $0) > now } ?? false }
             .min { ($0.depAbs ?? 0) < ($1.depAbs ?? 0) }
     }
 
@@ -706,11 +766,15 @@ struct HomeView: View {
             .pullToRefresh { await refresh() }
             .task { await load() }
             .task { await commutes.load() }
-            // The welcome card after landing: checked when the trips change and once a minute while Home is open.
+            // The welcome card after landing: checked when the trips change and once a minute while Home is open. The
+            // board moves on to the following flight once the shown one lands, even if nothing else redraws Home.
             .task(id: plans) {
                 while !Task.isCancelled {
+                    await readLiveEnds()
                     let w = await Welcome.find(upcoming)
                     if w != welcome { withAnimation(.wpSpring) { welcome = w } }
+                    let n = nextFlight
+                    if app.nextSeg != n { app.nextSeg = n }
                     try? await Task.sleep(for: .seconds(60))
                 }
             }
@@ -760,6 +824,13 @@ struct HomeView: View {
             // from lookups Home already made, never a new one.
             .task(id: widgetKey) { await writeWidget() }
             .onReceive(NotificationCenter.default.publisher(for: .wpLiveRefreshed)) { _ in Task { await writeWidget() } }
+            // A live report came in (a delay, a gate): which flight is next, and the widget, follow it.
+            .onReceive(NotificationCenter.default.publisher(for: .wpFlightCached)) { _ in
+                Task {
+                    await readLiveEnds()
+                    await writeWidget()
+                }
+            }
             .sheet(item: $app.helpOpen) { start in HelpView(start: start) }
             .sheet(item: $app.betaSheet) { s in
                 switch s {
@@ -947,6 +1018,10 @@ private struct HomeHero: View {
     @State private var cities: [String: String] = [:]
     /// Gates by "flight|date" once the travel-day strip has the live flight (for VoiceOver's sentence).
     @State private var gates: [String: String] = [:]
+    /// The next flight's live report, from the 5-minute FlightCache Home's rows keep fresh (Dec 2026, round 4): a delay
+    /// moves the board's times, and it reads IN THE AIR only once the flight has really left. It went by the
+    /// timetable, so a delayed flight still at the gate read IN THE AIR (the website already used the live times).
+    @State private var live: KeyedLeg?
 
     static func greeting(_ name: String?) -> String {
         let h = Calendar.current.component(.hour, from: Date())
@@ -970,11 +1045,26 @@ private struct HomeHero: View {
             .padding(.top, 12)
             Group {
                 if let s = next {
-                    NavigationLink(value: s.ref) { board(s) }.buttonStyle(PressStyle(scale: 0.98))
-                        // VoiceOver reads the board as one sentence instead of its pieces one by one ("ATL", "11:35 PM"…).
-                        .accessibilityLabel(spoken(s))
-                        .accessibilityHint("Opens the flight")
-                        .task(id: "\(s.dep)>\(s.arr)") { await lookUp(s) }
+                    let leg = live?.of(s)
+                    NavigationLink(value: s.ref) {
+                        // Redrawn every 15 seconds, so it turns to IN THE AIR when the flight leaves, not whenever
+                        // something else happens to redraw Home.
+                        TimelineView(.periodic(from: .now, by: 15)) { ctx in board(s, leg: leg, now: ctx.date) }
+                    }
+                    .buttonStyle(PressStyle(scale: 0.98))
+                    // VoiceOver reads the board as one sentence instead of its pieces one by one ("ATL", "11:35 PM"…).
+                    .accessibilityLabel(spoken(s, leg: leg))
+                    .accessibilityHint("Opens the flight")
+                    .task(id: "\(s.dep)>\(s.arr)") { await lookUp(s) }
+                    .task(id: s) {
+                        let k = await FlightCache.live(s)
+                        if k != live { live = k }
+                    }
+                    // A newer report for this flight (Home's rows look again every 5 minutes): follow it, no lookup here.
+                    .onReceive(NotificationCenter.default.publisher(for: .wpFlightCached)) { n in
+                        guard (n.object as? String) == "\(s.flight)|\(s.date)" else { return }
+                        Task { if let k = await FlightCache.live(s, lookup: false), k != live { live = k } }
+                    }
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("YOUR TRIPS").font(.system(size: 11.5, weight: .semibold)).tracking(1.4).foregroundStyle(Theme.boardDim)
@@ -1018,33 +1108,32 @@ private struct HomeHero: View {
         }
     }
 
-    private func board(_ s: Segment) -> some View {
-        let now = Date()
-        let dep = s.depAbs.map { Date(timeIntervalSince1970: $0 / 1000) }
-        let arr = s.arrAbs.map { Date(timeIntervalSince1970: $0 / 1000) }
-        let flying = dep.map { $0 <= now } ?? false
+    private func board(_ s: Segment, leg: Leg?, now: Date) -> some View {
+        // Live times when there's a report (they include a delay, like the website's board), else the timetable's.
+        let dep = (leg?.depAbs ?? s.depAbs).map { Date(timeIntervalSince1970: $0 / 1000) }
+        let arr = (leg?.arrAbs ?? s.arrAbs).map { Date(timeIntervalSince1970: $0 / 1000) }
+        let cancelled = (leg?.status ?? "").lowercased().hasPrefix("cancel")
+        let flying = !cancelled && (dep.map { $0 <= now } ?? false)
+        let depTime = leg?.depBest ?? s.time
+        let arrTime = leg?.arrBest ?? s.arrTime
         // Travel day: from 12 hours before it leaves, the board adds boarding, gate, loads and the backup.
-        let soon = !flying && (dep.map { $0.timeIntervalSince(now) < 12 * 3600 } ?? false)
+        let soon = !flying && !cancelled && (dep.map { $0.timeIntervalSince(now) < 12 * 3600 } ?? false)
         let day = s.date == Day.today ? nil : Day.pretty(s.date)
-        // Boarding in the airport's own time: the timetable "HH:MM" minus the usual lead (like the website).
-        let boards: String? = s.time.flatMap { t -> String? in
-            let p = t.prefix(5).split(separator: ":").compactMap { Int($0) }
-            guard p.count == 2 else { return nil }
-            let m = ((p[0] * 60 + p[1] - boardingLead(nil)) % 1440 + 1440) % 1440
-            return Clock.show(String(format: "%02d:%02d", m / 60, m % 60))
-        }
-        let label = flying ? "IN THE AIR" : day.map { "NEXT DEPARTURE · \($0.uppercased())" } ?? "NEXT DEPARTURE"
+        // Boarding in the airport's own time: the departure "HH:MM" minus the usual lead for the plane (like the website).
+        let boards = depTime.flatMap { boardsTime($0, boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name)) }
+        let label = cancelled ? "CANCELLED" : flying ? "IN THE AIR" : day.map { "NEXT DEPARTURE · \($0.uppercased())" } ?? "NEXT DEPARTURE"
+        let dot: Color? = cancelled ? Color(red: 1, green: 0.49, blue: 0.4) : flying ? Color(red: 0.56, green: 0.69, blue: 1) : nil
         // The local time in the corner, like an airport's departures board: where it leaves, or once it's in the air,
         // where it lands. It gives way to the label when both don't fit (a far-off date on a small iPhone).
         let clockAt = flying ? s.arr : s.dep
         let clockZone = zones[clockAt]
         let clockOffset = flying ? s.arrivalOffset : s.departureOffset
-        let labelOnly = HStack(spacing: 0) { boardLabel(label, flying: flying); Spacer(minLength: 0) }
+        let labelOnly = HStack(spacing: 0) { boardLabel(label, dot: dot); Spacer(minLength: 0) }
         return VStack(alignment: .leading, spacing: 0) {
-            if clockZone != nil || clockOffset != nil {
+            if !cancelled, clockZone != nil || clockOffset != nil {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: 0) {
-                        boardLabel(label, flying: flying)
+                        boardLabel(label, dot: dot)
                         Spacer(minLength: 12)
                         BoardClock(code: clockAt, zone: clockZone, offset: clockOffset)
                     }
@@ -1056,7 +1145,7 @@ private struct HomeHero: View {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(s.dep).font(.system(size: 38, weight: .semibold)).monospacedDigit()
-                    FlapText(s.time.map { Clock.show($0) } ?? " ").font(.footnote).foregroundStyle(Theme.boardDim)
+                    FlapText(depTime.map { Clock.show($0) } ?? " ").font(.footnote).foregroundStyle(Theme.boardDim)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "airplane").font(.system(size: 16, weight: .semibold))
@@ -1068,7 +1157,7 @@ private struct HomeHero: View {
                         if let night = s.night {
                             Image(systemName: "moon.stars").font(.system(size: 10, weight: .semibold)).accessibilityLabel(night)
                         }
-                        FlapText(s.arrTime.map { Clock.show($0) } ?? " ")
+                        FlapText(arrTime.map { Clock.show($0) } ?? " ")
                         if s.plusDays > 0 { Text("+\(s.plusDays)").font(.caption2.weight(.bold)) }
                     }
                     .font(.footnote).foregroundStyle(Theme.boardDim)
@@ -1078,12 +1167,13 @@ private struct HomeHero: View {
             Rectangle().fill(Theme.boardLine).frame(height: 1)
             HStack(alignment: .top, spacing: 0) {
                 cell("FLIGHT", s.flight)
-                cell(flying ? "LANDS" : "BOARDS", flying ? (s.arrTime.map { Clock.show($0) } ?? "—") : (boards.map { "~\($0)" } ?? "—"))
+                cell(flying ? "LANDS" : "BOARDS", flying ? (arrTime.map { Clock.show($0) } ?? "—") : cancelled ? "—" : (boards.map { "~\($0)" } ?? "—"))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(flying ? "LANDS IN" : "DEPARTS").font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
                     Group {
-                        if flying, let a = arr, a > now { Text(a, style: .relative) }
-                        else if let d = dep, d > now { Text(d, style: .relative) }
+                        if cancelled { Text("—") }
+                        else if flying, let a = arr, a > now { Text(a, style: .relative) }
+                        else if !flying, let d = dep, d > now { Text(d, style: .relative) }
                         else { Text("—") }
                     }
                     .font(.system(size: 15, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
@@ -1112,43 +1202,59 @@ private struct HomeHero: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The board's label; in the air with a blue dot (the status that used to sit where the clock is now).
-    private func boardLabel(_ text: String, flying: Bool) -> some View {
+    /// The board's label; in the air with a blue dot, cancelled with a red one (the status that used to sit where the
+    /// clock is now).
+    private func boardLabel(_ text: String, dot: Color?) -> some View {
         HStack(spacing: 6) {
-            if flying { Circle().fill(Color(red: 0.56, green: 0.69, blue: 1)).frame(width: 7, height: 7) }
+            if let dot { Circle().fill(dot).frame(width: 7, height: 7) }
             Text(text).font(.system(size: 11.5, weight: .semibold)).tracking(1.4).foregroundStyle(Theme.boardDim)
                 .lineLimit(1)
         }
     }
 
     /// The board as one sentence for VoiceOver (Dec 2026, little touches phase 2): "Next departure today: Delta 1234,
-    /// Atlanta to Los Angeles, leaves 11:35 PM, boards about 10:55 PM, gate B14."
-    private func spoken(_ s: Segment) -> String {
-        let flying = s.depAbs.map { $0 <= Date().timeIntervalSince1970 * 1000 } ?? false
+    /// Atlanta to Los Angeles, leaves 11:35 PM, boards about 10:55 PM, gate B14, On time." Live times when Home has
+    /// them, like the board (the website's sentence is the same).
+    private func spoken(_ s: Segment, leg: Leg?) -> String {
+        let now = Date().timeIntervalSince1970 * 1000
+        let depAbs = leg?.depAbs ?? s.depAbs, arrAbs = leg?.arrAbs ?? s.arrAbs
+        let cancelled = (leg?.status ?? "").lowercased().hasPrefix("cancel")
+        let flying = !cancelled && (depAbs.map { $0 <= now } ?? false)
         let code = s.airlineCode
         let number = s.flight.hasPrefix(code) ? String(s.flight.dropFirst(code.count)) : s.flight
         let flight = AirlineNames.name(code).map { "\($0) \(number)" } ?? s.flight
         let from = cities[s.dep] ?? s.dep, to = cities[s.arr] ?? s.arr
+        let status = (leg?.status2 ?? FlightStatus.of(status: nil, depAbs: depAbs, arrAbs: arrAbs, depDelay: nil, arrDelay: nil, live: false)).label
         var parts: [String] = []
-        if flying {
+        if cancelled {
+            parts.append("Cancelled: \(flight), \(from) to \(to)")
+        } else if flying {
             parts.append("In the air: \(flight), \(from) to \(to)")
-            if let a = s.arrTime { parts.append("lands \(Clock.show(a))" + (s.plusDays > 0 ? " the next day" : "")) }
+            if let a = leg?.arrBest ?? s.arrTime { parts.append("lands \(Clock.show(a))" + (s.plusDays > 0 ? " the next day" : "")) }
+            // "25 minutes late", never "In the air" a second time.
+            var rest = status
+            if rest.hasPrefix("In the air") { rest = String(rest.dropFirst("In the air".count)) }
+            if rest.hasPrefix(" · ") { rest = String(rest.dropFirst(3)) }
+            if !rest.isEmpty { parts.append(Self.spokenStatus(rest)) }
         } else {
             let day = s.date == Day.today ? "today" : Day.pretty(s.date)
             parts.append("Next departure \(day): \(flight), \(from) to \(to)")
-            if let t = s.time { parts.append("leaves \(Clock.show(t))") }
-            if let t = s.time, let m = Self.minutes(t) {
-                let b = ((m - boardingLead(nil)) % 1440 + 1440) % 1440
-                parts.append("boards about \(Clock.show(String(format: "%02d:%02d", b / 60, b % 60)))")
-            }
+            let t = leg?.depBest ?? s.time
+            if let t { parts.append("leaves \(Clock.show(t))") }
+            if let t, let b = boardsTime(t, boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name)) { parts.append("boards about \(b)") }
             if let g = gates["\(s.flight)|\(s.date)"] { parts.append("gate \(g)") }
+            parts.append(Self.spokenStatus(status))
         }
         return parts.joined(separator: ", ") + "."
     }
 
-    private static func minutes(_ t: String) -> Int? {
-        let p = t.prefix(5).split(separator: ":").compactMap { Int($0) }
-        return p.count == 2 ? p[0] * 60 + p[1] : nil
+    /// "Delayed 25m" → "Delayed 25 minutes", "1h 5m late" → "1 hour 5 minutes late" (the website's spokenStatus).
+    static func spokenStatus(_ label: String) -> String {
+        label.replacingOccurrences(of: "(\\d+)h\\b", with: "$1 hours", options: .regularExpression)
+            .replacingOccurrences(of: "(\\d+)m\\b", with: "$1 minutes", options: .regularExpression)
+            .replacingOccurrences(of: "\\b1 hours", with: "1 hour", options: .regularExpression)
+            .replacingOccurrences(of: "\\b1 minutes", with: "1 minute", options: .regularExpression)
+            .replacingOccurrences(of: " · ", with: ", ")
     }
 
     /// Time zones (the clock) and city names (VoiceOver) of the board's two airports: only changes are written.

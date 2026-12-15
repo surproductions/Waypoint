@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.215';
+const APP_VERSION = '2026-10-03.216';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -10796,7 +10796,14 @@ function BoardTop({ label, clock, status }) {
 }
 // What VoiceOver reads for the board: one sentence ("Next departure today: Delta 1234, Atlanta to Los Angeles,
 // leaves 11:35 PM, boards about 10:55 PM, gate B14, on time"), like the app's board.
-const spokenStatus = label => String(label || '').replace(/(\d+)h\b/g, '$1 hours').replace(/(\d+)m\b/g, '$1 minutes').replace(/ · /g, ', ');
+// Signing out (or the session ending) takes the unread number off Waypoint's Home Screen icon: the badge effect
+// lives in App, which is gone by then, and the service worker can't read the bell without a session.
+function clearAppBadge() {
+  if (IN_APP || !('clearAppBadge' in navigator)) return;
+  try { Promise.resolve(navigator.clearAppBadge()).catch(() => {}); } catch {}
+}
+const spokenStatus = label => String(label || '').replace(/(\d+)h\b/g, (_, n) => `${n} hour${n === '1' ? '' : 's'}`)
+  .replace(/(\d+)m\b/g, (_, n) => `${n} minute${n === '1' ? '' : 's'}`).replace(/ · /g, ', ');
 function spokenFlight(s) {
   const code = s.airline || String(s.flight || '').slice(0, 2);
   const num = String(s.flight || '').startsWith(code) ? s.flight.slice(code.length) : s.flight;
@@ -10836,7 +10843,9 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
     const from = city(next.s.dep) || next.s.dep;
     const to = city(next.s.arr) || next.s.arr;
     const spoken = next.cancelled ? `Cancelled: ${spokenFlight(next.s)}, ${from} to ${to}`
-      : flying ? [`In the air: ${spokenFlight(next.s)}, ${from} to ${to}`, lands && `lands ${lands}${plus > 0 ? ' the next day' : ''}`, spokenStatus(st.label)].filter(Boolean).join(', ')
+      : flying ? [`In the air: ${spokenFlight(next.s)}, ${from} to ${to}`, lands && `lands ${lands}${plus > 0 ? ' the next day' : ''}`,
+        // "25 minutes late", never "In the air" a second time.
+        spokenStatus(String(st.label || '').replace(/^In the air(?: · )?/, ''))].filter(Boolean).join(', ')
         : [`Next departure ${next.s.date === todayISO() ? 'today' : fmtDay(next.s.date)}: ${spokenFlight(next.s)}, ${from} to ${to}`,
           next.time && `leaves ${tm(next.time)}`, boards && `boards about ${boards}`, live && live.gate && `gate ${live.gate}`, spokenStatus(st.label)].filter(Boolean).join(', ');
     board = (
@@ -12312,7 +12321,7 @@ function Root() {
     });
   useEffect(() => {
     check();
-    const out = () => setMe(m => (m.user ? { ...m, user: null, admin: false } : m));
+    const out = () => { clearAppBadge(); setMe(m => (m.user ? { ...m, user: null, admin: false } : m)); };
     window.addEventListener('wp-signed-out', out);
     return () => window.removeEventListener('wp-signed-out', out);
   }, []);
@@ -12321,6 +12330,7 @@ function Root() {
     try { localStorage.removeItem('wp.me'); } catch {}
     forgetGates();
     resetRouteSearch();
+    clearAppBadge();
     setMe(m => ({ ...m, user: null, admin: false }));
   };
   useEffect(() => { if (me.status !== 'loading') window.hideSplash?.(); }, [me.status]);

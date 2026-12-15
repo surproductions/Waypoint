@@ -157,6 +157,9 @@ enum LandedMoments {
 extension Notification.Name {
     /// Fresh live status was just fetched (pull to refresh, "Update every flight now"): cards re-read the 5-minute cache.
     static let wpLiveRefreshed = Notification.Name("wpLiveRefreshed")
+    /// A flight's live report just came in (FlightCache), object = "FLIGHT|DATE": Home's board, which flight is next and
+    /// the dock's flight bar follow a delay at once.
+    static let wpFlightCached = Notification.Name("wpFlightCached")
 }
 
 struct PullRefreshKey: EnvironmentKey { static let defaultValue: (() async -> Void)? = nil }

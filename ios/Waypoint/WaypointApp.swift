@@ -178,6 +178,8 @@ final class AppState: ObservableObject {
         NextFlights.clear()
         AppBadge.clear()
         UserDefaults.standard.removeObject(forKey: Welcome.hiddenKey)
+        // The last landing ("Get me home"): someone else signing in on this iPhone mustn't get the previous person's.
+        UserDefaults.standard.removeObject(forKey: "wp.lastLanded")
         phase = .signedOut
         tab = .home
     }

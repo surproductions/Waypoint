@@ -14,9 +14,12 @@ struct NowStrip: View {
     let backup: Segment?
     /// Live gates by "flight|date", handed up to the board for VoiceOver's sentence.
     @Binding var gates: [String: String]
-    @State private var leg: Leg?
+    /// The live report, kept with its flight: when the next flight changes, the last one's gate and countdown never
+    /// show for the new one (they did when the new one wasn't in its live window yet).
+    @State private var live: KeyedLeg?
     @State private var loads: String?
     private let amber = Color(red: 0.94, green: 0.69, blue: 0.35)
+    private var leg: Leg? { live?.of(seg) }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
@@ -37,6 +40,14 @@ struct NowStrip: View {
         }
         .task(id: seg) { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .wpLiveRefreshed)) { _ in Task { await load() } }
+        // A newer report for this flight came in (Home's rows look again every 5 minutes): follow it, no lookup here.
+        .onReceive(NotificationCenter.default.publisher(for: .wpFlightCached)) { n in
+            guard (n.object as? String) == "\(seg.flight)|\(seg.date)" else { return }
+            Task {
+                if let k = await FlightCache.live(seg, lookup: false), k != live { live = k }
+                publishGate()
+            }
+        }
     }
 
     private func line(_ icon: String, _ text: String, tint: Color) -> some View {
@@ -81,10 +92,16 @@ struct NowStrip: View {
         return "Leaving now"
     }
 
-    private func load() async {
-        if seg.inLiveWindow { leg = try? await FlightCache.shared.leg(seg.ref) }
+    /// The gate, handed up to the board for VoiceOver's sentence.
+    private func publishGate() {
         let key = "\(seg.flight)|\(seg.date)"
         if gates[key] != leg?.gates?.depGate { gates[key] = leg?.gates?.depGate }
+    }
+
+    private func load() async {
+        let k = await FlightCache.live(seg)
+        if k != live { live = k }
+        publishGate()
         if let r = await LoadsFeed.shared.request(flight: seg.flight, date: seg.date, dep: seg.dep), let a = r.answers.last {
             let seats = [a.first, a.comfort, a.main].compactMap { $0 }
             if !seats.isEmpty {

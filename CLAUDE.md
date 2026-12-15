@@ -842,7 +842,8 @@ iPhone (often saved to the Home Screen).
   the system TabView (tabBarMinimizeBehavior) and .glassEffect / .glass buttons.
 - The native screens use the website's Nov 2026 look: HeroScreen (Screen.swift) = blue gradient area
   (Theme.heroA/heroB) with the content on a rounded sheet; Home's HomeHero has the greeting, next flight
-  (first choices, timetable times) with a "Leaves in / Lands in" countdown and three round shortcuts (Add
+  (first choices; live times once Home has a report, see "Fourth debugging round") with a "Leaves in / Lands in"
+  countdown and three round shortcuts (Add
   flight → Flights tab, Find routes, Requests); Flights has a short blue title area. Cards get Theme.shadow in
   light mode; PressStyle (shrink on press) and riseIn (staggered entrance) give the motion. Home hides the
   system top bar: the profile circle (menu), greeting and bell are plain translucent circles on the blue
@@ -1075,8 +1076,10 @@ iPhone (often saved to the Home Screen).
   (TimelineView(.everyMinute), the zone from Airports.timeZone = GET /api/airport?codes=X → tz, kept in UserDefaults
   wp.tz; ViewThatFits drops it). The app's board lost its old "● Scheduled" text (a sky dot marks IN THE AIR).
   VoiceOver: the board is one sentence (website aria-label via spokenFlight/spokenStatus, "Delayed 25 minutes"; app
-  spoken(_:)): "Next departure today: Delta Air Lines 1234, Atlanta to Los Angeles, leaves 11:35 PM, boards about
-  10:55 PM, gate B14, On time."
+  spoken(_:leg:) + spokenStatus, same words): "Next departure today: Delta Air Lines 1234, Atlanta to Los Angeles,
+  leaves 11:35 PM, boards about 10:55 PM, gate B14, On time." In the air it says "In the air" once ("…, lands 7:05 AM
+  the next day, 25 minutes late"); cancelled: "Cancelled: Delta Air Lines 1234, Atlanta to Los Angeles"; "1 hour",
+  "1 minute".
   App icon: AppIcon-dark.png (the star on transparent) and AppIcon-tinted.png (white star on black, grayscale) in
   AppIcon.appiconset with luminosity appearances; AppIcon.png is still made by the workflow.
   Next flight widget (iPhone app; NextFlight.swift in Shared, NextFlightWidget.swift in WaypointWidgets): Home writes
@@ -1095,7 +1098,8 @@ iPhone (often saved to the Home Screen).
   badge-only push (priority 5) when the number changed; GET /api/inbox adds badge. App AppBadge (Notifications.swift):
   setBadgeCount from Home's once-a-minute bell check and after the bell closes, adopts the account's setting from
   /api/inbox and /api/prefs, 0 on sign-out. Website: an App effect sets navigator.setAppBadge (not IN_APP), and sw.js
-  sets it on each push from GET /api/inbox 1.5 s later.
+  sets it on each push from GET /api/inbox 1.5 s later; signing out and a session that ended (wp-signed-out) call
+  clearAppBadge() in Root (App, which owns the effect, is gone by then, and sw.js can't read the bell signed out).
 - Themes (Dec 2026, the user asked for "different themes for the app especially a more colorful version where there are
   colored icons like in the settings and tabs"; app + website, keep the colours in step): Classic (the premium neutral
   look, default), Colorful (Classic's pages; each Settings icon a white symbol on its own coloured tile like iPhone's
@@ -1257,6 +1261,28 @@ iPhone (often saved to the Home Screen).
   Website: Routes and Settings name no data services to people (the timetable, not AirLabs; the AeroDataBox line,
   the schedule check's reason and request counts are for the admin only); "Time corrected from the airline's
   schedule (was 7:25 AM)"; "Couldn't check N connecting airports, so some trips may be missing."
+- Fourth debugging round (Dec 2026, app): Home's board, the dock's flight bar and which flight is next follow the live
+  report, like the website's nextFlightOf (they went by the timetable: a delayed flight still at the gate read IN THE
+  AIR from its scheduled time, and dropped off the board, the bar and the widget at its scheduled landing while still
+  flying). Live depAbs/arrAbs include the delay; IN THE AIR once the live departure has passed; a cancelled one says
+  CANCELLED (red dot, no clock, no travel-day strip; the bar says "Cancelled"); the times shown and "Boards ~" come
+  from the live departure and the plane (boardingLead). The board redraws every 15 s (TimelineView) so it turns over
+  on time. HomeView.liveEnds (FlightRef.id → live arrAbs of first choices, peeked from FlightCache)
+  feeds nextFlight / widgetSegments (landsAt); the once-a-minute loop also moves app.nextSeg on once a flight lands.
+  On the other tabs MainView keeps the bar until the live landing too (liveEnd, peeked when app.nextSeg changes or a
+  report comes in) and a sleeping task (barTimes → barClock) brings the bar in 24 h before departure and takes it
+  away at landing, even when nothing else redraws the tabs. KeyedLeg + FlightCache.live(seg, lookup:)
+  (HomePremium.swift): a live report kept with the flight it belongs to, so the board, NowStrip and DockFlightBar
+  never show the previous flight's gate or countdown after the next flight changes (they did when the new one wasn't
+  in its live window yet). It looks up only in the live window; outside it (which ends 2 h after the timetable's
+  landing) it gives the session's last report, so a flight delayed longer than that stays "in the air" instead of
+  going back to the timetable. FlightCache shares a lookup already on its way
+  (pending tasks: Home's row, board, strip and bar all asked for the same flight at once) and posts .wpFlightCached
+  ("FLIGHT|DATE") when a report comes in: the board, strip, bar, liveEnds and the widget re-read the cache (no
+  lookups of their own; Home's rows still look every 5 minutes). Also: the "Got on" pass closed early no longer flips
+  and taps afterwards (the cancelled task stops); signing out also forgets wp.lastLanded (else someone else signing in
+  on that iPhone got the previous person's "Get me home"). Website: sign-out clears the icon number; the board's
+  sentence says "In the air" once.
 - Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
   inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or
   production); alerts.run calls updateActivities (la:all; liveActivityState in server.js from the cached

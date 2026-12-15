@@ -115,10 +115,13 @@ private struct ClearedPass: View {
             arrCity = await Airports.shared.get(seg.arr)?.city ?? ""
         }
         .task {
+            // Closed with a tap before it flipped: no flip, no haptic, nothing more (a cancelled sleep returns at once).
             if !still { try? await Task.sleep(for: .milliseconds(650)) }
+            guard !Task.isCancelled else { return }
             withAnimation(.wpSpring) { cleared = true }
             Haptic.success()
             try? await Task.sleep(for: .seconds(2.6))
+            guard !Task.isCancelled else { return }
             #if DEBUG
             if Demo.active { return } // the screenshot (-wpShot demo-cleared) keeps it open
             #endif

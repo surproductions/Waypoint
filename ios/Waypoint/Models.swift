@@ -450,13 +450,29 @@ actor Airports {
 actor FlightCache {
     static let shared = FlightCache()
     private var store: [String: (at: Date, reply: FlightReply)] = [:]
+    /// Lookups on their way. A second ask for the same flight waits for the first one instead of asking again: when
+    /// Home opens, the trip row, the board, the travel-day strip and the dock's flight bar all want the next flight.
+    private var pending: [String: Task<FlightReply, Error>] = [:]
 
     func reply(_ ref: FlightRef, fresh: Bool = false) async throws -> FlightReply {
         let k = "\(ref.flight)|\(ref.date)"
         if !fresh, let hit = store[k], Date().timeIntervalSince(hit.at) < 300 { return hit.reply }
-        let r: FlightReply = try await API.shared.get("api/flight", ["flight": ref.flight, "date": ref.date])
-        store[k] = (Date(), r)
-        return r
+        if let p = pending[k] { return try await p.value }
+        let t = Task { () async throws -> FlightReply in
+            try await API.shared.get("api/flight", ["flight": ref.flight, "date": ref.date])
+        }
+        pending[k] = t
+        do {
+            let r = try await t.value
+            store[k] = (Date(), r)
+            pending[k] = nil
+            // Home's board and the dock's flight bar re-read the cache (no lookup of their own).
+            Task { @MainActor in NotificationCenter.default.post(name: .wpFlightCached, object: k) }
+            return r
+        } catch {
+            pending[k] = nil
+            throw error
+        }
     }
 
     func leg(_ ref: FlightRef, fresh: Bool = false) async throws -> Leg? {
