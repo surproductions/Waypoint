@@ -83,7 +83,7 @@ private struct ClearedPass: View {
                     HStack(spacing: 8) {
                         Circle().fill(cleared ? IntroInk.ok : IntroInk.gold).frame(width: 8, height: 8)
                             .pulseRing(cleared ? 1 : 0, color: IntroInk.ok)
-                        FlapText(cleared ? "CLEARED" : "STANDBY", seam: true)
+                        FlapText(cleared ? "CLEARED" : "STANDBY")
                             .font(.system(size: 22, weight: .bold, design: .monospaced))
                             .foregroundStyle(cleared ? IntroInk.ok : IntroInk.gold)
                     }
@@ -261,7 +261,7 @@ private struct NextUpSheet: View {
     private func cell(_ k: String, _ v: String, was: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
-            FlapText(v, seam: true).font(.system(size: 18, weight: .semibold))
+            FlapText(v).font(.system(size: 18, weight: .semibold))
             GateWas(was: was, dim: Theme.boardDim)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -373,7 +373,7 @@ struct WelcomeCard: View {
     private func cell(_ k: String, _ v: String, sub: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
-            FlapText(v, seam: true).font(.system(size: 17, weight: .semibold))
+            FlapText(v).font(.system(size: 17, weight: .semibold))
             if let sub, !sub.isEmpty {
                 Text(sub).font(.caption).foregroundStyle(Theme.boardDim).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)

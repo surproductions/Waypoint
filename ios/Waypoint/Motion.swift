@@ -11,16 +11,10 @@ import UIKit
 /// becoming Plan A). The first time it shows it simply appears. Use it for short values only.
 struct FlapText: View {
     let text: String
-    /// Draw the split across the letters like a real flap (Dec 2026): on the black board's bigger letters only.
-    var seam = false
-    init(_ text: String, seam: Bool = false) { self.text = text; self.seam = seam }
+    init(_ text: String) { self.text = text }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if seam { letters.flapSeam(lower: 0.8) } else { letters }
-    }
-
-    private var letters: some View {
         HStack(spacing: 0) {
             ForEach(Array(text.enumerated()), id: \.offset) { i, ch in
                 ZStack {
@@ -44,6 +38,10 @@ struct FlapText: View {
 /// one, and the lower half a shade dimmer (on light letters over the black board, dimmer reads as darker). A mask, so it
 /// suits any background: the card or board behind shows through the gap. The middle of the line box is the middle of
 /// capitals and digits in the system font, so the gap crosses them where a real flap folds.
+/// Only on a tile with its own background (Home's A/B/C plan tiles), where the gap runs across the whole card. Never on
+/// bare words or numbers: across letters alone it reads as a strikethrough, as if the time or flight were crossed out
+/// (Dec 2026 screenshots: the board's FLIGHT / BOARDS cells and "CLEARED" looked struck through, right beside the
+/// really crossed-out "was B12").
 private struct FlapSeam: ViewModifier {
     let lower: Double
     @Environment(\.displayScale) private var scale

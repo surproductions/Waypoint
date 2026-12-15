@@ -1087,8 +1087,6 @@ private struct HomeHero: View {
                         else { Text("—") }
                     }
                     .font(.system(size: 15, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-                    // The same flap seam as the two cells beside it.
-                    .flapSeam(lower: 0.8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -1108,8 +1106,8 @@ private struct HomeHero: View {
     private func cell(_ k: String, _ v: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
-            // Split-flap: a new value riffles in letter by letter, like the departures board, with the flap's seam.
-            FlapText(v, seam: true).font(.system(size: 15, weight: .semibold))
+            // Split-flap: a new value riffles in letter by letter, like the departures board.
+            FlapText(v).font(.system(size: 15, weight: .semibold))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

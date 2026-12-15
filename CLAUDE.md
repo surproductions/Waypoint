@@ -1032,9 +1032,12 @@ iPhone (often saved to the Home Screen).
   "10:15 AM" can't wrap between the number and AM; prefs.clockText (notifications) does the same; Clock.short strips
   either space. Steady digits: countdowns and live times use monospaced digits (app .monospacedDigit(); website
   tabular-nums on .plan-next, .pk-cells, .nd-card, .dock-ring, .fl-hero), so a ticking "Leaves in 42m" never nudges
-  what follows. Flip tiles with a seam: FlapText(seam: true) / .flapSeam() (Motion.swift) draw a hairline across the
-  middle like a split-flap tile (board cells, gate pills); Home's A/B/C option tiles are two-tone halves (Theme.tileATop
-  …). Haptics (Touches.swift, Core Haptics with a plain fallback): Haptic.touchdown() when a flight on Home lands (main
+  what follows. Flip tiles with a seam: .flapSeam() (Motion.swift) draws a hairline across the middle of Home's A/B/C
+  option tiles, which are two-tone halves (Theme.tileATop …), like a split-flap card. Only on a tile with its own
+  background, never on bare words or numbers: across letters alone it reads as a strikethrough (Dec 2026 screenshots:
+  the board's FLIGHT / BOARDS cells and "CLEARED" looked crossed out beside the really crossed-out "was B12"), so
+  FlapText has no seam; its letters still turn over when they change.
+  Haptics (Touches.swift, Core Haptics with a plain fallback): Haptic.touchdown() when a flight on Home lands (main
   wheels, then nose wheel), Haptic.flaps() = three quick ticks when a shown gate changes (.gateTick(gate), 2 s apart at
   most). Got on / Didn't get on (OptionMenu, Moments.swift): Got on → HomeMoments.cleared → ClearedPass (a dark boarding
   pass flips STANDBY → CLEARED, closes itself after 2.6 s or on a tap); Didn't get on → NextUpSheet (the next option

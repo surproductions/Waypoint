@@ -156,7 +156,7 @@ struct FlightPeekSheet: View {
     private func cell(_ k: String, _ v: String, was: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(dim)
-            FlapText(v, seam: true).font(.system(size: 19, weight: .semibold))
+            FlapText(v).font(.system(size: 19, weight: .semibold))
             GateWas(was: was, dim: dim)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
