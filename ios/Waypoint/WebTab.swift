@@ -75,32 +75,42 @@ private struct WebPage: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> WKWebView {
+        let web = Self.make(context.coordinator, page: page, query: query, pullReloads: pullReloads)
+        context.coordinator.load(page: page)
+        context.coordinator.lastReload = reload
+        return web
+    }
+
+    /// A web view set up for Waypoint's own pages, with nothing loaded yet (Ask Waypoint keeps one: AskWeb).
+    @MainActor static func make(_ c: Coordinator, page: String, query: [String: String], pullReloads: Bool) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .default()
         cfg.applicationNameForUserAgent = "WaypointApp/1.0 Mobile/15E148 Safari/604.1"
         cfg.allowsInlineMediaPlayback = true
-        cfg.userContentController.add(WeakHandler(context.coordinator), name: "wp")
+        cfg.userContentController.add(WeakHandler(c), name: "wp")
         // Settings chosen in the app's own Settings reach the website pages too: before each page loads,
         // copy them into the site's saved settings (waypoint.settings.v1).
-        cfg.userContentController.addUserScript(WKUserScript(source: Self.settingsScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        cfg.userContentController.addUserScript(settings())
         let web = WKWebView(frame: .zero, configuration: cfg)
         web.isOpaque = false
         // The page colour of the chosen theme, so nothing flashes a different colour while the page loads.
         web.backgroundColor = Look.current.palette.pageUI
         web.scrollView.backgroundColor = Look.current.palette.pageUI
-        web.navigationDelegate = context.coordinator
-        web.uiDelegate = context.coordinator
+        web.navigationDelegate = c
+        web.uiDelegate = c
         if pullReloads {
             let refresh = UIRefreshControl()
-            refresh.addTarget(context.coordinator, action: #selector(Coordinator.pulled(_:)), for: .valueChanged)
+            refresh.addTarget(c, action: #selector(Coordinator.pulled(_:)), for: .valueChanged)
             web.scrollView.refreshControl = refresh
         }
-        context.coordinator.web = web
-        context.coordinator.page = page
-        context.coordinator.query = query
-        context.coordinator.load(page: page)
-        context.coordinator.lastReload = reload
+        c.web = web
+        c.page = page
+        c.query = query
         return web
+    }
+
+    @MainActor static func settings() -> WKUserScript {
+        WKUserScript(source: settingsScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
 
     static func settingsScript() -> String {
@@ -128,6 +138,11 @@ private struct WebPage: UIViewRepresentable {
         var lastReload = 0
         var page = ""
         var query: [String: String] = [:]
+        /// Ask Waypoint's page: ready to show, loaded, couldn't load, or closed by iOS to save memory (AskWeb).
+        var onReady: (() -> Void)?
+        var onLoaded: (() -> Void)?
+        var onFail: (() -> Void)?
+        var onGone: (() -> Void)?
         private var themeObserver: NSObjectProtocol?
         private var lookObserver: NSObjectProtocol?
         private var clockObserver: NSObjectProtocol?
@@ -172,6 +187,7 @@ private struct WebPage: UIViewRepresentable {
                 NotificationCenter.default.post(name: .wpCloseAsk, object: nil, userInfo: ["open": body["open"] as? String ?? ""])
                 return
             }
+            if body["askReady"] as? Bool == true { onReady?(); return }
             if let t = body["theme"] as? String, ["system", "light", "dark"].contains(t) {
                 UserDefaults.standard.set(t, forKey: "wp.theme")
             }
@@ -198,11 +214,28 @@ private struct WebPage: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             webView.scrollView.refreshControl?.endRefreshing()
+            onLoaded?()
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             webView.scrollView.refreshControl?.endRefreshing()
+            failed(error)
         }
+
+        /// No connection: the page never started.
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            webView.scrollView.refreshControl?.endRefreshing()
+            failed(error)
+        }
+
+        /// A load replaced by a newer one (cancelled) isn't a failure.
+        private func failed(_ error: Error) {
+            let e = error as NSError
+            if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
+            onFail?()
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { onGone?() }
 
         // Other sites (the employee travel site, Google Flights, Booking.com...) open in Safari.
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -254,5 +287,168 @@ private struct WebPage: UIViewRepresentable {
             guard let top else { fallback(); return }
             top.present(alert, animated: true)
         }
+    }
+}
+
+// MARK: - Ask Waypoint
+
+/// Ask Waypoint's web page, kept for the session (Dec 2026, the user's recording: every opening rose empty, then showed
+/// Waypoint's loading star, then the chat). Opened again, the chat is there at once, with what was said. Loaded afresh
+/// after half an hour, for another account, or when a setting the page uses has changed. Nothing is loaded before the
+/// first tap, so nobody's flight lookups are spent on a chat they don't open.
+@MainActor
+final class AskWeb: ObservableObject {
+    static let shared = AskWeb()
+    /// The chat has drawn itself: the cover (AskChat) can go.
+    @Published private(set) var ready = false
+    @Published private(set) var failed = false
+    private(set) var web: WKWebView?
+    private var coordinator: WebPage.Coordinator?
+    private var key: String?
+    private var loadedAt = Date.distantPast
+    /// Counts loads, so an old one's late news is ignored.
+    private var run = 0
+
+    /// Makes the web view, with nothing in it (iPhone needs a moment for the first one).
+    func warmUp() {
+        guard web == nil else { return }
+        let c = WebPage.Coordinator()
+        c.onReady = { [weak self] in self?.show() }
+        c.onLoaded = { [weak self] in
+            guard let self else { return }
+            // A page that never says it's ready (signed out, an error page): show it as it is.
+            let mine = self.run
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                if let self, self.run == mine { self.show() }
+            }
+        }
+        c.onFail = { [weak self] in
+            guard let self, !self.ready else { return }
+            self.failed = true
+            self.key = nil
+        }
+        c.onGone = { [weak self] in
+            guard let self else { return }
+            if self.web?.window != nil { self.load() } else { self.forget() }
+        }
+        coordinator = c
+        web = WebPage.make(c, page: "plan", query: ["ask": "1"], pullReloads: false)
+    }
+
+    /// Before the sheet opens: the page as it was, or a fresh load.
+    func prepare(reload: Int) {
+        warmUp()
+        let want = "\(reload)|\(WebPage.settingsScript())"
+        if key == want, !failed, Date().timeIntervalSince(loadedAt) < 30 * 60 { return }
+        key = want
+        load()
+    }
+
+    func load() {
+        guard let web, let coordinator else { return }
+        run += 1
+        loadedAt = Date()
+        ready = false
+        failed = false
+        web.configuration.userContentController.removeAllUserScripts()
+        web.configuration.userContentController.addUserScript(WebPage.settings())
+        #if DEBUG
+        if Demo.active { web.loadHTMLString(Demo.askPage, baseURL: nil); return }
+        #endif
+        coordinator.load(page: "plan")
+    }
+
+    /// Signed out, or iOS closed the page to save memory: the next opening starts over.
+    func forget() {
+        run += 1
+        web = nil
+        coordinator = nil
+        key = nil
+        ready = false
+        failed = false
+    }
+
+    private func show() { if !ready { ready = true } }
+}
+
+/// Ask Waypoint's sheet: the website's chat, under a drawing of its first screen until it's ready.
+struct AskChat: View {
+    let onClose: () -> Void
+    @ObservedObject private var page = AskWeb.shared
+    @State private var slow = false
+
+    var body: some View {
+        ZStack {
+            AskPage().ignoresSafeArea(edges: .bottom)
+            if !page.ready { cover.transition(.opacity) }
+        }
+        .animation(.easeOut(duration: 0.22), value: page.ready)
+        .task(id: page.ready) {
+            slow = false
+            guard !page.ready else { return }
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled { withAnimation(.wpQuick) { slow = true } }
+        }
+    }
+
+    /// The chat's own first screen in outline: its title, where the messages go, the box at the bottom. The words sit
+    /// where the website draws them (.assist-head), so the chat takes over without a jump.
+    private var cover: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Ask Waypoint").font(.system(size: 20, weight: .bold))
+                    Text("Answers from Waypoint's flight data and shared loads").font(.system(size: 13)).foregroundStyle(Theme.ink2)
+                }
+                Spacer(minLength: 0)
+                Button(action: onClose) { CloseCircle() }.buttonStyle(PressStyle(scale: 0.9)).accessibilityLabel("Close")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            Rectangle().fill(Theme.line).frame(height: 1)
+            if page.failed {
+                VStack(spacing: 14) {
+                    Text("Couldn't open Ask Waypoint").font(.headline)
+                    Text("Check your connection and try again.").font(.subheadline).foregroundStyle(Theme.ink2)
+                    Button("Try again") { page.load() }.buttonStyle(.wpProminent)
+                }
+                .multilineTextAlignment(.center).padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.sunken).frame(width: 290, height: 84)
+                    ForEach([270, 230, 150], id: \.self) { w in
+                        Capsule().fill(Theme.sunken).frame(width: CGFloat(w), height: 36)
+                    }
+                    if slow {
+                        Text("Taking longer than usual…").font(.subheadline).foregroundStyle(Theme.ink2).padding(.top, 8)
+                    }
+                    Spacer(minLength: 0)
+                    Capsule().fill(Theme.sunken).frame(height: 46)
+                }
+                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(slow ? "Taking longer than usual" : "Opening")
+            }
+        }
+        .background(Theme.background.ignoresSafeArea())
+    }
+}
+
+/// The kept web view, in a frame of its own: each opening of the sheet puts it in the new sheet.
+private struct AskPage: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let box = UIView()
+        put(in: box)
+        return box
+    }
+    func updateUIView(_ box: UIView, context: Context) { if box.subviews.isEmpty { put(in: box) } }
+
+    private func put(in box: UIView) {
+        guard let web = AskWeb.shared.web else { return }
+        web.frame = box.bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        box.addSubview(web)
     }
 }

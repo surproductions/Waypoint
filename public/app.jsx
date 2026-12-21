@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.217';
+const APP_VERSION = '2026-10-03.218';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -10251,6 +10251,12 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const listRef = React.useRef(null);
+  // In the iPhone app's sheet: the chat is drawn, so the app lifts its outline off it (AskChat in WebTab.swift).
+  useEffect(() => {
+    if (!ASK_SHEET) return;
+    const t = setTimeout(() => { try { window.webkit?.messageHandlers?.wp?.postMessage({ askReady: true }); } catch {} }, 60);
+    return () => clearTimeout(t);
+  }, []);
   const ctx = React.useRef(chat.ctx || {});
   useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' }); }, [chat.msgs.length, busy]);
   const say = (msg) => setChat(c => ({ ...c, msgs: [...c.msgs, msg], ctx: { ...ctx.current } }));

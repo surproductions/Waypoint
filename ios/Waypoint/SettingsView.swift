@@ -482,6 +482,10 @@ struct ProfileSheet: View {
     let onSignOut: () -> Void
     /// Set when shown as the drop-down menu (not a sheet).
     var onClose: (() -> Void)? = nil
+    /// Told where the profile picture goes, when it travels there from Home's header (ProfileDrop draws it).
+    var placeAvatar: ((CGRect) -> Void)? = nil
+    /// The menu's own coordinates (its top left is the screen's).
+    static let space = "wp.profilemenu"
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
     @AppStorage("wp.theme") private var theme = "system"
@@ -502,6 +506,8 @@ struct ProfileSheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 12) {
                     Avatar(user: app.user, size: 52)
+                        .opacity(placeAvatar == nil ? 1 : 0)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { placeAvatar?($0) }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(app.user?.name ?? "").font(.headline)
                         Text(app.user?.id == "admin" ? "Admin" : app.user?.email ?? "").font(.subheadline).foregroundStyle(.secondary)
@@ -546,10 +552,12 @@ struct ProfileSheet: View {
             }
     }
 
-    /// Close this sheet first, then open the next one (two sheets can't open at the same moment).
+    /// Close this first, then open the next one: as a sheet it has to be gone (two can't open at the same moment); the
+    /// drop-down isn't one, so the next page rises while it rolls up.
     private func later(_ open: @escaping () -> Void) {
+        let wait = onClose == nil ? 600 : 180
         if let onClose { onClose() } else { dismiss() }
-        Task { try? await Task.sleep(for: .milliseconds(600)); open() }
+        Task { try? await Task.sleep(for: .milliseconds(wait)); open() }
     }
 }
 

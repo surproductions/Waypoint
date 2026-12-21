@@ -15,6 +15,7 @@ import SwiftUI
 ///   demo-settings  Settings, its list of rows at the top
 ///   demo-themes    Settings → Appearance: the theme picker
 ///   demo-profile   The profile menu dropped down over Home
+///   demo-motion    For the video: the profile menu, Ask Waypoint and the bell open and close, then the tabs
 /// A theme's name and then "dark" may follow any of them: demo-home-colorful, demo-settings-midnight-dark.
 enum Demo {
     /// The screen asked for, without the theme and dark-mode words.
@@ -34,6 +35,15 @@ enum Demo {
     static var dark: Bool { raw?.hasSuffix("-dark") ?? false }
     /// Opens the profile menu over Home, and scrolls Settings to the theme picker.
     static let openProfile = Notification.Name("wpDemoProfile")
+    /// demo-motion: what to open or close ("profile", "profile-close", "ask", "bell"…).
+    static let motion = Notification.Name("wpDemoMotion")
+    /// Stands in for the website's chat (nothing is loaded in the demo), ready after a moment like the real one.
+    static let askPage = """
+        <meta name=viewport content="width=device-width"><body style="font:16px -apple-system;margin:0;padding:12px 16px;color-scheme:light dark">
+        <b style="font-size:20px">Ask Waypoint</b><br><span style="font-size:13px">Answers from Waypoint's flight data and shared loads</span>
+        <p style="margin-top:32px">Hi! I can find flights on a route, check a flight's status, look up shared loads, or explain how to use Waypoint.</p>
+        <script>setTimeout(function(){webkit.messageHandlers.wp.postMessage({askReady:true})},700)</script>
+        """
     static let openThemes = Notification.Name("wpDemoThemes")
 
     static let user = User(id: "demo", email: "sam@example.com", name: "Sam")
@@ -236,6 +246,21 @@ enum Demo {
                 NotificationCenter.default.post(name: openThemes, object: nil)
             case "demo-profile":
                 NotificationCenter.default.post(name: openProfile, object: nil)
+            case "demo-motion":
+                let say = { (what: String) in NotificationCenter.default.post(name: motion, object: what) }
+                for what in ["profile", "profile-close", "ask", "ask-close", "ask", "ask-close", "bell", "bell-close"] {
+                    say(what)
+                    try? await Task.sleep(for: .seconds(1.5))
+                }
+                // Caught halfway: closed while still opening.
+                say("profile")
+                try? await Task.sleep(for: .milliseconds(160))
+                say("profile-close")
+                try? await Task.sleep(for: .seconds(1))
+                for t in [AppTab.routes, .requests, .home, .routes, .flights, .home] {
+                    app.tab = t
+                    try? await Task.sleep(for: .seconds(1.2))
+                }
             case "demo-cleared":
                 if let s: Segment = decode(segment(atlLax[0])) { HomeMoments.shared.cleared = s }
             case "demo-missed":

@@ -108,15 +108,20 @@ jobs:
           # but a script's background jobs ignore Ctrl-C, so perl puts it back before starting simctl itself (not
           # through xcrun, so the signal reaches it). If it still hasn't stopped after 20 s, it's killed.
           SIMCTL=$(xcrun -f simctl)
-          perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$SIMCTL" io "$UDID" recordVideo --codec h264 --force "shots/$DEVICE-tour.mp4" &
-          REC=$!
-          sleep 2
-          xcrun simctl launch --terminate-running-process "$UDID" app.waypoint.standby -wpShot auto
-          sleep 34
-          kill -INT $REC || true
-          for i in $(seq 1 20); do kill -0 $REC 2>/dev/null || break; sleep 1; done
-          if kill -0 $REC 2>/dev/null; then echo "The recording didn't stop; ending it"; kill -KILL $REC || true; fi
-          wait $REC || true
+          film() { # name -wpShot-value seconds
+            perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$SIMCTL" io "$UDID" recordVideo --codec h264 --force "shots/$DEVICE-$1.mp4" &
+            local REC=$!
+            sleep 2
+            xcrun simctl launch --terminate-running-process "$UDID" app.waypoint.standby -wpShot "$2"
+            sleep "$3"
+            kill -INT $REC || true
+            for i in $(seq 1 20); do kill -0 $REC 2>/dev/null || break; sleep 1; done
+            if kill -0 $REC 2>/dev/null; then echo "The recording didn't stop; ending it"; kill -KILL $REC || true; fi
+            wait $REC || true
+          }
+          film tour auto 34
+          # The menus at the top opening and closing, and the tabs switching (Demo.swift, Fluid.swift).
+          film motion demo-motion 32
           xcrun simctl shutdown "$UDID" || true
           # A small iPhone too (iPhone SE size), if this Mac can make one.
           SMALL=$(xcrun simctl create "Small iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$RUNTIME" 2>/dev/null || true)

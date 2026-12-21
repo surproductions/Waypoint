@@ -1,0 +1,249 @@
+import SwiftUI
+import UIKit
+
+// Fluid moves (Dec 2026, the user's recording: the menus at the top and the tab switches felt abrupt). Three ideas from
+// well-made apps: a menu grows out of the button that opened it and goes back into it (Apple's "Designing Fluid
+// Interfaces", iOS 26's own sheets), a tab switch moves a little toward the tab you tapped (the Family wallet), and
+// the old page fades out before the new one fades in, so two pages of words never lie on top of each other (Google's
+// "fade through"). All of them are quick, and can be stopped or turned back halfway.
+
+// MARK: - Tab switches
+
+/// The page change behind a tap on the dock: a picture of the page you leave fades out while drifting away, and the new
+/// page comes in from the side of the tab you tapped.
+///
+/// Core Animation only, never SwiftUI: SwiftUI's animations stand still while a new page is being built (the dock's
+/// earlier stutter). The picture covers the page until the new one is really on screen, then both moves run on
+/// iPhone's render server. The new page's own frame, opacity and transform are never changed (the animations are
+/// added on top and remove themselves), so nothing can be left halfway.
+@MainActor
+enum PageSlide {
+    /// The tab view's controller (TabBarHider hands it over).
+    static weak var tabs: UITabBarController?
+    private static weak var cover: UIView?
+    /// Counts switches, so only the latest one runs on.
+    private static var run = 0
+
+    /// Called just before the tab changes, while the old page is still on screen (TabState).
+    static func leaving(_ from: AppTab, for to: AppTab) {
+        run += 1
+        cover?.removeFromSuperview()
+        guard from != to, let c = tabs, let old = c.selectedViewController, let page = old.viewIfLoaded,
+              let window = c.view.window, UIApplication.shared.applicationState == .active,
+              // Under a sheet nobody sees the switch.
+              window.rootViewController?.presentedViewController == nil,
+              let picture = page.snapshotView(afterScreenUpdates: false) else { return }
+        // What shows between the two pages: the theme's page colour.
+        c.view.backgroundColor = Look.current.palette.pageUI
+        picture.frame = page.convert(page.bounds, to: c.view)
+        picture.isUserInteractionEnabled = false
+        picture.accessibilityElementsHidden = true
+        c.view.addSubview(picture)
+        cover = picture
+        let order = DockView.items.map(\.tab)
+        let forward = (order.firstIndex(of: to) ?? 0) > (order.firstIndex(of: from) ?? 0)
+        wait(run, c, old, picture, forward ? 1 : -1, tries: 60)
+    }
+
+    /// Until the new page is on screen (a page opened for the first time takes a few frames to build).
+    private static func wait(_ mine: Int, _ c: UITabBarController, _ old: UIViewController, _ picture: UIView,
+                             _ side: CGFloat, tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) {
+            guard mine == run else { return picture.removeFromSuperview() }
+            if let new = c.selectedViewController, new !== old, let page = new.viewIfLoaded, page.window != nil {
+                play(page, picture, side)
+            } else if tries > 0 {
+                wait(mine, c, old, picture, side, tries: tries - 1)
+            } else {
+                picture.removeFromSuperview()
+            }
+        }
+    }
+
+    private static func play(_ page: UIView, _ picture: UIView, _ side: CGFloat) {
+        let still = UIAccessibility.isReduceMotionEnabled
+        let far: CGFloat = still ? 0 : 40 * side
+        let now = CACurrentMediaTime()
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { picture.removeFromSuperview() }
+
+        // The old page: out first, drifting away from the tab you tapped.
+        picture.layer.opacity = 0
+        picture.layer.add(fade(1, 0, 0.13), forKey: "wp.out")
+        if !still {
+            let drift = CABasicAnimation(keyPath: "transform.translation.x")
+            drift.fromValue = 0
+            drift.toValue = -far * 0.5
+            drift.duration = 0.18
+            drift.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            smooth(drift)
+            picture.layer.add(drift, forKey: "wp.drift")
+        }
+        CATransaction.commit()
+
+        // The new page: in right behind it, gliding to its place (a spring without a bounce).
+        let into = fade(0, 1, 0.2)
+        into.beginTime = page.layer.convertTime(now, from: nil) + 0.035
+        into.fillMode = .backwards
+        page.layer.add(into, forKey: "wp.in")
+        if !still {
+            let glide = CASpringAnimation(perceptualDuration: 0.36, bounce: 0)
+            glide.keyPath = "transform.translation.x"
+            glide.fromValue = far
+            glide.toValue = 0
+            glide.duration = glide.settlingDuration
+            smooth(glide)
+            page.layer.add(glide, forKey: "wp.glide")
+        }
+    }
+
+    private static func fade(_ from: Float, _ to: Float, _ seconds: Double) -> CABasicAnimation {
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = from
+        a.toValue = to
+        a.duration = seconds
+        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        smooth(a)
+        return a
+    }
+
+    /// As fast as the screen goes (120 Hz).
+    private static func smooth(_ a: CAAnimation) {
+        a.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+    }
+}
+
+// MARK: - The profile menu
+
+/// Where Home's profile picture sits on the screen. A plain box, not @State: it changes with every scroll step and
+/// nothing on Home shows it.
+final class AvatarSpot { var rect: CGRect = .zero }
+
+/// The profile menu: a solid panel that unrolls from the top of the screen while the profile picture travels from the
+/// header to its place in the menu, growing on the way; closing plays it back. It can be caught at any moment: drag it
+/// up and it follows the finger, let go and it carries on at that speed.
+///
+/// The menu is always built (from a moment after Home opens) and only moved. As a view inserted by a transition it was
+/// see-through on the way (its words lay over Home's) and the switches' white segments ran behind their labels.
+struct ProfileDrop<Menu: View>: View {
+    @Binding var open: Bool
+    let user: User?
+    let start: AvatarSpot
+    /// The menu, given a way to say where its own profile picture goes.
+    @ViewBuilder let menu: (@escaping (CGRect) -> Void) -> Menu
+
+    /// How far the panel is open: 0 closed, 1 open (a finger can take it anywhere between).
+    @State private var p: CGFloat = 0
+    @State private var height: CGFloat = 0
+    @State private var spot: CGRect = .zero
+    @GestureState private var dragging = false
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        DropCurtain(p: p, height: height, from: start.rect == .zero ? spot : start.rect, to: spot, still: still,
+                    user: user, tapOutside: { open = false },
+                    menu: menu { if $0 != spot { spot = $0 } }
+                        .coordinateSpace(.named(ProfileSheet.space))
+                        .frame(maxWidth: .infinity)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 })
+            .simultaneousGesture(drag)
+            .allowsHitTesting(open)
+            .accessibilityHidden(!open)
+            .accessibilityAddTraits(open ? .isModal : [])
+            .accessibilityAction(.escape) { open = false }
+            .onChange(of: open, initial: true) { _, o in move(o) }
+            // The system took the finger away (a call, a notification pulled down): carry on opening.
+            .onChange(of: dragging) { _, d in if !d, open, p != 1 { move(true) } }
+    }
+
+    private func move(_ o: Bool) {
+        let a: Animation = still ? .easeOut(duration: 0.2)
+            : o ? .spring(response: 0.42, dampingFraction: 0.88) : .spring(response: 0.34, dampingFraction: 1)
+        withAnimation(a) { p = o ? 1 : 0 }
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 10)
+            .updating($dragging) { _, d, _ in d = true }
+            .onChanged { v in
+                guard open, height > 0 else { return }
+                let y = v.translation.height
+                // Up: with the finger. Down: it gives a little, like the end of a page.
+                var t = Transaction()
+                t.tracksVelocity = true
+                withTransaction(t) { p = 1 + (y < 0 ? y : 40 * (1 - 1 / (y / 120 + 1))) / height }
+            }
+            .onEnded { v in
+                guard open else { return }
+                if v.predictedEndTranslation.height < -height * 0.3 { open = false } else { move(true) }
+            }
+    }
+}
+
+/// One frame of the profile menu, `p` of the way open.
+private struct DropCurtain<Menu: View>: View, Animatable {
+    var p: CGFloat
+    let height: CGFloat
+    /// The profile picture in Home's header, and its place in the open menu (both from the screen's top left).
+    let from: CGRect
+    let to: CGRect
+    /// Reduce Motion: the panel fades in where it belongs.
+    let still: Bool
+    let user: User?
+    let tapOutside: () -> Void
+    let menu: Menu
+
+    var animatableData: CGFloat {
+        get { p }
+        set { p = newValue }
+    }
+
+    var body: some View {
+        let on = min(max(p, 0), 1)
+        let shown = still ? height : max(0, height * p)
+        let shape = UnevenRoundedRectangle(bottomLeadingRadius: 32, bottomTrailingRadius: 32, style: .continuous)
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.4 * on)
+                .contentShape(.rect)
+                .onTapGesture(perform: tapOutside)
+            shape.fill(Theme.background)
+                .frame(height: shown)
+                .shadow(color: .black.opacity(0.3 * on), radius: 24, y: 12)
+            // The rows settle from a little higher and come up once there is a panel to stand on.
+            menu
+                .offset(y: still ? 0 : -44 * (1 - on))
+                .opacity(still ? 1 : min(max((p - 0.15) / 0.5, 0), 1))
+                .frame(height: shown, alignment: .top)
+                .clipShape(shape)
+            if to != .zero {
+                let k = still ? 1 : p
+                let x = from.midX + (to.midX - from.midX) * k, y = from.midY + (to.midY - from.midY) * k
+                Avatar(user: user, size: to.width)
+                    .scaleEffect(max(0.1, (from.width + (to.width - from.width) * k) / to.width))
+                    .offset(x: x - to.width / 2, y: y - to.width / 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .ignoresSafeArea()
+        .opacity(p <= 0.001 ? 0 : still ? on : 1)
+    }
+}
+
+// MARK: - Sheets that grow out of a button
+
+extension View {
+    /// The button a sheet comes out of: iOS grows the sheet from it and closes it back into it.
+    func sheetSource(_ id: String, in space: Namespace.ID) -> some View {
+        matchedTransitionSource(id: id, in: space) {
+            $0.background(Theme.background).clipShape(.rect(cornerRadius: 20))
+        }
+    }
+
+    /// On the sheet's content: it grows out of the button marked with the same id.
+    func growsFrom(_ id: String, in space: Namespace.ID) -> some View {
+        navigationTransition(.zoom(sourceID: id, in: space))
+    }
+}

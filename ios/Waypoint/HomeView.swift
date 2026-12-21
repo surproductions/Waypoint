@@ -510,7 +510,10 @@ private struct TabBarHider: UIViewRepresentable {
         func hide() {
             guard let root = window?.rootViewController else { return }
             func walk(_ vc: UIViewController) {
-                if let t = vc as? UITabBarController, !t.tabBar.isHidden { t.tabBar.isHidden = true }
+                if let t = vc as? UITabBarController {
+                    PageSlide.tabs = t
+                    if !t.tabBar.isHidden { t.tabBar.isHidden = true }
+                }
                 vc.children.forEach(walk)
             }
             walk(root)
@@ -535,6 +538,10 @@ struct HomeView: View {
     @State private var showNotifications = false
     @State private var confirmSignOut = false
     @State private var showProfile = false
+    /// The profile menu is built a moment after Home opens (or on the first tap), then only moved (ProfileDrop).
+    @State private var profileBuilt = false
+    @State private var avatarSpot = AvatarSpot()
+    @Namespace private var headerSpace
     @State private var path: [FlightRef] = []
     @State private var selecting = false
     @State private var showFlown = false
@@ -662,8 +669,9 @@ struct HomeView: View {
     /// Profile circle (menu), greeting and the bell, drawn on the blue itself as plain circles.
     private var topRow: some View {
         HStack(spacing: 10) {
-            Button { withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { showProfile = true } } label: {
+            Button { openProfile() } label: {
                 Avatar(user: app.user, size: 38)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { avatarSpot.rect = $0 }
             }
             .buttonStyle(PressStyle(scale: 0.9))
             .accessibilityLabel("Your profile and settings")
@@ -701,6 +709,7 @@ struct HomeView: View {
                     }
             }
             .buttonStyle(PressStyle(scale: 0.9))
+            .sheetSource("bell", in: headerSpace)
             .accessibilityLabel(unread > 0 ? "Notifications, \(unread) unread" : "Notifications")
         }
     }
@@ -783,6 +792,7 @@ struct HomeView: View {
                 // The bell, checked once a minute while Home is showing (like the website).
                 while !Task.isCancelled {
                     if let r: InboxReply = try? await API.shared.get("api/inbox") {
+                        InboxMemory.items = r.list
                         if (r.unread ?? 0) != unread { unread = r.unread ?? 0 }
                         AppBadge.show(r.unread ?? 0, badge: r.badge)
                     }
@@ -791,25 +801,23 @@ struct HomeView: View {
             }
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
             .sheet(isPresented: $app.showSettings) { SettingsView().awayFromDock() }
-            // The profile menu drops down from the profile picture at the top (like the website's ProfileMenu).
-            .overlay(alignment: .top) {
-                ZStack(alignment: .top) {
-                    if showProfile {
-                        Color.black.opacity(0.4).ignoresSafeArea()
-                            .onTapGesture { closeProfile() }
-                            .transition(.opacity)
+            // The profile menu unrolls from the top, the profile picture travelling with it (ProfileDrop, Fluid.swift).
+            .overlay {
+                if profileBuilt {
+                    ProfileDrop(open: $showProfile, user: app.user, start: avatarSpot) { place in
                         ProfileSheet(onNotifications: { closeProfile(); after { showNotifications = true } },
                                      onSignOut: { closeProfile(); after { confirmSignOut = true } },
-                                     onClose: { closeProfile() })
-                            .frame(maxWidth: .infinity)
-                            .background(Theme.background, in: UnevenRoundedRectangle(bottomLeadingRadius: 32, bottomTrailingRadius: 32))
-                            .shadow(color: .black.opacity(0.3), radius: 24, y: 12)
-                            .ignoresSafeArea(edges: .top)
-                            .gesture(DragGesture().onEnded { if $0.translation.height < -40 { closeProfile() } })
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                                     onClose: { closeProfile() }, placeAvatar: place)
                     }
                 }
-                .animation(.spring(response: 0.45, dampingFraction: 0.86), value: showProfile)
+            }
+            .task {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                profileBuilt = true
+                // Ask Waypoint's web view too (made, nothing loaded), so its first opening doesn't hitch.
+                try? await Task.sleep(for: .seconds(1.5))
+                if !Task.isCancelled { AskWeb.shared.warmUp() }
             }
             .toolbar(.hidden, for: .tabBar)
             // "Got on" / "Didn't get on" answer back: the CLEARED pass and the next backup (Moments.swift).
@@ -817,7 +825,17 @@ struct HomeView: View {
             .onChange(of: showProfile) { _, v in dock?.set(hidden: v) }
             #if DEBUG
             .onReceive(NotificationCenter.default.publisher(for: Demo.openProfile)) { _ in
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { showProfile = true }
+                openProfile()
+            }
+            // The demo video of the menus (demo-motion).
+            .onReceive(NotificationCenter.default.publisher(for: Demo.motion)) { n in
+                switch n.object as? String {
+                case "profile": openProfile()
+                case "profile-close": closeProfile()
+                case "bell": showBell = true
+                case "bell-close": showBell = false
+                default: break
+                }
             }
             #endif
             .onChange(of: nextFlight, initial: true) { _, s in if app.nextSeg != s { app.nextSeg = s } }
@@ -855,12 +873,16 @@ struct HomeView: View {
                 [WPAction("Sign out", icon: "rectangle.portrait.and.arrow.right", destructive: true) { Task { await app.signOut() } }]
             }
             .sheet(isPresented: $showBell, onDismiss: { Task { if let r: InboxReply = try? await API.shared.get("api/inbox") { unread = r.unread ?? 0; AppBadge.show(r.unread ?? 0, badge: r.badge) } } }) {
-                InboxView()
+                InboxView().growsFrom("bell", in: headerSpace)
             }
         }
     }
 
-    private func closeProfile() { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { showProfile = false } }
+    private func openProfile() {
+        profileBuilt = true
+        showProfile = true
+    }
+    private func closeProfile() { showProfile = false }
 
     private func tripsHeader(_ title: String, tools: Bool) -> some View {
         HStack {
@@ -936,9 +958,9 @@ struct HomeView: View {
         await load()
     }
 
-    /// Open something a moment after a sheet closes.
+    /// Open something as the profile menu rolls up (it isn't a sheet, so there's no need to wait until it's gone).
     private func after(_ f: @escaping () -> Void) {
-        Task { try? await Task.sleep(for: .milliseconds(600)); f() }
+        Task { try? await Task.sleep(for: .milliseconds(180)); f() }
     }
 
     /// Runs each time Home appears. Only a real change is written back (Dec 2026, the user's screen recording): the
@@ -1920,12 +1942,16 @@ struct PlanFlightCard: View {
     }
 }
 
+/// The bell's list from the last check (once a minute on Home), for this session only. Gone on sign-out.
+@MainActor enum InboxMemory { static var items: [InboxItem]? }
+
 /// The notification bell: everything Waypoint sent you (answers to requests, flight alerts...).
 struct InboxView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
-    @State private var items: [InboxItem] = []
-    @State private var loaded = false
+    /// Home's last check of the bell first, so the list is there as the sheet grows; then the server's.
+    @State private var items: [InboxItem] = InboxMemory.items ?? []
+    @State private var loaded = InboxMemory.items != nil
     @State private var deleting: InboxItem?
     @State private var confirmClear = false
 
@@ -2076,7 +2102,10 @@ struct InboxView: View {
     }
 
     private func load() async {
-        if let r: InboxReply = try? await API.shared.get("api/inbox") { items = r.list }
+        if let r: InboxReply = try? await API.shared.get("api/inbox") {
+            items = r.list
+            InboxMemory.items = r.list
+        }
         loaded = true
     }
 }

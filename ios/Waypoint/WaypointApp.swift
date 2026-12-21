@@ -47,7 +47,10 @@ enum AppTab: Hashable { case home, flights, routes, map, requests }
 /// tab through app.tab as before.
 @MainActor
 final class TabState: ObservableObject {
-    @Published var tab: AppTab = .home
+    @Published var tab: AppTab = .home {
+        // The old page is still on screen here: PageSlide takes its picture, so the switch glides (Fluid.swift).
+        willSet { if newValue != tab { PageSlide.leaving(tab, for: newValue) } }
+    }
 }
 
 /// Who's signed in, which tab is showing, and what a tapped notification wants opened.
@@ -175,6 +178,8 @@ final class AppState: ObservableObject {
         await LiveActivities.shared.endAll()
         FlownMemory.forget()
         GateMemory.clear()
+        InboxMemory.items = nil
+        AskWeb.shared.forget()
         LiveLandings.shared.clear()
         NextFlights.clear()
         AppBadge.clear()

@@ -281,23 +281,30 @@ struct HeaderMore: View {
 struct AskButton: View {
     @EnvironmentObject private var app: AppState
     @State private var open = false
+    @Namespace private var space
 
     var body: some View {
-        Button { open = true } label: {
+        Button { show() } label: {
             HeaderGlyph(.ask)
         }
         .buttonStyle(PressStyle(scale: 0.9))
+        .sheetSource("ask", in: space)
         .accessibilityLabel("Ask Waypoint")
         .sheet(isPresented: $open) {
             // The chat has its own title, line and ✕ (which closes this sheet), so no second title bar or Done here;
             // a little room on top keeps its title clear of the grab handle.
-            NavigationStack {
-                WebTab(page: "plan", title: "Ask Waypoint", query: ["ask": "1"], pullReloads: false)
-                    .safeAreaPadding(.top, 14)
-                    .toolbar(.hidden, for: .navigationBar)
-            }
-            .presentationDragIndicator(.visible)
+            AskChat { open = false }
+                .safeAreaPadding(.top, 14)
+                .background(Theme.background.ignoresSafeArea())
+                .presentationDragIndicator(.visible)
+                .growsFrom("ask", in: space)
         }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: Demo.motion)) { n in
+            if n.object as? String == "ask" { show() }
+            if n.object as? String == "ask-close" { open = false }
+        }
+        #endif
         // The chat's own ✕, or a flight / screen tapped in it: close the sheet and open the app's native screen.
         .onReceive(NotificationCenter.default.publisher(for: .wpCloseAsk)) { n in
             guard open else { return }
@@ -309,6 +316,11 @@ struct AskButton: View {
                 }
             }
         }
+    }
+
+    private func show() {
+        AskWeb.shared.prepare(reload: app.webReload)
+        open = true
     }
 }
 
