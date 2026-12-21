@@ -1313,7 +1313,9 @@ iPhone (often saved to the Home Screen).
   (snapshotView) covers the tab view until the new page is on screen, laid out and clear of the clock, then fades out
   (0.1 s) while drifting away and the new page fades in after it (0.07 s wait + 0.18 s) from 40 pt on the side of the tab
   tapped (spring 0.38 s, no bounce). All of it goes in one transaction with no start times (sent separately, the old page
-  faded out over an unfinished new one, its title under the clock). Core Animation only,
+  faded out over an unfinished new one, its title under the clock). The tab view's own cross-fade (iOS 18+) ran underneath
+  and showed both titles at once: UIView animations are off from leaving() until the switch is made; every way out of
+  wait() must turn them back on. Core Animation only,
   added on top of the page's layer (its own frame, opacity and transform never change); skipped under a sheet or in the
   background; Reduce Motion = only the fade. TabBarHider hands over the UITabBarController.
   Profile menu: ProfileDrop, always built (1.5 s after Home opens, or on the first tap) and only moved, never inserted

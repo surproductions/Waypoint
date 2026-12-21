@@ -28,6 +28,7 @@ enum PageSlide {
     static func leaving(_ from: AppTab, for to: AppTab) {
         run += 1
         cover?.removeFromSuperview()
+        UIView.setAnimationsEnabled(true)
         guard from != to, let c = tabs, let old = c.selectedViewController, let page = old.viewIfLoaded,
               let window = c.view.window, UIApplication.shared.applicationState == .active,
               // Under a sheet nobody sees the switch.
@@ -40,6 +41,10 @@ enum PageSlide {
         picture.accessibilityElementsHidden = true
         c.view.addSubview(picture)
         cover = picture
+        // iPhone's tab view cross-fades its pages by itself (iOS 18 and later): both titles showed through each other
+        // under this animation. Off until the switch is made (wait turns it back on); the dock's glide is already on
+        // its way by then, and Core Animation's own animations aren't affected.
+        UIView.setAnimationsEnabled(false)
         let order = DockView.items.map(\.tab)
         let forward = (order.firstIndex(of: to) ?? 0) > (order.firstIndex(of: from) ?? 0)
         wait(run, c, old, picture, forward ? 1 : -1, tries: 60)
@@ -53,6 +58,7 @@ enum PageSlide {
             guard mine == run else { return picture.removeFromSuperview() }
             if let new = c.selectedViewController, new !== old, let page = new.viewIfLoaded, let window = page.window,
                page.safeAreaInsets.top >= window.safeAreaInsets.top || tries <= 30 {
+                UIView.setAnimationsEnabled(true)
                 // The heavy part (laying the page out) now, under the picture; the moves one turn later.
                 c.view.bringSubviewToFront(picture)
                 c.view.layoutIfNeeded()
@@ -63,6 +69,7 @@ enum PageSlide {
             } else if tries > 0 {
                 wait(mine, c, old, picture, side, tries: tries - 1)
             } else {
+                UIView.setAnimationsEnabled(true)
                 picture.removeFromSuperview()
             }
         }
@@ -75,6 +82,12 @@ enum PageSlide {
     private static func play(_ page: UIView, _ picture: UIView, _ side: CGFloat) {
         let still = UIAccessibility.isReduceMotionEnabled
         let far: CGFloat = still ? 0 : 40 * side
+        // Anything left of the tab view's own fade: straight to its end.
+        var v: UIView? = page
+        while let x = v, x !== picture.superview {
+            x.layer.animationKeys()?.filter { $0.hasPrefix("opacity") }.forEach { x.layer.removeAnimation(forKey: $0) }
+            v = x.superview
+        }
         picture.layer.opacity = 0
         CATransaction.begin()
         CATransaction.setCompletionBlock { picture.removeFromSuperview() }
