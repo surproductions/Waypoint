@@ -1314,7 +1314,7 @@ iPhone (often saved to the Home Screen).
   (0.1 s) while drifting away and the new page fades in after it (0.07 s wait + 0.18 s) from 40 pt on the side of the tab
   tapped (spring 0.38 s, no bounce). All of it goes in one transaction with no start times (sent separately, the old page
   faded out over an unfinished new one, its title under the clock). The tab view's own cross-fade (iOS 18+) ran underneath
-  and showed both titles at once: play() ends that fade and keeps the old page out of sight for 0.6 s (never UIView.setAnimationsEnabled(false),
+  and showed both titles at once and lay over the picture (hence its zPosition): endFade() ends that fade and keeps the old page out of sight for 0.6 s (never UIView.setAnimationsEnabled(false),
   which reaches the whole app). Core Animation only,
   added on top of the page's layer (its own frame, opacity and transform never change); skipped under a sheet or in the
   background; Reduce Motion = only the fade. TabBarHider hands over the UITabBarController.

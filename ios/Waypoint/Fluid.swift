@@ -42,6 +42,9 @@ enum PageSlide {
         picture.isUserInteractionEnabled = false
         picture.accessibilityElementsHidden = true
         c.view.addSubview(picture)
+        // Above whatever the tab view adds for its own fade while the new page is being built: that lay on top of the
+        // picture, so the new page showed, vanished and came in again.
+        picture.layer.zPosition = 1
         cover = picture
         let order = DockView.items.map(\.tab)
         let forward = (order.firstIndex(of: to) ?? 0) > (order.firstIndex(of: from) ?? 0)
@@ -54,8 +57,11 @@ enum PageSlide {
                              _ side: CGFloat, tries: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) {
             guard mine == run else { return picture.removeFromSuperview() }
-            if let new = c.selectedViewController, new !== old, let page = new.viewIfLoaded, let window = page.window,
-               page.safeAreaInsets.top >= window.safeAreaInsets.top || tries <= 30 {
+            let page = c.selectedViewController.flatMap { $0 === old ? nil : $0.viewIfLoaded }
+            // The tab view's own fade ends at once: the new page only learns its safe area when it's over.
+            if let page, page.window != nil { endFade(page, old.viewIfLoaded, picture) }
+            if let page, let window = page.window,
+               page.safeAreaInsets.top >= window.safeAreaInsets.top || tries <= 20 {
                 // The heavy part (laying the page out) now, under the picture; the moves one turn later.
                 c.view.bringSubviewToFront(picture)
                 c.view.layoutIfNeeded()
@@ -81,13 +87,7 @@ enum PageSlide {
         // iPhone's tab view cross-fades its pages by itself (iOS 18 and later), so both titles showed through each
         // other: its fade goes straight to its end, and the old page stays out of sight. Only these two pages are
         // touched; never switch animations off for the whole app here (UIView.setAnimationsEnabled).
-        for start in [page, old] {
-            var v = start
-            while let x = v, x !== picture.superview {
-                x.layer.animationKeys()?.filter { $0.hasPrefix("opacity") }.forEach { x.layer.removeAnimation(forKey: $0) }
-                v = x.superview
-            }
-        }
+        endFade(page, old, picture)
         if let old, !page.isDescendant(of: old) {
             let hide = CABasicAnimation(keyPath: "opacity")
             hide.fromValue = 0
@@ -129,6 +129,17 @@ enum PageSlide {
             glide.duration = glide.settlingDuration
             smooth(glide)
             page.layer.add(glide, forKey: "wp.glide")
+        }
+    }
+
+    /// The tab view's own fade, straight to its end.
+    private static func endFade(_ page: UIView, _ old: UIView?, _ picture: UIView) {
+        for start in [page, old] {
+            var v = start
+            while let x = v, x !== picture.superview {
+                x.layer.animationKeys()?.filter { $0.hasPrefix("opacity") }.forEach { x.layer.removeAnimation(forKey: $0) }
+                v = x.superview
+            }
         }
     }
 
