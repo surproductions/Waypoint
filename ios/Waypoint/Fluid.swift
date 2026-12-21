@@ -21,6 +21,8 @@ enum PageSlide {
     /// The tab view's controller (TabBarHider hands it over).
     static weak var tabs: UITabBarController?
     private static weak var cover: UIView?
+    /// The page just left, kept out of sight while the new one comes in.
+    private static weak var hidden: UIView?
     /// Counts switches, so only the latest one runs on.
     private static var run = 0
 
@@ -28,7 +30,7 @@ enum PageSlide {
     static func leaving(_ from: AppTab, for to: AppTab) {
         run += 1
         cover?.removeFromSuperview()
-        UIView.setAnimationsEnabled(true)
+        hidden?.layer.removeAnimation(forKey: "wp.hide")
         guard from != to, let c = tabs, let old = c.selectedViewController, let page = old.viewIfLoaded,
               let window = c.view.window, UIApplication.shared.applicationState == .active,
               // Under a sheet nobody sees the switch.
@@ -41,10 +43,6 @@ enum PageSlide {
         picture.accessibilityElementsHidden = true
         c.view.addSubview(picture)
         cover = picture
-        // iPhone's tab view cross-fades its pages by itself (iOS 18 and later): both titles showed through each other
-        // under this animation. Off until the switch is made (wait turns it back on); the dock's glide is already on
-        // its way by then, and Core Animation's own animations aren't affected.
-        UIView.setAnimationsEnabled(false)
         let order = DockView.items.map(\.tab)
         let forward = (order.firstIndex(of: to) ?? 0) > (order.firstIndex(of: from) ?? 0)
         wait(run, c, old, picture, forward ? 1 : -1, tries: 60)
@@ -58,18 +56,16 @@ enum PageSlide {
             guard mine == run else { return picture.removeFromSuperview() }
             if let new = c.selectedViewController, new !== old, let page = new.viewIfLoaded, let window = page.window,
                page.safeAreaInsets.top >= window.safeAreaInsets.top || tries <= 30 {
-                UIView.setAnimationsEnabled(true)
                 // The heavy part (laying the page out) now, under the picture; the moves one turn later.
                 c.view.bringSubviewToFront(picture)
                 c.view.layoutIfNeeded()
                 DispatchQueue.main.async {
                     guard mine == run else { return picture.removeFromSuperview() }
-                    play(page, picture, side)
+                    play(page, old.viewIfLoaded, picture, side)
                 }
             } else if tries > 0 {
                 wait(mine, c, old, picture, side, tries: tries - 1)
             } else {
-                UIView.setAnimationsEnabled(true)
                 picture.removeFromSuperview()
             }
         }
@@ -79,14 +75,26 @@ enum PageSlide {
     /// turn's own transaction, so the one below is part of it: on its own it would be sent at once, and the old page
     /// faded out over a new one that wasn't finished or moving yet. For the same reason no start times here: each
     /// animation starts when it reaches the screen, and the new page's short wait is part of its fade.
-    private static func play(_ page: UIView, _ picture: UIView, _ side: CGFloat) {
+    private static func play(_ page: UIView, _ old: UIView?, _ picture: UIView, _ side: CGFloat) {
         let still = UIAccessibility.isReduceMotionEnabled
         let far: CGFloat = still ? 0 : 40 * side
-        // Anything left of the tab view's own fade: straight to its end.
-        var v: UIView? = page
-        while let x = v, x !== picture.superview {
-            x.layer.animationKeys()?.filter { $0.hasPrefix("opacity") }.forEach { x.layer.removeAnimation(forKey: $0) }
-            v = x.superview
+        // iPhone's tab view cross-fades its pages by itself (iOS 18 and later), so both titles showed through each
+        // other: its fade goes straight to its end, and the old page stays out of sight. Only these two pages are
+        // touched; never switch animations off for the whole app here (UIView.setAnimationsEnabled).
+        for start in [page, old] {
+            var v = start
+            while let x = v, x !== picture.superview {
+                x.layer.animationKeys()?.filter { $0.hasPrefix("opacity") }.forEach { x.layer.removeAnimation(forKey: $0) }
+                v = x.superview
+            }
+        }
+        if let old, !page.isDescendant(of: old) {
+            let hide = CABasicAnimation(keyPath: "opacity")
+            hide.fromValue = 0
+            hide.toValue = 0
+            hide.duration = 0.6
+            old.layer.add(hide, forKey: "wp.hide")
+            hidden = old
         }
         picture.layer.opacity = 0
         CATransaction.begin()

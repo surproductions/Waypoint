@@ -121,7 +121,7 @@ jobs:
           }
           film tour auto 34
           # The menus at the top opening and closing, and the tabs switching (Demo.swift, Fluid.swift).
-          film motion demo-motion 32
+          film motion demo-motion 50
           xcrun simctl shutdown "$UDID" || true
           # A small iPhone too (iPhone SE size), if this Mac can make one.
           SMALL=$(xcrun simctl create "Small iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$RUNTIME" 2>/dev/null || true)
