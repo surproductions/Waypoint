@@ -1310,7 +1310,7 @@ iPhone (often saved to the Home Screen).
 - Fluid menus and tab switches (Dec 2026, the user's recording: "too abrupt … more fluid but still fast"; app, Fluid.swift;
   ideas from Apple's "Designing Fluid Interfaces", the Family wallet and Google's fade through):
   Tabs: PageSlide, called from TabState.tab's willSet (every switch, dock or link): a picture of the old page
-  (snapshotView) covers the tab view until the new page is on screen, laid out and clear of the clock, then fades out
+  (snapshotView) covers the tab view until the new page is on screen, laid out and clear of the clock (2.5 s at most), then fades out
   (0.1 s) while drifting away and the new page fades in after it (0.07 s wait + 0.18 s) from 40 pt on the side of the tab
   tapped (spring 0.38 s, no bounce). All of it goes in one transaction with no start times (sent separately, the old page
   faded out over an unfinished new one, its title under the clock). The tab view's own cross-fade (iOS 18+) ran underneath

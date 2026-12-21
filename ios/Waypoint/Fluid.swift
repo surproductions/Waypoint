@@ -48,20 +48,27 @@ enum PageSlide {
         cover = picture
         let order = DockView.items.map(\.tab)
         let forward = (order.firstIndex(of: to) ?? 0) > (order.firstIndex(of: from) ?? 0)
-        wait(run, c, old, picture, forward ? 1 : -1, tries: 60)
+        wait(run, c, old, picture, forward ? 1 : -1, until: CACurrentMediaTime() + 2.5, seen: nil)
     }
 
     /// Until the new page is on screen (a page opened for the first time takes a few frames to build) and knows where
-    /// the clock is: a page shown before that sat with its title under it for a moment.
+    /// the clock is: a page shown before that sat with its title under it for a moment. By the clock, not by a number of
+    /// looks: after half a second of those it gave up on a slow first opening (the keyboard was still coming up), and
+    /// the tab view's own fade played over a page that wasn't in place. `seen` = when the new page was first there.
     private static func wait(_ mine: Int, _ c: UITabBarController, _ old: UIViewController, _ picture: UIView,
-                             _ side: CGFloat, tries: Int) {
+                             _ side: CGFloat, until: Double, seen: Double?) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) {
             guard mine == run else { return picture.removeFromSuperview() }
             let page = c.selectedViewController.flatMap { $0 === old ? nil : $0.viewIfLoaded }
             // The tab view's own fade ends at once: the new page only learns its safe area when it's over.
-            if let page, page.window != nil { endFade(page, old.viewIfLoaded, picture) }
-            if let page, let window = page.window,
-               page.safeAreaInsets.top >= window.safeAreaInsets.top || tries <= 20 {
+            let now = CACurrentMediaTime()
+            var seen = seen
+            if let page, page.window != nil {
+                endFade(page, old.viewIfLoaded, picture)
+                if seen == nil { seen = now; page.setNeedsLayout(); c.view.setNeedsLayout() }
+            }
+            if let page, let window = page.window, let s = seen,
+               page.safeAreaInsets.top >= window.safeAreaInsets.top || now - s > 0.3 {
                 // The heavy part (laying the page out) now, under the picture; the moves one turn later.
                 c.view.bringSubviewToFront(picture)
                 c.view.layoutIfNeeded()
@@ -69,8 +76,8 @@ enum PageSlide {
                     guard mine == run else { return picture.removeFromSuperview() }
                     play(page, old.viewIfLoaded, picture, side)
                 }
-            } else if tries > 0 {
-                wait(mine, c, old, picture, side, tries: tries - 1)
+            } else if now < until {
+                wait(mine, c, old, picture, side, until: until, seen: seen)
             } else {
                 picture.removeFromSuperview()
             }
