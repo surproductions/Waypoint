@@ -1315,7 +1315,10 @@ iPhone (often saved to the Home Screen).
   tapped (spring 0.38 s, no bounce). All of it goes in one transaction with no start times (sent separately, the old page
   faded out over an unfinished new one, its title under the clock). The tab view's own cross-fade (iOS 18+) ran underneath
   and showed both titles at once and lay over the picture (hence its zPosition): endFade() ends that fade and keeps the old page out of sight for 0.6 s (never UIView.setAnimationsEnabled(false),
-  which reaches the whole app). Core Animation only,
+  which reaches the whole app). Still open (seen in the film of .221, cause not known): Routes → Requests' first opening
+  while a Routes box has focus and the keyboard is coming up shows the system's fade, with the title under the clock for
+  about half a second, and the next switch flashes; the 2.5 s wait didn't fix it. The dock is hidden while the keyboard
+  is up, so it takes a link or the demo's quick switches. Core Animation only,
   added on top of the page's layer (its own frame, opacity and transform never change); skipped under a sheet or in the
   background; Reduce Motion = only the fade. TabBarHider hands over the UITabBarController.
   Profile menu: ProfileDrop, always built (1.5 s after Home opens, or on the first tap) and only moved, never inserted
