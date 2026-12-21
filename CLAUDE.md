@@ -1183,8 +1183,8 @@ iPhone (often saved to the Home Screen).
 - App look = the website's, not stock iOS (Nov 2026): SettingsView is HeroScreen + Panels (ModeSwitch pill switches
   for Appearance / Time format, fieldBox() inputs, CardRow rows); Home's profile picture opens ProfileSheet (not a
   system Menu). AskButton (chat bubble, Screen.swift) sits in every tab's blue top like the website and opens the
-  website's Ask Waypoint in a sheet (WebTab ?ask=1; no title bar or Done of its own, since the chat's header has the
-  title and ✕; 14 pt on top clears the grab handle). No pull-to-refresh in the Ask sheet (WebTab pullReloads: false):
+  website's Ask Waypoint in a sheet (AskChat, ?ask=1; no title bar or Done of its own, since the chat's header has the
+  title and ✕; 14 pt on top clears the grab handle). No pull-to-refresh in the Ask sheet (pullReloads: false):
   a pull reloaded the address the site had rewritten, which is Home (Dec 2026, the user's screenshot); the sheet closes
   with its own drag or the chat's ✕. Other WebTabs reload their own first address when pulled (load(page:)), never
   web.reload(). The website's chat list has overscroll-behavior: contain. Routes and Flights start with the website's switches
@@ -1233,7 +1233,7 @@ iPhone (often saved to the Home Screen).
   a form uses (Requests' All flights / My requests and Flight number / Route, a flight's legs, Hotel & car's kind). ModeSwitch(height:, fit:): fit = FitSegments layout (each segment as wide as its words need,
   spare room shared evenly), used by Routes' Stops (Nonstop / 1 / 2 / 3+, height 44 beside the 50 pt Date box); Date and
   Stops sit side by side when both fit (ViewThatFits, the date box as wide as its date), else one above the other. The profile menu drops down
-  from the top (HomeView overlay, ProfileSheet with onClose; dim backdrop or swipe up closes; tab bar hidden while open).
+  from the top (ProfileDrop, see "Fluid menus and tab switches"; dim backdrop or swipe up closes; tab bar hidden while open).
 - Notifications in the app: NotificationPrompt shows once after sign-in (wp.notifyAsked) before iPhone's
   own question; profile picture → Notifications (NotificationSettingsView): on/off for this iPhone (off =
   DELETE /api/apns/register/<token>, wp.notify), "Send a test notification" (POST /api/apns/test when
@@ -1307,6 +1307,25 @@ iPhone (often saved to the Home Screen).
   into a new time zone (NSSystemTimeZoneDidChange / significant time change; "today" stayed the zone the app opened
   in). The overnight card's "tomorrow" and the website's "Tomorrow" label use the calendar's next day (24 hours on
   skipped a day the night the clocks change).
+- Fluid menus and tab switches (Dec 2026, the user's recording: "too abrupt … more fluid but still fast"; app, Fluid.swift;
+  ideas from Apple's "Designing Fluid Interfaces", the Family wallet and Google's fade through):
+  Tabs: PageSlide, called from TabState.tab's willSet (every switch, dock or link): a picture of the old page
+  (snapshotView) covers the tab view until the new page is on screen, then fades out (0.13 s) while drifting away and the
+  new page fades in (0.2 s) from 40 pt on the side of the tab tapped (spring 0.36 s, no bounce). Core Animation only,
+  added on top of the page's layer (its own frame, opacity and transform never change); skipped under a sheet or in the
+  background; Reduce Motion = only the fade. TabBarHider hands over the UITabBarController.
+  Profile menu: ProfileDrop, always built (1.5 s after Home opens, or on the first tap) and only moved, never inserted
+  with a transition: a solid panel unrolls from the top (DropCurtain, one Animatable value p), the profile picture
+  travels from the header (AvatarSpot, a box) to its place in the menu and back, the rows settle in; it follows a finger
+  dragging it up and keeps its speed when let go. No opacity on the panel (see-through words lay over Home's). Its rows
+  open the next sheet after 180 ms, while it rolls up.
+  Ask Waypoint and the bell: iOS's own zoom (sheetSource / growsFrom): the sheet grows out of the icon and closes back
+  into it. AskWeb keeps one web view for the session (made 3 s after Home opens, nothing loaded before the first tap, so
+  no lookups are spent; loaded afresh after 30 min, another account or a changed setting; forgotten on sign-out), and
+  AskChat covers it with the chat's outline until the site posts { askReady: true } (Assistant, ASK_SHEET; 4 s after
+  loading otherwise; "Try again" with no connection). html.ask-sheet (index.html) hides the site's splash there. Keep the
+  cover's title in step with .assist-head. The bell opens with Home's last list (InboxMemory).
+  To check motion: -wpShot demo-motion, filmed by ios-shots.yml (…-motion.mp4).
 - Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
   inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or
   production); alerts.run calls updateActivities (la:all; liveActivityState in server.js from the cached
