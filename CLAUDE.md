@@ -1310,8 +1310,10 @@ iPhone (often saved to the Home Screen).
 - Fluid menus and tab switches (Dec 2026, the user's recording: "too abrupt … more fluid but still fast"; app, Fluid.swift;
   ideas from Apple's "Designing Fluid Interfaces", the Family wallet and Google's fade through):
   Tabs: PageSlide, called from TabState.tab's willSet (every switch, dock or link): a picture of the old page
-  (snapshotView) covers the tab view until the new page is on screen, then fades out (0.13 s) while drifting away and the
-  new page fades in (0.2 s) from 40 pt on the side of the tab tapped (spring 0.36 s, no bounce). Core Animation only,
+  (snapshotView) covers the tab view until the new page is on screen, laid out and clear of the clock, then fades out
+  (0.1 s) while drifting away and the new page fades in after it (0.07 s wait + 0.18 s) from 40 pt on the side of the tab
+  tapped (spring 0.38 s, no bounce). All of it goes in one transaction with no start times (sent separately, the old page
+  faded out over an unfinished new one, its title under the clock). Core Animation only,
   added on top of the page's layer (its own frame, opacity and transform never change); skipped under a sheet or in the
   background; Reduce Motion = only the fade. TabBarHider hands over the UITabBarController.
   Profile menu: ProfileDrop, always built (1.5 s after Home opens, or on the first tap) and only moved, never inserted
@@ -1320,7 +1322,7 @@ iPhone (often saved to the Home Screen).
   dragging it up and keeps its speed when let go. No opacity on the panel (see-through words lay over Home's). Its rows
   open the next sheet after 180 ms, while it rolls up.
   Ask Waypoint and the bell: iOS's own zoom (sheetSource / growsFrom): the sheet grows out of the icon and closes back
-  into it. AskWeb keeps one web view for the session (made 3 s after Home opens, nothing loaded before the first tap, so
+  into it (from an empty spot behind the icon, else iOS blows the icon up). AskWeb keeps one web view for the session (made 3 s after Home opens, nothing loaded before the first tap, so
   no lookups are spent; loaded afresh after 30 min, another account or a changed setting; forgotten on sign-out), and
   AskChat covers it with the chat's outline until the site posts { askReady: true } (Assistant, ASK_SHEET; 4 s after
   loading otherwise; "Try again" with no connection). html.ask-sheet (index.html) hides the site's splash there. Keep the

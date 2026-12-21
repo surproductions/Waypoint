@@ -45,13 +45,21 @@ enum PageSlide {
         wait(run, c, old, picture, forward ? 1 : -1, tries: 60)
     }
 
-    /// Until the new page is on screen (a page opened for the first time takes a few frames to build).
+    /// Until the new page is on screen (a page opened for the first time takes a few frames to build) and knows where
+    /// the clock is: a page shown before that sat with its title under it for a moment.
     private static func wait(_ mine: Int, _ c: UITabBarController, _ old: UIViewController, _ picture: UIView,
                              _ side: CGFloat, tries: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) {
             guard mine == run else { return picture.removeFromSuperview() }
-            if let new = c.selectedViewController, new !== old, let page = new.viewIfLoaded, page.window != nil {
-                play(page, picture, side)
+            if let new = c.selectedViewController, new !== old, let page = new.viewIfLoaded, let window = page.window,
+               page.safeAreaInsets.top >= window.safeAreaInsets.top || tries <= 30 {
+                // The heavy part (laying the page out) now, under the picture; the moves one turn later.
+                c.view.bringSubviewToFront(picture)
+                c.view.layoutIfNeeded()
+                DispatchQueue.main.async {
+                    guard mine == run else { return picture.removeFromSuperview() }
+                    play(page, picture, side)
+                }
             } else if tries > 0 {
                 wait(mine, c, old, picture, side, tries: tries - 1)
             } else {
@@ -60,34 +68,40 @@ enum PageSlide {
         }
     }
 
+    /// Everything goes to the screen together, at the end of this run-loop turn. Setting the opacity first opens the
+    /// turn's own transaction, so the one below is part of it: on its own it would be sent at once, and the old page
+    /// faded out over a new one that wasn't finished or moving yet. For the same reason no start times here: each
+    /// animation starts when it reaches the screen, and the new page's short wait is part of its fade.
     private static func play(_ page: UIView, _ picture: UIView, _ side: CGFloat) {
         let still = UIAccessibility.isReduceMotionEnabled
         let far: CGFloat = still ? 0 : 40 * side
-        let now = CACurrentMediaTime()
+        picture.layer.opacity = 0
         CATransaction.begin()
         CATransaction.setCompletionBlock { picture.removeFromSuperview() }
+        defer { CATransaction.commit() }
 
         // The old page: out first, drifting away from the tab you tapped.
-        picture.layer.opacity = 0
-        picture.layer.add(fade(1, 0, 0.13), forKey: "wp.out")
+        picture.layer.add(fade(1, 0, 0.1), forKey: "wp.out")
         if !still {
             let drift = CABasicAnimation(keyPath: "transform.translation.x")
             drift.fromValue = 0
-            drift.toValue = -far * 0.5
-            drift.duration = 0.18
+            drift.toValue = -far * 0.4
+            drift.duration = 0.12
             drift.timingFunction = CAMediaTimingFunction(name: .easeOut)
             smooth(drift)
             picture.layer.add(drift, forKey: "wp.drift")
         }
-        CATransaction.commit()
 
-        // The new page: in right behind it, gliding to its place (a spring without a bounce).
-        let into = fade(0, 1, 0.2)
-        into.beginTime = page.layer.convertTime(now, from: nil) + 0.035
-        into.fillMode = .backwards
+        // The new page: in once the old words are nearly gone, gliding to its place (a spring without a bounce).
+        let into = CAKeyframeAnimation(keyPath: "opacity")
+        into.values = [0, 0, 1]
+        into.keyTimes = [0, 0.28, 1]
+        into.duration = 0.25
+        into.timingFunctions = [CAMediaTimingFunction(name: .linear), CAMediaTimingFunction(name: .easeOut)]
+        smooth(into)
         page.layer.add(into, forKey: "wp.in")
         if !still {
-            let glide = CASpringAnimation(perceptualDuration: 0.36, bounce: 0)
+            let glide = CASpringAnimation(perceptualDuration: 0.38, bounce: 0)
             glide.keyPath = "transform.translation.x"
             glide.fromValue = far
             glide.toValue = 0
@@ -235,10 +249,14 @@ private struct DropCurtain<Menu: View>: View, Animatable {
 // MARK: - Sheets that grow out of a button
 
 extension View {
-    /// The button a sheet comes out of: iOS grows the sheet from it and closes it back into it.
+    /// The button a sheet comes out of: iOS grows the sheet from it and closes it back into it. The spot that grows is
+    /// an empty one behind the button: iOS enlarges what it grows from, and the icon itself was blown up to fill the
+    /// screen for a moment.
     func sheetSource(_ id: String, in space: Namespace.ID) -> some View {
-        matchedTransitionSource(id: id, in: space) {
-            $0.background(Theme.background).clipShape(.rect(cornerRadius: 20))
+        background {
+            Color.clear.matchedTransitionSource(id: id, in: space) {
+                $0.background(Theme.background).clipShape(.rect(cornerRadius: 20))
+            }
         }
     }
 

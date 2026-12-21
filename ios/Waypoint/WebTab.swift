@@ -377,13 +377,20 @@ struct AskChat: View {
     let onClose: () -> Void
     @ObservedObject private var page = AskWeb.shared
     @State private var slow = false
+    /// The kept chat needs a moment to draw itself again in a new sheet (it was blank until then): the outline stays on
+    /// while the sheet grows.
+    @State private var settled = false
 
     var body: some View {
         ZStack {
             AskPage().ignoresSafeArea(edges: .bottom)
-            if !page.ready { cover.transition(.opacity) }
+            if !page.ready || !settled { cover.transition(.opacity) }
         }
-        .animation(.easeOut(duration: 0.22), value: page.ready)
+        .animation(.easeOut(duration: 0.22), value: page.ready && settled)
+        .task {
+            try? await Task.sleep(for: .milliseconds(280))
+            settled = true
+        }
         .task(id: page.ready) {
             slow = false
             guard !page.ready else { return }
