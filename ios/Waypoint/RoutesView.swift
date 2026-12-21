@@ -302,7 +302,8 @@ struct RoutesView: View {
                 .onChange(of: text.wrappedValue) { _, v in
                     let c = clean(v)
                     if c != v { text.wrappedValue = c }
-                    if c.count == 3 && field == .from && clean(to).count < 3 { focus = .to }
+                    // Only while typing in From: the home airport filled in on opening brought the keyboard up by itself.
+                    if focus == .from, c.count == 3 && field == .from && clean(to).count < 3 { focus = .to }
                 }
                 .padding(.horizontal, 14).frame(height: 50)
                 .overlay(alignment: .trailing) {

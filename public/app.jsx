@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.221';
+const APP_VERSION = '2026-10-03.222';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */

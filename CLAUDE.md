@@ -1318,7 +1318,8 @@ iPhone (often saved to the Home Screen).
   which reaches the whole app). Still open (seen in the film of .221, cause not known): Routes → Requests' first opening
   while a Routes box has focus and the keyboard is coming up shows the system's fade, with the title under the clock for
   about half a second, and the next switch flashes; the 2.5 s wait didn't fix it. The dock is hidden while the keyboard
-  is up, so it takes a link or the demo's quick switches. Core Animation only,
+  is up, so it takes a link or the demo's quick switches (what set it off was Routes focusing To by itself when the home
+  airport filled in From; since .222 only typing in From moves on to To). Core Animation only,
   added on top of the page's layer (its own frame, opacity and transform never change); skipped under a sheet or in the
   background; Reduce Motion = only the fade. TabBarHider hands over the UITabBarController.
   Profile menu: ProfileDrop, always built (1.5 s after Home opens, or on the first tap) and only moved, never inserted
