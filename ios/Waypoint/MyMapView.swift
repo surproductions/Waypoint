@@ -296,26 +296,37 @@ struct MyMapView: View {
         guard c.count == 3 else { return }
         guard let a = await Airports.shared.get(c) else { note = "Couldn't find \(c). Check the code."; return }
         if places.contains(where: { $0.code == c }) { note = "\(a.city) (\(c)) is already on your map."; adding = ""; return }
-        visited.append(["code": c, "city": a.city, "name": a.name, "country": a.country,
-                        "lat": a.coordinate.latitude, "lon": a.coordinate.longitude, "added": Date().timeIntervalSince1970 * 1000])
-        rebuild()
+        let place: [String: Any] = ["code": c, "city": a.city, "name": a.name, "country": a.country,
+                                    "lat": a.coordinate.latitude, "lon": a.coordinate.longitude, "added": Date().timeIntervalSince1970 * 1000]
+        guard await edit({ list in if !list.contains(where: { ($0["code"] as? String) == c }) { list.append(place) } }) else { return }
         adding = ""
         note = "Added \(a.city) (\(c))."
         Usage.track("map:add")
         Haptic.success()
-        await save()
     }
 
     private func remove(_ code: String) async {
-        visited.removeAll { ($0["code"] as? String) == code }
-        rebuild()
         if selected == code { selected = nil }
-        await save()
+        _ = await edit { list in list.removeAll { ($0["code"] as? String) == code } }
     }
 
-    private func save() async {
-        do { let _: Empty = try await API.shared.send("api/sync/visited", method: "PUT", body: ["v": visited]) }
-        catch { note = error.localizedDescription }
+    /// Changes the list on the page at once and in the account's newest copy (SyncEdit.change); when that can't be
+    /// saved, the page goes back to what it was and says why.
+    private func edit(_ change: @escaping (inout [[String: Any]]) -> Void) async -> Bool {
+        let before = visited
+        change(&visited)
+        rebuild()
+        do {
+            let v = try await SyncEdit.change("visited", change)
+            if !NSArray(array: v).isEqual(to: visited) { visited = v }
+            rebuild()
+            return true
+        } catch {
+            visited = before
+            rebuild()
+            note = error.localizedDescription
+            return false
+        }
     }
 
     // MARK: helpers

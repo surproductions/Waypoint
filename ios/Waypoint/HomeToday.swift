@@ -191,7 +191,15 @@ final class Commutes: ObservableObject {
         at = Date()
     }
 
-    private func save(_ next: [Commute]) async throws {
+    /// Signed out: the next person to sign in here never sees (or saves) this person's commutes.
+    func forget() { list = []; at = nil }
+
+    /// Changes the account's own newest list. The one shown may be old, or not loaded yet (no signal for a moment),
+    /// and saving that would delete the commutes it's missing.
+    private func change(_ edit: (inout [Commute]) throws -> Void) async throws {
+        let now: Reply = try await API.shared.get("api/prefs")
+        var next = (now.commutes ?? []).compactMap(\.value)
+        try edit(&next)
         let r: Reply = try await API.shared.send("api/prefs", method: "PUT", body: ["commutes": next.map(\.json)])
         list = (r.commutes ?? []).compactMap(\.value)
         at = Date()
@@ -199,16 +207,20 @@ final class Commutes: ObservableObject {
 
     /// Adds or changes one; returns an error message, or nil when it's saved.
     func upsert(_ c: Commute) async -> String? {
-        var next = list
-        if let i = next.firstIndex(where: { $0.id == c.id }) { next[i] = c } else {
-            guard next.count < 6 else { return "You can save up to 6 commutes." }
-            next.append(c)
-        }
-        do { try await save(next); Usage.track("commute:save"); return nil } catch { return error.localizedDescription }
+        do {
+            try await change { next in
+                if let i = next.firstIndex(where: { $0.id == c.id }) { next[i] = c } else {
+                    guard next.count < 6 else { throw APIError(message: "You can save up to 6 commutes.") }
+                    next.append(c)
+                }
+            }
+            Usage.track("commute:save")
+            return nil
+        } catch { return error.localizedDescription }
     }
 
     func remove(_ id: String) async -> String? {
-        do { try await save(list.filter { $0.id != id }); return nil } catch { return error.localizedDescription }
+        do { try await change { $0.removeAll { $0.id == id } }; return nil } catch { return error.localizedDescription }
     }
 
     func matching(from: String, to: String) -> Commute? { list.first { $0.from == from && $0.to == to } }

@@ -566,9 +566,6 @@ struct FlightDetailView: View {
     /// Adds this flight as a new trip (or option) on Home, through the same synced list the website uses.
     private func addToHome(_ leg: Leg) async {
         do {
-            let raw = try await API.shared.json("api/sync", ["have": ""]) as? [String: Any]
-            let lists = raw?["lists"] as? [String: Any]
-            var plans = ((lists?["plans"] as? [String: Any])?["v"] as? [[String: Any]]) ?? []
             var seg: [String: Any] = ["flight": ref.flight, "airline": leg.airline, "dep": leg.dep, "arr": leg.arr, "date": ref.date]
             if let t = leg.depScheduled { seg["time"] = t }
             if let t = leg.arrScheduled { seg["arrTime"] = t }
@@ -577,18 +574,23 @@ struct FlightDetailView: View {
             if let d = leg.times?.schedArr?.date { seg["arrDate"] = d }
             if let a = leg.aircraft?.type { seg["aircraft"] = a }
             let key = "\(leg.dep)|\(leg.arr)|\(ref.date)"
-            if let i = plans.firstIndex(where: { ($0["key"] as? String) == key }) {
-                var options = plans[i]["options"] as? [[String: Any]] ?? []
-                let exists = options.contains { (($0["segments"] as? [[String: Any]]) ?? []).map { $0["flight"] as? String ?? "" } == [ref.flight] }
-                if exists { withAnimation(.wpSpring) { onTrips = true }; note = "\(ref.flight) is already in your trips on Home."; return }
-                options.append(["segments": [seg]])
-                plans[i]["options"] = options
-            } else {
-                plans.append(["key": key, "title": "\(leg.dep) to \(leg.arr), \(Day.pretty(ref.date))", "options": [["segments": [seg]]]])
-                plans.sort { (($0["key"] as? String) ?? "").suffix(10) < (($1["key"] as? String) ?? "").suffix(10) }
+            let segment = seg
+            var exists = false
+            try await SyncEdit.change("plans") { plans in
+                exists = false
+                if let i = plans.firstIndex(where: { ($0["key"] as? String) == key }) {
+                    var options = plans[i]["options"] as? [[String: Any]] ?? []
+                    exists = options.contains { (($0["segments"] as? [[String: Any]]) ?? []).map { $0["flight"] as? String ?? "" } == [ref.flight] }
+                    if exists { return }
+                    options.append(["segments": [segment]])
+                    plans[i]["options"] = options
+                } else {
+                    plans.append(["key": key, "title": "\(leg.dep) to \(leg.arr), \(Day.pretty(ref.date))", "options": [["segments": [segment]]]])
+                    plans.sort { (($0["key"] as? String) ?? "").suffix(10) < (($1["key"] as? String) ?? "").suffix(10) }
+                }
             }
-            let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": plans])
             withAnimation(.wpSpring) { onTrips = true }
+            if exists { note = "\(ref.flight) is already in your trips on Home."; return }
             note = "Added \(ref.flight) to your trips on Home."
             Usage.track("home:add")
             Haptic.success()

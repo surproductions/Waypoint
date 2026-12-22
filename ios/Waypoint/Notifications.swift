@@ -71,6 +71,12 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         return false
     }
 
+    /// Signing out: this iPhone stops getting this person's notifications (their choice to have them stays for next time).
+    func forgetPhone() async {
+        guard let t = UserDefaults.standard.string(forKey: tokenKey) else { return }
+        let _: Empty? = try? await API.shared.send("api/apns/register/\(t)", method: "DELETE")
+    }
+
     func registered(_ token: Data) {
         let hex = token.map { String(format: "%02x", $0) }.joined()
         UserDefaults.standard.set(hex, forKey: tokenKey)

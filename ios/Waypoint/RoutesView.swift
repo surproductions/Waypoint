@@ -520,23 +520,23 @@ struct RoutesView: View {
         defer { adding.remove(s) }
         let flights = it.legs.map(\.flight)
         do {
-            var plans = try await HomeSync.plans()
-            // Already there (added on the website, from a flight screen or a moment ago): just show the tick.
-            if plans.contains(where: { (($0["options"] as? [[String: Any]]) ?? []).contains { OptionSig.of(raw: $0) == s } }) {
-                withAnimation(.wpSpring) { _ = inTrips.insert(s) }
-                return
-            }
             let segs = it.homeSegments
             let key = "\(first.dep)|\(last.arr)|\(first.depDate)"
-            if let i = plans.firstIndex(where: { ($0["key"] as? String) == key }) {
-                var options = plans[i]["options"] as? [[String: Any]] ?? []
-                options.append(["segments": segs])
-                plans[i]["options"] = options
-            } else {
-                plans.append(["key": key, "title": "\(first.dep) to \(last.arr), \(Day.pretty(first.depDate))", "options": [["segments": segs]]])
+            var there = false
+            try await SyncEdit.change("plans") { plans in
+                // Already there (added on the website, from a flight screen or a moment ago): just show the tick.
+                there = plans.contains { (($0["options"] as? [[String: Any]]) ?? []).contains { OptionSig.of(raw: $0) == s } }
+                if there { return }
+                if let i = plans.firstIndex(where: { ($0["key"] as? String) == key }) {
+                    var options = plans[i]["options"] as? [[String: Any]] ?? []
+                    options.append(["segments": segs])
+                    plans[i]["options"] = options
+                } else {
+                    plans.append(["key": key, "title": "\(first.dep) to \(last.arr), \(Day.pretty(first.depDate))", "options": [["segments": segs]]])
+                }
             }
-            let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": plans])
             withAnimation(.wpSpring) { _ = inTrips.insert(s) }
+            if there { return }
             Usage.track("home:add")
             added += 1
         } catch {

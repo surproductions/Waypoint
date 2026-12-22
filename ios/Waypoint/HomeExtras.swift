@@ -8,23 +8,49 @@ import UserNotifications
 
 // MARK: - Editing the synced lists (raw JSON, so fields the app doesn't know survive)
 
+/// Every change goes through `change`: it reads the account's newest copy, edits that and saves it, and starts over when
+/// another device saved in between (the server answers 409). Never save a list a screen is showing: one that hadn't
+/// loaded (no signal for a moment) saved a single new flight over a whole logbook, and an older one undid what was
+/// just changed on the website (Dec 2026).
+@MainActor
 enum SyncEdit {
-    static func list(_ name: String) async throws -> [[String: Any]] {
+    static func list(_ name: String) async throws -> [[String: Any]] { try await read(name).v }
+
+    private static func read(_ name: String) async throws -> (v: [[String: Any]], at: Double) {
         let raw = try await API.shared.json("api/sync", ["have": ""]) as? [String: Any]
-        return (((raw?["lists"] as? [String: Any])?[name] as? [String: Any])?["v"] as? [[String: Any]]) ?? []
+        guard let lists = raw?["lists"] as? [String: Any] else {
+            throw APIError(message: "Waypoint sent something the app didn't understand. Try again.")
+        }
+        let entry = lists[name] as? [String: Any]
+        return ((entry?["v"] as? [[String: Any]]) ?? [], (entry?["at"] as? NSNumber)?.doubleValue ?? 0)
     }
-    static func save(_ name: String, _ v: [[String: Any]]) async throws {
-        let _: Empty = try await API.shared.send("api/sync/\(name)", method: "PUT", body: ["v": v])
+
+    /// Returns the list as saved. `edit` may run more than once.
+    @discardableResult
+    static func change(_ name: String, _ edit: (inout [[String: Any]]) throws -> Void) async throws -> [[String: Any]] {
+        var tries = 0
+        while true {
+            let now = try await read(name)
+            var v = now.v
+            try edit(&v)
+            if NSArray(array: v).isEqual(to: now.v) { return v }
+            do {
+                let _: Empty = try await API.shared.send("api/sync/\(name)", method: "PUT", body: ["v": v, "base": now.at])
+                return v
+            } catch let e as APIError where e.status == 409 && tries < 3 {
+                tries += 1
+            }
+        }
     }
     /// Change one trip on Home. Return false from `change` to delete the trip.
     static func trip(_ key: String, _ change: (inout [String: Any]) -> Bool) async throws {
-        var plans = try await list("plans")
-        guard let i = plans.firstIndex(where: { ($0["key"] as? String) == key }) else {
-            throw APIError(message: "This trip isn't on Home anymore.")
+        try await self.change("plans") { plans in
+            guard let i = plans.firstIndex(where: { ($0["key"] as? String) == key }) else {
+                throw APIError(message: "This trip isn't on Home anymore.")
+            }
+            var p = plans[i]
+            if change(&p) { plans[i] = p } else { plans.remove(at: i) }
         }
-        var p = plans[i]
-        if change(&p) { plans[i] = p } else { plans.remove(at: i) }
-        try await save("plans", plans)
     }
     static func rawTrip(_ key: String) async -> [String: Any]? {
         try? await list("plans").first { ($0["key"] as? String) == key }
@@ -48,15 +74,14 @@ enum Flown {
     private static func id(_ d: [String: Any]) -> String { "\(d["flight"] as? String ?? "")|\(d["date"] as? String ?? "")|\(d["dep"] as? String ?? "")" }
     /// Adds the flights not saved yet; returns how many were new.
     @discardableResult static func add(_ segs: [Segment]) async throws -> Int {
-        var list = try await SyncEdit.list("flown")
+        var entries: [[String: Any]] = []
+        for s in segs { entries.append(entry(s, leg: try? await FlightCache.shared.leg(s.ref))) }
         var added = 0
-        for s in segs {
-            let leg = try? await FlightCache.shared.leg(s.ref)
-            let e = entry(s, leg: leg)
-            if list.contains(where: { id($0) == id(e) }) { continue }
-            list.append(e); added += 1
+        try await SyncEdit.change("flown") { list in
+            added = 0
+            for e in entries where !list.contains(where: { id($0) == id(e) }) { list.append(e); added += 1 }
         }
-        if added > 0 { try await SyncEdit.save("flown", list); Usage.track("log:add") }
+        if added > 0 { Usage.track("log:add") }
         return added
     }
     static func has(_ segs: [Segment]) async -> Bool {
@@ -96,7 +121,10 @@ enum TripAlerts {
         let wanted = on && allowed && UserDefaults.standard.object(forKey: "wp.notify") as? Bool != false
         let keep = Set(wanted ? plans.map(\.key) : [])
         for (k, v) in map where !keep.contains(k) {
-            if let id = v["id"] { let _: Empty? = try? await API.shared.send("api/watch/\(id)", method: "DELETE") }
+            // Not reached: kept, and tried again next time (forgotten, it went on sending alerts for a deleted trip).
+            if let id = v["id"] {
+                do { let _: Empty = try await API.shared.send("api/watch/\(id)", method: "DELETE") } catch { continue }
+            }
             map[k] = nil
         }
         if wanted, let raw = try? await SyncEdit.list("plans") {
@@ -528,17 +556,17 @@ struct SelectDeleteSheet: View {
 
     private func delete() async {
         do {
-            var raw = try await SyncEdit.list("plans")
-            for p in plans {
-                guard let i = raw.firstIndex(where: { ($0["key"] as? String) == p.key }) else { continue }
-                if picked.contains(p.key) { raw.remove(at: i); continue }
-                let drop = Set(p.options.indices.filter { picked.contains("\(p.key)#\($0)") }.map { OptionSig.of(p.options[$0]) })
-                guard !drop.isEmpty else { continue }
-                var o = (raw[i]["options"] as? [[String: Any]]) ?? []
-                o.removeAll { drop.contains(OptionSig.of(raw: $0)) }
-                if o.isEmpty { raw.remove(at: i) } else { raw[i]["options"] = o }
+            try await SyncEdit.change("plans") { raw in
+                for p in plans {
+                    guard let i = raw.firstIndex(where: { ($0["key"] as? String) == p.key }) else { continue }
+                    if picked.contains(p.key) { raw.remove(at: i); continue }
+                    let drop = Set(p.options.indices.filter { picked.contains("\(p.key)#\($0)") }.map { OptionSig.of(p.options[$0]) })
+                    guard !drop.isEmpty else { continue }
+                    var o = (raw[i]["options"] as? [[String: Any]]) ?? []
+                    o.removeAll { drop.contains(OptionSig.of(raw: $0)) }
+                    if o.isEmpty { raw.remove(at: i) } else { raw[i]["options"] = o }
+                }
             }
-            try await SyncEdit.save("plans", raw)
             Haptic.removed()
             await changed()
             dismiss()
@@ -617,11 +645,12 @@ struct SharedTripSheet: View {
     private func add() async {
         guard var p = plan else { return }
         do {
-            var plans = try await SyncEdit.list("plans")
             let key = p["key"] as? String ?? UUID().uuidString
             p["key"] = key
-            if !plans.contains(where: { ($0["key"] as? String) == key }) { plans.append(p) }
-            try await SyncEdit.save("plans", plans)
+            let trip = p
+            try await SyncEdit.change("plans") { plans in
+                if !plans.contains(where: { ($0["key"] as? String) == key }) { plans.append(trip) }
+            }
             added = true
             Haptic.success()
         } catch { self.error = error.localizedDescription }
@@ -729,7 +758,8 @@ struct FlightExtras: View {
     private func toggleAlert() async {
         var map = (UserDefaults.standard.dictionary(forKey: Self.alertsKey) as? [String: String]) ?? [:]
         if let id = map[k] {
-            let _: Empty? = try? await API.shared.send("api/watch/\(id)", method: "DELETE")
+            do { let _: Empty = try await API.shared.send("api/watch/\(id)", method: "DELETE") }
+            catch { note = "Couldn't turn the alerts off. " + error.localizedDescription; return }
             map[k] = nil; alertOn = false; note = "Alerts for \(ref.flight) are off."
         } else {
             let ok = await Notifications.shared.status() == .authorized
@@ -1022,11 +1052,11 @@ struct ExploreNativeView: View {
     private func been(_ p: [String: Any]) async {
         guard let code = p["code"] as? String, let a = await Airports.shared.get(code) else { return }
         do {
-            var v = try await SyncEdit.list("visited")
-            if !v.contains(where: { ($0["code"] as? String) == code }) {
-                v.append(["code": code, "city": a.city, "name": a.name, "country": a.country,
-                          "lat": a.coordinate.latitude, "lon": a.coordinate.longitude, "added": Date().timeIntervalSince1970 * 1000])
-                try await SyncEdit.save("visited", v)
+            let place: [String: Any] = ["code": code, "city": a.city, "name": a.name, "country": a.country,
+                                        "lat": a.coordinate.latitude, "lon": a.coordinate.longitude,
+                                        "added": Date().timeIntervalSince1970 * 1000]
+            try await SyncEdit.change("visited") { v in
+                if !v.contains(where: { ($0["code"] as? String) == code }) { v.append(place) }
             }
             open = nil
             note = "Added \(a.city) to your map."
@@ -1062,9 +1092,13 @@ struct SavedTripsView: View {
         .wpActions(item: $deleting, title: { _ in "Delete this saved trip?" }) { d in
             [WPAction("Delete", icon: "trash", destructive: true) {
                 let id = d["id"] as? String
+                let before = list
                 list.removeAll { ($0["id"] as? String) == id }
-                let l = list
-                Task { try? await SyncEdit.save("itineraries", l) }
+                Task {
+                    // Not saved (no connection): it comes back, instead of only looking deleted.
+                    do { try await SyncEdit.change("itineraries") { l in l.removeAll { ($0["id"] as? String) == id } } }
+                    catch { list = before }
+                }
                 Haptic.removed()
             }]
         }

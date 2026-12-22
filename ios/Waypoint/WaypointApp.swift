@@ -134,6 +134,7 @@ final class AppState: ObservableObject {
 
     func signedIn(_ u: User) {
         Self.remember(u)
+        forgetOtherOwner(u.id)
         phase = .signedIn(u)
         webReload += 1
         // After signing out, the intro opens on its last page with Sign in first.
@@ -163,7 +164,23 @@ final class AppState: ObservableObject {
         WatchLink.shared.push(signedIn: true, name: u.name)
     }
 
+    /// What only this iPhone keeps about a person (which trips have alerts, Got on / Didn't get on, drafts, what was
+    /// looked up). It stays when the same person signs in again; someone else must not get it. With the old alert
+    /// list, a trip both have never got the second person's alerts.
+    private func forgetOtherOwner(_ id: String) {
+        let d = UserDefaults.standard, key = "wp.owner"
+        if let was = d.string(forKey: key), was != id {
+            for k in ["wp.appWatches", "wp.flightAlerts", "wp.marks", "wp.lookedUp", "wp.recentFlights", "wp.recentRoutes",
+                      "wp.fbDraft", "wp.supportDraft", "wp.surveyLater"] { d.removeObject(forKey: k) }
+        }
+        if d.string(forKey: key) != id { d.set(id, forKey: key) }
+    }
+
     func signOut() async {
+        // While still signed in: afterwards the server doesn't know whose iPhone this is, and kept sending this
+        // person's notifications (and Lock Screen updates) to it.
+        await Notifications.shared.forgetPhone()
+        await LiveActivities.shared.endAll()
         let _: Empty? = try? await API.shared.send("api/auth/signout")
         for c in HTTPCookieStorage.shared.cookies(for: Config.server) ?? [] { HTTPCookieStorage.shared.deleteCookie(c) }
         await WebCookies.clear()
@@ -177,6 +194,7 @@ final class AppState: ObservableObject {
         WatchLink.shared.push(signedIn: false, name: nil)
         await LiveActivities.shared.endAll()
         FlownMemory.forget()
+        Commutes.shared.forget()
         GateMemory.clear()
         InboxMemory.items = nil
         AskWeb.shared.forget()

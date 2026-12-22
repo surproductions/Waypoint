@@ -1334,6 +1334,25 @@ iPhone (often saved to the Home Screen).
   loading otherwise; "Try again" with no connection). html.ask-sheet (index.html) hides the site's splash there. Keep the
   cover's title in step with .assist-head. The bell opens with Home's last list (InboxMemory).
   To check motion: -wpShot demo-motion, filmed by ios-shots.yml (…-motion.mp4).
+- Sixth debugging round (Dec 2026; server, website, app), mostly saved data that could be lost:
+  A failed Upstash read used to count as "nothing saved", and the next save wrote that empty list over the real one
+  (accounts, bell, prefs, price alerts, support, watches, keys…). Rule: lib/store.js `get` is only for things that can
+  be fetched again; anything people or the admin saved is read with `need(key)` (one retry, then StoreError 503 "can't
+  reach its saved data right now"), `recall(mem, memKey, key, fallback)` for lists also kept in memory, or
+  `config(key, apply)` → { ready, sure } for settings (await sure() before saving). Sending notifications may fall back
+  (prefs.peek). The website's Root.check keeps the saved account when /api/auth/me answers with an error, like no signal.
+  Sync: PUT /api/sync/:list takes { v, base } (base = the `at` the change started from); a newer save in between → 409
+  { v, at }. Website: syncTake/syncMerge combine item by item against wp.sync base (a mark per item: added, changed or
+  deleted on one side stays that way, changed on both = this device), saves and reads one at a time (syncQueue). App:
+  SyncEdit.change(list) { edit } is the only way to change a synced list: reads the newest copy, edits, saves with base,
+  starts over on 409. Never save a list a screen is showing (My flights, My map and Saved trips did). Commutes are
+  changed on a fresh /api/prefs too. No base (older app copies) = newest wins, as before.
+  Signing out in the app first takes this iPhone off the person's notifications and Live Activities (after the session
+  ends the server can't tell whose it is); an iPhone belongs to the last account that registered it (Upstash apo:<token>).
+  Someone else signing in clears what's kept only on the device (app wp.owner / forgetOtherOwner, website
+  forgetOtherOwner). Revoking or deleting an account stops its phone-alert watches; deleting also clears its bell.
+  A watch that couldn't be deleted is kept and tried again. Trip planner: "I may want…" is no longer the month of May,
+  "$1500 7 days" is 7 days, and it answers from the built-in guide when Claude credits can't be read.
 - Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
   inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or
   production); alerts.run calls updateActivities (la:all; liveActivityState in server.js from the cached

@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.222';
+const APP_VERSION = '2026-10-03.223';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -67,9 +67,11 @@ try {
  * to the account (server lib/sync.js, one entry per list), so another phone or a computer gets
  * them after signing in. A list changed here is sent ~1.5 s later; other devices pick up changes
  * when the app opens, comes back to the front, or every 3 minutes. If both sides changed, the
- * lists are merged (same item: this device wins). Phone alerts stay per device (plans[].watch is
+ * lists are merged item by item against the last copy both had (wp.sync base: a short mark per item): something
+ * added, changed or deleted on one side stays that way; changed on both, this device wins. A save says which copy it
+ * started from, and the server answers 409 with the newer one when another device saved in between. Phone alerts stay per device (plans[].watch is
  * never sent). If a different account signs in on this phone, the previous person's lists are
- * cleared here first. wp.sync = { owner, ver, sent, seen }.
+ * cleared here first. wp.sync = { owner, ver, sent, seen, base }.
  */
 const SYNC_LISTS = ['plans', 'flown', 'visited', 'itineraries'];
 const SYNC_META = 'wp.sync';
@@ -88,8 +90,24 @@ function syncApply(k, v) {
 // Phone alerts belong to this device: keep ours, never take another device's.
 const keepWatch = (incoming, local) => incoming.map(p => ({ ...p, watch: local.find(l => l.key === p.key)?.watch || null }));
 const syncOut = (k, v) => (k === 'plans' ? v.map(({ watch, ...p }) => p) : v);
-function syncMerge(k, server, local) {
+// A short mark of one item, to tell whether it changed since the last sync.
+function syncMark(x) {
+  const s = JSON.stringify(x);
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return s.length.toString(36) + h.toString(36);
+}
+const syncBase = (k, v) => Object.fromEntries(syncOut(k, v).map(x => [syncIdOf[k](x), syncMark(x)]));
+// base: the marks of the last copy this device and the account shared (missing for a phone's first sync).
+function syncMerge(k, server, local, base) {
   const id = syncIdOf[k];
+  if (base) {
+    const now = syncBase(k, local);
+    const had = i => Object.prototype.hasOwnProperty.call(base, i);
+    // Deleted here since then: gone. Not touched here: take the account's copy (or its deletion).
+    server = server.filter(x => id(x) in now || !had(id(x)));
+    local = local.filter(x => now[id(x)] !== base[id(x)]);
+  }
   const mine = new Map(local.map(x => [id(x), x]));
   // A trip's hotel / car / paid-flight list (plans[].stays): keep the server's when this device's copy of the
   // trip doesn't have one (older copies made before the list existed).
@@ -99,19 +117,44 @@ function syncMerge(k, server, local) {
     return k === 'plans' && x.stays && !l.stays ? { ...l, stays: x.stays } : l;
   });
   for (const x of local) if (!server.some(y => id(y) === id(x))) out.push(x);
-  return k === 'plans' ? keepWatch(out, local) : out;
+  return out;
 }
-async function syncPush(k) {
+// Another device's newer list, combined with what's on this one.
+function syncTake(k, srv, combine) {
+  const n = syncMeta();
+  const local = syncRead(k);
+  const v = combine ? syncMerge(k, srv.v, local, (n.base || {})[k]) : srv.v;
+  n.seen = { ...(n.seen || {}), [k]: srv.at };
+  n.base = { ...(n.base || {}), [k]: syncBase(k, srv.v) };
+  syncApply(k, k === 'plans' ? keepWatch(v, local) : v);
+  syncSave(n);
+}
+// One at a time: a second save or a look at the account while one is still on its way would compare with a list that's
+// about to change (something added and deleted again within those seconds came back).
+const syncQueue = fn => { syncState.last = (syncState.last || Promise.resolve()).then(fn, fn); return syncState.last; };
+// Never wait on a request that hangs (a sleeping server takes up to a minute to wake).
+const syncTimeout = () => (window.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(90e3) } : {});
+const syncPush = k => syncQueue(() => syncSend(k));
+async function syncSend(k, tries = 0) {
   if (!syncState.user) return;
   const m = syncMeta();
   const ver = (m.ver || {})[k] || 0;
+  const user = syncState.user;
+  const v = syncOut(k, syncRead(k));
   try {
-    const r = await fetch(`/api/sync/${k}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ v: syncOut(k, syncRead(k)) }) });
+    const r = await fetch(`/api/sync/${k}`, { ...syncTimeout(), method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ v, base: (m.seen || {})[k] || 0 }) });
+    if (syncState.user !== user) return;
+    if (r.status === 409 && tries < 3) {
+      syncTake(k, await r.json(), true);
+      await syncSend(k, tries + 1);
+      return;
+    }
     if (!r.ok) return;
     const { at } = await r.json();
     const n = syncMeta();
     n.sent = { ...(n.sent || {}), [k]: Math.max(ver, (n.sent || {})[k] || 0) };
     n.seen = { ...(n.seen || {}), [k]: at };
+    n.base = { ...(n.base || {}), [k]: syncBase(k, v) };
     syncSave(n);
   } catch {}
 }
@@ -126,12 +169,19 @@ function syncDirty(k) {
 async function syncPull(first = false) {
   if (!syncState.user || syncState.busy || document.hidden) return;
   syncState.busy = true;
+  await syncQueue(() => syncFetch(first));
+  syncState.busy = false;
+}
+async function syncFetch(first) {
+  const user = syncState.user;
+  if (!user) return;
   try {
     const m = syncMeta();
     const have = SYNC_LISTS.map(k => `${k}:${(m.seen || {})[k] || 0}`).join(',');
-    const r = await fetch(`/api/sync?have=${encodeURIComponent(have)}`);
+    const r = await fetch(`/api/sync?have=${encodeURIComponent(have)}`, syncTimeout());
     if (!r.ok) return;
     const { lists } = await r.json();
+    if (syncState.user !== user) return;
     for (const k of SYNC_LISTS) {
       const n = syncMeta();
       const local = syncRead(k);
@@ -139,19 +189,23 @@ async function syncPull(first = false) {
       const neverSynced = !(n.seen || {})[k];
       const srv = lists[k];
       if (srv) {
-        if (changed || (neverSynced && local.length)) {
-          syncApply(k, syncMerge(k, srv.v, local));
-          n.seen = { ...(n.seen || {}), [k]: srv.at }; syncSave(n);
-          syncPush(k);
-        } else {
-          syncApply(k, k === 'plans' ? keepWatch(srv.v, local) : srv.v);
-          n.seen = { ...(n.seen || {}), [k]: srv.at }; syncSave(n);
-        }
+        const combine = changed || (neverSynced && local.length > 0);
+        syncTake(k, srv, combine);
+        if (combine) syncPush(k);
       } else if (changed || (first && neverSynced && local.length)) {
         syncPush(k);
       }
     }
-  } catch {} finally { syncState.busy = false; }
+  } catch {}
+}
+// Someone else's marks, one-flight alerts and "looked up" lists, before the app reads them (kept on the device only).
+function forgetOtherOwner(accountId) {
+  const { owner } = syncMeta();
+  if (!owner || owner === accountId) return;
+  try {
+    for (const k of ['marks', 'flightAlerts']) localStorage.removeItem(STATE_KEY + k);
+    for (const k of ['wp.recentFlights', 'wp.recentRoutes', 'wp.homeStatus']) localStorage.removeItem(k);
+  } catch {}
 }
 function syncStart(accountId) {
   const m = syncMeta();
@@ -11114,7 +11168,7 @@ function Dock({ tabs, tab, onTab, plans, status, onOpenNext, badge }) {
 }
 
 function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
-  const [account, setAccount] = useState(initialAccount);
+  const [account, setAccount] = useState(() => { forgetOtherOwner(initialAccount.id); return initialAccount; });
   const [serverKeys, setServerKeys] = useState(initialKeys || {});
   const onKeysChanged = k => setServerKeys({ airlabs: k.airlabs.set, adb: k.adb.set, tp: k.tp.set, claude: k.claude?.set, serpapi: k.serpapi?.set });
   const onRenamed = (name, user) => setAccount(a => (user ? { ...a, ...user } : { ...a, name }));
@@ -12340,7 +12394,8 @@ function Root() {
   const screen = me.user ? (me.user.usesWorkEmail && !me.admin ? 'gate' : 'app') : 'signin';
   useEffect(() => { if (me.status === 'done') scrollTopNow(); }, [screen, me.status]);
   // Offline: open with the last signed-in account this phone saw (saved trips are on the phone).
-  const check = () => fetch('/api/auth/me').then(r => r.json())
+  // A server that can't tell right now (an error answer) isn't "signed out": the saved account opens, as with no signal.
+  const check = () => fetch('/api/auth/me').then(r => { if (!r.ok) throw new Error('unavailable'); return r.json(); })
     .then(d => {
       try { if (d.user) localStorage.setItem('wp.me', JSON.stringify(d)); else localStorage.removeItem('wp.me'); } catch {}
       setMe({ status: 'done', ...d });

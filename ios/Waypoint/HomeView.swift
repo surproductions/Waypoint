@@ -1711,19 +1711,18 @@ private struct TripSection: View {
     /// Changes the synced Home list (the same one the website uses), keeping fields the app doesn't know.
     private func remove(_ p: Pending) async {
         do {
-            let raw = try await API.shared.json("api/sync", ["have": ""]) as? [String: Any]
-            var plans = (((raw?["lists"] as? [String: Any])?["plans"] as? [String: Any])?["v"] as? [[String: Any]]) ?? []
-            guard let i = plans.firstIndex(where: { ($0["key"] as? String) == plan.key }) else { await changed(); return }
-            if let o = p.option, plan.options.indices.contains(o) {
-                // Only this option (its flights on its days): the same flight on another day stays.
-                let sig = OptionSig.of(plan.options[o])
-                var options = plans[i]["options"] as? [[String: Any]] ?? []
-                if let k = options.firstIndex(where: { OptionSig.of(raw: $0) == sig }) { options.remove(at: k) }
-                if options.isEmpty { plans.remove(at: i) } else { plans[i]["options"] = options }
-            } else {
-                plans.remove(at: i)
+            try await SyncEdit.change("plans") { plans in
+                guard let i = plans.firstIndex(where: { ($0["key"] as? String) == plan.key }) else { return }
+                if let o = p.option, plan.options.indices.contains(o) {
+                    // Only this option (its flights on its days): the same flight on another day stays.
+                    let sig = OptionSig.of(plan.options[o])
+                    var options = plans[i]["options"] as? [[String: Any]] ?? []
+                    if let k = options.firstIndex(where: { OptionSig.of(raw: $0) == sig }) { options.remove(at: k) }
+                    if options.isEmpty { plans.remove(at: i) } else { plans[i]["options"] = options }
+                } else {
+                    plans.remove(at: i)
+                }
             }
-            let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": plans])
             error = nil
             Haptic.removed()
             await changed()

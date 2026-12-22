@@ -502,7 +502,11 @@ struct MyFlightsView: View {
                 stat(total > 0 ? total.formatted() : "—", "miles flown")
             }
             if importing {
-                HistoryImportPanel(flown: $flown, changed: { await save(); await loadAirports() }) {
+                HistoryImportPanel(flown: flown, edit: { change in
+                    let ok = await edit(change)
+                    if ok { await loadAirports() }
+                    return ok
+                }) {
                     withAnimation(.wpSpring) { importing = false }
                 }
             } else if !adding {
@@ -543,7 +547,7 @@ struct MyFlightsView: View {
         .task { await load() }
         .wpActions(item: $removing, title: { "Remove \(s($0, "flight")) \(s($0, "dep")) → \(s($0, "arr")) on \(Day.pretty(s($0, "date"))) from My flights?" }) { r in
             [WPAction("Remove", icon: "trash", destructive: true) {
-                let k = id(r); flown.removeAll { id($0) == k }; Haptic.removed(); Task { await save() }
+                let k = id(r); Haptic.removed(); Task { _ = await edit { list in list.removeAll { id($0) == k } } }
             }]
         }
     }
@@ -701,8 +705,8 @@ struct MyFlightsView: View {
                                     "time": "", "arrTime": "", "aircraft": ["type": mPlane, "name": "", "reg": mTail.uppercased()],
                                     "added": Date().timeIntervalSince1970 * 1000]
         if flown.contains(where: { id($0) == id(entry) }) { note = "\(flight) on \(Day.pretty(iso)) is already in My flights."; return }
-        flown.append(entry)
-        await save(); await loadAirports()
+        guard await edit({ list in if !list.contains(where: { id($0) == id(entry) }) { list.append(entry) } }) else { return }
+        await loadAirports()
         Usage.track("log:add"); Haptic.success()
         note = "Saved \(flight) \(mFrom) → \(mTo) to My flights."
         number = ""; mFrom = ""; mTo = ""; mPlane = ""; mTail = ""; manual = false; adding = false
@@ -730,10 +734,23 @@ struct MyFlightsView: View {
         FlownMemory.airports = map
     }
 
-    private func save() async {
+    /// Changes the list on the page at once and in the account's newest copy (SyncEdit.change); when that can't be
+    /// saved, the page goes back to what it was and says why.
+    private func edit(_ change: @escaping (inout [[String: Any]]) -> Void) async -> Bool {
+        let before = flown
+        change(&flown)
         FlownMemory.list = flown
-        do { let _: Empty = try await API.shared.send("api/sync/flown", method: "PUT", body: ["v": flown]) }
-        catch { note = error.localizedDescription }
+        do {
+            let v = try await SyncEdit.change("flown", change)
+            if !NSArray(array: v).isEqual(to: flown) { flown = v }
+            FlownMemory.list = flown
+            return true
+        } catch {
+            flown = before
+            FlownMemory.list = flown
+            note = error.localizedDescription
+            return false
+        }
     }
 
     /// Same entry as the website's flownFromLeg (aircraft and tail kept).
@@ -758,8 +775,8 @@ struct MyFlightsView: View {
             ]
             if let d = e.duration { entry["duration"] = d }
             if flown.contains(where: { id($0) == id(entry) }) { note = "\(flight) on \(Day.pretty(iso)) is already in My flights."; return }
-            flown.append(entry)
-            await save()
+            let new = entry
+            guard await edit({ list in if !list.contains(where: { id($0) == id(new) }) { list.append(new) } }) else { return }
             await loadAirports()
             Usage.track("log:add")
             Haptic.success()
@@ -778,9 +795,9 @@ struct MyFlightsView: View {
 /// flight is saved once, with only its number, date and route. The places those flights went to go on My map too (the
 /// synced 'visited' list; TravelHistory.places picks them), and Undo takes them off again.
 private struct HistoryImportPanel: View {
-    @Binding var flown: [[String: Any]]
+    let flown: [[String: Any]]
     /// Saves My flights and looks up any new airports (MyFlightsView's save + loadAirports).
-    let changed: () async -> Void
+    let edit: (@escaping (inout [[String: Any]]) -> Void) async -> Bool
     let close: () -> Void
     @AppStorage("wp.homeAirline") private var homeAirline = ""
     @AppStorage("wp.homeAirport") private var homeCode = ""
@@ -1139,40 +1156,45 @@ private struct HistoryImportPanel: View {
         var put: [String] = []
         if !p.places.isEmpty {
             do {
-                var v = try await SyncEdit.list("visited")
-                let there = Set(v.compactMap { $0["code"] as? String })
-                for code in p.places where !there.contains(code) {
-                    guard let a = airports[code] else { continue }
-                    v.append(["code": code, "city": a.city, "name": a.name, "country": a.country,
-                              "lat": a.coordinate.latitude, "lon": a.coordinate.longitude, "added": now])
-                    put.append(code)
+                let v = try await SyncEdit.change("visited") { v in
+                    put = []
+                    let there = Set(v.compactMap { $0["code"] as? String })
+                    for code in p.places where !there.contains(code) {
+                        guard let a = airports[code] else { continue }
+                        v.append(["code": code, "city": a.city, "name": a.name, "country": a.country,
+                                  "lat": a.coordinate.latitude, "lon": a.coordinate.longitude, "added": now])
+                        put.append(code)
+                    }
                 }
-                if !put.isEmpty { try await SyncEdit.save("visited", v) }
                 onMap = Set(v.compactMap { $0["code"] as? String })
             } catch {
                 put = []
                 problem = "Couldn't put the places on My map just now. Check your connection and try again."
             }
         }
+        if !list.isEmpty {
+            let ok = await edit { flown in
+                let have = Set(flown.map(Self.key))
+                flown.append(contentsOf: list.filter { !have.contains(Self.key($0)) })
+            }
+            if !ok {
+                saving = false
+                problem = "Couldn't save the flights just now. Check your connection and try again."
+                return
+            }
+        }
         saving = false
         if list.isEmpty && put.isEmpty { return }
-        if !list.isEmpty {
-            let have = Set(flown.map(Self.key))
-            flown.append(contentsOf: list.filter { !have.contains(Self.key($0)) })
-        }
         listOpen = false
         withAnimation(.wpSpring) { done = Done(ids: Set(list.map(Self.key)), count: list.count, places: put) }
         if !list.isEmpty { Usage.track("log:import") }
         Haptic.success()
-        if !list.isEmpty { await changed() }
     }
 
     private func undo(_ d: Done) async {
         if !d.places.isEmpty {
             do {
-                var v = try await SyncEdit.list("visited")
-                v.removeAll { d.places.contains(($0["code"] as? String) ?? "") }
-                try await SyncEdit.save("visited", v)
+                let v = try await SyncEdit.change("visited") { v in v.removeAll { d.places.contains(($0["code"] as? String) ?? "") } }
                 onMap = Set(v.compactMap { $0["code"] as? String })
             } catch {
                 problem = "Couldn't take the places off My map just now. Check your connection and try again."
@@ -1180,10 +1202,12 @@ private struct HistoryImportPanel: View {
             }
         }
         problem = nil
-        if d.count > 0 { flown.removeAll { d.ids.contains(Self.key($0)) } }
+        if d.count > 0, !(await edit { flown in flown.removeAll { d.ids.contains(Self.key($0)) } }) {
+            problem = "Couldn't take the flights out just now. Check your connection and try again."
+            return
+        }
         Haptic.removed()
         withAnimation(.wpSpring) { done = nil }
-        if d.count > 0 { await changed() }
     }
 }
 

@@ -57,7 +57,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.222';
+const VERSION = '2026-10-03.223';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -389,6 +389,7 @@ app.get('/api/admin/users', wrap(async (req, res) => {
 app.post('/api/admin/users/:id/revoke', wrap(async (req, res) => {
   await accounts.setStatus(String(req.params.id), 'revoked');
   await requests.purgeUser(String(req.params.id));
+  await alerts.purgeUser(String(req.params.id));
   res.json({ ok: true });
 }));
 app.post('/api/admin/users/:id/restore', wrap(async (req, res) => {
@@ -411,6 +412,8 @@ app.delete('/api/admin/users/:id', wrap(async (req, res) => {
   await fareWatch.purge(String(req.params.id));
   await apns.purge(String(req.params.id));
   await prefs.purge(String(req.params.id));
+  await alerts.purgeUser(String(req.params.id));
+  await inbox.purge(String(req.params.id));
   await support.purgeUser(String(req.params.id)).catch(() => {});
   res.json({ ok: true });
 }));
@@ -664,8 +667,9 @@ const routeCounts = { month: '', counts: null, dirty: false };
 async function routeStats() {
   const m = store.month();
   if (routeCounts.month !== m) {
-    routeCounts.month = m;
-    routeCounts.counts = (await store.get('st:routes:' + m).catch(() => null)) || {};
+    const saved = (await store.need('st:routes:' + m)) || {};
+    // Set together, after the read: two searches at once, or a failed read, must not start the month over.
+    if (routeCounts.month !== m) { routeCounts.counts = saved; routeCounts.month = m; }
   }
   return routeCounts.counts;
 }
@@ -1222,7 +1226,7 @@ app.post('/api/share', wrap(async (req, res) => {
   let id = String(req.body.id || '');
   const editKey = String(req.body.editKey || '');
   if (id) {
-    const existing = shares.get(id) || await store.get('share:' + id);
+    const existing = shares.get(id) || await store.need('share:' + id);
     if (!existing || existing.editKey !== editKey) id = '';
   }
   const newId = id || crypto.randomBytes(6).toString('base64url');
@@ -1246,7 +1250,7 @@ app.post('/api/share', wrap(async (req, res) => {
 
 app.get('/api/share/:id', wrap(async (req, res) => {
   const id = String(req.params.id || '');
-  const entry = shares.get(id) || await store.get('share:' + id);
+  const entry = shares.get(id) || await store.need('share:' + id);
   if (!entry) throw new HttpError('This shared trip has expired or was not found.', 404);
   res.json({ plan: entry.plan, updated: entry.updated, liveAvailable: Boolean(keys.get('airlabs')) });
 }));
@@ -1294,19 +1298,24 @@ app.post('/api/trip-plan', wrap(async (req, res) => {
   // Monthly Claude credits (lib/credits.js): out of credits → the free built-in guide.
   const uid = req.auth?.user?.id;
   const admin = Boolean(req.auth?.admin);
-  const before = uid && keys.get('claude') ? await credits.status(uid, admin) : null;
+  // Credits that can't be read right now: the free guide answers, rather than an error (or an uncounted Claude plan).
+  const hasKey = Boolean(uid && keys.get('claude'));
+  const before = hasKey ? await credits.status(uid, admin).catch(() => null) : null;
   const out = await tripPlanner.plan({
     text: String(b.text || '').slice(0, 800), answers: b.answers && typeof b.answers === 'object' ? b.answers : {},
     home: /^[A-Z]{3}$/.test(String(b.home || '')) ? b.home : '', skip: Boolean(b.skip),
-    claude: !before || before.unlimited || before.left > 0,
-    claudeNote: `You've used all ${before?.limit ?? 0} of your${admin ? ' admin' : ''} Claude credits this month, so these come from Waypoint's built-in guide. Credits refill on ${fmtResets(before?.resets)}.`,
+    claude: !hasKey || Boolean(before && (before.unlimited || before.left > 0)),
+    claudeNote: !before ? "Waypoint couldn't check your Claude credits just now, so these come from Waypoint's built-in guide." : `You've used all ${before?.limit ?? 0} of your${admin ? ' admin' : ''} Claude credits this month, so these come from Waypoint's built-in guide. Credits refill on ${fmtResets(before?.resets)}.`,
   });
   if (!out.ask) planUses.set(who, { hour, n: used + 1 });
   const { usage, ...rest } = out;
   if (out.source === 'claude' && uid) {
     const spent = credits.cost(usage);
-    await credits.spend(uid, spent);
-    rest.credits = { spent, ...await credits.status(uid, admin) };
+    // The plan is written: show it even if the credits can't be saved this moment.
+    try {
+      await credits.spend(uid, spent);
+      rest.credits = { spent, ...await credits.status(uid, admin) };
+    } catch (e) { console.error('credits:', e.message); }
   } else if (before) rest.credits = { spent: 0, ...before };
   res.json(rest);
 }));
@@ -1361,7 +1370,7 @@ app.post('/api/companions/send', wrap(async (req, res) => {
 }));
 app.get('/api/companions/trip/:id', wrap(async (req, res) => {
   const tid = String(req.params.id).slice(0, 20);
-  const t = sharedTrips.get(tid) || await store.get('tr:' + tid).catch(() => null);
+  const t = sharedTrips.get(tid) || await store.need('tr:' + tid);
   if (!t || (t.to !== req.auth.user.id && t.from.id !== req.auth.user.id)) throw new HttpError('This shared trip has expired.', 404);
   res.json({ from: t.from, plan: t.plan });
 }));
@@ -1389,7 +1398,11 @@ app.get('/api/sync', wrap(async (req, res) => {
   res.json({ lists: await sync.get(req.auth.user.id, have), now: Date.now() });
 }));
 app.put('/api/sync/:list', express.json({ limit: '600kb' }), wrap(async (req, res) => {
-  try { res.json(await sync.put(req.auth.user.id, String(req.params.list), req.body?.v)); }
+  // base: the save this device had before its change (lib/sync.js); a newer one from another device → 409 with it.
+  try {
+    const out = await sync.put(req.auth.user.id, String(req.params.list), req.body?.v, req.body?.base == null ? undefined : Number(req.body.base));
+    res.status(out.conflict ? 409 : 200).json(out.conflict ? { ...out, error: 'This list just changed on another device. Try again.' } : out);
+  }
   catch (e) { throw new HttpError(e.message, e.status || 400); }
 }));
 
@@ -1470,7 +1483,7 @@ store.dropMatching('grp:*').catch(() => {});
 // asking about it needs no second lookup.
 let signKey = null;
 async function flightSig(f) {
-  if (!signKey) signKey = (await store.get('signkey')) || null;
+  if (!signKey) signKey = (await store.need('signkey')) || null;
   if (!signKey) {
     signKey = crypto.randomBytes(32).toString('hex');
     await store.set('signkey', signKey, 10 * 365 * 86400);
@@ -2277,6 +2290,7 @@ app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: "That request couldn't be read. Try again." });
   if (err?.type === 'entity.too.large') return res.status(413).json({ error: "That's too much to send at once." });
+  if (err?.store) return res.status(503).json({ error: err.message });
   return next(err);
 });
 

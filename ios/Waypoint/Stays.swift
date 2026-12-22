@@ -135,15 +135,11 @@ enum HomeSync {
     }
 
     static func saveStays(_ key: String, _ stays: [Stay]) async throws {
-        var all = try await plans()
-        guard let i = all.firstIndex(where: { ($0["key"] as? String) == key }) else {
-            throw APIError(message: "This trip isn't on Home anymore.")
-        }
-        all[i]["stays"] = stays.map(\.dict)
-        let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": all])
+        var trip: [String: Any] = [:]
+        try await SyncEdit.trip(key) { p in p["stays"] = stays.map(\.dict); trip = p; return true }
         Usage.track("home:stay-saved")
         // Already shared with family: keep their link up to date.
-        if all[i]["share"] is [String: Any] { _ = try? await postShare(all[i]) }
+        if trip["share"] is [String: Any] { _ = try? await postShare(trip) }
     }
 
     private struct ShareReply: Decodable { let id: String; let editKey: String }
@@ -159,16 +155,14 @@ enum HomeSync {
     /// "Share with family": a read-only link to the trip (flights, hotel, car), the same link the website
     /// makes. Made once, then kept up to date; the id is saved on the trip so every device reuses it.
     static func shareTrip(_ key: String) async throws -> URL {
-        var all = try await plans()
-        guard let i = all.firstIndex(where: { ($0["key"] as? String) == key }) else {
+        guard let trip = try await plans().first(where: { ($0["key"] as? String) == key }) else {
             throw APIError(message: "This trip isn't on Home anymore.")
         }
-        let r = try await postShare(all[i])
+        let r = try await postShare(trip)
         Usage.track("home:share")
-        let old = all[i]["share"] as? [String: Any]
+        let old = trip["share"] as? [String: Any]
         if old?["id"] as? String != r.id || old?["editKey"] as? String != r.editKey {
-            all[i]["share"] = ["id": r.id, "editKey": r.editKey]
-            let _: Empty = try await API.shared.send("api/sync/plans", method: "PUT", body: ["v": all])
+            try await SyncEdit.trip(key) { p in p["share"] = ["id": r.id, "editKey": r.editKey]; return true }
         }
         var c = URLComponents(url: Config.server, resolvingAgainstBaseURL: false)!
         c.path = "/"
