@@ -38,6 +38,7 @@ const keys = require('./lib/keys');
 const crypto = require('crypto');
 const quota = require('./lib/quota');
 const listing = require('./lib/listing');
+const seen = require('./lib/seen');
 adb.onRequest(key => quota.gate('adb', key));
 adb.onFull(() => quota.providerFull('adb'));
 quota.setKeyLookup(service => keys.get(service === 'fa' ? 'flightaware' : service));
@@ -57,7 +58,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.223';
+const VERSION = '2026-10-03.224';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -254,6 +255,19 @@ app.put('/api/prefs', wrap(async (req, res) => {
   } catch (e) { throw new HttpError(e.message, e.status || 400); }
 }));
 
+/* ---------- what you saw on your employee travel site (lib/seen.js): only ever shown to you ---------- */
+const seenHits = new Map(); // account id -> recent change times (240 an hour)
+app.get('/api/seen', wrap(async (req, res) => res.json({ seen: await seen.all(meOf(req).id), now: Date.now() })));
+app.post('/api/seen', wrap(async (req, res) => {
+  const me = meOf(req);
+  const now = Date.now();
+  const hits = (seenHits.get(me.id) || []).filter(t => now - t < 3600e3);
+  if (hits.length >= 240) throw new HttpError('Too many changes for now. Try again in a little while.', 429);
+  hits.push(now);
+  seenHits.set(me.id, hits);
+  try { res.json({ seen: await seen.put(me.id, req.body?.set), now }); } catch (e) { throw new HttpError(e.message, e.status || 400); }
+}));
+
 /* ---------- beta tools: label, feedback, feature counts, survey (lib/beta.js) ---------- */
 const meOf = req => {
   if (!req.auth?.user) throw new HttpError('Please sign in.', 401);
@@ -414,6 +428,7 @@ app.delete('/api/admin/users/:id', wrap(async (req, res) => {
   await prefs.purge(String(req.params.id));
   await alerts.purgeUser(String(req.params.id));
   await inbox.purge(String(req.params.id));
+  await seen.purge(String(req.params.id));
   await support.purgeUser(String(req.params.id)).catch(() => {});
   res.json({ ok: true });
 }));
@@ -1613,6 +1628,7 @@ app.post('/api/requests/push', wrap(async (req, res) => {
 }));
 
 // Called every 10 minutes by a free scheduler such as cron-job.org.
+let sweptSeen = '';
 app.get('/api/alerts/run', wrap(async (req, res) => {
   if (!ALERT_SECRET || req.query.secret !== ALERT_SECRET) throw new HttpError('Not allowed.', 403);
   const serverAirLabs = keys.get('airlabs');
@@ -1671,7 +1687,14 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
       }
     }
     return st;
-  }, (userId, payload, f) => inbox.add(userId, payload, 'alert', flightEndsAt(f)));
+  }, (userId, payload, f) => inbox.add(userId, payload, 'alert', flightEndsAt(f)),
+  (userId, f) => seen.forFlight(userId, f.flight, f.date, f.dep));
+  // Once a day: seat numbers whose flight is over are deleted (lib/seen.js).
+  const day = new Date().toISOString().slice(0, 10);
+  if (sweptSeen !== day) {
+    sweptSeen = day;
+    accounts.allIds().then(ids => seen.sweep(ids)).catch(() => { sweptSeen = ''; });
+  }
   // Fare watches: about once a day each, a few per run (live prices, shared cache, serpapi limit).
   const serp = keys.get('serpapi');
   if (serp) {
@@ -1696,9 +1719,14 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
       if (!lv || lv.dep_iata !== a.dep || String(lv.dep_time || '').slice(0, 10) !== a.date) return null;
       const st = liveActivityState(lv);
       // The latest loads someone shared for this flight (the same Requests feed the person sees in the app).
-      const loads = await requests.loadsLine(a.flight, a.date).catch(() => null);
-      if (loads) st.loads = loads;
+      const loads = await requests.latestLoads(a.flight, a.date).catch(() => null);
+      if (loads) st.loads = requests.loadsText(loads);
       return st;
+    }, async (a, st) => {
+      // The seat line before take-off: what this person saw themselves (lib/seen.js), else the shared loads.
+      if (['enroute', 'landed', 'cancelled'].includes(st.phase)) return {};
+      const seats = seen.pick(await seen.forFlight(a.uid, a.flight, a.date, a.dep), await requests.latestLoads(a.flight, a.date).catch(() => null));
+      return seats ? { seats } : {};
     }).catch(e => ({ error: e.message }));
   }
   res.json(result);
