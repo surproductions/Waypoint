@@ -91,7 +91,7 @@ enum Demo {
         return (p.first ?? "", p.count > 1 ? p[1] : "")
     }
 
-    private struct Flight {
+    fileprivate struct Flight {
         let flight: String
         let dep: String
         let arr: String
