@@ -822,6 +822,8 @@ app.get('/api/search', wrap(async (req, res) => {
   // Not checked against that day's real schedule (no AeroDataBox key, its lookups are paused, or it failed): the times
   // are the airlines' weekly timetables, which can still show last season's times. Say so in plain words.
   const unchecked = !(verify && !verify.error) && result.itineraries.length > 0;
+  // Planes by name ("Boeing 757-200"), for the opened result.
+  for (const it of result.itineraries) for (const l of it.legs) if (l.aircraft && !l.aircraftName) l.aircraftName = planes.nameOf(l.aircraft) || undefined;
   res.json({
     ...result,
     verify,
