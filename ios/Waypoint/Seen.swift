@@ -458,7 +458,7 @@ struct SeenSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 SeatLine(seats: numbers, guess: flight.guess, ink: .board, depAbs: flight.depAbs, stamp: .none)
                 if numbers == nil {
-                    Text("Fill in the three numbers to see your real chance.").font(.subheadline).foregroundStyle(SeatInk.board.dim)
+                    Text("Fill in the numbers for your real chance.").font(.subheadline).foregroundStyle(SeatInk.board.dim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

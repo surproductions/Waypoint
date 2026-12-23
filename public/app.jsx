@@ -1827,9 +1827,9 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
           <label className="field">
             <span>Sort by</span>
             <select value={sort} onChange={e => setSort(e.target.value)}>
-              <option value="depart">Earliest departure</option>
+              <option value="depart">Earliest</option>
               <option value="best">Best chance</option>
-              <option value="duration">Shortest trip</option>
+              <option value="duration">Shortest</option>
               <option value="stops">Fewest stops</option>
             </select>
           </label>
@@ -1864,7 +1864,8 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
               </button>
             </div>
           )}
-          <div className={folded && !q.roundTrip ? 'sr-only' : 'results-head'}>
+          {/* The folded form, or the switch between the way there and back, says it already. */}
+          <div className={folded || q.roundTrip ? 'sr-only' : 'results-head'}>
             <h2>{currentQuery.from} to {currentQuery.to}</h2>
             <span className="meta-line">{dayLabel(currentQuery.date)}</span>
           </div>
@@ -4436,10 +4437,7 @@ function PlaneCard({ e }) {
   ].filter(Boolean);
   return (
     <section className="panel plane-card">
-      <div className="plane-head">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5Z" /></svg>
-        Plane details
-      </div>
+      <h2>Plane details</h2>
       {name ? (
         <>
           <div className="plane-name">{name}</div>
@@ -4491,7 +4489,7 @@ function FlightTime({ e }) {
   );
   return (
     <section className="panel ft">
-      <span className="lbl">Flight time</span>
+      <h2>Flight time</h2>
       {row('Scheduled', a.planned, [range(a.plannedFrom, a.plannedTo), 'gate to gate'].filter(Boolean).join(' · '))}
       {a.plannedAir != null && row('Planned in the air', a.plannedAir, 'wheels up to wheels down')}
       {!a.landed && a.expected != null && row('Expected now', a.expected,
@@ -7440,7 +7438,7 @@ function SeenSheet({ seg, onClose, toast }) {
           {/* About as tall with the guess as with the numbers, so the form stays where it is while you type. */}
           <div className="seen-now">
             <SeatLine seg={seg} seats={ready ? { ...v, at: Date.now(), mine: true } : null} live board />
-            {!ready && <p>Fill in the three numbers to see your real chance.</p>}
+            {!ready && <p>Fill in the numbers for your real chance.</p>}
           </div>
         </div>
         <p id="seen-title" className="ask-title">What did you see for {seg.flight}?</p>
@@ -10629,12 +10627,12 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
               update({ airportLead: v });
               postJSON('/api/prefs', { airportLead: v || null }, 'PUT').catch(() => {});
             }}>
-              <option value="">2 hours before (3 when going abroad)</option>
+              <option value="">Automatic</option>
               {LEADS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </label>
         </div>
-        <p className="hint">On the day you fly, Home tells you when to be there.</p>
+        <p className="hint">{settings.airportLead ? '' : "2 hours before it leaves, 3 when you're going abroad. "}On the day you fly, Home tells you when to be there.</p>
       </section>
 
       {admin && (
