@@ -59,22 +59,24 @@ struct LegWeather: Decodable, Hashable {
 }
 
 struct Inbound: Decodable, Hashable {
-    let flight, from, expectedArr: String?
-    let lateBy, likelyDelay: Double?
-    enum CodingKeys: String, CodingKey { case flight, from, expectedArr, lateBy, likelyDelay }
+    let flight, from, expectedArr, status: String?
+    /// arrive: when it lands, ms since 1970.
+    let lateBy, likelyDelay, arrive: Double?
+    enum CodingKeys: String, CodingKey { case flight, from, expectedArr, status, lateBy, likelyDelay, arrive }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        flight = c.str(.flight); from = c.str(.from); expectedArr = c.str(.expectedArr)
-        lateBy = c.num(.lateBy); likelyDelay = c.num(.likelyDelay)
+        flight = c.str(.flight); from = c.str(.from); expectedArr = c.str(.expectedArr); status = c.str(.status)
+        lateBy = c.num(.lateBy); likelyDelay = c.num(.likelyDelay); arrive = c.num(.arrive)
     }
 }
 
 struct AirlineSchedule: Decodable, Hashable {
-    let schedDep, schedArr: String?
-    enum CodingKeys: String, CodingKey { case schedDep, schedArr }
+    let schedDep, schedArr, revisedDep, revisedArr: String?
+    enum CodingKeys: String, CodingKey { case schedDep, schedArr, revisedDep, revisedArr }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schedDep = c.str(.schedDep); schedArr = c.str(.schedArr)
+        revisedDep = c.str(.revisedDep); revisedArr = c.str(.revisedArr)
     }
 }
 
@@ -97,10 +99,10 @@ struct FlightStatus: Equatable {
         }
     }
 
-    static func of(status: String?, depAbs: Double?, arrAbs: Double?, depDelay: Double?, arrDelay: Double?, live: Bool) -> FlightStatus {
+    static func of(status: String?, depAbs: Double?, arrAbs: Double?, depDelay: Double?, arrDelay: Double?, live: Bool,
+                   schedArrAbs: Double? = nil, now: Double = Date().timeIntervalSince1970 * 1000) -> FlightStatus {
         let s = (status ?? "").lowercased()
-        let now = Date().timeIntervalSince1970 * 1000
-        let dd = Int(depDelay ?? 0), ad = Int(arrDelay ?? 0)
+        let dd = depDelay ?? 0, ad = arrDelay ?? 0
         if s.hasPrefix("cancel") { return .init(label: "Cancelled", tone: .bad) }
         if s == "diverted" { return .init(label: "Diverted", tone: .bad) }
         if s == "incident" { return .init(label: "Incident", tone: .bad) }
@@ -114,7 +116,11 @@ struct FlightStatus: Equatable {
         }
         if s == "active" || s == "en-route" || s == "started" {
             if let d = depAbs, now - d < 15 * 60e3 { return .init(label: "Departed", tone: .info) }
+            // Once it's flying, what matters is the landing: say late or early by the arrival, not the departure.
             if ad >= 15 { return .init(label: "In the air · \(Clock.span(ad)) late", tone: .warn) }
+            if let s = schedArrAbs, let a = arrAbs, s > 0, s - a >= 9.5 * 60e3 {
+                return .init(label: "In the air · \(Clock.span(((s - a) / 60000).rounded())) early", tone: .ok)
+            }
             return .init(label: "In the air", tone: .info)
         }
         if dd >= 15, depAbs.map({ now < $0 + 60 * 60e3 }) ?? true { return .init(label: "Delayed \(Clock.span(dd))", tone: .warn) }

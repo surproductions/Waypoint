@@ -6777,7 +6777,8 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
  */
 const ago = ms => {
   const m = Math.round((Date.now() - ms) / 60000);
-  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : fmtDay(new Date(ms).toISOString().slice(0, 10));
+  const d = new Date(ms); // the day on this phone's calendar (in UTC, a late evening would already be the next day)
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : fmtDay(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
 };
 
 async function reqApi(settings, method, path, body, extraHeaders = {}) {
@@ -11326,9 +11327,11 @@ const outcomeOf = (marks, s) => (marks && marks[segKey(s)] && marks[segKey(s)].o
 function liveSeg(s, status) {
   const live = status ? liveOfSeg(status, s) : null;
   const delay = (live && live.delay) || 0;
-  const dep = (live && live.depAbs) || (s.depAbs ? s.depAbs + delay * 60000 : null);
+  const time = (live && live.est) || s.time || '';
+  // No clock time at all: nothing to say about when, so it counts as a flight without saved times.
+  const dep = time ? (live && live.depAbs) || (s.depAbs ? s.depAbs + delay * 60000 : null) : null;
   const arr = (live && live.arrAbs) || (s.depAbs ? (s.arrAbs || s.depAbs) + ((live && live.arrDelay) ?? delay) * 60000 : null);
-  return { s, dep, arr, live, time: (live && live.est) || s.time, cancelled: /cancel/i.test(String((live && live.status) || '')) };
+  return { s, dep, arr, live, time, cancelled: /cancel/i.test(String((live && live.status) || '')) };
 }
 function tripNow(plan, status, marks, now) {
   const opts = plan.options.map((o, i) => ({ i, segs: o.segments.map(s => liveSeg(s, status)) }))
@@ -11599,7 +11602,7 @@ function boardOf(r, c) {
     }
     return {
       ...base, kind: 'late', status, line: true, big: `Now ${tm(x.time)}`,
-      text: [reason, advice].filter(Boolean).join(' ') || `It was due to leave at ${tm(s.time)}.`,
+      text: [reason, advice].filter(Boolean).join(' ') || (s.time ? `It was due to leave at ${tm(s.time)}.` : 'It leaves later than planned.'),
       cells: [r.k === 0 && now < thereAt && !r.on ? there : gateCell, boards, backCell],
     };
   }
@@ -11945,9 +11948,10 @@ function flapText(el, text) {
   }, 36);
 }
 function boardingLead(s) {
-  const t = String((s && (s.aircraft || s.aircraftName || s.plane)) || '');
-  if (/7[4-8]7|77\d|78\d|33\d|34\d|35\d|38\d|A3[3-8]/i.test(t)) return 50;
-  if (/CRJ|E1[79]\d|E\d{3}|ERJ|CR[79]|E7|DH8|Q400|ATR/i.test(t)) return 30;
+  // Codes ("B763") and names ("Boeing 767-300"): the same words as boardingLead in server.js and the app.
+  const t = String((s && (s.aircraft || s.aircraftName || s.plane)) || '').toUpperCase();
+  if (['A33', 'A34', 'A35', 'A38', 'B74', 'B76', 'B77', 'B78', '747', '767', '777', '787'].some(x => t.includes(x))) return 50;
+  if (['CRJ', 'CR7', 'CR9', 'E14', 'E17', 'E19', 'E29', 'E75', 'E7W', 'EMB', 'ERJ', 'DH8', 'DHC', 'DASH', 'AT4', 'AT7', 'ATR', 'Q400'].some(x => t.includes(x))) return 30;
   return 40;
 }
 function shortUntil(ms) {

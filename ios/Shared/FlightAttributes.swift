@@ -49,8 +49,8 @@ struct FlightAttributes: ActivityAttributes {
 /// (the same rule as boardingLead in server.js).
 func boardingLead(_ aircraft: String?) -> Int {
     let a = (aircraft ?? "").uppercased()
-    let wide = ["A33", "A34", "A35", "A38", "B74", "B76", "B77", "B78", "747", "767", "777", "787", "A330", "A350", "A380"]
-    let regional = ["CRJ", "CR7", "CR9", "E17", "E75", "E7W", "E170", "E175", "ERJ", "DH8", "AT7", "Q400", "CRJ900", "CRJ700"]
+    let wide = ["A33", "A34", "A35", "A38", "B74", "B76", "B77", "B78", "747", "767", "777", "787"]
+    let regional = ["CRJ", "CR7", "CR9", "E14", "E17", "E19", "E29", "E75", "E7W", "EMB", "ERJ", "DH8", "DHC", "DASH", "AT4", "AT7", "ATR", "Q400"]
     if wide.contains(where: { a.contains($0) }) { return 50 }
     if regional.contains(where: { a.contains($0) }) { return 30 }
     return 40

@@ -1784,7 +1784,7 @@ function liveActivityState(lv) {
 function boardingLead(aircraft) {
   const a = String(aircraft || '').toUpperCase();
   if (['A33', 'A34', 'A35', 'A38', 'B74', 'B76', 'B77', 'B78', '747', '767', '777', '787'].some(x => a.includes(x))) return 50;
-  if (['CRJ', 'CR7', 'CR9', 'E17', 'E75', 'E7W', 'ERJ', 'DH8', 'AT7', 'Q400'].some(x => a.includes(x))) return 30;
+  if (['CRJ', 'CR7', 'CR9', 'E14', 'E17', 'E19', 'E29', 'E75', 'E7W', 'EMB', 'ERJ', 'DH8', 'DHC', 'DASH', 'AT4', 'AT7', 'ATR', 'Q400'].some(x => a.includes(x))) return 30;
   return 40;
 }
 function boardingFor(lv, phase) {

@@ -64,6 +64,11 @@ struct Segment: Decodable, Hashable {
     let aircraft: String?
 
     enum CodingKeys: String, CodingKey { case flight, airline, dep, arr, date, time, arrTime, depAbs, arrAbs, aircraft }
+    init(flight: String, airline: String?, dep: String, arr: String, date: String, time: String?, arrTime: String?,
+         depAbs: Double?, arrAbs: Double?, aircraft: String?) {
+        self.flight = flight; self.airline = airline; self.dep = dep; self.arr = arr; self.date = date
+        self.time = time; self.arrTime = arrTime; self.depAbs = depAbs; self.arrAbs = arrAbs; self.aircraft = aircraft
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         flight = c.str(.flight) ?? ""
@@ -147,6 +152,9 @@ struct FlightReply: Decodable {
     let legs: [Lossy<Leg>]?
     let message: String?
     let liveNote: String?
+    /// The airline's dated schedule, when it was asked: found = false means the flight doesn't fly that day.
+    struct Check: Decodable { let found: Bool? }
+    let adbCheck: Check?
     var allLegs: [Leg] { legs?.compactMap(\.value) ?? [] }
 }
 
@@ -242,10 +250,16 @@ struct Leg: Decodable, Hashable {
     /// Each airport's offset from UTC in minutes (the server's, the one its local times use).
     let depOff: Int?
     let arrOff: Int?
+    /// The timetable's landing, for "12 min early".
+    let schedArrAbs: Double?
+    /// Why it's late, in words, and a different plane than planned (DayRules.swift).
+    let why: LateWhy?
+    let swap: PlaneSwap?
 
     enum CodingKeys: String, CodingKey {
         case airline, dep, arr, depAbs, arrAbs, duration, status, live, times, gates, position, aircraft
         case cabin, weather, inbound, airlineSchedule, airportNames, codeshareOf, airTime, depOff, arrOff
+        case schedArrAbs, why, swap
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -268,6 +282,9 @@ struct Leg: Decodable, Hashable {
         airTime = try? c.decodeIfPresent(AirTime.self, forKey: .airTime)
         depOff = c.num(.depOff).map { Int($0) }
         arrOff = c.num(.arrOff).map { Int($0) }
+        schedArrAbs = c.num(.schedArrAbs)
+        why = try? c.decodeIfPresent(LateWhy.self, forKey: .why)
+        swap = try? c.decodeIfPresent(PlaneSwap.self, forKey: .swap)
     }
 
     /// "Lands Wed 7:25 AM · Paris is 6 hours ahead" (the time difference on the flight screen), or nil.
@@ -293,7 +310,8 @@ struct Leg: Decodable, Hashable {
         return max(0, Int((db.timeIntervalSince(da) / 86400).rounded()))
     }
     var status2: FlightStatus {
-        FlightStatus.of(status: status, depAbs: depAbs, arrAbs: arrAbs, depDelay: times?.depDelay, arrDelay: times?.arrDelay, live: live)
+        FlightStatus.of(status: status, depAbs: depAbs, arrAbs: arrAbs, depDelay: times?.depDelay, arrDelay: times?.arrDelay, live: live,
+                        schedArrAbs: schedArrAbs)
     }
     var delayMin: Int { Int(max(0, times?.depDelay ?? 0)) }
     var depDate: Date? { depAbs.map { Date(timeIntervalSince1970: $0 / 1000) } }
