@@ -1186,7 +1186,7 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
         <>
           <ol className="rs-list">
           {rows.slice(0, shown).map(({ it, odds, seats }) => (
-            <ItinCard key={it.id} it={it} open={openId === it.id} onToggle={() => setOpenId(openId === it.id ? '' : it.id)}
+            <ItinCard key={it.id} it={it} open={openId === it.id} onToggle={() => { if (openId !== it.id) track('routes:result'); setOpenId(openId === it.id ? '' : it.id); }}
               best={best === it.id} left={it.depAbs <= now} seats={seats} odds={odds} logos={logos} onOpenFlight={onOpenFlight} onLoads={onLoads}
               onAddPlan={onAddPlan} added={inPlan ? inPlan(it.legs.map(toSeg)) : false}
               later={laterCount(it)} today={query.date === todayISO()} price={priceFor(it)} risk={risk}
@@ -10619,6 +10619,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
             <span>Be at the airport</span>
             <select value={settings.airportLead || ''} onChange={e => {
               const v = Number(e.target.value) || 0;
+              track('airport:lead');
               update({ airportLead: v });
               postJSON('/api/prefs', { airportLead: v || null }, 'PUT').catch(() => {});
             }}>
@@ -11484,7 +11485,10 @@ function boardOf(r, c) {
     const n = (far && (open.find(q => q.dep > lost.x.dep) || open[open.length - 1])) || nextChance(c.chances, day, now + LAST_IN);
     const to = city(end) || end;
     const head = { ...base, kind: 'over', status: lost.why === 'cancelled' ? { text: 'Cancelled', tone: 'bad' } : { text: r.plan.options.length > 1 ? `Plan\u00a0${letter}` : 'Not this one', tone: 'muted' }, cells: [] };
-    const find = { from: r.stuck || segs[0].s.dep, to: end, date: s.date };
+    // Where "Other flights" looks: that day, or from 7 PM on the day of the next flight (nothing much is left tonight).
+    const here = off == null ? s.date : dateAt(now, off);
+    const evening = here > s.date || (here === s.date && off != null && clockHM(now, off) >= '19:00');
+    const find = { from: r.stuck || segs[0].s.dep, to: end, date: evening && n && n.date > s.date ? n.date : here > s.date ? here : s.date };
     if (!n) return { ...head, big: 'No plans left', text: `${why(lost)} ${day && day.loading ? 'Looking for the next flight…' : `Look for another way to ${to}.`}`, find };
     const tomorrow = off != null && dateAt(n.dep, off) !== s.date;
     return {
@@ -11519,9 +11523,13 @@ function boardOf(r, c) {
       };
     }
     const nl = nx && nx.live;
+    const spare = nx ? Math.round((nx.dep - x.arr) / 60000) : 0;
+    const onward = !nx ? '' : nx.cancelled ? ` ${nx.s.flight} is cancelled.` : spare < 0 ? ` You'd miss ${nx.s.flight} at ${tm(nx.time)}.`
+      : ` Then ${nx.s.flight} at ${tm(nx.time)}${nl && nl.gate ? ` from gate ${nl.gate}` : ''}${spare < 40 ? `, only ${spare}\u00a0min to change planes` : ''}.`;
     return {
       ...base, kind: 'air', status, big: lands ? `Lands ${lands}` : 'In the air', plus: segsPlus([s]),
-      text: `In ${span(x.arr - now)}${arrGate ? `, at gate ${arrGate}` : ''}.${nx ? ` Then ${nx.s.flight} at ${tm(nx.time)}${nl && nl.gate ? ` from gate ${nl.gate}` : ''}.` : ''}`,
+      text: `In ${span(x.arr - now)}${arrGate ? `, at gate ${arrGate}` : ''}.${onward}`,
+      find: nx && (nx.cancelled || spare < 0) ? { from: nx.s.dep, to: end, date: nx.s.date } : null,
       cells: [['Left', tm(x.time)], arrives, nx ? ['Next flight', tm(nx.time)] : ['Bags', live && live.baggage ? `Belt ${live.baggage}` : '—']],
       track: Math.min(1, Math.max(0, (now - x.dep) / Math.max(1, x.arr - x.dep))),
     };
@@ -11569,9 +11577,11 @@ function boardOf(r, c) {
   }
 
   const planWord = r.passed.length ? `Plan\u00a0${letter}, ` : '';
+  // A plan for another day (tonight's are gone): "tomorrow" or "Fri".
+  const onDay = off == null || dateAt(now, off) === s.date ? '' : dateAt(now + 864e5, off) === s.date ? 'tomorrow' : weekdayOf(s.date);
   const soon = live && live.live && x.dep - now < 3 * 3600e3;
   const status = late ? { text: `${planWord}${fmtDur(late)} late`, tone: 'warn' }
-    : { text: planWord ? `${planWord}${soon ? 'on time' : tm(x.time)}` : `${tm(x.time)}${soon ? ', on time' : ''}`, tone: soon ? 'ok' : 'plain' };
+    : { text: planWord ? `${planWord}${onDay || (soon ? 'on time' : tm(x.time))}` : `${tm(x.time)}${soon ? ', on time' : ''}`, tone: soon ? 'ok' : 'plain' };
   const swap = live && live.swap && live.swap.to.seats < live.swap.from.seats ? ` A smaller plane now, about ${live.swap.to.seats} seats.` : '';
 
   if (late && now < boardAt) {
@@ -11594,12 +11604,13 @@ function boardOf(r, c) {
     };
   }
   const near = gate ? `Be near ${gate} by then.` : "The gate isn't posted yet.";
+  const miss = nx && (nx.cancelled ? ` ${nx.s.flight} in ${city(nx.s.dep) || nx.s.dep} is cancelled.` : segLandsAt(s, live) && nx.dep < x.arr ? ` You'd miss ${nx.s.flight} in ${city(nx.s.dep) || nx.s.dep}.` : '') || '';
   const names = 'Standby names are called last.';
   if (now >= boardAt) {
     const closing = now >= x.dep - LAST_IN;
     return {
       ...base, kind: 'gate', status, line: true, ask: !r.on, big: closing ? 'Leaves in' : 'Doors close in', tail: span((closing ? x.dep : x.dep - LAST_IN) - now),
-      text: r.on ? `You're on. Boarding now${gate ? ` at ${gate}` : ''}.`
+      text: r.on ? `You're on. Boarding now${gate ? ` at ${gate}` : ''}.${miss}`
         : closing ? `The doors are closing.${back ? ` If you don't get on, Plan\u00a0${back.letter} is ${back.flight} at ${tm(back.x.time)}.` : later ? ` If you don't get on, the next one is ${later.flight} at ${tm(later.time)}${later.tomorrow ? ' tomorrow' : ''}.` : ''}`
           : `Stay near ${gate || 'the gate'}. ${names}`,
       cells: r.on ? [gateCell, ['Leaves', tm(x.time)], wxCell] : [gateCell, seen, backCell],
@@ -11607,7 +11618,7 @@ function boardOf(r, c) {
   }
   if (r.passed.length && r.k === 0) {
     return {
-      ...base, kind: 'next', status, line: true, big: `Next: ${tm(x.time)}`,
+      ...base, kind: 'next', status, line: true, big: `Next: ${tm(x.time)}${onDay === 'tomorrow' ? ' tomorrow' : onDay && `, ${onDay}`}`,
       text: `${lost.why === 'cancelled' ? `${lost.x.s.flight} is cancelled. ` : ''}${s.flight} leaves in ${span(x.dep - now)}${gate ? ` from gate ${gate}` : ''}.${reason ? ` ${reason}` : ''}`,
       cells: [now < thereAt && lost.x.dep > now ? there : gateCell, boards, back ? [`Plan\u00a0${back.letter}`, tm(back.x.time)] : later ? [later.tomorrow ? 'Tomorrow' : 'After that', tm(later.time)] : ['Backups', 'None yet']],
     };
@@ -11699,14 +11710,14 @@ function BoardTop({ label, clock, status }) {
     </span>
   );
 }
-// What VoiceOver reads for the board: one sentence ("Next departure today: Delta 1234, Atlanta to Los Angeles,
-// leaves 11:35 PM, boards about 10:55 PM, gate B14, on time"), like the app's board.
 // Signing out (or the session ending) takes the unread number off Waypoint's Home Screen icon: the badge effect
 // lives in App, which is gone by then, and the service worker can't read the bell without a session.
 function clearAppBadge() {
   if (IN_APP || !('clearAppBadge' in navigator)) return;
   try { Promise.resolve(navigator.clearAppBadge()).catch(() => {}); } catch {}
 }
+// What VoiceOver reads for the board: "Delta Air Lines 789, Atlanta to Los Angeles. 45 minutes late. Now 7:30 PM. …",
+// the same sentences as the app's board.
 const spokenStatus = label => String(label || '').replace(/(\d+)h\b/g, (_, n) => `${n} hour${n === '1' ? '' : 's'}`)
   .replace(/(\d+) ?m(?:in)?\b/g, (_, n) => `${n} minute${n === '1' ? '' : 's'}`).replace(/ · /g, ', ');
 function spokenFlight(s) {
@@ -11792,7 +11803,7 @@ function HomeHero({ plans, status, marks, settings, onOpen, onAdd, onRoutes, onT
     );
     // Every chance left today: while you wait for one (not once you're on, or already on your way).
     const more = chances.filter(q => !q.gone).length;
-    if (travelDay && day && !flying && !r.on && !r.ask && r.k !== 1 && more > (day.failed ? 1 : 0)) {
+    if (travelDay && day && !flying && !r.on && !r.ask && !(r.k > 0) && more > (day.failed ? 1 : 0)) {
       line = <DayLine key={`${from}${end}${s.date}`} chances={chances} day={day} now={now} off={off} airline={airline} onOpen={onOpen} />;
     }
   } else if (plans.length) {
@@ -11837,6 +11848,7 @@ function DayLine({ chances, day, now, off, airline, onOpen }) {
   const box = React.useRef(null);
   const [w, setW] = useState(0);
   const [pick, setPick] = useState(null); // the time picked by dragging (ms), null = now
+  const used = React.useRef(false);
   React.useLayoutEffect(() => {
     const measure = () => box.current && setW(box.current.clientWidth);
     measure();
@@ -11901,7 +11913,7 @@ function DayLine({ chances, day, now, off, airline, onOpen }) {
         ))}
         <span className="dl-track" aria-hidden="true" />
         <input type="range" className="dl-range" min={Math.round(min / 60000)} max={Math.round(max / 60000)} step="5" value={Math.round(t / 60000)}
-          aria-label="When you're at the gate" aria-valuetext={`${at}. ${title}`} onChange={e => { const v = Number(e.target.value) * 60000; setPick(v <= now + 150e3 ? null : v); }} />
+          aria-label="When you're at the gate" aria-valuetext={`${at}. ${title}`} onChange={e => { const v = Number(e.target.value) * 60000; if (!used.current) { used.current = true; track('home:dayline'); } setPick(v <= now + 150e3 ? null : v); }} />
       </div>
       <div className="dl-say">
         <b>{day.loading ? 'Your chances today' : title}</b>
@@ -12635,7 +12647,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   };
   // "Add DL2310 as Plan C": the flight joins that trip, also when it leaves the next day.
   const addBackup = (key, segs, letter) => {
-    track('home:add');
+    track('home:backup');
     const id = segs.map(segKey).join('>');
     setPlans(ps => ps.map(p => (p.key !== key || p.options.some(o => o.segments.map(segKey).join('>') === id) ? p : { ...p, options: [...p.options, { segments: segs }] })));
     setToast(`${segs.map(s => s.flight).join(' + ')} is now Plan ${letter}.`);

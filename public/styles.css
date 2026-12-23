@@ -242,29 +242,6 @@ select {
 }
 .segmented button[aria-selected="true"] { background: var(--airway); color: var(--on-airway); }
 
-.itin {
-  background: var(--sheet);
-  border: 1px solid var(--rule);
-  border-radius: 10px;
-  padding: 14px 14px 6px;
-  margin-bottom: 10px;
-}
-.itin-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
-.itin-total {
-  font-family: var(--display);
-  font-size: 26px; font-weight: 700; line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-.itin-stops { font-size: 14px; color: var(--ink-2); text-align: right; }
-.itin-span { margin-top: 6px; font-size: 15px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-
-.airway { list-style: none; margin: 12px 0 0; padding: 0 0 0 24px; position: relative; }
-.airway::before {
-  content: ''; position: absolute;
-  left: 7px; top: 10px; bottom: 18px; width: 2px;
-  background: var(--airway);
-}
-.airway li { position: relative; }
 .leg { padding: 0 0 10px; }
 .leg::before, .dest::before {
   content: ''; position: absolute;
@@ -275,14 +252,11 @@ select {
 }
 .dest { padding-bottom: 8px; font-size: 15px; }
 .dest::before { background: var(--airway); }
-.leg-route { font-variant-numeric: tabular-nums; }
-.leg-route b, .dest b {
+
+.dest b {
   font-family: var(--display); font-size: 16px; font-weight: 600; letter-spacing: -0.01em;
 }
-.leg-route .to { color: var(--ink-2); margin: 0 4px; }
-.leg-meta { font-size: 13px; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 2px 12px; }
-.leg-meta .flight { color: var(--ink); font-weight: 600; }
-.layover { padding: 0 0 10px; font-size: 13px; color: var(--water); }
+
 sup { font-size: 11px; color: var(--warn); margin-left: 1px; }
 
 .tag {
@@ -349,12 +323,6 @@ sup { font-size: 11px; color: var(--warn); margin-left: 1px; }
 /* ---------- flight details ---------- */
 .tabbar { grid-template-columns: repeat(4, 1fr); }
 
-.flight-link {
-  background: none; border: 0; padding: 0;
-  font: inherit; font-weight: 600; color: var(--water);
-  text-decoration: underline; text-underline-offset: 2px;
-  cursor: pointer;
-}
 button.dep-row {
   width: 100%; text-align: left;
   background: none; border: 0; border-bottom: 1px solid var(--rule);
@@ -549,7 +517,7 @@ summary { cursor: pointer; color: var(--water); }
   font-family: var(--display); font-weight: 700; font-size: 14px;
   background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok);
 }
-.later { font-size: 13px; color: var(--ink-2); margin-top: 6px; }
+
 .lounges { margin-top: 10px; }
 .lounges h4, .stay h4, .homecheck h4 { font-family: var(--display); font-size: 16px; font-weight: 600; margin: 12px 0 4px; }
 .lounge { padding: 6px 0; border-bottom: 1px solid var(--rule); }
@@ -572,8 +540,7 @@ summary { cursor: pointer; color: var(--water); }
 .odds-light { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
 .odds-moderate { background: color-mix(in srgb, var(--water) 16%, transparent); color: var(--water); }
 .odds-heavy { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
-.odds-row { margin: 8px 0 0; font-size: 14px; }
-.odds-row .odds { font-size: 13px; }
+
 .better { background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 8px 12px; }
 .seg-st { width: 100%; margin-top: 8px; font-size: 16px; }
 
@@ -675,8 +642,7 @@ summary { cursor: pointer; color: var(--water); }
 .itin-airlines { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .itin-airlines .al-logo + .al-logo { margin-left: -6px; }
 .itin-airlines b { font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.itin-tags { display: flex; gap: 6px; align-items: center; flex: none; }
-.leg-meta .al-logo { margin-right: -2px; }
+
 .dep-dest { display: flex; align-items: center; gap: 8px; }
 .req-title { display: flex; align-items: center; gap: 10px; }
 .pick-top { display: flex; align-items: center; gap: 8px; }
@@ -752,8 +718,6 @@ summary { cursor: pointer; color: var(--water); }
 .map-label::before { display: none; }
 .map-plane svg path { fill: var(--ink); stroke: var(--paper); stroke-width: 1; }
 
-.itin-single { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--rule); }
-.itin-single .leg-meta { margin: 0; }
 .seg-card .tl-end b { font-size: 19px; }
 .seg-card .tl { gap: 6px; }
 
@@ -794,8 +758,6 @@ summary { cursor: pointer; color: var(--water); }
   display: grid; place-items: center;
 }
 .plus-btn.added { background: var(--airway-soft); color: var(--airway); font-size: 17px; cursor: default; }
-.tl-btn { display: block; width: 100%; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.leg-meta .chance { padding: 1px 8px; font-size: 12px; }
 
 /* map: free OpenStreetMap tiles, darkened for dark mode */
 .map-dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.85) saturate(.5); }
@@ -1518,7 +1480,6 @@ textarea { width: 100%; font: inherit; font-size: 15px; color: var(--ink); backg
   .shared-stays details > * { display: block; }
 }
 
-
 /* =====================================================================================
    Look, Nov 2026: a blue area at the top of every screen (.hero) with the content on a
    rounded sheet over it (.stage), soft borderless cards in light mode, pill buttons, a
@@ -1618,23 +1579,23 @@ button.hero-next:active { transform: scale(.97); }
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 @keyframes pop { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: none; } }
 /* Cards arrive one after another (fill "backwards" so a pressed card can still shrink). */
-.stage :is(.panel, .itin, .plan-trip, .ex-card, .aw-row, .request, .load-card) { animation: rise .42s var(--ease) backwards; }
-.stage :is(.panel, .itin, .plan-trip, .ex-card, .aw-row):nth-child(2) { animation-delay: .04s; }
-.stage :is(.panel, .itin, .plan-trip, .ex-card, .aw-row):nth-child(3) { animation-delay: .08s; }
-.stage :is(.panel, .itin, .plan-trip, .ex-card, .aw-row):nth-child(4) { animation-delay: .12s; }
-.stage :is(.panel, .itin, .plan-trip, .ex-card, .aw-row):nth-child(5) { animation-delay: .16s; }
-.stage :is(.panel, .itin, .plan-trip, .ex-card, .aw-row):nth-child(n+6) { animation-delay: .2s; }
+.stage :is(.panel, .plan-trip, .ex-card, .aw-row, .request, .load-card) { animation: rise .42s var(--ease) backwards; }
+.stage :is(.panel, .plan-trip, .ex-card, .aw-row):nth-child(2) { animation-delay: .04s; }
+.stage :is(.panel, .plan-trip, .ex-card, .aw-row):nth-child(3) { animation-delay: .08s; }
+.stage :is(.panel, .plan-trip, .ex-card, .aw-row):nth-child(4) { animation-delay: .12s; }
+.stage :is(.panel, .plan-trip, .ex-card, .aw-row):nth-child(5) { animation-delay: .16s; }
+.stage :is(.panel, .plan-trip, .ex-card, .aw-row):nth-child(n+6) { animation-delay: .2s; }
 .stage .plan-trip .panel, .stage .panel .panel { animation: none; }
 .sec-title { font: 700 20px var(--display); letter-spacing: -.01em; }
 .select-bar:not(.on) { justify-content: space-between; margin: 0 0 10px; }
 .settings-bar { margin: 0 0 14px; }
 
 /* ---------- cards: soft and borderless in light mode, outlined in dark ---------- */
-.panel, .itin, .seg, .seg-card, .aw-row, .ex-card, .places-stats > div, .fares, .better, .pick, .home-info, .ex-yearly, .segmented, .error {
+.panel, .seg, .seg-card, .aw-row, .ex-card, .places-stats > div, .fares, .better, .pick, .home-info, .ex-yearly, .segmented, .error {
   border-color: var(--card-line); box-shadow: var(--shadow);
 }
 .panel { border-radius: 24px; padding: 18px; }
-.itin { border-radius: 22px; padding: 16px 16px 8px; margin-bottom: 12px; }
+
 .seg, .pick, .fares, .better { border-radius: 18px; }
 .home-info { border-radius: 22px; padding: 16px 18px; animation: rise .3s var(--ease) both; }
 .notice { border-radius: 18px; padding: 13px 16px; }
@@ -1747,7 +1708,7 @@ input, select, textarea, .swap { background-color: var(--field); border-color: v
 .chip, .secondary, .back-btn { background: var(--field); border-color: var(--field-line); }
 .chip[aria-pressed="true"], .date-chip.on { background: var(--airway); border-color: var(--airway); }
 .segmented { border-color: transparent; background: var(--field); box-shadow: none; }
-.panel, .itin, .seg, .seg-card, .pick { border-color: var(--card-line); }
+.panel, .seg, .seg-card, .pick { border-color: var(--card-line); }
 .seat, .tail-card, .log-found, .trip-idea, .as-trip, .yir-grid div { background: var(--field); border-color: var(--field-line); }
 
 /* Check boxes: a round tick inside a pill, filled blue when on. */
@@ -1899,11 +1860,11 @@ html.vt .fl-sheet { animation: none; }
 @keyframes wp-tick { from { transform: translateY(.45em); opacity: 0; } to { transform: none; opacity: 1; } }
 .st-pill, .status-pill, .gate-chip { transition: background-color .4s ease, color .4s ease; }
 /* Cards and buttons give a little when pressed. */
-.plan-card:not(:disabled):active, .quick-act:active, .itin:active { transform: scale(.985); }
+.plan-card:not(:disabled):active, .quick-act:active { transform: scale(.985); }
 .plan-card { transition: transform .15s ease; }
 @media (prefers-reduced-motion: reduce) {
   .tick-in { animation: none; }
-  .plan-card:active, .quick-act:active, .itin:active { transform: none; }
+  .plan-card:active, .quick-act:active { transform: none; }
 }
 
 /* ---------- Waypoint's own "Are you sure?" box ---------- */
@@ -2052,8 +2013,8 @@ html.vt .fl-sheet { animation: none; }
   .trips-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 28px; align-items: start; }
   .trips-grid > .plan-trip { margin-top: 0; }
   /* Routes results and open requests: two cards a row. */
-  .itin-grid, .req-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; align-items: start; }
-  .itin-grid > *, .req-grid > * { margin: 0 !important; }
+  .req-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; align-items: start; }
+  .req-grid > * { margin: 0 !important; }
   /* Search and filter forms don't need to stretch across a laptop screen. */
   .pane > form.panel, .pane > .panel:first-child:is(form) { max-width: 760px; }
   /* Flight screen: header across the top, then two columns. */
@@ -2070,8 +2031,8 @@ html.vt .fl-sheet { animation: none; }
 }
 @media (min-width: 1000px) and (hover: hover) {
   /* A mouse: cards lift a little under the pointer. */
-  .plan-card, .itin, .request { transition: transform .2s var(--ease), box-shadow .2s var(--ease); }
-  .plan-card:hover, .itin:hover { transform: translateY(-2px); }
+  .plan-card, .request { transition: transform .2s var(--ease), box-shadow .2s var(--ease); }
+  .plan-card:hover { transform: translateY(-2px); }
 }
 .stay-links a { min-height: 50px; box-sizing: border-box; }
 body > .sheet-wrap { z-index: 1000; }
@@ -2733,24 +2694,13 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 .nd-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .nd-status.t-ok { color: #5BD08F; } .nd-status.t-warn { color: #F0B15A; } .nd-status.t-bad { color: #FF7D66; }
 .nd-status.t-info { color: #8FB0FF; } .nd-status.t-info::before { animation: live-dot 1.8s ease-out infinite; }
-.nd-route { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; margin: 14px 0 16px; }
-.nd-end { display: grid; gap: 3px; min-width: 0; }
-.nd-end.right { text-align: right; }
-.nd-end b { font: 650 38px/1 var(--display); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.nd-end small { font-size: 13px; color: var(--board-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.nd-line { display: flex; align-items: center; gap: 6px; color: var(--board-2); }
-.nd-line::before, .nd-line::after { content: ''; width: 22px; border-top: 1.5px dashed var(--board-line); }
-.nd-line svg { width: 18px; height: 18px; transform: rotate(90deg); color: var(--board-ink); }
 .nd-cells { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--board-line); padding-top: 12px; }
 .nd-cells > span { display: grid; gap: 4px; min-width: 0; padding: 0 8px; }
 .nd-cells > span:first-child { padding-left: 0; }
 .nd-cells > span + span { border-left: 1px solid var(--board-line); }
 .nd-cells i { font-style: normal; font-size: 10.5px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--board-2); }
 .nd-cells b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.nd-empty { display: grid; gap: 4px; margin-top: 12px; }
-.nd-empty b { font: 650 22px var(--display); }
-.nd-empty small { font-size: 14px; color: var(--board-2); }
-@media (max-width: 360px) { .nd-end b { font-size: 32px; } .nd-cells b { font-size: 14px; } }
+@media (max-width: 360px) { .nd-cells b { font-size: 14px; } }
 /* The chips span the row, edges lined up with the board above (Dec 2026): equal widths when the words fit, else a
    wider one keeps its words' width and the rest share what's left (the app's FillRow does the same). */
 .hero-actions { justify-content: flex-start; gap: 8px; margin: 14px 0 4px; flex-wrap: wrap; }
@@ -2766,11 +2716,11 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 .hero-act[aria-expanded="true"] { background: var(--sunken); }
 
 /* cards, panels */
-.panel, .itin, .seg, .seg-card, .aw-row, .ex-card, .places-stats > div, .fares, .better, .pick, .home-info, .ex-yearly, .error, .plan-card, .fl-hero, .request, .load-card {
+.panel, .seg, .seg-card, .aw-row, .ex-card, .places-stats > div, .fares, .better, .pick, .home-info, .ex-yearly, .error, .plan-card, .fl-hero, .request, .load-card {
   background: var(--sheet); border: 1px solid var(--card-line); box-shadow: var(--shadow);
 }
 .panel { border-radius: var(--r-xl); padding: 18px; }
-.itin, .plan-card, .fl-hero, .home-info, .seg-card, .ex-card, .aw-row { border-radius: var(--r-xl); }
+.plan-card, .fl-hero, .home-info, .seg-card, .ex-card, .aw-row { border-radius: var(--r-xl); }
 .seg, .pick, .fares, .better, .notice, .error { border-radius: var(--r-l); }
 .panel h2 { font: 650 18px var(--display); letter-spacing: -.01em; }
 .sec-title { font: 650 20px var(--display); letter-spacing: -.015em; }
@@ -2824,9 +2774,6 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .nd-cells { grid-template-columns: repeat(4, minmax(0, auto)); justify-content: space-between; }
 .nd-cells > span { padding: 0 10px; }
 .nd-cells > span:last-child { padding-right: 0; }
-.nd-route { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; }
-.nd-line::before, .nd-line::after { width: 12px; }
-.nd-end small { font-size: 12.5px; }
 /* switches keep each choice on one line */
 .segmented button { white-space: nowrap; font-size: 14px; padding-left: 6px; padding-right: 6px; }
 /* notes and hints: a neutral tint instead of blue */
@@ -3107,10 +3054,6 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .dotline.right > span > span::after { content: '·'; display: inline-block; width: 1em; text-align: center; }
 /* the flight sheet's Gate / Boards / Standby: equal columns while they fit, else "~10:20 PM" gets what it needs */
 .pk-cells { grid-template-columns: repeat(3, minmax(max-content, 1fr)); }
-/* the board's codes stay level when one side's city wraps to a second line (the plane stays centred on the codes) */
-.nd-route { align-items: start; }
-.nd-line { height: 38px; }
-@media (max-width: 360px) { .nd-line { height: 32px; } }
 
 /* Import travel history (My flights): a file button, the "Whose flights?" dropdown with a tick box per name (it opens
    in place and pushes the preview down: a floating list let text show through its rounded corners), a short preview
@@ -3164,7 +3107,7 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .odds-full { display: grid; gap: 3px; margin-top: 4px; }
 .odds-full .odds-level { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: var(--ink); }
 .odds-full .odds-why { font-size: 14px; line-height: 1.4; color: var(--ink-2); }
-.odds-row .odds-full { font-size: inherit; }
+
 /* Landing top bar over the dark hero in light mode: the hero's colours, then light again below it. */
 .landing.light .land-nav { transition: background-color .25s var(--ease), box-shadow .25s var(--ease); }
 .landing.light .land-nav.over-hero { background: color-mix(in srgb, #111318 70%, transparent); box-shadow: none;
@@ -3207,12 +3150,8 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
 .tl-mid .night-tag { margin-top: 2px; }
 .tp-est { flex-wrap: wrap; row-gap: 2px; }
 .tp-est .night-tag { font-size: 12.5px; }
-.nd-end small .moon-glyph, .pk-end small .moon-glyph { color: var(--board-2); }
 .gate-stack { display: inline-flex; flex-direction: column; align-items: center; }
 .gate-stack .gate-was { margin: 3px 0 0; font-size: 11.5px; line-height: 1.15; }
-.itin-span { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 4px; }
-.itin-span .night-tag { font-size: 13px; }
-.itin-span .night-tag .moon-glyph { width: 13px; height: 13px; }
 
 /* Little touches, phase 2 (Dec 2026). Daylight or dark where a flight lands (a small sun, sunrise, sunset or moon by
    the landing time), and the time difference under the route ("Lands Wed 7:25 AM · Paris is 6 hours ahead"). */
@@ -3513,7 +3452,6 @@ svg[data-icon="requests"] { --ic: #A452D6; }
 .nd-status, .nd-clock { font-size: 14px; }
 .nd-clock i { font-size: 13px; font-weight: 500; letter-spacing: 0; }
 .nd-cells i { font-size: 13px; font-weight: 500; letter-spacing: 0; text-transform: none; }
-.nd-end small { font-size: 14px; }
 .nd-cells .gate-was, .gate-was, .gate-stack .gate-was { font-size: 12.5px; }
 .peek .pk-loads.secondary { background: rgba(255, 255, 255, .1); border-color: transparent; color: var(--board-ink); }
 /* and the other small capitals */
