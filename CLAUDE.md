@@ -967,9 +967,8 @@ iPhone (often saved to the Home Screen).
   keeps .refreshable). Home's refresh fetches fresh status for the live-window flights (max 10, in parallel) and posts
   Notification.Name.wpLiveRefreshed so PlanFlightCard / TripOptionRow / NowStrip re-read FlightCache. EmptyState(icon,
   title, text, action, secondary) for empty Home, Requests, My map, My flights: one next step.
-  Home (HomeView): HomeHero's board adds NowStrip (HomeToday.swift) when the next first choice leaves within 12 h: the
-  countdown Boarding in → Boarding now · doors close in → Doors closing · leaves in (amber within 15 min of boarding),
-  the gate, the newest shared loads for it (LoadsFeed), the next backup. Trips are grouped This week (first date within
+  Home (HomeView): the board's travel-day strip (NowStrip) became the board that follows your day (see "Standby day,
+  phase 2"). Trips are grouped This week (first date within
   7 days) / commute cards / Later / Recently flown (every flight landed 1 h+ ago, folded). "Get me home": the board's third
   chip when the last first choice landed (UserDefaults wp.lastLanded "CODE|ms", set on load) away from wp.homeAirport
   within 4 days and the next flight isn't from there → Routes to home, Best chance, up to 1 stop.
@@ -986,7 +985,7 @@ iPhone (often saved to the Home Screen).
   wp.bagTipSeen: "backups" once for all trips, "conn:<trip>" per trip); Packing (tips from /api/trip-weather at the
   landing time: coat < 35°F, layer < 55°F, sun ≥ 85°F, storms, rain ≥ 40%) in TripMoreSheet's "Pack for it", Add → a
   custom checklist item. Itin.homeSegments = the website's segment fields.
-  StandbyDay.swift: StandbyRank (first leg's estimate 0 Light / 1 Moderate / 2 Heavy) and StandbyDayChart above Routes
+  StandbyDay.swift: StandbyRank (0 Light / 1 Moderate / 2 Heavy, the result's hardest flight) and StandbyDayChart above Routes
   results (Swift Charts, 3+ results at 2+ hours): one bar per departure hour at its best estimate, height rank + 1
   (Dec 2026: taller = fuller, like the striped bars everywhere else; titled "How full the day looks"), y axis
   labelled Light / Moderate / Heavy, touch a column (chartXSelection) for its flights. Fills were checked with the dataviz
@@ -1398,6 +1397,40 @@ iPhone (often saved to the Home Screen).
   Countdowns that tick in widgets, the Lock Screen and the watch: Ticking.left(date) (Seats.swift).
   Demo shots: demo-seen, demo-routes, demo-requests, demo-prompt, demo-lock (every Lock Screen state with its height);
   ios-shots.yml by hand takes shots / small (names) and films (false = no videos).
+- Standby day, phase 2 (Dec 2026, .225; server, website, app): Home's board says what to do next, one thing at a time.
+  Rules (website tripNow / followed / nextFlightOf / chancesOf / boardOf in app.jsx; app DayRules.swift, the same steps and
+  the same words, keep them in step): the trip and plan that count now follow Got on / Didn't get on (marks, on the phone
+  only, not even counted as a feature use), cancellations and the live times. Moments (kind): early ("Heavy, for now",
+  over 28 h ahead), before ("Check loads today"), go ("Be there by 4:45 PM" / "Leave by 4:05 PM"), late ("Now 7:30 PM",
+  why, and whether a backup now leaves first), next (Plan B after A), gate ("Boards in 35 min" → "Doors close in 18 min" →
+  "Leaves in 9 min"), ask ("Did you get on?" once it left), air ("Lands 8:45 PM", missed connection → Find other flights),
+  over (no plans left: the next flight not in the trip, Add as Plan C / Other flights). Boarding is one rule everywhere:
+  boardingLead (50 wide-body / 30 regional / 40 min before), doors LAST_IN / lastIn 15 min before. The board is the
+  website's HomeHero and the app's DayBoard.swift (DayBoard decides, DayCardView draws a DayCard; TimelineView 15 s).
+  Every chance left today (DayLine, drawing by DayLineLayout): the airline's nonstops that day plus the trip's plans on a
+  line with a handle to drag ("4 chances left today … the last one is DL2101"). One /api/search per route and day
+  (maxStops 0), kept 3 h on the phone (useDayFlights / DayFlights: memory + Caches/day-flights), also used for the next
+  flight after the last plan and tomorrow's first. Hidden once you're on, asked, or on your way.
+  Results are one line each (website ResultList / ItinCard; app ResultList.swift, rules in ResultRules.swift): times,
+  flights, the answer (seats seen, else the guess of the hardest flight), "2 more after it" / "Last one today"; "Best
+  chance" marks the best one still to leave; a tap opens the rest in place (count routes:result). ServerHas (Models.swift)
+  = which services the server has keys for (/api/auth/me keys), so no price button without one; LivePrice (HomeExtras).
+  DayRules.swift, ResultRules.swift, Shared/Odds, Seats and Clock use Foundation only, so they compile on Linux (swiftc):
+  after a change, run both sides on thousands of made-up days / searches and compare the words. Keep SwiftUI out of them.
+  Why it's late: lib/why.js explain() → legs[].why { late, text, more, kind, hold } on /api/flight, in alerts and on the
+  board, from the incoming plane, lib/faa.js (nasstatus.faa.gov, free, one copy for everyone, asked at most every 5 min and
+  only for flights in the next 14 h) and the airports' weather; "A delay is likely." before the airline says so. Times
+  inside are "19:05" and go through tm / DayRules.times / prefs.clockText. No reason known = nothing said.
+  Plane swap: lib/planes.js (Upstash plane:<flight>:<date>:<dep>; a service is only compared with itself) → legs[].swap
+  { from, to: { type, name, seats } }: "A smaller plane now: about 132 seats instead of 180", also an alert.
+  Be at the airport: prefs airportLead (45–180 min, null = 2 h, 3 h going abroad); website Settings → Defaults, app Settings →
+  Travel (AirportTimeRows, wp.airportLead). When to leave (app only, LeaveBy.swift): only after a tap ("When should I
+  leave?" on the board, "Tell me when to leave" in Settings) does iPhone ask for the location (when in use); MKDirections by
+  car to Apple Maps' own point for the airport, every 5 min in the last 4 h while the board shows, else 30; the location
+  goes nowhere else and isn't kept; one local notification 15 min before (id "leave"). Counts airport:lead, airport:leave.
+  Help: travel-day (rewritten), chances-today, airport-time, why-late. Demo shots: demo-go, demo-late, demo-why,
+  demo-result, demo-stop, demo-travel, demo-boards1…4 (every moment, three to a picture). Demo.ready writes tmp/shot-ready
+  when a screen is as it should be, and ios-shots.yml waits for that file instead of a fixed time.
 - Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
   inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or
   production); alerts.run calls updateActivities (la:all; liveActivityState in server.js from the cached

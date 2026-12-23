@@ -401,7 +401,7 @@ enum Demo {
     // MARK: Home's board at each moment of the day
 
     /// Plan A, and Plan B three hours after it, some time before or after now.
-    struct Moment {
+    fileprivate struct Moment {
         let name: String
         let a: Flight
         let b: Flight
@@ -421,7 +421,7 @@ enum Demo {
             b = Flight(flight: "DL2101", dep: "ATL", arr: "LAX", depAbs: now + (leaves + 175) * minute, minutes: 290, gate: "B2", plane: "Airbus A321")
         }
     }
-    static let moments: [[Moment]] = [
+    fileprivate static let moments: [[Moment]] = [
         [Moment("Four days ahead", "DL789", 4 * 1440), Moment("The day before", "DL1100", 20 * 60, open: 14, ahead: 6, ago: 40),
          Moment("That morning", "DL342", 330, leave: true)],
         [Moment("With the drive", "DL456", 270, drive: 40, open: 11, ahead: 4), Moment("Late", "DL1234", 110, late: 45, open: 9, ahead: 7, ago: 35),

@@ -201,20 +201,27 @@ struct OptionMenu: View {
                 a.append(WPAction("Move down", icon: "arrow.down") { Task { await move(to: index + 1) } })
             }
         }
-        a.append(.header("Estimate check · only on this iPhone"))
+        a.append(.header("Did you get on? Stays on this iPhone"))
         for s in option.segments {
             // Each answers back (Dec 2026): "Got on" flips a boarding pass to CLEARED, "Didn't get on" shows the next
-            // backup at once. Tapping a ticked one again just clears the mark.
-            a.append(WPAction("Got on \(s.flight)", icon: "checkmark.circle", checked: Marks.get(s) == "on") {
-                let on = Marks.get(s) != "on"
-                Marks.set(s, on ? "on" : nil)
-                if on { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { HomeMoments.shared.cleared = s } }
+            // backup at once. A tap on the wrong one is taken back with Undo (the website's words).
+            let was = Marks.get(s), which = option.segments.count > 1 ? " for \(s.flight)" : ""
+            if was == "on" {
+                a.append(WPAction("Undo “Got on”\(which)", icon: "arrow.uturn.backward") { Marks.set(s, nil) })
+                continue
+            }
+            a.append(WPAction("Got on \(s.flight)", icon: "checkmark.circle") {
+                Marks.set(s, "on")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { HomeMoments.shared.cleared = s }
             })
-            a.append(WPAction("Didn't get on \(s.flight)", icon: "xmark.circle", checked: Marks.get(s) == "off") {
-                let off = Marks.get(s) != "off"
-                Marks.set(s, off ? "off" : nil)
+            if was == "off" {
+                a.append(WPAction("Undo “Didn't get on”\(which)", icon: "arrow.uturn.backward") { Marks.set(s, nil) })
+                continue
+            }
+            a.append(WPAction("Didn't get on \(s.flight)", icon: "xmark.circle") {
+                Marks.set(s, "off")
                 let plan = plan, index = index
-                if off { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { HomeMoments.shared.missed = .init(plan: plan, index: index, seg: s) } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { HomeMoments.shared.missed = .init(plan: plan, index: index, seg: s) }
             })
         }
         a.append(.divider)
