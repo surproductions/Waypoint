@@ -18,14 +18,21 @@ on:
       shots:
         description: Screens to take (-wpShot names, space-separated)
         default: ''
+      small:
+        description: Screens to take on the small iPhone (none when only shots is given)
+        default: ''
+      films:
+        description: Film the tour and the menus too
+        type: boolean
+        default: true
 permissions:
   contents: write
 concurrency:
   group: ios-shots-${{ github.ref }}
   cancel-in-progress: true
 env:
-  SHOTS: tour0 tour1 tour2 tour3 tour4 join join-typing join-ok join-bad join-name join-email join-code signin cleared demo-home demo-details demo-welcome demo-cleared demo-missed demo-flight demo-widget demo-settings-colorful demo-themes demo-themes-midnight-dark demo-profile-colorful demo-home-colorful demo-home-midnight demo-home-sand-dark demo-flight-colorful demo-settings-sand
-  SMALL_SHOTS: tour0 tour1 tour3 tour4 join-ok signin cleared demo-home demo-details demo-missed demo-home-colorful demo-profile-colorful demo-themes
+  SHOTS: tour0 tour1 tour2 tour3 tour4 join join-typing join-ok join-bad join-name join-email join-code signin cleared demo-home demo-details demo-welcome demo-cleared demo-missed demo-flight demo-widget demo-lock demo-seen demo-routes demo-requests demo-prompt demo-settings-colorful demo-themes demo-themes-midnight-dark demo-profile-colorful demo-home-colorful demo-home-midnight demo-home-sand-dark demo-flight-colorful demo-settings-sand
+  SMALL_SHOTS: tour0 tour1 tour3 tour4 join-ok signin cleared demo-home demo-details demo-missed demo-seen demo-routes demo-requests demo-prompt demo-lock demo-home-colorful demo-profile-colorful demo-themes
 jobs:
   shots:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[shots]')
@@ -85,6 +92,8 @@ jobs:
           APP=ios/build/Build/Products/Debug-iphonesimulator/Waypoint.app
           test -d "$APP"
           LIST="${{ inputs.shots }}"
+          SMALL_LIST="${{ inputs.small }}"
+          [ -n "$LIST" ] || SMALL_LIST="${SMALL_LIST:-$SMALL_SHOTS}"
           [ -n "$LIST" ] || LIST="$SHOTS"
           # The app runs on Atlanta's time (simctl hands SIMCTL_CHILD_ variables to the app it launches), like the
           # made-up trips, which leave from Atlanta: on this Mac's UTC clock Home said "Today, Tuesday" over a flight
@@ -104,6 +113,7 @@ jobs:
             done
           }
           shoot "$UDID" "$DEVICE" $LIST
+          if [ "${{ inputs.films }}" != "false" ]; then FILMS=1; fi
           # The whole tour as a video (one page every 6 seconds). recordVideo stops (and finishes the file) on Ctrl-C,
           # but a script's background jobs ignore Ctrl-C, so perl puts it back before starting simctl itself (not
           # through xcrun, so the signal reaches it). If it still hasn't stopped after 20 s, it's killed.
@@ -119,13 +129,14 @@ jobs:
             if kill -0 $REC 2>/dev/null; then echo "The recording didn't stop; ending it"; kill -KILL $REC || true; fi
             wait $REC || true
           }
-          film tour auto 34
+          [ -z "$FILMS" ] || film tour auto 34
           # The menus at the top opening and closing, and the tabs switching (Demo.swift, Fluid.swift).
-          film motion demo-motion 50
+          [ -z "$FILMS" ] || film motion demo-motion 50
           xcrun simctl shutdown "$UDID" || true
           # A small iPhone too (iPhone SE size), if this Mac can make one.
-          SMALL=$(xcrun simctl create "Small iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$RUNTIME" 2>/dev/null || true)
-          if [ -n "$SMALL" ]; then shoot "$SMALL" iPhone-SE $SMALL_SHOTS; else echo "No small iPhone on this Mac"; fi
+          SMALL=""
+          [ -z "$SMALL_LIST" ] || SMALL=$(xcrun simctl create "Small iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$RUNTIME" 2>/dev/null || true)
+          if [ -n "$SMALL" ]; then shoot "$SMALL" iPhone-SE $SMALL_LIST; else echo "No small iPhone on this Mac"; fi
           ls -lh shots
       # Whatever pictures were taken are kept even if a later one failed.
       - uses: actions/upload-artifact@v4

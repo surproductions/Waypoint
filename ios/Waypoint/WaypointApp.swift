@@ -307,6 +307,7 @@ struct RootView: View {
             }
             #if DEBUG
             if Demo.shot == "demo-widget", case .signedIn = app.phase { DemoWidgetGallery() }
+            if Demo.shot == "demo-lock", case .signedIn = app.phase { DemoLockGallery() }
             #endif
             if splash {
                 SplashCurtain(stage: splashStage) { splash = false }

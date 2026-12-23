@@ -414,14 +414,22 @@ struct SettingsView: View {
         }
     }
 
-    /// "Renews in 5 hr, 12 min · 4:00 PM", counting down by itself.
+    /// "Renews in 5h 12m (4:00 PM)", counting down by itself (the website's renewsText).
     private func renews(_ at: Date) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(Theme.ok).frame(width: 6, height: 6)
-            Text("Renews in \(at, style: .relative) · \(at.timeIntervalSinceNow < 20 * 3600 ? at.formatted(date: .omitted, time: .shortened) : at.formatted(date: .abbreviated, time: .omitted))")
-                .monospacedDigit()
+        TimelineView(.everyMinute) { ctx in
+            HStack(spacing: 6) {
+                Circle().fill(Theme.ok).frame(width: 6, height: 6)
+                Text(Self.renewsText(at, now: ctx.date)).monospacedDigit()
+            }
+            .font(.caption).foregroundStyle(.secondary)
         }
-        .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private static func renewsText(_ at: Date, now: Date) -> String {
+        let left = max(0, at.timeIntervalSince(now) / 60).rounded(.up)
+        let clock = Clock.at(at.timeIntervalSince1970 * 1000)
+        let when = left < 20 * 60 ? clock : "\(at.formatted(.dateTime.month(.abbreviated).day())), \(clock)"
+        return "Renews in \(left >= 2880 ? "\(Int((left / 1440).rounded())) days" : Clock.span(left)) (\(when))"
     }
 
     private func rename() async {

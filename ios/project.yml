@@ -92,6 +92,10 @@ targets:
     platform: watchOS
     sources:
       - path: WaypointWatch
+      # The seat line, the clock and the standby estimate are the iPhone's own (nothing in them needs iOS).
+      - path: Shared/Seats.swift
+      - path: Shared/Clock.swift
+      - path: Shared/Odds.swift
     info:
       path: WaypointWatch/Info.plist
       properties:

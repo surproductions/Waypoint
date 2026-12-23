@@ -824,16 +824,16 @@ private struct ClearedMoment: View {
                         Text("WAYPOINT").font(.system(size: 13, weight: .bold)).kerning(2.6).foregroundStyle(IntroInk.ink)
                     }
                     Spacer()
-                    Text("BOARDING PASS").font(.system(size: 10, weight: .bold)).kerning(1.4).foregroundStyle(IntroInk.faint)
+                    Text("Boarding pass").font(.system(size: 13, weight: .medium)).foregroundStyle(IntroInk.dim)
                 }
-                item("PASSENGER", (user.name ?? "New member").uppercased(), size: 20)
+                item("Passenger", (user.name ?? "New member").uppercased(), size: 20)
                 HStack(alignment: .bottom) {
-                    item("FROM", "HERE", size: 24)
+                    item("From", "HERE", size: 24)
                     Spacer()
                     Image(systemName: "airplane").font(.system(size: 16, weight: .semibold)).foregroundStyle(IntroInk.faint)
                         .padding(.bottom, 6)
                     Spacer()
-                    item("TO", "ANYWHERE", size: 24, trailing: true)
+                    item("To", "ANYWHERE", size: 24, trailing: true)
                 }
             }
             .padding(20)
@@ -844,7 +844,7 @@ private struct ClearedMoment: View {
                 .padding(.horizontal, 22)
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("STATUS").font(.system(size: 10, weight: .bold)).kerning(1.2).foregroundStyle(IntroInk.faint)
+                    Text("Status").font(.system(size: 13, weight: .medium)).foregroundStyle(IntroInk.dim)
                     HStack(spacing: 7) {
                         Circle().fill(cleared ? IntroInk.ok : IntroInk.gold).frame(width: 8, height: 8)
                             .pulseRing(cleared ? 1 : 0, color: IntroInk.ok)
@@ -854,7 +854,7 @@ private struct ClearedMoment: View {
                     }
                 }
                 Spacer()
-                item("SEAT", cleared ? "1A" : "--", size: 22, trailing: true)
+                item("Seat", cleared ? "1A" : "--", size: 22, trailing: true)
             }
             .padding(20)
         }
@@ -871,7 +871,7 @@ private struct ClearedMoment: View {
 
     private func item(_ label: String, _ value: String, size: CGFloat, trailing: Bool = false) -> some View {
         VStack(alignment: trailing ? .trailing : .leading, spacing: 4) {
-            Text(label).font(.system(size: 10, weight: .bold)).kerning(1.2).foregroundStyle(IntroInk.faint)
+            Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(IntroInk.dim)
             FlapText(value)
                 .font(.system(size: size, weight: .bold, design: .monospaced))
                 .foregroundStyle(IntroInk.ink)

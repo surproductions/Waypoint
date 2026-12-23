@@ -12,6 +12,11 @@ import SwiftUI
 ///   demo-missed    "Didn't get on": the next backup
 ///   demo-flight    The flight screen, with the gate change and the time difference
 ///   demo-widget    The next-flight widget's faces (DemoWidgetGallery below)
+///   demo-lock      The Lock Screen's flight at each moment of the day (DemoLockGallery below)
+///   demo-seen      "What did you see?" with the last numbers filled in
+///   demo-routes    A search with results: the form folded to a line, how full the day looks, the flights
+///   demo-requests  The Requests tab
+///   demo-prompt    "Turn on notifications?"
 ///   demo-settings  Settings, its list of rows at the top
 ///   demo-themes    Settings → Appearance: the theme picker
 ///   demo-profile   The profile menu dropped down over Home
@@ -128,6 +133,56 @@ enum Demo {
         return out
     }
 
+    /// What was seen on the employee travel site: two fewer people ahead than an hour ago on the first choice, too few
+    /// seats (seen a while ago, so paler) on the second, and one flight of the made-up search.
+    private static var seen: [String: Any] {
+        let t = Date().timeIntervalSince1970 * 1000
+        func key(_ f: Flight) -> String { "\(f.flight)|\(local(f.depAbs, f.dep).date)|\(f.dep)" }
+        return [
+            key(atlLax[0]): ["open": 11, "ahead": 4, "party": 1, "at": (t - 4 * minute).rounded(),
+                             "was": ["open": 11, "ahead": 6, "at": (t - 64 * minute).rounded()] as [String: Any]] as [String: Any],
+            key(atlLax[1]): ["open": 5, "ahead": 6, "party": 1, "at": (t - 100 * minute).rounded()] as [String: Any],
+            "DL1234|\(searchDay)|ATL": ["open": 16, "ahead": 5, "party": 1, "at": (t - 35 * minute).rounded()] as [String: Any],
+        ]
+    }
+
+    /// The day the made-up search is for: one whose flights get all three estimates (an ordinary Friday).
+    static let searchDay: String = {
+        for n in 7..<330 {
+            let d = Day.iso.string(from: Calendar.current.date(byAdding: .day, value: n, to: Date()) ?? Date())
+            if Odds.estimate(date: d, time: "12:00", aircraft: "A321")?.score == 54 { return d }
+        }
+        return Day.tomorrow
+    }()
+
+    /// ATL to LAX over that day: flight, minutes after midnight in Atlanta, minutes on the way, plane; a stop in MSP for two.
+    private static func search(_ q: [String: String]) -> [String: Any] {
+        guard q["from"] == "ATL", q["to"] == "LAX", let date = q["date"],
+              let midnight = utc.date(from: "\(date) 00:00") else { return ["itineraries": [] as [Any]] }
+        let start = midnight.timeIntervalSince1970 * 1000 + 300 * minute
+        func leg(_ f: String, _ dep: String, _ arr: String, _ at: Double, _ mins: Double, _ type: String, _ name: String) -> [String: Any] {
+            let d = local(at, dep), a = local(at + mins * minute, arr)
+            return ["flight": f, "airline": "DL", "dep": dep, "arr": arr, "depDate": d.date, "depTime": d.time, "arrDate": a.date,
+                    "arrTime": a.time, "aircraft": type, "aircraftName": name, "depAbs": at, "arrAbs": at + mins * minute]
+        }
+        let day: [(String, Double, Double, String, String)] = [
+            ("DL1100", 360, 300, "B763", "Boeing 767-300"), ("DL342", 435, 295, "A321", "Airbus A321"),
+            ("DL1234", 500, 290, "A321", "Airbus A321neo"), ("DL456", 605, 305, "B739", "Boeing 737-900"),
+            ("DL2310", 750, 300, "B763", "Boeing 767-300"), ("DL382", 1045, 295, "B739", "Boeing 737-900"),
+            ("DL2101", 1295, 290, "A321", "Airbus A321"),
+        ]
+        var out: [[String: Any]] = day.map { f in
+            ["id": f.0, "stops": 0, "totalMin": f.2, "legs": [leg(f.0, "ATL", "LAX", start + f.1 * minute, f.2, f.3, f.4)]] as [String: Any]
+        }
+        if q["maxStops"] != "0" {
+            let one = start + 940 * minute
+            out.append(["id": "DL5120-DL200", "stops": 1, "totalMin": 510,
+                        "legs": [leg("DL5120", "ATL", "MSP", one, 165, "E75L", "Embraer 175"),
+                                 leg("DL200", "MSP", "LAX", one + 270 * minute, 240, "A320", "Airbus A320")]] as [String: Any])
+        }
+        return ["itineraries": out, "warnings": [] as [String]]
+    }
+
     private static func leg(_ f: Flight) -> [String: Any] {
         let d = local(f.depAbs, f.dep)
         let a = local(f.arrAbs, f.arr)
@@ -200,6 +255,15 @@ enum Demo {
                 "created": now - 50 * minute,
                 "answers": [["first": 1, "comfort": 4, "main": 11, "standby": 6, "byName": "Alex", "at": now - 18 * minute] as [String: Any]],
             ] as [String: Any]] as [[String: Any]]]
+        case "/api/seen":
+            body = ["seen": seen, "now": Date().timeIntervalSince1970 * 1000]
+        case "/api/search":
+            body = search(q)
+        case "/api/quota":
+            let night = (now / 86_400_000).rounded(.down) * 86_400_000 + 86_400_000
+            body = ["daily": ["limit": 30, "used": 12], "resets": ["day": night, "month": night + 8 * 86_400_000]]
+        case "/api/credits":
+            body = ["limit": 50, "left": 41, "unlimited": false]
         case "/api/inbox":
             body = ["items": [] as [Any], "unread": 0]
         case "/api/prefs":
@@ -215,7 +279,10 @@ enum Demo {
     /// Before Home appears: no first-run questions, home in Atlanta, and the first choice's earlier gate remembered.
     @MainActor static func prepare() {
         let d = UserDefaults.standard
-        d.set(true, forKey: Notifications.askedKey)
+        d.set(shot != "demo-prompt", forKey: Notifications.askedKey)
+        // The seats seen in the picture before this one (the server's made-up ones come back at once).
+        Seen.shared.forget()
+        SeatPlays.done = []
         d.set("ATL", forKey: "wp.homeAirport")
         d.set("DL", forKey: "wp.homeAirline")
         d.set("12", forKey: Clock.key)
@@ -235,7 +302,7 @@ enum Demo {
         guard let shot else { return }
         Task { @MainActor in
             // Settings and the profile menu wait less: the picture is taken 9 seconds after the app opens.
-            let quick = ["demo-settings", "demo-themes", "demo-profile"].contains(shot)
+            let quick = ["demo-settings", "demo-themes", "demo-profile", "demo-seen", "demo-routes", "demo-requests"].contains(shot)
             try? await Task.sleep(for: .seconds(quick ? 2.5 : 4))
             switch shot {
             case "demo-settings":
@@ -246,6 +313,13 @@ enum Demo {
                 NotificationCenter.default.post(name: openThemes, object: nil)
             case "demo-profile":
                 NotificationCenter.default.post(name: openProfile, object: nil)
+            case "demo-seen":
+                if let s: Segment = decode(segment(atlLax[0])) { Seen.shared.question = s.seat() }
+            case "demo-routes":
+                app.openRoute = ["from": "ATL", "to": "LAX", "date": searchDay, "stops": "1", "sort": "depart"]
+                app.tab = .routes
+            case "demo-requests":
+                app.tab = .requests
             case "demo-motion":
                 let say = { (what: String) in NotificationCenter.default.post(name: motion, object: what) }
                 for what in ["profile", "profile-close", "ask", "ask-close", "ask", "ask-close", "bell", "bell-close"] {
@@ -282,13 +356,77 @@ enum Demo {
             let d = local(f.depAbs, f.dep), a = local(f.arrAbs, f.arr)
             return NextFlight(flight: f.flight, dep: f.dep, arr: f.arr, depCity: cities[f.dep], arrCity: cities[f.arr],
                               date: d.date, depTime: d.time, arrTime: a.time, depAbs: f.depAbs, arrAbs: f.arrAbs,
-                              gate: f.gate, boardLead: 40)
+                              gate: f.gate, boardLead: 40, seats: f.flight == atlLax[0].flight ? widgetSeats : nil,
+                              est: Odds.estimate(date: d.date, time: d.time, aircraft: "A321")?.level.rawValue)
         }
+    }
+    static var widgetSeats: SeatNumbers {
+        SeatNumbers(open: 11, ahead: 4, party: 1, at: Date().timeIntervalSince1970 * 1000 - 4 * minute, mine: true)
+    }
+
+    /// The Lock Screen at each moment: waiting with the seats seen, waiting with only the guess, boarding, doors closing
+    /// and late, got on, in the air, landed.
+    struct Lock: Identifiable {
+        let id: String
+        let attrs: FlightAttributes
+        let state: FlightAttributes.ContentState
+    }
+    static var lockScreens: [Lock] {
+        let f = atlLax[0], t = Date().timeIntervalSince1970 * 1000
+        func one(_ name: String, _ phase: String, _ status: String, leaves: Double, delay: Int = 0,
+                 _ change: (inout FlightAttributes.ContentState) -> Void = { _ in }) -> Lock {
+            let dep = t + leaves * minute, arr = dep + f.minutes * minute
+            let d = local(dep, f.dep), a = local(arr, f.arr)
+            var s = FlightAttributes.ContentState(phase: phase, statusText: status, delayMin: delay, depTime: Clock.show(d.time), arrTime: Clock.show(a.time),
+                                                  depGate: "B14", depAbs: dep, arrAbs: arr)
+            s.boardAbs = dep - 40 * minute
+            s.boardTime = Clock.show(local(dep - 40 * minute, f.dep).time)
+            s.depTerminal = "S"; s.arrTerminal = "3"; s.aircraft = "Airbus A321neo"; s.standby = "Moderate"
+            change(&s)
+            return Lock(id: name, attrs: FlightAttributes(flight: f.flight, airline: "DL", dep: f.dep, arr: f.arr, date: d.date), state: s)
+        }
+        return [
+            one("Waiting, seats seen", "scheduled", "On time", leaves: 125) { $0.seats = widgetSeats },
+            one("Waiting, only the guess", "scheduled", "On time", leaves: 125),
+            one("Late, too few seats", "delayed", "Delayed 1h 5m", leaves: 30, delay: 65) {
+                $0.depSched = "8:20\u{202F}PM"
+                $0.seats = SeatNumbers(open: 2, ahead: 9, party: 2, at: t - 25 * minute, mine: true)
+            },
+            one("Doors closing, got on", "scheduled", "On time", leaves: 12) { $0.got = true; $0.seats = widgetSeats },
+            one("In the air", "enroute", "In the air, 25 min late", leaves: -80, delay: 25) {
+                $0.altFt = 34000; $0.speedMph = 520; $0.arrDelayMin = 25; $0.arrWeather = "71°F, sunny"
+            },
+            one("Landed", "landed", "Landed", leaves: -300) { $0.arrGate = "32"; $0.baggage = "4" },
+        ]
     }
 
     private static func decode<T: Decodable>(_ v: Any) -> T? {
         guard let data = try? JSONSerialization.data(withJSONObject: v) else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
+    }
+}
+
+/// -wpShot demo-lock: the flight on the Lock Screen at each moment of the day, with how tall each one is (iPhone cuts a
+/// Live Activity off at 160 points).
+struct DemoLockGallery: View {
+    @State private var heights: [String: CGFloat] = [:]
+
+    var body: some View {
+        let all = Demo.lockScreens
+        ScrollView {
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(all) { it in
+                    Text("\(it.id) (\(Int(heights[it.id] ?? 0)) points)").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.7))
+                    LockScreenCard(attrs: it.attrs, state: it.state)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[it.id] = $0 }
+                        .background(.black.opacity(0.7), in: .rect(cornerRadius: 24))
+                }
+            }
+            .padding(.horizontal, 14).padding(.bottom, 30)
+        }
+        .background(LinearGradient(colors: [Color(red: 0.22, green: 0.27, blue: 0.42), Color(red: 0.07, green: 0.08, blue: 0.13)],
+                                   startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
     }
 }
 

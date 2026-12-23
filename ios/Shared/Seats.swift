@@ -514,6 +514,8 @@ struct SeatLine: View {
     var party = 1
     var depAbs: Double? = nil
     var stamp: Stamp = .ago
+    /// Places in the row (fewer on the watch).
+    var most: Int? = nil
     /// The flight ("DL1234|2026-12-23|ATL"): the row plays its arrival once per flight and look.
     var play: String? = nil
     var tick: (() -> Void)? = nil
@@ -541,14 +543,14 @@ struct SeatLine: View {
     @ViewBuilder private func content(_ now: Date) -> some View {
         if got {
             VStack(alignment: .leading, spacing: 12) {
-                SeatRow(seats: .got(seats, party: party), ink: ink, on: true, play: play.map { "\($0)|on" }, tick: tick)
+                SeatRow(seats: .got(seats, party: party), ink: ink, on: true, most: most, play: play.map { "\($0)|on" }, tick: tick)
                 answer(.ok, "You got on", nil)
             }
             .id("on")
         } else if let n = seats {
             let old = stamp == .none ? 0 : n.age(depAbs: depAbs, now: now)
             VStack(alignment: .leading, spacing: 0) {
-                SeatRow(seats: n, ink: ink, play: play.map { "\($0)|\(Int(n.at))" }, tick: tick)
+                SeatRow(seats: n, ink: ink, most: most, play: play.map { "\($0)|\(Int(n.at))" }, tick: tick)
                     .id(play == nil ? 0 : n.at)
                     .opacity(old == 2 ? 0.42 : old == 1 ? 0.72 : 1)
                 WrapRow(spacing: 14, line: 4) {

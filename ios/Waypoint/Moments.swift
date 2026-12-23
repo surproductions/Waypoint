@@ -62,15 +62,15 @@ private struct ClearedPass: View {
                         Text("WAYPOINT").font(.system(size: 12, weight: .bold)).kerning(2.4).foregroundStyle(IntroInk.ink)
                     }
                     Spacer()
-                    Text("BOARDING PASS").font(.system(size: 10, weight: .bold)).kerning(1.4).foregroundStyle(IntroInk.faint)
+                    Text("Boarding pass").font(.system(size: 13, weight: .medium)).foregroundStyle(IntroInk.dim)
                 }
                 HStack(alignment: .bottom) {
-                    end("FROM", seg.dep, depCity)
+                    end("From", seg.dep, depCity)
                     Spacer(minLength: 8)
                     Image(systemName: "airplane").font(.system(size: 15, weight: .semibold)).foregroundStyle(IntroInk.faint)
                         .padding(.bottom, 22)
                     Spacer(minLength: 8)
-                    end("TO", seg.arr, arrCity, trailing: true)
+                    end("To", seg.arr, arrCity, trailing: true)
                 }
             }
             .padding(20)
@@ -79,7 +79,7 @@ private struct ClearedPass: View {
                 .padding(.horizontal, 20)
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("STATUS").font(.system(size: 10, weight: .bold)).kerning(1.2).foregroundStyle(IntroInk.faint)
+                    Text("Status").font(.system(size: 13, weight: .medium)).foregroundStyle(IntroInk.dim)
                     HStack(spacing: 8) {
                         Circle().fill(cleared ? IntroInk.ok : IntroInk.gold).frame(width: 8, height: 8)
                             .pulseRing(cleared ? 1 : 0, color: IntroInk.ok)
@@ -90,7 +90,7 @@ private struct ClearedPass: View {
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 5) {
-                    Text("FLIGHT").font(.system(size: 10, weight: .bold)).kerning(1.2).foregroundStyle(IntroInk.faint)
+                    Text("Flight").font(.system(size: 13, weight: .medium)).foregroundStyle(IntroInk.dim)
                     Text(seg.flight).font(.system(size: 20, weight: .bold, design: .monospaced)).foregroundStyle(IntroInk.ink)
                 }
             }
@@ -131,7 +131,7 @@ private struct ClearedPass: View {
 
     private func end(_ label: String, _ code: String, _ city: String, trailing: Bool = false) -> some View {
         VStack(alignment: trailing ? .trailing : .leading, spacing: 3) {
-            Text(label).font(.system(size: 10, weight: .bold)).kerning(1.2).foregroundStyle(IntroInk.faint)
+            Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(IntroInk.dim)
             Text(code).font(.system(size: 30, weight: .bold, design: .monospaced)).foregroundStyle(IntroInk.ink)
             Text(city.isEmpty ? " " : city).font(.caption).foregroundStyle(IntroInk.dim).lineLimit(1)
         }

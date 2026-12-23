@@ -63,7 +63,7 @@ private struct TripListView: View {
                         ForEach(Array(trip.options.enumerated()), id: \.element.id) { index, option in
                             ForEach(option.flights) { f in
                                 NavigationLink(value: f) {
-                                    FlightRow(flight: f, live: store.live[f.key], backup: index)
+                                    FlightRow(flight: f, live: store.live[f.key], plan: index, seats: store.seats(f))
                                 }
                             }
                         }
@@ -81,7 +81,7 @@ private struct TripListView: View {
                     .disabled(store.loading)
                 } footer: {
                     if let u = store.updated {
-                        Text("Updated \(u.formatted(date: .omitted, time: .shortened))")
+                        Text("Updated at \(Clock.at(u.timeIntervalSince1970 * 1000))")
                     }
                 }
             }
@@ -95,63 +95,100 @@ private struct TripListView: View {
 
 private struct StatusPill: View {
     let status: WStatus
+    /// Beside a flight number, where the whole status can be too long.
+    var short = false
     var body: some View {
-        Text(status.label)
-            .font(.caption2.weight(.bold))
+        Text(short ? status.short ?? status.label : status.label)
+            .font(.caption2.weight(.semibold))
             .padding(.horizontal, 8).padding(.vertical, 2)
-            .background(status.color.opacity(0.25), in: Capsule())
+            .background(status.color.opacity(0.22), in: Capsule())
             .foregroundStyle(status.color)
             .lineLimit(1)
+            .fixedSize()
+            .accessibilityLabel(status.label)
     }
 }
 
-/// Orange when a live time is later than scheduled, green when on time or early, plain with no live time.
-/// "13:05" → "1:05 PM" unless the person chose 24-hour (the iPhone passes the choice along).
-private func clockText(_ t: String) -> String {
-    if UserDefaults.standard.string(forKey: "wp.clock") == "24" { return t }
-    let p = t.split(separator: ":")
-    guard p.count == 2, p[1].count == 2, let h = Int(p[0]), Int(p[1]) != nil, (0..<24).contains(h) else { return t }
-    let h12 = h % 12 == 0 ? 12 : h % 12
-    return "\(h12):\(String(p[1]))\u{202F}\(h < 12 ? "AM" : "PM")"
-}
-
+/// Red when a live time is later than scheduled, green when on time or early, plain with no live time (as on the phone).
 private func timeColor(_ best: String?, _ delay: Double?) -> Color {
     guard best != nil else { return .primary }
-    return (delay ?? 0) > 0 ? .orange : .green
+    return (delay ?? 0) > 0 ? SeatInk.board.bad : SeatInk.board.ok
 }
 
+/// One flight of a trip: its option's letter as on the phone, the live time and gate, and the seats.
 private struct FlightRow: View {
     let flight: WFlight
     let live: WLive?
-    let backup: Int
+    let plan: Int
+    let seats: SeatNumbers?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                Text(flight.flight).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                StatusPill(status: WStatus.of(flight, live))
+        let status = WStatus.of(flight, live)
+        let depAbs = live?.depAbs ?? flight.depAbs
+        let left = depAbs.map { $0 <= Date().timeIntervalSince1970 * 1000 } ?? false
+        VStack(alignment: .leading, spacing: 4) {
+            // The status beside the flight number, or under it when it needs the room ("Delayed 1h 5m").
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { name; Spacer(minLength: 4); StatusPill(status: status, short: true) }
+                VStack(alignment: .leading, spacing: 3) { name; StatusPill(status: status, short: true) }
             }
             HStack(spacing: 6) {
                 Text(flight.dep)
-                Image(systemName: "airplane").font(.footnote).foregroundStyle(.tint)
+                Image(systemName: "airplane").font(.footnote).foregroundStyle(.secondary)
                 Text(flight.arr)
             }
             .font(.title3.weight(.bold))
-            HStack(spacing: 6) {
-                Text(clockText(live?.depBest ?? live?.depSched ?? flight.time ?? ""))
-                    .foregroundStyle(timeColor(live?.depBest, live?.depDelay))
-                if let g = live?.depGate { Text("Gate \(g)").foregroundStyle(.yellow) }
-                Spacer(minLength: 2)
-                Text(wDay(flight.date)).foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { when; Spacer(minLength: 2); day }
+                VStack(alignment: .leading, spacing: 1) { HStack(spacing: 8) { when }; day }
             }
-            .font(.footnote.weight(.medium))
-            .lineLimit(1)
-            if backup > 0 {
-                Text("Backup \(backup)").font(.caption2).foregroundStyle(.secondary)
-            }
+            .font(.footnote.weight(.medium)).monospacedDigit()
+            if !left, status.label != "Cancelled" { FlightSeats(seats: seats, guess: flight.guess(live), depAbs: depAbs) }
         }
         .padding(.vertical, 2)
+    }
+
+    private var name: some View {
+        HStack(spacing: 6) {
+            Text(String(UnicodeScalar(UInt8(65 + min(plan, 25)))))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(plan == 0 ? Color.black : Color.white)
+                .frame(width: 18, height: 18)
+                .background(plan == 0 ? Color.white : Color.white.opacity(0.18), in: .rect(cornerRadius: 5))
+                .accessibilityLabel(plan == 0 ? "First choice" : "Backup \(plan)")
+            Text(flight.flight).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).fixedSize()
+        }
+    }
+
+    @ViewBuilder private var when: some View {
+        Text(Clock.show(live?.depBest ?? live?.depSched ?? flight.time ?? "")).foregroundStyle(timeColor(live?.depBest, live?.depDelay))
+        if let g = live?.depGate { Text("Gate \(g)") }
+    }
+
+    private var day: some View { Text(wDay(flight.date)).foregroundStyle(.secondary) }
+}
+
+/// The seats on one line: a small row and "6 to spare", or Waypoint's guess in stripes and its word.
+private struct FlightSeats: View {
+    let seats: SeatNumbers?
+    let guess: SeatGuess
+    let depAbs: Double?
+
+    var body: some View {
+        let ink = SeatInk.board
+        HStack(spacing: 7) {
+            if let n = seats {
+                let c = n.chance, old = n.age(depAbs: depAbs)
+                SeatRow(seats: n, ink: ink, mini: true, most: 7).opacity(old == 2 ? 0.42 : old == 1 ? 0.72 : 1)
+                Text(c.short).foregroundStyle(ink.tone(c.tone)).opacity(old == 2 ? 0.72 : 1).fixedSize()
+            } else {
+                EstBars(guess: guess, ink: ink, size: CGSize(width: 16, height: 8))
+                Text(guess.rawValue).foregroundStyle(ink.tone(guess.tone)).fixedSize()
+            }
+        }
+        .font(.footnote.weight(.semibold)).monospacedDigit()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SeatLine.spoken(seats, guess: guess, got: false))
     }
 }
 
@@ -207,13 +244,26 @@ private struct FlightDetailView: View {
                                delay: live?.arrDelay, trailing: true)
                 }
                 countdown
+                if standby {
+                    let seats = store.seats(flight)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Standby").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        SeatLine(seats: seats, guess: flight.guess(live), ink: .board, depAbs: depDate.map { $0.timeIntervalSince1970 * 1000 }, most: 9)
+                        // The watch can't take the numbers itself.
+                        Text(seats == nil ? "Check loads in Waypoint on your iPhone and type what you see. It shows up here."
+                             : seats?.mine == true ? "Seen by you. Only you can see it." : "Shared by \(seats?.by == "you" ? "you" : seats?.by ?? "someone").")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
+                }
                 VStack(spacing: 6) {
                     if flying {
                         fact("Height", live?.altFt.map { "\(Int($0).formatted()) ft" })
                         fact("Speed", live?.speedKt.map { "\(Int(($0 * 1.15078).rounded())) mph" })
                     }
                     fact("Terminal", live?.depTerminal)
-                    fact("Gate", live?.depGate, strong: true)
+                    fact("Gate", live?.depGate)
                     fact("Arrives terminal", live?.arrTerminal)
                     fact("Arrives gate", live?.arrGate)
                     fact("Bags", live?.baggage.map { "Belt \($0)" })
@@ -232,7 +282,7 @@ private struct FlightDetailView: View {
                 }
                 .disabled(busy)
                 if let l = live {
-                    Text("Updated \(l.at.formatted(date: .omitted, time: .shortened))")
+                    Text("Updated at \(Clock.at(l.at.timeIntervalSince1970 * 1000))")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
             }
@@ -242,23 +292,29 @@ private struct FlightDetailView: View {
         .task { if store.wanted(flight) { await store.loadLive(flight) } }
     }
 
+    /// Still to leave, and not cancelled: standby hasn't been decided yet.
+    private var standby: Bool {
+        guard !(live?.status ?? "").lowercased().hasPrefix("cancel"), let d = depDate else { return false }
+        return d > Date() && !flying
+    }
+
     @ViewBuilder private var countdown: some View {
         let s = (live?.status ?? "").lowercased()
         if s == "landed" || s.hasPrefix("cancel") {
             EmptyView()
         } else if flying, let a = arrDate, a > Date() {
-            Text("Lands in \(a, style: .relative)").font(.footnote.weight(.semibold)).monospacedDigit()
+            Text("Lands in \(Ticking.left(a))").font(.footnote.weight(.semibold)).monospacedDigit()
         } else if let d = depDate, d > Date() {
-            Text("Leaves in \(d, style: .relative)").font(.footnote.weight(.semibold)).monospacedDigit()
+            Text("Leaves in \(Ticking.left(d))").font(.footnote.weight(.semibold)).monospacedDigit()
         }
     }
 
-    @ViewBuilder private func fact(_ label: String, _ value: String?, strong: Bool = false) -> some View {
+    @ViewBuilder private func fact(_ label: String, _ value: String?) -> some View {
         if let value {
             HStack {
                 Text(label).foregroundStyle(.secondary)
                 Spacer(minLength: 6)
-                Text(value).fontWeight(.semibold).foregroundStyle(strong ? Color.yellow : Color.primary)
+                Text(value).fontWeight(.semibold)
                     .multilineTextAlignment(.trailing)
             }
             .font(.footnote)
@@ -276,9 +332,9 @@ private struct TimeColumn: View {
     var body: some View {
         VStack(alignment: trailing ? .trailing : .leading, spacing: 1) {
             Text(title).font(.caption2).foregroundStyle(.secondary)
-            Text(clockText(best ?? sched ?? "--:--")).font(.headline).foregroundStyle(timeColor(best, delay))
+            Text(Clock.show(best ?? sched ?? "--:--")).font(.headline).foregroundStyle(timeColor(best, delay))
             if let best, let sched, best != sched {
-                Text(clockText(sched)).font(.caption2).strikethrough().foregroundStyle(.secondary)
+                Text(Clock.show(sched)).font(.caption2).strikethrough().foregroundStyle(.secondary)
             }
         }
     }
