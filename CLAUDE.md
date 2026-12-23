@@ -880,8 +880,9 @@ iPhone (often saved to the Home Screen).
   (6 h before to 2 h after landing, stretched by the last report's landing; the last report per flight is kept on
   the watch, wp.live; 5-minute memory, max 8, counts toward the person's daily lookups like the phone).
   Screens: trip list (first choice + backups, status pill, time, gate) and a flight screen (progress, times,
-  countdown, terminals, gates, belt, plane, height/speed, Refresh). Its own small JSON models (it shares no
-  code with the iPhone target). Read-only: adding and deleting stay on the phone.
+  countdown, terminals, gates, belt, plane, height/speed, Refresh). Its own small JSON models; from
+  the app it takes only Shared/Seats.swift, Clock.swift and Odds.swift (project.yml), so those three may not use UIKit,
+  ActivityKit or Theme. Read-only: adding and deleting stay on the phone.
 - Routes tab is native: RoutesView (From/To with swap, date, Nonstop/1/2 stops → GET /api/search; Google
   backup note when source 'google'; ItinRow: flights, Clock times, length, stops/via, Odds for the first flight,
   operated by, price; tap opens the first flight; a round + top right on each result (AddToTripsButton, like the
@@ -986,7 +987,8 @@ iPhone (often saved to the Home Screen).
   landing time: coat < 35°F, layer < 55°F, sun ≥ 85°F, storms, rain ≥ 40%) in TripMoreSheet's "Pack for it", Add → a
   custom checklist item. Itin.homeSegments = the website's segment fields.
   StandbyDay.swift: StandbyRank (first leg's estimate 0 Light / 1 Moderate / 2 Heavy) and StandbyDayChart above Routes
-  results (Swift Charts, 3+ results at 2+ hours): one bar per departure hour at its best estimate, height 3 − rank, y axis
+  results (Swift Charts, 3+ results at 2+ hours): one bar per departure hour at its best estimate, height rank + 1
+  (Dec 2026: taller = fuller, like the striped bars everywhere else; titled "How full the day looks"), y axis
   labelled Light / Moderate / Heavy, touch a column (chartXSelection) for its flights. Fills were checked with the dataviz
   validator (the app's status colours fail colour-blind separation as chart fills): light #17794D / #D9A21B / #BE3A1E,
   dark #2C9061 / #C69434 / #D2402E; pills keep Theme.ok/warn/bad. Routes' Sort by has "Best chance" (rank, then time);
@@ -1000,7 +1002,8 @@ iPhone (often saved to the Home Screen).
   glass), .wpActions(title, message, isPresented:) / .wpActions(item:) for every "Are you sure?", WPMenu for ⋯ buttons,
   .wpTapHold(tap:) for tap + press-and-hold rows (trip option rows, route results, inbox, My map chips), WPPicker
   (short lists), WPToggleStyle (set on the root in WaypointApp), WPStepper, WPSearchField (Help), WPPromptSheet (one text
-  box). Use these, never the system ones. Date pickers are still the system's. Files: FilePicker.pick (a copy of the
+  box), WPDateBox (a day: "Today" / "Tomorrow" / "Wed, Dec 23", its own calendar sheet; styles row, box, chip). Use
+  these, never the system ones. Only time-of-day pickers are still the system's. Files: FilePicker.pick (a copy of the
   file), never .fileImporter, which hands nothing back in the user's sideloaded install (see the import note).
   Costs say which kind they are: Routes → "Non-rev cost" (Non-rev cost estimate, "Your non-rev cost · taxes and fees, not
   a ticket price"; one labelled segmented switch per choice: Flying on / Trip / Cabin / ZED level; a round swap button
@@ -1353,6 +1356,48 @@ iPhone (often saved to the Home Screen).
   forgetOtherOwner). Revoking or deleting an account stops its phone-alert watches; deleting also clears its bell.
   A watch that couldn't be deleted is kept and tried again. Trip planner: "I may want…" is no longer the month of May,
   "$1500 7 days" is 7 days, and it answers from the built-in guide when Claude credits can't be read.
+- Design plan (Dec 2026, the user: "Go ahead with the phases"; page "Waypoint design plan"): small fixes + phase 1 = .224,
+  phase 2 = .225, phase 3 = .226. Left out on purpose: see-through glass, predicted loads, confetti / streaks / points,
+  a longer tutorial, actions that only work by swiping.
+- Seat line, phase 1 (Dec 2026; server, website, app, widgets, watch): one answer to "will I get on?" everywhere.
+  Numbers: after Check loads Waypoint asks once "What did you see?" (open seats, people ahead of you, how many you are),
+  typed by the person, nothing read from any site. Kept on the device (wp.seen, wp.party) and the account: lib/seen.js,
+  Upstash sn:<id> { "DL1234|2026-12-23|ATL": { open, ahead, party, at, was } | { gone: true, at } }, GET/POST /api/seen
+  { set } → { seen, now } (at = whole number; 400 = refused for good, the device keeps it and stops sending). Theirs
+  alone: never in shared trips, family links, Requests, the estimate, MCP or a log; deleted the day after the flight
+  (sweep once a day from alerts.run), on sign-out from the device, with the account. `was` = the look before (3+ min).
+  Which numbers count (same rule three times, keep in step): what they saw, unless loads someone shared are more than an
+  hour newer: lib/seen.js pick, app.jsx seatsFor, SeatNumbers.pick. Neither → Waypoint's guess.
+  Drawing (app.jsx SeatLine / SeatMini / SeatPill / EstBars + styles.css "the seat line"; app Shared/Seats.swift same
+  names; colours handed in as SeatInk.board or .page): people ahead grey, you blue, spare outlined, past a red line the
+  ones without a seat; numbers someone saw are solid, a guess is always striped (1 bar Light, 2 Moderate, 3 Heavy: more
+  bars = fuller). Answer: 5+ to spare "Good chance", 0–4 "Tight", short "Unlikely". Age: old after 30 min in the last
+  3 h, 3 h on the last day, 12 h before; the row pales at half of that, and Check loads (CheckLoads /
+  CheckLoadsButton) is the blue button only while there are no numbers or old ones (grey once fresh, or after Got on).
+  Got on → the seat turns green. The row fills in once per look (.sl-row.fill, SeatPlays), slides forward when fewer are
+  ahead than last time.
+  App pieces: Seen.swift (Seen.shared: numbers(f), mine(id), take / keep / clear, sync, willAsk → cameBack → question;
+  SeenSheet; .seenHost(level) must be on every sheet / cover that has Check loads, the top one shows the question).
+  Places: Home's board and trip rows, flight sheet, flight screen (StandbyPanel), Routes results and boards (SeatTag /
+  EstTag / SeatPill), Lock Screen + Dynamic Island (ContentState.seats / got; Shared/LockScreenCard.swift, 160 pt at
+  most), widget (NextFlight.seats / est / got), watch.
+  Reminders to look again: the day before (9 AM–9 PM at the airport), 3 h and 30–55 min before a first choice; server
+  alerts.js LOOKS + lastCall (skipped when they just looked: fresh), and in the app LookAgain (Reminders.swift) plans the
+  same ones as local notifications when Apple push can't reach the phone (POST /api/apns/register → ready;
+  Notifications.pushed). Same words and moments, keep in step; prefs lastCall turns all three off.
+- Small fixes with phase 1: lengths of time are written one way: "24 min", "2h", "2h 1m" (lib/span.js, fmtDur,
+  Clock.span), days "Today / Tomorrow / Wed, Dec 23" (dayLabel, Day.label; in a sentence onDay, Day.on), "4 min ago"
+  (ago, Clock.ago). A guess says "~" nowhere: "Boards 7:40 PM". After a search the Routes form folds to one line with
+  Edit (.rt-fold, RoutesView foldedForm). Loads say "Checking for loads" and "Couldn't check" (refreshLoads failed),
+  never "nobody shared" when the check failed. "Add to trips" / "In your trips" everywhere. ModeSwitch has one text
+  size. Board labels 13 px / pt in sentence case. DateBox / WPDateBox for every day. A trip row whose first flight has
+  left shows "Next: DL200, 1:51 PM, gate …" and that flight's status; optionTrouble / PlanTrouble skip landed flights.
+  Small iPhones: RouteRow (Components.swift: the arc gives way before the cities do), DropRoom (Fluid.swift: the
+  profile menu scrolls and tightens under 830 pt), NotificationPrompt as tall as its words.
+  Help: seat-line, what-you-saw, two-sites. Shared/Odds.swift = the estimate (moved from FlightKit; app, widget, watch).
+  Countdowns that tick in widgets, the Lock Screen and the watch: Ticking.left(date) (Seats.swift).
+  Demo shots: demo-seen, demo-routes, demo-requests, demo-prompt, demo-lock (every Lock Screen state with its height);
+  ios-shots.yml by hand takes shots / small (names) and films (false = no videos).
 - Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
   inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or
   production); alerts.run calls updateActivities (la:all; liveActivityState in server.js from the cached

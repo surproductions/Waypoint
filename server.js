@@ -46,6 +46,9 @@ quota.setKeyLookup(service => keys.get(service === 'fa' ? 'flightaware' : servic
 // Quota warnings (70%, 90%, used up) go to the admin's bell.
 quota.onWarn(payload => inbox.add('admin', payload, 'info'));
 const cabins = require('./lib/cabins.json');
+const planes = require('./lib/planes');
+const faa = require('./lib/faa');
+const why = require('./lib/why');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -252,7 +255,7 @@ app.put('/api/prefs', wrap(async (req, res) => {
   if (!req.auth) throw new HttpError('Please sign in.', 401);
   const b = req.body || {};
   try {
-    res.json(await prefs.set(req.auth.user.id, { clock: b.clock, homeAirport: b.homeAirport, homeAirline: b.homeAirline, lastCall: b.lastCall, commutes: b.commutes, badge: b.badge }));
+    res.json(await prefs.set(req.auth.user.id, { clock: b.clock, homeAirport: b.homeAirport, homeAirline: b.homeAirline, lastCall: b.lastCall, commutes: b.commutes, badge: b.badge, airportLead: b.airportLead }));
   } catch (e) { throw new HttpError(e.message, e.status || 400); }
 }));
 
@@ -1649,6 +1652,7 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
           cancelled: lv.status === 'cancelled',
           baggage: lv.arr_baggage || null,
           reg: lv.reg_number || null,
+          plane: planes.plane(f.flight.slice(0, 2), 'AirLabs', lv.aircraft_icao || lv.model),
         };
       }
     }
@@ -1662,6 +1666,7 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
         st = {
           status: s.startsWith('cancel') ? 'cancelled' : s === 'departed' || s === 'enroute' ? 'active' : s === 'arrived' ? 'landed' : 'scheduled',
           delay, est: m.revisedDep, gate: m.depGate, cancelled: s.startsWith('cancel'), baggage: m.baggage, reg: m.reg,
+          plane: planes.plane(f.flight.slice(0, 2), 'AeroDataBox', m.aircraft),
         };
       }
     }
@@ -1674,9 +1679,16 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
         st = {
           status: lv.status, delay: lv.dep_delayed || 0, est: (lv.dep_estimated || '').slice(11, 16) || null,
           gate: lv.dep_gate, cancelled: lv.status === 'cancelled', baggage: lv.arr_baggage, reg: lv.reg_number,
+          plane: planes.plane(f.flight.slice(0, 2), 'FlightAware', lv.aircraft_icao || lv.model),
         };
       }
     }
+    // A smaller or bigger plane than the airline first planned (lib/planes.js).
+    if (st && st.plane) {
+      const swap = await planes.note(f.flight, f.date, f.dep, st.plane).catch(() => null);
+      if (swap) st.swap = { key: `${swap.from.type}>${swap.to.type}`, src: st.plane.src, text: planes.swapText(swap.from, swap.to) };
+    }
+    let inboundAt = null;
     // Late incoming plane, checked at most every 30 minutes per aircraft.
     if (st && st.reg && serverAdb && f.depAbs) {
       const legs = await cached(`adbreg:${st.reg}:${f.date}`, 30 * 60e3, noStats(),
@@ -1686,6 +1698,14 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
       if (inbound && Number.isFinite(inbound.arrRevisedUtc)) {
         st.inboundLate = Math.round((inbound.arrRevisedUtc - inbound.arrUtc) / 60000);
       }
+      if (inbound) inboundAt = { from: inbound.dep, status: inbound.status, arrive: Number.isFinite(inbound.arrRevisedUtc) ? inbound.arrRevisedUtc : inbound.arrUtc };
+    }
+    // Why it's late: the plane, or the FAA's own list (one free request for everybody, lib/faa.js).
+    if (st && f.depAbs && !['active', 'en-route', 'landed'].includes(String(st.status || ''))) {
+      const depAbs = f.depAbs + (Number(st.delay) || 0) * 60e3;
+      const map = why.soonInUS(f.dep, f.arr, depAbs) ? await faa.read() : {};
+      const w = why.explain({ dep: f.dep, arr: f.arr, schedDepAbs: f.depAbs, depAbs, delay: st.delay, cancelled: st.cancelled, inbound: inboundAt, wide: wideBody(st.plane?.type), map });
+      if (w) st.why = { text: w.text, late: w.late, kind: w.kind, hold: w.hold };
     }
     return st;
   }, (userId, payload, f) => inbox.add(userId, payload, 'alert', flightEndsAt(f)),
@@ -1814,6 +1834,7 @@ function cabinFor(airline, type) {
 }
 
 const localPart = s => (s ? { date: s.slice(0, 10), time: s.slice(11, 16) } : null);
+const wideBody = type => /^(A3[3-5]|A38|B7[4-8])/.test(type || '') && !/^B75/.test(type || '');
 // An airport's offset from UTC in minutes from a live record's local and UTC times ("2026-12-15 10:15").
 const utcOffsetOf = (local, utc) => (local && utc ? utcOffset(String(local).slice(11, 16), String(utc).slice(11, 16)) : null);
 // Minutes late at landing. Some records carry an estimated landing time but no arr_delayed (AeroDataBox through
@@ -2058,6 +2079,7 @@ app.get('/api/flight', wrap(async (req, res) => {
         engineCount: lv?.engine_count || null,
       },
       cabin: cabinFor(airline, type),
+      livePlane: lv ? planes.plane(airline, lv._source || 'AirLabs', lv.aircraft_icao || lv.model) : null,
       codeshareOf: l?.codeshareOf || lv?.cs_flight_iata || null,
       scheduleUpdated: l?.updated ? new Date(l.updated).toISOString().slice(0, 10) : null,
     };
@@ -2077,6 +2099,7 @@ app.get('/api/flight', wrap(async (req, res) => {
         e.airlineSchedule = m;
         if (m) {
           if (!e.aircraft.reg && m.reg) e.aircraft.reg = m.reg;
+          if (!e.livePlane) e.livePlane = planes.plane(e.airline, 'AeroDataBox', m.aircraft);
           e.gates.depGate = e.gates.depGate || m.depGate;
           e.gates.depTerminal = e.gates.depTerminal || m.depTerminal;
           e.gates.arrGate = e.gates.arrGate || m.arrGate;
@@ -2097,11 +2120,10 @@ app.get('/api/flight', wrap(async (req, res) => {
             .sort((a, b) => b.arrUtc - a.arrUtc)[0];
           if (!inbound) continue;
           const arrive = Number.isFinite(inbound.arrRevisedUtc) ? inbound.arrRevisedUtc : inbound.arrUtc;
-          const wide = /^(A3[3-5]|A38|B7[4-8])/.test(e.aircraft.type || '');
-          const turn = (wide ? 75 : 40) * 60000;
+          const turn = (wideBody(e.aircraft.type) ? 75 : 40) * 60000;
           const late = Math.round((arrive + turn - e.depAbs) / 60000);
           e.inbound = {
-            flight: inbound.number, from: inbound.dep, status: inbound.status,
+            flight: inbound.number, from: inbound.dep, status: inbound.status, arrive,
             schedArr: inbound.schedArr, expectedArr: inbound.revisedArr || inbound.schedArr,
             lateBy: Number.isFinite(inbound.arrRevisedUtc) ? Math.round((inbound.arrRevisedUtc - inbound.arrUtc) / 60000) : 0,
             likelyDelay: late > 5 ? late : 0,
@@ -2220,6 +2242,9 @@ app.get('/api/flight', wrap(async (req, res) => {
 
   for (const e of entries) { e.airTime = airTimeFor(e); delete e.wheels; }
 
+  // The FAA's list of delays (one free copy for everybody), only when one of these flights leaves soon.
+  const delays = entries.some(e => e.depAbs && why.soonInUS(e.dep, e.arr, e.depAbs)) ? faa.read().catch(() => ({})) : {};
+
   // Weather: one METAR request for every airport, then forecasts per airport.
   const icaos = entries.flatMap(e => [e.depIcao, e.arrIcao]);
   const obs = await safe(cached(`metar:${[...new Set(icaos)].sort().join(',')}`, 10 * 60e3, noStats(),
@@ -2233,6 +2258,20 @@ app.get('/api/flight', wrap(async (req, res) => {
     e.weather = { dep: { now: d, forecast: df }, arr: { now: a, forecast: af } };
     e.airportNames = { dep: d?.name || null, arr: a?.name || null };
   }));
+
+  // Why it's late (or probably will be), and whether the airline changed the plane for a bigger or smaller one.
+  const faaMap = await delays;
+  for (const e of entries) {
+    const st = String(e.status || '').toLowerCase();
+    if (!['active', 'en-route', 'started', 'landed'].includes(st)) {
+      e.why = why.explain({
+        dep: e.dep, arr: e.arr, schedDepAbs: e.schedDepAbs, depAbs: e.depAbs, delay: Number(e.times.depDelay) || 0, cancelled: st === 'cancelled',
+        inbound: e.inbound || null, wide: wideBody(e.aircraft.type), map: faaMap, weather: e.weather,
+      });
+    }
+    e.swap = e.livePlane ? await planes.note(flight, date, e.dep, e.livePlane).catch(() => null) : null;
+    delete e.livePlane;
+  }
 
   res.json({
     flight,
