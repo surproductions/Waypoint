@@ -1,49 +1,8 @@
 import SwiftUI
 import UIKit
 
-// Home on travel day and for regular routes (Dec 2026, the user asked for these): the board's "now" part,
-// commutes, a plan for the night if standby doesn't work out, the carry-on tip and packing tips from the weather.
-
-// MARK: - The board's "now" part
-
-/// At the foot of the next-departure board from 12 hours before the next first-choice flight until it leaves: the
-/// boarding countdown and when the backup leaves. (The gate and the seats have their own places on the board.)
-struct NowStrip: View {
-    let seg: Segment
-    let leg: Leg?
-    let backup: Segment?
-    let now: Date
-
-    var body: some View {
-        let t = now.timeIntervalSince1970 * 1000
-        let dep = leg?.depAbs ?? seg.depAbs ?? t
-        let board = dep - Double(boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name ?? seg.aircraft)) * 60000
-        VStack(alignment: .leading, spacing: 8) {
-            line("clock", countdown(now: t, board: board, dep: dep), tint: t >= board - 15 * 60000 ? SeatInk.board.mid : Theme.boardInk)
-            if let b = backup {
-                line("arrow.triangle.branch", "Backup \(b.flight)" + (b.time.map { " leaves \(Clock.show($0))" } ?? ""), tint: Theme.boardDim)
-            }
-        }
-    }
-
-    private func line(_ icon: String, _ text: String, tint: Color) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: icon).font(.system(size: 13, weight: .semibold)).frame(width: 18)
-            // Two lines rather than "…"; even-width digits, so the countdown ticks without the words after it moving.
-            Text(text).font(.system(size: 14.5, weight: .medium)).monospacedDigit()
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .foregroundStyle(tint)
-    }
-
-    private func countdown(now: Double, board: Double, dep: Double) -> String {
-        let doors = dep - 15 * 60000
-        if now < board { return "Boarding in \(Clock.span((board - now) / 60000))" }
-        if now < doors { return "Boarding now, doors close in \(Clock.span((doors - now) / 60000))" }
-        if now < dep { return "Doors closing, leaves in \(Clock.span((dep - now) / 60000))" }
-        return "Leaving now"
-    }
-}
+// Home on travel day and for regular routes (Dec 2026, the user asked for these): commutes, a plan for the night if
+// standby doesn't work out, the carry-on tip and packing tips from the weather. (The board itself is DayBoard.swift.)
 
 // MARK: - Commutes
 
@@ -433,17 +392,7 @@ struct CommutesPanel: View {
 
 extension Itin {
     /// The flights as Home's synced segments (the same fields the website saves).
-    var homeSegments: [[String: Any]] {
-        legs.map { l in
-            var s: [String: Any] = ["flight": l.flight, "airline": l.airline ?? String(l.flight.prefix(2)), "dep": l.dep, "arr": l.arr,
-                                    "date": l.depDate, "time": l.depTime, "arrTime": l.arrTime]
-            if let v = l.depAbs { s["depAbs"] = v }
-            if let v = l.arrAbs { s["arrAbs"] = v }
-            if let d = l.arrDate { s["arrDate"] = d }
-            if let a = l.aircraft { s["aircraft"] = a }
-            return s
-        }
-    }
+    var homeSegments: [[String: Any]] { legs.map(\.homeSegment) }
 }
 
 extension ItinLeg {

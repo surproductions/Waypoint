@@ -557,10 +557,10 @@ struct HomeView: View {
     @AppStorage(Notifications.askedKey) private var notifyAsked = false
     /// The welcome card: a flight on Home that landed within the hour.
     @State private var welcome: Welcome?
-    /// When first choices in their live window really land, from the flight cache (Dec 2026, round 4; no lookups of
-    /// its own): a delayed flight stays the next one, on the board, the dock's bar and the widget, until it lands,
-    /// like the website's nextFlightOf. Key: FlightRef.id.
-    @State private var liveEnds: [String: Double] = [:]
+    /// The last live report of each flight on Home (FlightRef.id), from the flight cache; no lookups of its own. The
+    /// board, the trips' headings, the dock's bar and the widget all go by it, so a delayed flight stays the next one
+    /// until it lands.
+    @State private var status: [String: Leg] = [:]
 
     /// The survey card: open, not answered, and "Later" was more than 3 days ago.
     private var showSurveyCard: Bool {
@@ -572,24 +572,29 @@ struct HomeView: View {
         return plans.filter { $0.lastDate >= cutoff }.sorted { $0.firstDate < $1.firstDate }
     }
 
-    /// When a first choice lands: its live landing time when Home has one, else the timetable's.
-    private func landsAt(_ s: Segment) -> Double? { liveEnds[s.ref.id] ?? s.arrAbs }
-
-    /// Reads the live landing times of first choices that were looked up this session (only changes are written).
-    /// Not only in the live window: a flight delayed past it keeps its last report's landing time.
-    private func readLiveEnds() async {
-        var ends: [String: Double] = [:]
-        for s in upcoming.compactMap({ $0.options.first }).flatMap(\.segments) {
-            if let a = await FlightCache.shared.peek(s.ref)?.arrAbs { ends[s.ref.id] = a }
+    /// Reads the reports of Home's flights that were looked up this session (only changes are written). Not only in the
+    /// live window: a flight delayed past it keeps its last report.
+    private func readStatus() async {
+        var out: [String: Leg] = [:]
+        for s in upcoming.flatMap(\.options).flatMap(\.segments) where out[s.ref.id] == nil {
+            if let l = await FlightCache.shared.known(s.ref) { out[s.ref.id] = l }
         }
-        if ends != liveEnds { liveEnds = ends }
+        if out != status { status = out }
     }
 
-    /// First choices still to land, soonest first (six at most): the next-flight widget's list.
+    /// The trip Home's board is about, and which of its flights counts now (Got on / Didn't get on included).
+    private var followed: DayTrip? { DayRules.followed(upcoming, status, Marks.all(), Date().timeIntervalSince1970 * 1000) }
+
+    /// Flights still to land, soonest first (six at most), of the plan that counts now in each trip: the next-flight
+    /// widget's list. After "Didn't get on" that's the next plan.
     private var widgetSegments: [Segment] {
-        let now = Date().timeIntervalSince1970 * 1000
-        return Array(upcoming.compactMap { $0.options.first }.flatMap(\.segments)
-            .filter { s in s.depAbs.map { (landsAt(s) ?? $0 + 3 * 3_600_000) > now } ?? false }
+        let now = Date().timeIntervalSince1970 * 1000, marks = Marks.all()
+        let flights = upcoming.flatMap { p -> [Segment] in
+            guard let r = DayRules.tripNow(p, status, marks, now) else { return p.options.first?.segments ?? [] }
+            return r.over || r.landed ? [] : r.segs.dropFirst(r.k).map(\.s)
+        }
+        return Array(flights
+            .filter { s in s.depAbs.map { (status[s.ref.id]?.arrAbs ?? s.arrAbs ?? $0 + 3 * 3_600_000) > now } ?? false }
             .sorted { ($0.depAbs ?? 0) < ($1.depAbs ?? 0) }
             .prefix(6))
     }
@@ -663,13 +668,8 @@ struct HomeView: View {
         await LookAgain.plan(list)
     }
 
-    /// The next flight among first choices (still to leave, or in the air), for the board.
-    private var nextFlight: Segment? {
-        let now = Date().timeIntervalSince1970 * 1000
-        return upcoming.compactMap { $0.options.first }.flatMap(\.segments)
-            .filter { s in s.depAbs.map { (landsAt(s) ?? $0) > now } ?? false }
-            .min { ($0.depAbs ?? 0) < ($1.depAbs ?? 0) }
-    }
+    /// The flight you're waiting for or sitting in, for the dock's bar and "Get me home".
+    private var nextFlight: Segment? { DayRules.nextFlight(followed)?.s }
 
     /// This week (leaving in the next 7 days), Later, and Recently flown (every flight in the trip landed over an hour ago).
     private var groups: (week: [Plan], later: [Plan], flown: [Plan]) {
@@ -707,13 +707,6 @@ struct HomeView: View {
     private func weatherAt(_ s: Segment) -> TripWx? {
         guard let a = s.arrAbs else { return nil }
         return weather["\(s.arr)@\(Int((a / 3600e3).rounded() * 3600e3))"]
-    }
-
-    /// The backup named under the board: the first backup of the next flight's trip that hasn't left yet.
-    private func backupFor(_ s: Segment?) -> Segment? {
-        guard let s, let p = upcoming.first(where: { $0.options.first?.segments.contains(s) == true }) else { return nil }
-        let now = Date().timeIntervalSince1970 * 1000
-        return p.options.dropFirst().compactMap(\.segments.first).first { ($0.depAbs ?? 0) > now }
     }
 
     /// Profile circle (menu), greeting and the bell, drawn on the blue itself as plain circles.
@@ -770,8 +763,8 @@ struct HomeView: View {
                 VStack(spacing: 0) {
                     topRow
                     let g = groups
-                    HomeHero(next: nextFlight, loaded: loaded, trips: g.week.count + g.later.count,
-                             backup: backupFor(nextFlight), awayAt: awayAt,
+                    HomeHero(plans: upcoming, status: status, loaded: loaded, trips: g.week.count + g.later.count, awayAt: awayAt,
+                             weather: weatherAt, onOpen: { path.append($0) }, changed: { await load() },
                              onAdd: { app.tab = .flights }, onRoutes: { app.tab = .routes }, onRequests: { app.tab = .requests },
                              onGetHome: { if let a = awayAt { getHome(a) } })
                 }
@@ -830,7 +823,7 @@ struct HomeView: View {
             // board moves on to the following flight once the shown one lands, even if nothing else redraws Home.
             .task(id: plans) {
                 while !Task.isCancelled {
-                    await readLiveEnds()
+                    await readStatus()
                     let w = await Welcome.find(upcoming)
                     if w != welcome { withAnimation(.wpSpring) { welcome = w } }
                     let n = nextFlight
@@ -899,7 +892,7 @@ struct HomeView: View {
             // A live report came in (a delay, a gate): which flight is next, and the widget, follow it.
             .onReceive(NotificationCenter.default.publisher(for: .wpFlightCached)) { _ in
                 Task {
-                    await readLiveEnds()
+                    await readStatus()
                     await writeWidget()
                     await planReminders()
                 }
@@ -953,12 +946,14 @@ struct HomeView: View {
 
     /// The first trip on Home is open; the others fold to one line (the mock-up) until tapped.
     @ViewBuilder private func tripList(_ list: [Plan], start: Int) -> some View {
+        let board = followed?.plan.key
         ForEach(Array(list.enumerated()), id: \.element.id) { k, plan in
             let i = start + k
             if i > 0 && !openTrips.contains(plan.key) && !tripsExpanded {
                 CompactTrip(plan: plan) { withAnimation(.wpSpring) { _ = openTrips.insert(plan.key) } }.riseIn(min(i, 5))
             } else {
-                TripSection(plan: plan, weather: weather, open: { path.append($0) }, changed: { await load() }, expanded: tripsExpanded)
+                TripSection(plan: plan, weather: weather, status: status, onBoard: plan.key == board,
+                            open: { path.append($0) }, changed: { await load() }, expanded: tripsExpanded)
                     .riseIn(min(i, 5))
             }
         }
@@ -991,10 +986,10 @@ struct HomeView: View {
         app.tab = .routes
     }
 
-    /// Remembers the newest first choice that has landed (for "Get me home").
+    /// Remembers where the newest flight you were on has landed (for "Get me home").
     private func rememberLanded() {
         let now = Date().timeIntervalSince1970 * 1000
-        guard let s = plans.compactMap({ $0.options.first?.segments.last }).filter({ ($0.arrAbs ?? .infinity) < now })
+        guard let s = plans.compactMap({ $0.taken?.segments.last }).filter({ ($0.arrAbs ?? .infinity) < now })
             .max(by: { ($0.arrAbs ?? 0) < ($1.arrAbs ?? 0) }), let a = s.arrAbs else { return }
         let old = Double(lastLanded.split(separator: "|").last ?? "") ?? 0
         if a > old { lastLanded = "\(s.arr)|\(Int(a))" }
@@ -1076,27 +1071,23 @@ struct HomeView: View {
     }
 }
 
-/// Home's header (Dec 2026, the website's premium look): "Today" with the date, the black next-departure board
+/// Home's header (Dec 2026, the website's premium look): "Today" with the date, the black board that follows your day
 /// (in the dock's colours) and three shortcut chips.
 private struct HomeHero: View {
-    let next: Segment?
+    let plans: [Plan]
+    /// The last live report of each flight (FlightRef.id).
+    let status: [String: Leg]
     let loaded: Bool
     var trips = 0
-    /// The next flight's first backup still to leave (named under the board on travel day).
-    var backup: Segment? = nil
     /// Where you flew to when it isn't home: the third chip becomes "Get me home".
     var awayAt: String? = nil
+    let weather: (Segment) -> TripWx?
+    let onOpen: (FlightRef) -> Void
+    let changed: () async -> Void
     let onAdd: () -> Void
     let onRoutes: () -> Void
     let onRequests: () -> Void
     var onGetHome: () -> Void = {}
-    /// The board's airports: time zones for its clock, city names for VoiceOver (looked up once, no flight lookups).
-    @State private var zones: [String: TimeZone] = [:]
-    @State private var cities: [String: String] = [:]
-    /// The next flight's live report, from the 5-minute FlightCache Home's rows keep fresh (Dec 2026, round 4): a delay
-    /// moves the board's times, and it reads IN THE AIR only once the flight has really left. It went by the
-    /// timetable, so a delayed flight still at the gate read IN THE AIR (the website already used the live times).
-    @State private var live: KeyedLeg?
 
     static func greeting(_ name: String?) -> String {
         let h = Calendar.current.component(.hour, from: Date())
@@ -1118,43 +1109,10 @@ private struct HomeHero: View {
                 Text(subtitle).font(.subheadline).foregroundStyle(Theme.ink2)
             }
             .padding(.top, 12)
-            Group {
-                if let s = next {
-                    let leg = live?.of(s)
-                    NavigationLink(value: s.ref) {
-                        // Redrawn every 15 seconds, so it turns to IN THE AIR when the flight leaves, not whenever
-                        // something else happens to redraw Home.
-                        TimelineView(.periodic(from: .now, by: 15)) { ctx in board(s, leg: leg, now: ctx.date) }
-                    }
-                    .buttonStyle(PressStyle(scale: 0.98))
-                    // VoiceOver reads the board as one sentence instead of its pieces one by one ("ATL", "11:35 PM"…).
-                    .accessibilityLabel(spoken(s, leg: leg))
-                    .accessibilityHint("Opens the flight")
-                    .task(id: "\(s.dep)>\(s.arr)") { await lookUp(s) }
-                    .task(id: s) {
-                        let k = await FlightCache.live(s)
-                        if k != live { live = k }
-                    }
-                    // A newer report for this flight (Home's rows look again every 5 minutes): follow it, no lookup here.
-                    .onReceive(NotificationCenter.default.publisher(for: .wpFlightCached)) { n in
-                        guard (n.object as? String) == "\(s.flight)|\(s.date)" else { return }
-                        Task { if let k = await FlightCache.live(s, lookup: false), k != live { live = k } }
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Your trips").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.boardDim)
-                        // With trips on Home but no first choice still to fly (it landed; backups wait), say so.
-                        Text(!loaded ? "Loading…" : trips > 0 ? "Nothing else leaving soon" : "No trips yet").font(.system(size: 22, weight: .semibold))
-                        Text(trips > 0 ? "Your first choice has flown. Backups are in your trips below." : "Add a flight and it shows up here.")
-                            .font(.subheadline).foregroundStyle(Theme.boardDim)
-                    }
-                    .foregroundStyle(Theme.boardInk)
-                    .padding(18).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.board, in: .rect(cornerRadius: 18))
-                }
-            }
-            .padding(.top, 18)
-            .riseIn()
+            // The board that follows your day, and every chance left on it (DayBoard.swift).
+            DayBoard(plans: plans, status: status, loaded: loaded, weather: weather, onOpen: onOpen, changed: changed)
+                .padding(.top, 18)
+                .riseIn()
             // Full names when they fit; on narrower phones shorter ones ("Routes", "Get home"), so no word is cut off
             // and every chip keeps its room inside. The row spans the full width, its edges lined up with the board
             // above (FillRow, Dec 2026, the user's screenshot). With very large text the chips go one above the other.
@@ -1183,204 +1141,6 @@ private struct HomeHero: View {
         }
     }
 
-    private func board(_ s: Segment, leg: Leg?, now: Date) -> some View {
-        // Live times when there's a report (they include a delay, like the website's board), else the timetable's.
-        let ms = now.timeIntervalSince1970 * 1000
-        let depAbs = leg?.depAbs ?? s.depAbs, arrAbs = leg?.arrAbs ?? s.arrAbs
-        let cancelled = (leg?.status ?? "").lowercased().hasPrefix("cancel")
-        let flying = !cancelled && (depAbs.map { $0 <= ms } ?? false)
-        let depTime = leg?.depBest ?? s.time
-        let arrTime = leg?.arrBest ?? s.arrTime
-        // Travel day: from 12 hours before it leaves, the board adds the boarding countdown and the backup.
-        let soon = !flying && !cancelled && (depAbs.map { $0 - ms < 12 * 3600e3 } ?? false)
-        // Boarding in the airport's own time: the departure "HH:MM" minus the usual lead for the plane (like the website).
-        let boards = depTime.flatMap { boardsTime($0, boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name ?? s.aircraft)) }
-        let label = cancelled ? "Cancelled" : flying ? "In the air" : s.date == Day.today ? "Next departure" : "Next departure · \(Day.label(s.date))"
-        let dot: Color? = cancelled ? SeatInk.board.bad : flying ? NextFlightFace.sky : nil
-        // The local time in the corner, like an airport's departures board: where it leaves, or once it's in the air,
-        // where it lands. It gives way to the label when both don't fit (a far-off date on a small iPhone).
-        let clockAt = flying ? s.arr : s.dep
-        let clockZone = zones[clockAt]
-        let clockOffset = flying ? s.arrivalOffset : s.departureOffset
-        let labelOnly = HStack(spacing: 0) { boardLabel(label, dot: dot); Spacer(minLength: 0) }
-        let got = Marks.get(s) == "on"
-        let gates = leg?.gates
-        let arrives: String = gates?.arrGate.map { "Gate \($0)" } ?? gates?.baggage.map { "Belt \($0)" } ?? "—"
-        let landsIn: String = arrAbs.flatMap { $0 > ms ? untilShort($0, now: now) : nil } ?? "—"
-        let departs: String = cancelled ? "—" : depAbs.map { untilShort($0, now: now) } ?? "—"
-        return VStack(alignment: .leading, spacing: 0) {
-            if !cancelled, clockZone != nil || clockOffset != nil {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 0) {
-                        boardLabel(label, dot: dot)
-                        Spacer(minLength: 12)
-                        BoardClock(code: clockAt, zone: clockZone, offset: clockOffset)
-                    }
-                    labelOnly
-                }
-            } else {
-                labelOnly
-            }
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(s.dep).font(.system(size: 38, weight: .semibold)).monospacedDigit()
-                    FlapText(depTime.map { Clock.show($0) } ?? " ").font(.system(size: 14)).foregroundStyle(Theme.boardDim)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "airplane").font(.system(size: 16, weight: .semibold))
-                Spacer(minLength: 4)
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text(s.arr).font(.system(size: 38, weight: .semibold)).monospacedDigit()
-                    // A moon for a red-eye, and "+1" when it lands the next day.
-                    HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        if let night = s.night {
-                            Image(systemName: "moon.stars").font(.system(size: 11, weight: .semibold)).accessibilityLabel(night)
-                        }
-                        FlapText(arrTime.map { Clock.show($0) } ?? " ")
-                        if s.plusDays > 0 { Text("+\(s.plusDays)").font(.caption2.weight(.bold)) }
-                    }
-                    .font(.system(size: 14)).foregroundStyle(Theme.boardDim)
-                }
-            }
-            .padding(.vertical, 14)
-            // Will I get on? The seats you or someone else saw, else Waypoint's guess in stripes; your seat in green
-            // once you got on.
-            if got || (!flying && !cancelled) {
-                SeatAnswer(flight: s.seat(leg), got: got, board: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 4).padding(.bottom, 18)
-            }
-            Rectangle().fill(Theme.boardLine).frame(height: 1)
-            HStack(alignment: .top, spacing: 8) {
-                cell("Flight", s.flight)
-                if flying {
-                    cell("Arrives", arrives)
-                    cell("Lands", arrTime.map { Clock.show($0) } ?? "—")
-                    cell("Lands in", landsIn)
-                } else {
-                    // Tap the gate to copy it; the one it had before is crossed out under it.
-                    cell("Gate", gates?.depGate ?? "—", was: GateMemory.was(gates?.depGate, flight: s.flight, date: s.date, airport: s.dep))
-                        .copyOnTap(gates?.depGate).gateTick(gates?.depGate)
-                    cell("Boards", cancelled ? "—" : boards ?? "—")
-                    cell("Departs", departs)
-                }
-            }
-            .padding(.top, 12)
-            if soon {
-                Rectangle().fill(Theme.boardLine).frame(height: 1).padding(.top, 14)
-                NowStrip(seg: s, leg: leg, backup: backup, now: now).padding(.top, 12)
-            }
-        }
-        .foregroundStyle(Theme.boardInk)
-        .padding(.horizontal, 18).padding(.vertical, 16)
-        .background(Theme.board, in: .rect(cornerRadius: 18))
-        .shadow(color: .black.opacity(0.14), radius: 13, y: 8)
-        .contentShape(.rect)
-    }
-
-    private func cell(_ k: String, _ v: String, was: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(k).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.boardDim).lineLimit(1)
-            // Split-flap: a new value riffles in letter by letter, like the departures board.
-            FlapText(v).font(.system(size: 15, weight: .semibold))
-            GateWas(was: was, dim: Theme.boardDim)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// The board's label; in the air with a blue dot, cancelled with a red one (the status that used to sit where the
-    /// clock is now).
-    private func boardLabel(_ text: String, dot: Color?) -> some View {
-        HStack(spacing: 7) {
-            if let dot { Circle().fill(dot).frame(width: 8, height: 8) }
-            Text(text).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.boardDim)
-                .lineLimit(1)
-        }
-    }
-
-    /// The board as one sentence for VoiceOver (Dec 2026, little touches phase 2): "Next departure today: Delta 1234,
-    /// Atlanta to Los Angeles, leaves 11:35 PM, boards about 10:55 PM, gate B14, On time, Good chance, 6 seats to
-    /// spare…" Live times when Home has them, like the board (the website's sentence is the same).
-    private func spoken(_ s: Segment, leg: Leg?) -> String {
-        let now = Date().timeIntervalSince1970 * 1000
-        let depAbs = leg?.depAbs ?? s.depAbs, arrAbs = leg?.arrAbs ?? s.arrAbs
-        let cancelled = (leg?.status ?? "").lowercased().hasPrefix("cancel")
-        let flying = !cancelled && (depAbs.map { $0 <= now } ?? false)
-        let code = s.airlineCode
-        let number = s.flight.hasPrefix(code) ? String(s.flight.dropFirst(code.count)) : s.flight
-        let flight = AirlineNames.name(code).map { "\($0) \(number)" } ?? s.flight
-        let from = cities[s.dep] ?? s.dep, to = cities[s.arr] ?? s.arr
-        let status = (leg?.status2 ?? FlightStatus.of(status: nil, depAbs: depAbs, arrAbs: arrAbs, depDelay: nil, arrDelay: nil, live: false)).label
-        var parts: [String] = []
-        if cancelled {
-            parts.append("Cancelled: \(flight), \(from) to \(to)")
-        } else if flying {
-            parts.append("In the air: \(flight), \(from) to \(to)")
-            if let a = leg?.arrBest ?? s.arrTime { parts.append("lands \(Clock.show(a))" + (s.plusDays > 0 ? " the next day" : "")) }
-            // "25 minutes late", never "In the air" a second time.
-            var rest = status
-            if rest.hasPrefix("In the air") { rest = String(rest.dropFirst("In the air".count)) }
-            if rest.hasPrefix(" · ") { rest = String(rest.dropFirst(3)) }
-            if !rest.isEmpty { parts.append(Self.spokenStatus(rest)) }
-        } else {
-            parts.append("Next departure \(Day.on(s.date)): \(flight), \(from) to \(to)")
-            let t = leg?.depBest ?? s.time
-            if let t { parts.append("leaves \(Clock.show(t))") }
-            if let t, let b = boardsTime(t, boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name ?? s.aircraft)) { parts.append("boards about \(b)") }
-            if let g = leg?.gates?.depGate { parts.append("gate \(g)") }
-            parts.append(Self.spokenStatus(status))
-            let seat = s.seat(leg)
-            parts.append(SeatLine.spoken(Seen.shared.numbers(seat), guess: seat.guess, got: Marks.get(s) == "on"))
-        }
-        return parts.joined(separator: ", ") + "."
-    }
-
-    /// "Delayed 25 min" → "Delayed 25 minutes", "1h 5m late" → "1 hour 5 minutes late" (the website's spokenStatus).
-    static func spokenStatus(_ label: String) -> String {
-        label.replacingOccurrences(of: "(\\d+)h\\b", with: "$1 hours", options: .regularExpression)
-            .replacingOccurrences(of: "(\\d+) ?m(?:in)?\\b", with: "$1 minutes", options: .regularExpression)
-            .replacingOccurrences(of: "\\b1 hours", with: "1 hour", options: .regularExpression)
-            .replacingOccurrences(of: "\\b1 minutes", with: "1 minute", options: .regularExpression)
-            .replacingOccurrences(of: " · ", with: ", ")
-    }
-
-    /// Time zones (the clock) and city names (VoiceOver) of the board's two airports: only changes are written.
-    private func lookUp(_ s: Segment) async {
-        var z = zones, c = cities
-        for code in [s.dep, s.arr] {
-            if z[code] == nil, let tz = await Airports.shared.timeZone(code) { z[code] = tz }
-            if c[code] == nil, let a = await Airports.shared.get(code), !a.city.isEmpty { c[code] = a.city }
-        }
-        if z != zones { zones = z }
-        if c != cities { cities = c }
-    }
-}
-
-/// The local time at an airport in the corner of Home's board (Dec 2026, little touches phase 2), like the clock on
-/// an airport's departures board: "ATL 9:41 PM". The minute turns over like the board's letters, once a minute, and
-/// only while the board is on screen (TimelineView). The airport's time zone when known, else its offset at the flight.
-private struct BoardClock: View {
-    let code: String
-    let zone: TimeZone?
-    let offset: Int?
-
-    var body: some View {
-        TimelineView(.everyMinute) { ctx in
-            let t = Self.time(ctx.date, zone: zone, offset: offset)
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(code).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.boardDim)
-                FlapText(t).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.boardInk)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Local time at \(code): \(t)")
-        }
-    }
-
-    static func time(_ d: Date, zone: TimeZone?, offset: Int?) -> String {
-        let off = zone.map { $0.secondsFromGMT(for: d) / 60 } ?? offset ?? 0
-        let m = ((Int((d.timeIntervalSince1970 / 60).rounded(.down)) + off) % 1440 + 1440) % 1440
-        return Clock.show(String(format: "%02d:%02d", m / 60, m % 60))
-    }
 }
 
 /// A shortcut chip under the board (the website's .hero-act): blue for the main one, white with a line otherwise.
@@ -1449,6 +1209,10 @@ struct Avatar: View {
 private struct TripSection: View {
     let plan: Plan
     let weather: [String: TripWx]
+    /// The last live report of each flight on Home (FlightRef.id).
+    let status: [String: Leg]
+    /// Home's board is about this trip: it already says what's wrong and what to do, so no Plan B box here.
+    let onBoard: Bool
     let open: (FlightRef) -> Void
     let changed: () async -> Void
     var expanded = false
@@ -1507,7 +1271,10 @@ private struct TripSection: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
                             TripHeading(from: fromCity, to: toCity, codes: codes, size: 21)
-                            Text(subtitle).font(.subheadline).foregroundStyle(Theme.ink2)
+                            // "Today", "In the air", "Landed": by the clock, also when nothing else redraws Home.
+                            TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                                Text(subtitle(ctx.date)).font(.subheadline).foregroundStyle(Theme.ink2)
+                            }
                         }
                         Spacer(minLength: 6)
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(.primary)
@@ -1557,21 +1324,9 @@ private struct TripSection: View {
                 Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 16)
                 // Solid seats are numbers someone saw, stripes are Waypoint's guess: said once, only when a trip has both.
                 if mixed { SeatLegend().padding(.horizontal, 16).padding(.top, 12) }
-                HStack(spacing: 8) {
-                    // Check loads goes straight to the employee travel site (flight number copied); Details opens
-                    // Waypoint's own flight screen with everything else.
-                    if let s = TravelSite.next(in: plan) {
-                        CheckLoadsButton(flight: s.seat(), height: 44) { TravelSite.open(s); copied = s }
-                    }
-                    Button { if let s = TravelSite.next(in: plan) { open(s.ref) } } label: {
-                        Text("Details").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                            .padding(.horizontal, 18).frame(height: 44)
-                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
-                    }
-                    .buttonStyle(PressStyle(scale: 0.95))
-                    tripMenu
-                }
-                .padding(14)
+                // Which flight they're about changes with the clock.
+                TimelineView(.periodic(from: .now, by: 30)) { ctx in buttons(ctx.date.timeIntervalSince1970 * 1000) }
+                    .padding(14)
                 if let copied {
                     Text(TravelSite.note(copied))
                         .font(.footnote).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
@@ -1585,7 +1340,7 @@ private struct TripSection: View {
             .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.cardLine))
             .shadow(color: Theme.shadow, radius: 8, y: 3)
             if let error { Text(error).font(.footnote).foregroundStyle(Theme.bad) }
-            PlanBBox(plan: plan, trouble: trouble)
+            if !onBoard { PlanBBox(plan: plan, trouble: trouble) }
             if OvernightCard.shows(plan) { OvernightCard(plan: plan, changed: changed) }
             BagCheckNote(plan: plan)
             TripStays(plan: plan)
@@ -1608,7 +1363,7 @@ private struct TripSection: View {
         .sheet(item: $sharing) { s in ActivityView(items: s.items).presentationDetents([.medium, .large]) }
         .sheet(isPresented: $tools) { TripMoreSheet(plan: plan, changed: changed) }
         .sheet(isPresented: $showAll) {
-            TripAllSheet(plan: plan, from: fromCity, to: toCity, codes: codes, subtitle: subtitle, weather: weatherFor,
+            TripAllSheet(plan: plan, from: fromCity, to: toCity, codes: codes, subtitle: subtitle(Date()), weather: weatherFor,
                          move: { i, to in await moveOption(i, to: to) }) { ref in
                 showAll = false
                 Task { try? await Task.sleep(for: .milliseconds(350)); open(ref) }
@@ -1619,6 +1374,37 @@ private struct TripSection: View {
                 peek = nil
                 Task { try? await Task.sleep(for: .milliseconds(350)); open(p.seg.ref) }
             }
+        }
+    }
+
+    /// Check loads goes straight to the employee travel site (flight number copied); Details opens Waypoint's own flight
+    /// screen with everything else. With no plans left, the first button looks for other ways there.
+    private func buttons(_ now: Double) -> some View {
+        let marks = Marks.all()
+        let r = DayRules.tripNow(plan, status, marks, now)
+        let s = DayRules.next(in: plan, r, status, marks, now)
+        return HStack(spacing: 8) {
+            if let r, r.over {
+                Button {
+                    app.openRoute = ["from": r.from, "to": r.end, "date": max(r.x.s.date, Day.today), "stops": "1"]
+                    app.tab = .routes
+                } label: {
+                    Text("Find other flights").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                        .lineLimit(1).minimumScaleFactor(0.85).padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
+                }
+                .buttonStyle(PressStyle(scale: 0.97))
+            } else if let s {
+                CheckLoadsButton(flight: s.seat(status[s.ref.id]), height: 44) { TravelSite.open(s); copied = s }
+            }
+            Button { if let s { open(s.ref) } } label: {
+                Text("Details").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    .padding(.horizontal, 18).frame(height: 44)
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
+            }
+            .buttonStyle(PressStyle(scale: 0.95))
+            tripMenu
         }
     }
 
@@ -1738,14 +1524,16 @@ private struct TripSection: View {
     /// Some of the trip's next flights have numbers someone saw and some only a guess.
     private var mixed: Bool {
         let now = Date().timeIntervalSince1970 * 1000
-        let next = plan.options.compactMap { o in o.segments.first { ($0.depAbs ?? .infinity) > now } }
+        let next = plan.options.filter { !$0.missed }.compactMap { o in o.segments.first { ($0.depAbs ?? .infinity) > now } }
         let real = next.filter { Seen.shared.numbers($0.seat()) != nil }.count
         return real > 0 && real < next.count
     }
 
-    private var subtitle: String {
-        let n = plan.options.count - 1
-        return "\(Day.label(plan.firstDate)) · " + (n == 0 ? "First choice only" : "First choice and \(n) backup\(n == 1 ? "" : "s")")
+    /// "Today · First choice and 2 backups", "Today · Plan B is next".
+    private func subtitle(_ at: Date) -> String {
+        let now = at.timeIntervalSince1970 * 1000
+        let h = DayRules.heading(plan, DayRules.tripNow(plan, status, Marks.all(), now), status, now)
+        return "\(h.day) · \(h.plans)"
     }
 
     /// Routes → Cost, filled with this trip's first choice (the website's Cost chip).
@@ -1952,23 +1740,26 @@ private struct TripOptionRow: View {
             let status = leg?.status2 ?? FlightStatus.of(status: nil, depAbs: at.depAbs, arrAbs: at.arrAbs, depDelay: nil, arrDelay: nil, live: false)
             let quiet = status.label == "Scheduled" || status.label == "On time"
             let over = gone && ahead == nil
+            let missed = option.missed
             let ref = seat.seat(legs[seat.ref.id])
             HStack(alignment: .center, spacing: 12) {
-                tile
+                tile(quiet: missed)
                 VStack(alignment: .leading, spacing: 3) {
-                    time(first)
+                    time(first, gone: gone, missed: missed)
                     Text(sub(first: first, gone: gone)).font(.system(size: subSize)).monospacedDigit().foregroundStyle(Theme.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                     // On the way: which flight the seats at the end of the row are about.
-                    if gone, let next = ahead {
+                    if gone, !missed, let next = ahead {
                         Text(nextWords(next)).font(.system(size: subSize, weight: .medium)).monospacedDigit()
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if !over, !quiet { statusTag(status) }
+                    if !over, !quiet, !missed { statusTag(status) }
                     if let night = option.night { NightTag(kind: night, tint: Theme.ink2) }
                 }
                 Spacer(minLength: 6)
-                if over, !on {
+                if missed {
+                    Text("Didn't get on").font(.system(size: subSize, weight: .medium)).foregroundStyle(Theme.ink2)
+                } else if over, !on {
                     if !quiet { statusTag(status) }
                 } else {
                     SeatMini(seats: Seen.shared.numbers(ref), guess: ref.guess, ink: .page, got: on, party: Seen.shared.party,
@@ -1980,47 +1771,50 @@ private struct TripOptionRow: View {
             .contentShape(.rect)
             // One sentence for VoiceOver, like the website's row.
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(spoken(first: first, gone: gone, status: status,
-                                       seats: over && !on ? nil : SeatLine.spoken(Seen.shared.numbers(ref), guess: ref.guess, got: on, now: now)))
+            .accessibilityLabel(spoken(first: first, gone: gone, missed: missed, status: status,
+                                       seats: missed || (over && !on) ? nil : SeatLine.spoken(Seen.shared.numbers(ref), guess: ref.guess, got: on, now: now)))
         }
     }
 
     /// "First choice: DL1234, leaves 8:20 PM, gate B14, Delayed 25 minutes, Good chance, 6 seats to spare…"
-    private func spoken(first: Segment, gone: Bool, status: FlightStatus, seats: String?) -> String {
+    private func spoken(first: Segment, gone: Bool, missed: Bool, status: FlightStatus, seats: String?) -> String {
         let l = legs[first.ref.id]
         var parts = ["\(index == 0 ? "First choice" : "Backup \(index)"): \(flights)"]
         if let t = l?.depBest ?? first.time { parts.append("leaves \(Clock.show(t))") }
         if first.date != tripDate { parts.append(Day.on(first.date)) }
         if !gone, let g = l?.gates?.depGate { parts.append("gate \(g)") }
-        parts.append(HomeHero.spokenStatus(status.label))
+        parts.append(missed ? "you didn't get on" : FlightStatus.spoken(status.label))
         if let seats { parts.append(seats) }
         return parts.joined(separator: ", ")
     }
 
     /// The letter flips over when the option moves (B becomes A). A split-flap card: lighter top flap, darker bottom
     /// one, a hairline where they meet.
-    private var tile: some View {
-        FlapText(String(UnicodeScalar(UInt8(65 + min(index, 25)))))
+    private func tile(quiet: Bool) -> some View {
+        let main = index == 0 && !quiet
+        return FlapText(String(UnicodeScalar(UInt8(65 + min(index, 25)))))
             .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(index == 0 ? Theme.background : Theme.ink2)
+            .foregroundStyle(main ? Theme.background : Theme.ink2)
             .frame(width: 28, height: 28)
             .background {
                 VStack(spacing: 0) {
-                    index == 0 ? Theme.tileATop : Theme.tileTop
-                    index == 0 ? Theme.tileABottom : Theme.tileBottom
+                    main ? Theme.tileATop : Theme.tileTop
+                    main ? Theme.tileABottom : Theme.tileBottom
                 }
             }
             .flapSeam()
             .clipShape(.rect(cornerRadius: 7))
     }
 
-    /// When it leaves: the live time, with the timetable's crossed out beside it once it has moved.
-    @ViewBuilder private func time(_ s: Segment) -> some View {
+    /// When it leaves: the live time, with the timetable's crossed out beside it once it has moved (until it has left).
+    /// Crossed out itself when you didn't get on.
+    @ViewBuilder private func time(_ s: Segment, gone: Bool, missed: Bool) -> some View {
         let best = legs[s.ref.id]?.depBest ?? s.time
         if let best {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Text(Clock.show(best)).font(.system(size: timeSize, weight: .semibold))
-                if let old = s.time, old != best {
+                    .strikethrough(missed).foregroundStyle(missed ? Theme.ink2 : Color.primary)
+                if let old = s.time, old != best, !gone, !missed {
                     Text(Clock.show(old)).font(.system(size: 14)).strikethrough().foregroundStyle(Theme.ink2)
                         .accessibilityLabel("was \(Clock.show(old))")
                 }
@@ -2028,6 +1822,7 @@ private struct TripOptionRow: View {
             .monospacedDigit().lineLimit(1)
         } else {
             Text(flights).font(.system(size: timeSize, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                .strikethrough(missed).foregroundStyle(missed ? Theme.ink2 : Color.primary)
         }
     }
 

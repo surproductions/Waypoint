@@ -286,9 +286,7 @@ struct Welcome: Equatable {
         let hidden = (UserDefaults.standard.string(forKey: hiddenKey) ?? "").split(separator: ",").map(String.init)
         var best: Welcome?
         for p in plans {
-            guard !p.options.isEmpty else { continue }
-            let flew = p.options.first { $0.segments.contains { Marks.get($0) == "on" } } ?? p.options[0]
-            guard let s = flew.segments.last, let sched = s.arrAbs,
+            guard let s = p.taken?.segments.last, let sched = s.arrAbs,
                   now > sched - 45 * 60000, now < sched + 5 * 3600e3,
                   !hidden.contains("\(s.flight)|\(s.date)") else { continue }
             let leg = s.inLiveWindow ? try? await FlightCache.shared.leg(s.ref) : nil

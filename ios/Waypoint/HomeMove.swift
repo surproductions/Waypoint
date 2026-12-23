@@ -18,7 +18,17 @@ enum OptionSig {
     static func of(_ it: Itin) -> String { it.legs.map { "\($0.flight)@\($0.depDate)" }.joined(separator: ">") }
 }
 
+extension TripOption {
+    /// You marked one of its flights "Didn't get on".
+    var missed: Bool { segments.contains { Marks.get($0) == "off" } }
+}
+
 extension Plan {
+    /// The option you're on, as far as Home knows: the one marked Got on, else the first one you didn't mark "Didn't get on".
+    var taken: TripOption? {
+        options.first { $0.segments.contains { Marks.get($0) == "on" } } ?? options.first { !$0.missed }
+    }
+
     /// A stable id per option (OptionSig, plus "#2"… for repeats), so a row keeps its identity when it moves.
     var optionIDs: [String] {
         var seen: [String: Int] = [:]

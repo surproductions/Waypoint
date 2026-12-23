@@ -508,6 +508,8 @@ struct SeatLine: View {
     let seats: SeatNumbers?
     let guess: SeatGuess
     let ink: SeatInk
+    /// Without the answer in words (Home's board): its big line already says "Good chance" or "Heavy".
+    var plain = false
     /// You got on: your seat in green.
     var got = false
     /// How many you are, for that seat when there are no numbers.
@@ -522,6 +524,7 @@ struct SeatLine: View {
     /// The words follow the iPhone's text size; the drawing doesn't.
     @ScaledMetric(relativeTo: .subheadline) private var keySize: CGFloat = 14
     @ScaledMetric(relativeTo: .title3) private var answerSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .subheadline) private var plainSize: CGFloat = 15
 
     var body: some View {
         Group {
@@ -564,7 +567,18 @@ struct SeatLine: View {
                 }
                 .monospacedDigit()
                 .padding(.top, 10)
-                answer(n.chance.tone, n.chance.word, n.answer).opacity(old == 2 ? 0.72 : 1).padding(.top, 12)
+                if !plain {
+                    answer(n.chance.tone, n.chance.word, n.answer).opacity(old == 2 ? 0.72 : 1).padding(.top, 12)
+                } else if n.ahead == nil || n.open < 0 {
+                    // Only open seats (or an overbooked flight): the drawing alone doesn't say it all.
+                    Text(n.answer).font(.system(size: plainSize, weight: .medium)).monospacedDigit().foregroundStyle(ink.dim)
+                        .fixedSize(horizontal: false, vertical: true).opacity(old == 2 ? 0.72 : 1).padding(.top, 10)
+                }
+            }
+        } else if plain {
+            WrapRow(spacing: 14, line: 6) {
+                EstBars(guess: guess, ink: ink, size: EstBars.big)
+                Text("Waypoint's guess").font(.system(size: plainSize, weight: .medium)).foregroundStyle(ink.dim)
             }
         } else {
             VStack(alignment: .leading, spacing: 12) {

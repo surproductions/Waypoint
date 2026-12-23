@@ -548,6 +548,12 @@ actor FlightCache {
         return legs.first { $0.dep == ref.dep } ?? legs.first
     }
 
+    /// The same, but nothing when the airline's own schedule doesn't have the flight on that day (the website's
+    /// "missing"): Home goes by the saved times then.
+    func known(_ ref: FlightRef) -> Leg? {
+        store["\(ref.flight)|\(ref.date)"]?.reply.adbCheck?.found == false ? nil : peek(ref)
+    }
+
     /// The last lookup of a flight in this session, however old, without a new one (the widget's gate and times).
     func peek(_ ref: FlightRef) -> Leg? {
         guard let legs = store["\(ref.flight)|\(ref.date)"]?.reply.allLegs else { return nil }

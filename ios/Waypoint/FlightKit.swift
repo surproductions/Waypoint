@@ -132,6 +132,16 @@ struct FlightStatus: Equatable {
         if let d = depAbs, now > d { return .init(label: "In the air", tone: .muted) }
         return .init(label: "Scheduled", tone: .muted)
     }
+
+    /// For VoiceOver: "Delayed 25 min" → "Delayed 25 minutes", "1h 5m late" → "1 hour 5 minutes late" (the website's
+    /// spokenStatus). The space inside a length of time may be one that doesn't break.
+    static func spoken(_ label: String) -> String {
+        label.replacingOccurrences(of: "(\\d+)h\\b", with: "$1 hours", options: .regularExpression)
+            .replacingOccurrences(of: "(\\d+)[ \\u00A0]?m(?:in)?\\b", with: "$1 minutes", options: .regularExpression)
+            .replacingOccurrences(of: "\\b1 hours", with: "1 hour", options: .regularExpression)
+            .replacingOccurrences(of: "\\b1 minutes", with: "1 minute", options: .regularExpression)
+            .replacingOccurrences(of: " · ", with: ", ")
+    }
 }
 
 /// Red when a live time is later than scheduled, green when on time or early, plain without a live time.

@@ -246,6 +246,36 @@ struct FlightCard<Footer: View>: View {
     }
 }
 
+/// Why a flight is late (or probably will be) and what changed about its plane, in words, until it leaves (the website's
+/// LateWhy; the words come from the server, lib/why.js and lib/planes.js).
+struct LateWhyNote: View {
+    let why: LateWhy?
+    let swap: PlaneSwap?
+    /// On the black flight sheet.
+    var board = false
+
+    @ViewBuilder var body: some View {
+        if why != nil || swap != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                if let why {
+                    line("info.circle", DayRules.times([why.text, why.more].compactMap { $0 }.joined(separator: " ")))
+                }
+                if let swap { line("airplane", swap.line) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func line(_ symbol: String, _ words: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Image(systemName: symbol).font(.subheadline).foregroundStyle(board ? Theme.boardDim : Theme.ink2).accessibilityHidden(true)
+            Text(words).font(.subheadline).foregroundStyle(board ? Theme.boardInk : Color.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 enum AirlineNames {
     private static let names = [
         "DL": "Delta", "AA": "American", "UA": "United", "WN": "Southwest", "AS": "Alaska", "B6": "JetBlue",

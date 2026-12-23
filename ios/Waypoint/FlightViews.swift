@@ -261,6 +261,8 @@ struct FlightDetailView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     gateRow("Departs", airport: leg.dep, terminal: leg.gates?.depTerminal, gate: leg.gates?.depGate, bags: nil)
                     gateRow("Arrives", airport: leg.arr, terminal: leg.gates?.arrTerminal, gate: leg.gates?.arrGate, bags: leg.gates?.baggage)
+                    // Why it's late and a smaller or bigger plane, until it leaves.
+                    if !leg.seat(ref).left { LateWhyNote(why: leg.why, swap: leg.swap).padding(.top, leg.why == nil && leg.swap == nil ? 0 : 4) }
                     // The two main actions, side by side: check loads (filled blue) and keep this flight as a
                     // trip on Home (blue tint, a tick once it's there).
                     HStack(spacing: 10) {

@@ -77,6 +77,7 @@ struct DayLive: Hashable {
     }
 
     var cancelled: Bool { status.lowercased().contains("cancel") }
+    var landed: Bool { let s = status.lowercased(); return s.contains("landed") || s.contains("arrived") }
     /// Its own report says it left (not only the clock).
     var flying: Bool {
         let s = status.lowercased()
@@ -371,6 +372,36 @@ enum DayRules {
 
     /// The flight that counts now, for the dock's flight bar: none for a trip that's over or already down.
     static func nextFlight(_ r: DayTrip?) -> DayFlight? { r.flatMap { $0.over || $0.landed ? nil : $0.x } }
+
+    /// The flight a trip's Check loads and Details are about: the one that counts now, else the first plan still to leave.
+    static func next(in plan: Plan, _ r: DayTrip?, _ status: [String: Leg], _ marks: [String: String], _ now: Double) -> Segment? {
+        if let r, !r.over, (r.x.dep ?? 0) > now { return r.x.s }
+        let firsts = plan.options.compactMap(\.segments.first)
+        let open = firsts.map { DayFlight($0, status[$0.ref.id]) }.filter { marks[key($0.s)] != "off" && !$0.cancelled }
+        return open.first { ($0.dep ?? .infinity) > now }?.s ?? r.flatMap { $0.over ? nil : $0.x.s } ?? firsts.first
+    }
+
+    /// A trip's line under its cities: its day ("Today", "In the air") and where it stands ("First choice and 2 backups",
+    /// "Plan B is next").
+    static func heading(_ plan: Plan, _ r: DayTrip?, _ status: [String: Leg], _ now: Double) -> (day: String, plans: String) {
+        let passed = r.map { !$0.passed.isEmpty } ?? false // the first choice is cancelled, or you didn't get on it
+        let over = r?.over ?? false, on = r?.on ?? false
+        let segs = passed && !over ? r?.segs.map(\.s) ?? [] : plan.options.first?.segments ?? []
+        let n = plan.options.count - 1
+        let where_ = r.map { letter($0.i) } ?? "A"
+        let plans = !passed ? (n > 0 ? "First choice and \(n) backup\(n == 1 ? "" : "s")" : "First choice only")
+            : over ? "No plans left" : on ? "On Plan \(where_)" : "Plan \(where_) is next"
+        guard let f = segs.first, let l = segs.last else { return (Day.label(plan.firstDate), plans) }
+        let last = status[l.ref.id].map(DayLive.init)
+        let leaves = status[f.ref.id].map(DayLive.init)?.depAbs ?? known(f.depAbs), lands = last?.arrAbs ?? known(l.arrAbs)
+        // By this iPhone's clock: a Hong Kong morning departure is still this evening in Los Angeles.
+        let local = leaves.map { Day.iso.string(from: Date(timeIntervalSince1970: $0 / 1000)) } ?? f.date
+        let name = local == Day.today ? "Today" : local == Day.tomorrow ? "Tomorrow" : Day.pretty(f.date)
+        if passed, over || !on { return (over && now >= (leaves ?? .infinity) ? "Today" : name, plans) }
+        if let leaves, let lands, now >= leaves, now < lands, !(last?.landed ?? false) { return ("In the air", plans) }
+        if let lands, now >= lands || (last?.landed ?? false) { return ("Landed", plans) }
+        return (name, plans)
+    }
 
     // MARK: Every chance left
 

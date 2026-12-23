@@ -112,6 +112,9 @@ struct FlightPeekSheet: View {
             if let zone = seg.zoneNote(arrCity: arrCity.isEmpty ? seg.arr : arrCity) {
                 ZoneNoteLine(parts: zone, tint: dim).padding(.top, 10)
             }
+            if !left, let l = leg, l.why != nil || l.swap != nil {
+                LateWhyNote(why: l.why, swap: l.swap, board: true).padding(.top, 16)
+            }
             // Will I get on? The seats seen, Waypoint's guess in stripes, or your green seat.
             if got || !(left || cancelled) {
                 SeatAnswer(flight: flight, got: got, board: true)
@@ -214,12 +217,6 @@ enum TravelSite {
         UIPasteboard.general.string = flight
         let saved = UserDefaults.standard.string(forKey: "wp.loadsUrl") ?? ""
         if let url = URL(string: saved.isEmpty ? "https://travelnet.delta.com/user" : saved) { UIApplication.shared.open(url) }
-    }
-    /// The flight to check: the first one in the trip that hasn't left yet, else the first choice's first.
-    static func next(in plan: Plan) -> Segment? {
-        let now = Date().timeIntervalSince1970 * 1000
-        let firsts = plan.options.compactMap(\.segments.first)
-        return firsts.first { ($0.depAbs ?? .infinity) > now } ?? firsts.first
     }
 }
 

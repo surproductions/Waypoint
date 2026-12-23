@@ -265,12 +265,14 @@ struct SeatAnswer: View {
     var got = false
     /// On the black board.
     var board = false
+    /// Without the answer in words: the board's big line already gives it.
+    var plain = false
     /// The row fills in the first time it's on screen.
     var play = true
 
     var body: some View {
         let seen = Seen.shared
-        SeatLine(seats: seen.numbers(flight), guess: flight.guess, ink: board ? .board : .page, got: got, party: seen.party,
+        SeatLine(seats: seen.numbers(flight), guess: flight.guess, ink: board ? .board : .page, plain: plain, got: got, party: seen.party,
                  depAbs: flight.depAbs, play: play ? flight.id : nil, tick: { Haptic.select() })
     }
 }

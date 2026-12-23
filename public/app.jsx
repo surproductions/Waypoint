@@ -6621,12 +6621,12 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
                 // The status only when it says something: late, cancelled, in the air. A quiet row is on time.
                 const news = !/^(Scheduled|On time)$/.test(st2.label) ? <span className={`tp-status t-${st2.tone}`}>{st2.label}</span> : null;
                 // On the way: which flight the seats at the end of the row are about.
+                const missed = o.segments.some(x => outcomeOf(marks, x) === 'off');
                 const nextLive = gone && ahead ? liveOfSeg(status, ahead) : null;
-                const nextUp = gone && ahead ? [`Next: ${ahead.flight}`, tm((nextLive && nextLive.est) || ahead.time),
+                const nextUp = gone && ahead && !missed ? [`Next: ${ahead.flight}`, tm((nextLive && nextLive.est) || ahead.time),
                   nextLive && nextLive.gate && `gate\u00a0${nextLive.gate}`].filter(Boolean).join(', ') : '';
                 const flown = onFlew && isFlown(o.segments);
                 const isPicked = selecting && picked.has(optId(p, o));
-                const missed = o.segments.some(x => outcomeOf(marks, x) === 'off');
                 return (
                   <li key={o.segments.map(segKey).join('>')}>
                     <Hold className="tp-hold" onHold={readOnly || selecting ? null : () => optionMenu(pi, oi, o)}>
@@ -6696,7 +6696,7 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
               })}
             </ol>
             {(() => {
-              const next = p.options.map(o => o.segments.find(x => !((segLeavesAt(x, liveOfSeg(status, x)) || Infinity) <= Date.now()))).filter(Boolean);
+              const next = p.options.filter(o => !o.segments.some(x => outcomeOf(marks, x) === 'off')).map(o => o.segments.find(x => !((segLeavesAt(x, liveOfSeg(status, x)) || Infinity) <= Date.now()))).filter(Boolean);
               const real = next.filter(s => seatsOf(s)).length;
               if (!real || real === next.length) return null;
               return <p className="sl-legend" aria-hidden="true"><span><i className="real" />Seats someone saw</span><span><i className="guess" />Waypoint's guess</span></p>;
@@ -11722,7 +11722,7 @@ function clearAppBadge() {
 // What VoiceOver reads for the board: "Delta Air Lines 789, Atlanta to Los Angeles. 45 minutes late. Now 7:30 PM. …",
 // the same sentences as the app's board.
 const spokenStatus = label => String(label || '').replace(/(\d+)h\b/g, (_, n) => `${n} hour${n === '1' ? '' : 's'}`)
-  .replace(/(\d+) ?m(?:in)?\b/g, (_, n) => `${n} minute${n === '1' ? '' : 's'}`).replace(/ · /g, ', ');
+  .replace(/(\d+)\s?m(?:in)?\b/g, (_, n) => `${n} minute${n === '1' ? '' : 's'}`).replace(/ · /g, ', '); // \s: "35 min" often has a space that doesn't break
 function spokenFlight(s) {
   const code = s.airline || String(s.flight || '').slice(0, 2);
   const num = String(s.flight || '').startsWith(code) ? s.flight.slice(code.length) : s.flight;

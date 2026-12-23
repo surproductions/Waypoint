@@ -639,7 +639,7 @@ struct EstimateCheck: View {
         if !marks.isEmpty {
             let on = marks.values.filter { $0 == "on" }.count
             Panel(title: "Estimate check") {
-                Text("You got on \(on) of \(marks.count) flight\(marks.count == 1 ? "" : "s") you marked. Mark more by pressing and holding a flight in your trips. Kept only on this iPhone.")
+                Text("You got on \(on) of \(marks.count) flight\(marks.count == 1 ? "" : "s") you marked. Home asks after a flight leaves, or press and hold one in your trips. Kept only on this iPhone.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
