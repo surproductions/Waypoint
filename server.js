@@ -31,6 +31,7 @@ const tripPlanner = require('./lib/tripplanner');
 const places = require('./lib/places');
 const airportSites = require('./lib/airportsites');
 const fares = require('./lib/fares');
+const span = require('./lib/span');
 const alerts = require('./lib/alerts');
 const requests = require('./lib/requests');
 const accounts = require('./lib/accounts');
@@ -1739,7 +1740,7 @@ function liveActivityState(lv) {
   const delay = Math.max(0, Number(lv.dep_delayed ?? lv.delayed ?? 0) || 0);
   const raw = String(lv.status || 'scheduled');
   const phase = raw === 'cancelled' ? 'cancelled' : raw === 'landed' ? 'landed' : raw === 'active' || raw === 'en-route' ? 'enroute' : delay >= 15 ? 'delayed' : 'scheduled';
-  const statusText = { cancelled: 'Cancelled', landed: 'Landed', enroute: 'In the air', delayed: `Delayed ${delay}m`, scheduled: 'On time' }[phase];
+  const statusText = { cancelled: 'Cancelled', landed: 'Landed', enroute: 'In the air', delayed: `Delayed ${span(delay)}`, scheduled: 'On time' }[phase];
   return {
     phase, statusText, delayMin: delay,
     depTime: hm(lv.dep_actual || lv.dep_estimated || lv.dep_time), arrTime: hm(lv.arr_actual || lv.arr_estimated || lv.arr_time),

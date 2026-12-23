@@ -1869,7 +1869,7 @@ html.auth-typing .auth-sheet { padding-bottom: calc(100px + 55vh); }
 .quick-act {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   min-height: 64px; padding: 8px 4px; border-radius: 16px; border: 1px solid var(--rule);
-  background: var(--card); color: var(--ink); font: 600 13px/1.2 var(--text); text-decoration: none; cursor: pointer;
+  background: var(--sheet); color: var(--ink); font: 600 13px/1.2 var(--text); text-decoration: none; cursor: pointer;
   transition: transform .12s ease, background-color .2s ease;
 }
 .quick-act .inline-icon { width: 20px; height: 20px; margin: 0; color: var(--airway); }
@@ -2634,7 +2634,7 @@ html:has(.landing), html:has(.landing) body { background: #060A16 !important; }
 .dock-ring circle { fill: none; stroke-width: 3; }
 .dock-ring circle:first-child { stroke: rgba(255, 255, 255, .1); }
 .dock-ring circle + circle { stroke: var(--dock-live); stroke-linecap: round; transition: stroke-dasharray 1s var(--ease); }
-.dock-ring i { position: absolute; inset: 0; display: grid; place-items: center; font: 650 9.5px/1 var(--text); font-style: normal; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.dock-ring i { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; white-space: pre-line; font: 650 10.5px/1.02 var(--text); font-style: normal; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .dock-live-bar { position: absolute; left: 22px; right: 22px; bottom: 0; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, .07); }
 .dock-live-bar i { display: block; height: 100%; border-radius: 2px; background: var(--dock-live); transition: width 1s var(--ease); }
 
@@ -3055,7 +3055,7 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
    Waypoint travelers listing, never who. */
 .listing-bar {
   display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; margin-top: 8px; padding: 10px 14px;
-  border-radius: 18px; border: 1px solid var(--rule); background: var(--card); color: var(--ink);
+  border-radius: 18px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink);
   font: inherit; text-align: left; cursor: pointer; transition: transform .12s ease, background-color .2s ease;
 }
 .listing-bar .inline-icon { width: 22px; height: 22px; margin: 0; flex: none; color: var(--airway); }
@@ -3421,3 +3421,185 @@ svg[data-icon="requests"] { --ic: #A452D6; }
 
 /* Ask Waypoint in the iPhone app's sheet: the app draws the chat's outline until it's ready, so it doesn't slide in. */
 .ask-sheet .assist { animation: none; }
+
+/* ---------- the seat line (Dec 2026): one answer to "will I get on?" ----------
+   A row of seats (SeatRow in app.jsx): people ahead of you in grey, you in blue, seats to spare as outlines, and past a
+   red line the people without a seat. Numbers someone really saw are solid; Waypoint's guess (EstBars) is always
+   striped, and a fuller plane fills more bars. Numbers turn paler as they get old (.age-1, .age-2). The app draws the
+   same (Shared/Seats.swift): keep the colours in step. */
+:root {
+  --sl-ahead: #8A8E96; --sl-you: #2D5BE3; --sl-spare: #8A8E96; --sl-dim: var(--ink-2); --sl-ink: var(--ink); --sl-none: var(--sunken);
+  --sl-ok: #1F7345; --sl-mid: #8F5A00; --sl-bad: #B93423;
+}
+:root[data-theme="dark"] { --sl-ahead: #7C808A; --sl-you: #7F9CF7; --sl-spare: #7C808A; --sl-ok: #6FD39A; --sl-mid: #F2B85C; --sl-bad: #FF7A70; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --sl-ahead: #7C808A; --sl-you: #7F9CF7; --sl-spare: #7C808A; --sl-ok: #6FD39A; --sl-mid: #F2B85C; --sl-bad: #FF7A70; }
+}
+.sl-board {
+  --sl-ahead: #878B95; --sl-you: #7F9CF7; --sl-spare: #7C808A; --sl-dim: #A3A7B0; --sl-ink: #F2F3F5; --sl-none: rgba(255, 255, 255, .09);
+  --sl-ok: #6FD39A; --sl-mid: #F2B85C; --sl-bad: #FF8A80;
+}
+.sc-ok { color: var(--sl-ok); } .sc-mid { color: var(--sl-mid); } .sc-bad { color: var(--sl-bad); }
+.sl { display: block; min-width: 0; text-align: left; color: var(--sl-ink); }
+.sl-row { display: flex; align-items: flex-end; gap: var(--g, 5px); height: 26px; min-width: 0; }
+.sl-row svg { flex: 0 1 24px; min-width: 0; width: 24px; height: 26px; fill: none; stroke: var(--sl-spare); stroke-width: 1.7; overflow: visible; }
+.sl-row .arm { fill: none; stroke-width: 2.5; stroke-linecap: round; }
+.sl-row .a { fill: var(--sl-ahead); stroke: var(--sl-ahead); }
+.sl-row .u { fill: var(--sl-you); stroke: var(--sl-you); }
+.sl-row .on { fill: var(--sl-ok); stroke: var(--sl-ok); }
+.sl-row .x { fill: none; stroke: var(--sl-bad); stroke-dasharray: 3.2 2.2; }
+.sl-row .sl-door { flex: 0 0 2px; height: 26px; border-radius: 2px; background: var(--sl-bad); margin-inline: 2px; }
+.sl-row .sl-more { flex: none; align-self: center; font: 600 13px/1 var(--text); color: var(--sl-dim); font-variant-numeric: tabular-nums; }
+.sl-row.mini { height: 14px; justify-content: flex-end; }
+.sl-row.mini svg { flex-basis: 11px; width: 11px; height: 14px; stroke-width: 2; }
+.sl-row.mini .sl-door { height: 14px; margin-inline: 1px; }
+.sl-row.mini .sl-more { font-size: 11px; }
+.sl-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; font-size: 14px; line-height: 1.35; color: var(--sl-dim); font-variant-numeric: tabular-nums; }
+.sl-key > span { white-space: nowrap; }
+.sl-key > span::before { content: ''; display: inline-block; width: 10px; height: 10px; box-sizing: border-box; margin-right: 7px; border: 1.6px solid var(--sl-spare); border-radius: 3px; vertical-align: -1px; }
+.sl-key .a::before { background: var(--sl-ahead); border-color: var(--sl-ahead); }
+.sl-key .u::before { background: var(--sl-you); border-color: var(--sl-you); }
+.sl-key .x::before { border: 1.6px dashed var(--sl-bad); }
+.sl-key small { font-size: inherit; white-space: nowrap; }
+.sl-ans { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin-top: 12px; font: 650 20px/1.25 var(--display); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.sl-ans b { font-weight: inherit; }
+.sl-ans b[class]:not([class=""])::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: currentColor; vertical-align: .08em; }
+.sl-ans i { font-style: normal; font-weight: 500; color: var(--sl-ink); }
+/* getting old: the row and its answer turn paler, never the words that say how old */
+.sl.age-1 .sl-row, .sl-mini.age-1 .sl-row { opacity: .72; }
+.sl.age-2 .sl-row, .sl-mini.age-2 .sl-row { opacity: .42; }
+.sl.age-2 .sl-ans { opacity: .72; }
+.sl-mini.age-2 > b { opacity: .72; }
+/* seat by seat, and moving forward when people ahead of you have left */
+@keyframes sl-in { from { opacity: 0; transform: translateY(6px) scale(.8); } }
+.sl-row.fill svg, .sl-row.fill .sl-more, .sl-row.fill .sl-door { animation: sl-in .36s cubic-bezier(.2, 1.5, .4, 1) backwards; animation-delay: calc(var(--i, 8) * 45ms + .25s); }
+.sl-row .go { flex-basis: 0; width: 0; margin-right: calc(var(--g, 5px) * -1); opacity: 0; }
+@keyframes sl-go { from { flex-basis: 24px; width: 24px; margin-right: 0; opacity: 1; } 35% { flex-basis: 24px; width: 24px; margin-right: 0; opacity: .25; } }
+.sl-row.moved .go { animation: sl-go .9s .7s cubic-bezier(.3, .7, .2, 1) backwards; }
+
+/* Waypoint's guess: striped bars, one for Light, two for Moderate, three for Heavy */
+.est-bars { display: inline-flex; gap: 3px; flex: none; }
+.est-bars i { width: 14px; height: 8px; border-radius: 3px; background: var(--sl-none); }
+.est-bars i.on { background: repeating-linear-gradient(135deg, currentColor 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1.4px currentColor; }
+.est-bars.big { display: flex; gap: 4px; }
+.est-bars.big i { width: 56px; height: 14px; border-radius: 4px; }
+.est-bars.big i.on { background: repeating-linear-gradient(135deg, currentColor 0 3px, transparent 3px 6px); }
+.odds.est { display: inline-flex; align-items: center; gap: 6px; padding: 0; background: none; font-size: 13px; white-space: nowrap; }
+.odds.est .est-bars i { width: 11px; height: 7px; }
+
+/* the end of a row on Home: seats or bars, the answer, how old */
+.sl-mini { flex: none; display: grid; justify-items: end; gap: 4px; max-width: 46%; text-align: right; }
+.sl-mini .sl-row { width: 100%; }
+.sl-mini .est-bars i { width: 24px; height: 9px; }
+.sl-mini > b { font: 600 15px/1.25 var(--text); font-variant-numeric: tabular-nums; }
+.sl-mini > b[class]:not([class=""])::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: .08em; }
+.sl-mini small { font-size: 14px; line-height: 1.25; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.sl-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 16px; padding: 12px 0 0; border-top: 1px solid var(--rule); font-size: 13.5px; color: var(--ink-2); }
+.sl-legend span { display: inline-flex; align-items: center; gap: 8px; }
+.sl-legend i { width: 24px; height: 9px; border-radius: 3px; background: var(--sl-you); }
+.sl-legend .guess { background: repeating-linear-gradient(135deg, var(--ink-2) 0 2.5px, transparent 2.5px 5px); box-shadow: inset 0 0 0 1.4px var(--ink-2); }
+.sl-legend + .tp-actions { border-top: 0; padding-top: 12px; }
+.tp-sub { font-size: 14.5px; line-height: 1.35; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.tp-main { gap: 3px; }
+.tp-main b s { margin-left: 7px; font-size: 14px; font-weight: 400; color: var(--ink-2); }
+.tp-main .tp-status, .tp-main .night-tag { justify-self: start; margin-top: 1px; }
+.tp-main .night-tag { font-size: 13px; }
+.tp-actions .ck-loads { flex: 1; min-height: 46px; margin: 0; }
+.tc-main b { white-space: normal; overflow: visible; }
+/* The board and the flight sheet: words in sentence case at a size you can read from the side (were 10.5px capitals). */
+.nd-label { font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.nd-status, .nd-clock { font-size: 14px; }
+.nd-clock i { font-size: 13px; font-weight: 500; letter-spacing: 0; }
+.nd-cells i { font-size: 13px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.nd-end small { font-size: 14px; }
+.nd-cells .gate-was, .gate-was, .gate-stack .gate-was { font-size: 12.5px; }
+.peek .pk-loads.secondary { background: rgba(255, 255, 255, .1); border-color: transparent; color: var(--board-ink); }
+/* and the other small capitals */
+.tc-date small, .trip-date small { font-size: 12px; letter-spacing: .05em; }
+.night-tag, .tl-mid .night-tag, .fl-arc .night-tag { font-size: 12.5px; }
+.tl-mid small, sup, .gate-chip.small i, .dep-tags .gate-chip.small i, .dep-tags .odds-pre { font-size: 12px; }
+
+/* one small pill in lists: "6 to spare · 4 min ago" */
+.sl-pill { display: inline-flex; align-items: baseline; gap: 6px; font-size: 13.5px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sl-pill[class*="sc-"]::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; align-self: center; }
+.sl-pill small { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+
+/* the board, the flight sheet, the flight screen */
+.nd-card > .sl { margin: 2px 0 16px; }
+.peek > .sl { margin: 4px 0 18px; }
+.standby > .sl { margin: 14px 0 12px; }
+.standby .seen-btn, .seg-standby .seen-btn { width: 100%; margin: 12px 0 0; }
+.standby .fl-loads { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.seg-standby { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.seg-standby > h2 { margin: 0; }
+.seg-standby > .sl { margin: 12px 0 10px; }
+
+/* "What did you see?" (SeenSheet): the board on top changes as you change the numbers */
+.seen-sheet { padding: 0 0 calc(16px + env(safe-area-inset-bottom, 0px)); overflow: hidden; max-height: calc(100dvh - 24px); overflow-y: auto; }
+.seen-wrap { padding: 16px 12px calc(12px + env(safe-area-inset-bottom, 0px)); }
+.seen-sheet > :not(.seen-board) { margin-left: 18px; margin-right: 18px; }
+.seen-board { background: var(--board); color: var(--board-ink); padding: 18px 18px 34px; margin-bottom: -16px; }
+.seen-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin-bottom: 16px; font-size: 14px; color: #A3A7B0; font-variant-numeric: tabular-nums; }
+.seen-board .sl { min-height: 92px; }
+.seen-sheet > .ask-title { position: relative; margin: 0; padding: 18px 18px 4px; background: var(--sheet); border-radius: 20px 20px 0 0; font-weight: 650; }
+.seen-step { display: grid; grid-template-columns: minmax(0, 1fr) 46px 50px 46px; align-items: center; padding-top: 10px; }
+.seen-name { font-size: 16px; line-height: 1.25; }
+.seen-name small { display: block; font-size: 13px; color: var(--sl-bad); }
+.seen-step button {
+  display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 0; border-radius: 11px; background: var(--sunken); color: var(--airway); cursor: pointer;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: transform .12s ease;
+}
+.seen-step button:active { transform: scale(.94); }
+.seen-step button:disabled { opacity: .4; }
+.seen-step button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; }
+.seen-step input { width: 50px; min-width: 0; height: 46px; min-height: 0; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; text-align: center; font: 650 20px var(--text); color: var(--ink); font-variant-numeric: tabular-nums; }
+.seen-step input::placeholder { color: var(--ink-3); opacity: 1; }
+.seen-step input:focus { box-shadow: inset 0 -2px 0 var(--airway); border-radius: 0; }
+.seen-sheet > .hint { margin-top: 14px; margin-bottom: 0; }
+.seen-sheet > .ask-actions { margin-top: 16px; }
+.ask-ok:disabled { opacity: .45; cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  .sl-row.fill svg, .sl-row.fill .sl-more, .sl-row.fill .sl-door, .sl-row.moved .go { animation: none; }
+  .seen-step button { transition: none; }
+}
+@media (max-width: 370px) { .sl-ans { font-size: 18px; } .sl-key { gap: 4px 12px; font-size: 13px; } .sl-mini > b { font-size: 14px; } .sl-mini small { font-size: 13px; } }
+
+/* A date box that says "Today" or "Wed, Dec 23" over the phone's own date picker (DateBox). */
+.field > .date-box, .row label.field > .date-box, .pair label.field > .date-box { font-size: 16px; font-weight: 400; color: var(--ink); white-space: normal; overflow: visible; }
+.date-box { position: relative; display: flex; align-items: center; min-height: 50px; padding: 0 12px; border: 1px solid var(--field-line); border-radius: var(--r-m); background: var(--field); color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
+.date-box > span { min-width: 0; line-height: 1.2; }
+.date-box.empty > span { color: var(--ink-3); }
+.date-box input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+.date-box:focus-within { border-color: var(--airway); box-shadow: 0 0 0 3px color-mix(in srgb, var(--airway) 18%, transparent); }
+/* on a computer the box itself shows while it has the keyboard, so you see what you type */
+@media (hover: hover) and (pointer: fine) {
+  .date-box input:focus-visible { opacity: 1; border-color: transparent; box-shadow: none; }
+  .date-box:has(input:focus-visible) > span { visibility: hidden; }
+}
+
+/* Routes: the search form folded to one line after a search */
+.rt-fold {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; margin: 0 0 14px; padding: 13px 16px;
+  border: 1px solid var(--card-line); border-radius: var(--r-l); background: var(--sheet); box-shadow: var(--shadow); color: var(--ink);
+  font: inherit; text-align: left; cursor: pointer; transition: transform .2s var(--spring); animation: rise .36s var(--ease) backwards;
+}
+.rt-fold:active { transform: scale(.985); }
+.rt-fold span { display: grid; gap: 2px; min-width: 0; }
+.rt-fold b { font: 650 17px/1.25 var(--display); }
+.rt-fold small { font-size: 14.5px; line-height: 1.35; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.rt-fold i { flex: none; font-style: normal; font-weight: 600; font-size: 16px; color: var(--airway); }
+form[hidden] { display: none; }
+.row > .span-all { grid-column: 1 / -1; }
+.rt-when + .rt-more { margin-top: 16px; }
+.segmented.rt-stops button { padding: 0 3px; }
+.segmented.rt-stops button:first-child { flex: none; padding: 0 9px; }
+@media (max-width: 370px) { .row.rt-when { grid-template-columns: 1fr; } }
+/* A card's buttons fill its width: one alone spans it, two share it. */
+.actions.fill { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.actions.fill > .link { grid-column: 1 / -1; justify-self: start; }
+.seg-open { width: 100%; font-size: 17px; }
+.results-head { align-items: baseline; margin-bottom: 10px; }
+.results-head .meta-line { flex: none; margin: 0; }
+.dock-wrap .tabbar.dock .dock-label { line-height: 1.35; }
+.wide { width: 100%; }
+@media (prefers-reduced-motion: reduce) { .rt-fold { animation: none; transition: none; } }

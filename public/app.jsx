@@ -206,6 +206,7 @@ function forgetOtherOwner(accountId) {
     for (const k of ['marks', 'flightAlerts']) localStorage.removeItem(STATE_KEY + k);
     for (const k of ['wp.recentFlights', 'wp.recentRoutes', 'wp.homeStatus']) localStorage.removeItem(k);
   } catch {}
+  forgetSeen();
 }
 function syncStart(accountId) {
   const m = syncMeta();
@@ -270,7 +271,7 @@ function LoadsButton({ flight, date, onLoads, compact }) {
   return (
     <button type="button" className={compact ? 'loads-btn compact' : 'loads-btn'}
       onClick={ev => { ev.stopPropagation(); onLoads(); }}
-      aria-label={`Check loads for ${flight} in Delta's tool`}>
+      aria-label={`Check loads for ${flight}`}>
       Loads
     </button>
   );
@@ -283,15 +284,38 @@ function todayISO(plusDays = 0) {
   d.setDate(d.getDate() + plusDays);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
+// Lengths of time are written one way everywhere (Dec 2026): "24 min", "2h", "2h 1m" (the app's Clock.span and the
+// server's span() do the same), clock times by tm() ("7:40 PM") and days by dayLabel().
 function fmtDur(min) {
-  const h = Math.floor(min / 60);
-  const m = min % 60;
-  return h ? `${h}h ${pad(m)}m` : `${m}m`;
+  const t = Math.max(0, Math.round(min) || 0);
+  const h = Math.floor(t / 60);
+  const m = t % 60;
+  return h ? (m ? `${h}h ${m}m` : `${h}h`) : `${m} min`;
 }
 function fmtDay(iso) {
   return new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', {
     weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC',
   });
+}
+// A day the way people say it: "Today", "Tomorrow", else "Wed, Dec 23". onDay() is the same inside a sentence:
+// "today", "tomorrow", "on Wed, Dec 23". Saved or copied text (trip names, the PDF, what goes to another site) keeps
+// fmtDay, since "today" is wrong a day later.
+function dayLabel(iso) {
+  return iso === todayISO() ? 'Today' : iso === todayISO(1) ? 'Tomorrow' : fmtDay(iso);
+}
+const onDay = iso => (iso === todayISO() ? 'today' : iso === todayISO(1) ? 'tomorrow' : `on ${fmtDay(iso)}`);
+// A date box that says the day the way the rest of Waypoint does ("Today", "Wed, Dec 23") over the phone's own date
+// picker: the box is there but see-through, so a tap opens iPhone's calendar. On a computer the box itself shows while
+// it has the keyboard (styles.css .date-box), so a date can still be typed. must: never empty. time: a day and a time.
+function DateBox({ value, onChange, must, time, empty = 'Pick a date', ...rest }) {
+  const text = !value ? empty : time ? `${dayLabel(value.slice(0, 10))}, ${tm(value.slice(11, 16))}` : dayLabel(value);
+  return (
+    <span className={`date-box${value ? '' : ' empty'}`}>
+      <span aria-hidden="true">{text}</span>
+      <input type={time ? 'datetime-local' : 'date'} value={value || ''} onChange={e => { if (e.target.value || !must) onChange(e.target.value); }}
+        onClick={e => { try { e.currentTarget.showPicker(); } catch {} }} {...rest} />
+    </span>
+  );
 }
 function dayDiff(a, b) {
   return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
@@ -956,6 +980,7 @@ const PAGE = 40;
 
 function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDest, onAddPlan, added, feed, settings, day }) {
   const marks = React.useContext(MarksContext);
+  const seen = useSeen();
   const first = it.legs[0];
   const last = it.legs[it.legs.length - 1];
   const totalDays = dayDiff(first.depDate, last.arrDate);
@@ -978,8 +1003,10 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
       {l.depTerminal && <span>Terminal {l.depTerminal}</span>}
       {l.codeshareOf && <span>Operated as {l.codeshareOf}</span>}
       {l.alsoSoldAs?.length > 0 && <span>Also sold as {l.alsoSoldAs.slice(0, 3).join(', ')}</span>}
-      {odds && it.legs.length > 1 && <OddsTag odds={odds.legs[i]} compact />}
-      {(() => { const a = latestAnswer(loadsFor(feed, toSeg(l))); return a ? <ChanceBadge a={a} compact /> : null; })()}
+      {(() => {
+        const s = seatsFor(toSeg(l), seen, feed);
+        return s ? <SeatPill seg={toSeg(l)} seats={s} /> : odds && it.legs.length > 1 ? <OddsTag odds={odds.legs[i]} compact /> : null;
+      })()}
       {l.verified === 'corrected' && (
         <span className="warn-text">Time corrected from the airline's schedule (was {tm(l.airlabsDep)})</span>
       )}
@@ -1006,7 +1033,7 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
           {showDest && <span className="tag">to {showDest}</span>}
           {onAddPlan && (
             <button type="button" className={added ? 'plus-btn added' : 'plus-btn'} disabled={added}
-              aria-label={added ? 'On Home' : 'Add to Home'} title={added ? 'On Home' : 'Add to Home'}
+              aria-label={added ? 'In your trips' : 'Add to trips'} title={added ? 'In your trips' : 'Add to trips'}
               onClick={() => onAddPlan({ segments: it.legs.map((x, k) => ({ ...toSeg(x), est: odds?.legs[k].level })) })}>
               {added ? '✓' : '+'}
             </button>
@@ -1019,12 +1046,12 @@ function ItinCard({ it, onOpenFlight, onLoads, later, price, risk, odds, showDes
         plus={totalDays} mid={<>{fmtDur(it.totalMin)}<small>{it.stops ? `${stopsLabel(it.stops)} · ${it.airports.slice(1, -1).join(', ')}` : 'Nonstop'}</small></>} />
       </button>
       {(first.depDate !== day || night) && (
-        <div className="itin-span">{first.depDate !== day && fmtDay(first.depDate)}<NightTag kind={night} /></div>
+        <div className="itin-span">{first.depDate !== day && dayLabel(first.depDate)}<NightTag kind={night} /></div>
       )}
       {settings?.hasLive && (
         <LivePrice compact dep={first.dep} arr={last.arr} date={first.depDate} flights={it.legs.map(l => l.flight)} settings={settings} />
       )}
-      {odds && (
+      {odds && !(it.legs.length === 1 && seatsFor(toSeg(first), seen, feed)) && (
         <div className="odds-row">
           <span className="lbl">Standby estimate</span> <OddsTag odds={odds.trip} />
         </div>
@@ -1490,14 +1517,14 @@ function AnywhereView({ settings, onPick }) {
           <AirlinePicker label="Airline" value={airline} emptyLabel="Any" onChange={setAirline} />
         </div>
         <label className="field block"><span>Day</span>
-          <input type="date" value={date} min={todayISO()} onChange={e => setDate(e.target.value)} />
+          <DateBox must value={date} min={todayISO()} onChange={setDate} />
         </label>
         <button type="submit" className="primary" disabled={state.status === 'loading'}>{state.status === 'loading' ? 'Looking…' : 'Show destinations'}</button>
       </form>
       {state.status === 'error' && <div className="error">{state.error}</div>}
       {d && (
         <section className="anywhere">
-          <p className="meta-line">{d.total} nonstop destination{d.total === 1 ? '' : 's'} from {d.from} on {fmtDay(d.date)}{d.airline ? ` on ${airlineName(d.airline)}` : ''}{d.truncated ? ' (the free flight data shows only part of a big airport)' : ''}. Tap one to see its flights.</p>
+          <p className="meta-line">{d.total} nonstop destination{d.total === 1 ? '' : 's'} from {d.from} {onDay(d.date)}{d.airline ? ` on ${airlineName(d.airline)}` : ''}{d.truncated ? ' (the free flight data shows only part of a big airport)' : ''}. Tap one to see its flights.</p>
           {d.fromPhone && <p className="hint">Saved on this phone from a search in the last 30 minutes. <button type="button" className="link" onClick={() => go(null, true)}>Check again</button></p>}
           {d.source?.kind === 'site' && <p className="hint">From the {d.source.name} website{d.source.until ? `, which only lists flights until ${d.source.until}` : ''}. Times are the latest the airport shows.</p>}
           {d.source?.kind === 'weekly' && <p className="hint">From the weekly route list, so a flight that changed for this day may be missing or off by a few minutes.</p>}
@@ -1545,7 +1572,7 @@ function RecentRoutes({ list, onPick }) {
               <svg className="lp-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
               <span className="lp-main">
                 <b>{city(r.from)} to {city(r.to)}</b>
-                <small>{[r.stops ? `Up to ${r.stops === 3 ? '3+' : r.stops} stop${r.stops === 1 ? '' : 's'}` : 'Nonstop', r.depart > todayISO() ? fmtDay(r.depart) : 'Today'].join(' · ')}</small>
+                <small>{[r.stops ? `Up to ${r.stops === 3 ? '3+' : r.stops} stop${r.stops === 1 ? '' : 's'}` : 'Nonstop', r.depart > todayISO() ? dayLabel(r.depart) : 'Today'].join(' · ')}</small>
               </span>
               <svg className="lp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
             </button>
@@ -1590,6 +1617,12 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
   }, [request]);
   const [destFilter, setDestFilter] = usePersisted('r.destFilter', '');
   useOnChange(() => { if (costRequest) setMode('cost'); }, [costRequest]);
+  // After a search the form folds to one line ("ATL to LAX", "Wed, Dec 23, nonstop", Edit), so the flights come first.
+  // It opens again on Edit, on an error, and when what it says no longer matches the flights below.
+  const [editing, setEditing] = useState(false);
+  const asked = state.query;
+  const folded = !editing && (state.status === 'done' || state.status === 'loading') && Boolean(asked)
+    && asked.from === from && asked.to === to && asked.depart === depart && asked.roundTrip === roundTrip;
   // Picked a destination in Anywhere: run the search once the form has the new values.
   const [autoSearch, setAutoSearch] = useState(0);
   useEffect(() => { if (autoSearch) { search({ preventDefault() {} }); window.scrollTo(0, 0); } }, [autoSearch]);
@@ -1607,6 +1640,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
 
   async function search(e) {
     e.preventDefault();
+    setEditing(false);
     if (from.length !== 3 || to.length !== 3) {
       setState({ status: 'error', message: 'Enter 3-letter airport codes for From and To, like ATL and LHR.' });
       return;
@@ -1643,6 +1677,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
       });
     } else setState({
       status: 'loading',
+      query: { from, to, depart, ret, roundTrip, maxHours: settings.maxHours, maxAgeDays: settings.maxAgeDays },
       message: maxStops >= 2
         ? 'Searching connections. Multi-stop searches can take up to a minute the first time; repeats are quicker.'
         : 'Searching routes…',
@@ -1704,7 +1739,18 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
       {mode === 'cost' ? <CostView settings={settings} request={costRequest} />
       : mode === 'anywhere' ? <AnywhereView settings={settings} onPick={p => { setFrom(p.from); setTo(p.to); setDepart(p.date); setRoundTrip(false); setStops([0]); setMode('routes'); setAutoSearch(Date.now()); }} />
       : mode === 'loads' ? <LoadsBoard settings={settings} onPrefillRequest={onPrefillRequest} /> : <>
-      <form className="panel" onSubmit={search}>
+      {folded && (
+        <button type="button" className="rt-fold" aria-expanded="false" data-haptic onClick={() => setEditing(true)}>
+          <span>
+            <b>{from} to {to}</b>
+            <small>{[dayLabel(depart), roundTrip && `back ${onDay(ret).replace(/^on /, '')}`, Math.max(...stops) ? `up to ${Math.max(...stops) === 3 ? '3+ stops' : stopsLabel(Math.max(...stops))}` : 'nonstop',
+              after && `after ${tm(after)}`, arriveBy && `there by ${onDay(arriveBy.slice(0, 10)).replace(/^on /, '')}, ${tm(arriveBy.slice(11, 16))}`,
+              nearbyOn && 'airports nearby too', airline !== (settings.homeAirline || '') && (airline ? airlineName(airline) : 'any airline')].filter(Boolean).join(', ')}</small>
+          </span>
+          <i>Edit</i>
+        </button>
+      )}
+      <form className="panel" onSubmit={search} hidden={folded}>
         <div className="pair">
           <CodeField kind="airport" label="From" value={from} onChange={setFrom} placeholder="ATL" />
           <button type="button" className="swap" aria-label="Swap From and To"
@@ -1719,7 +1765,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
         <div className="row rt-when">
           <label className="field">
             <span>Date</span>
-            <input type="date" value={depart} onChange={e => setDepart(e.target.value)} />
+            <DateBox must value={depart} onChange={setDepart} />
           </label>
           <div className="field">
             <span id="stops-label">Stops</span>
@@ -1755,7 +1801,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
         <div className="row single">
           <label className="field">
             <span>Arriving by</span>
-            <input type="datetime-local" value={arriveBy} min={`${depart}T00:00`} onChange={e => setArriveBy(e.target.value)} aria-describedby="by-hint" />
+            <DateBox time empty="Any time" value={arriveBy} min={`${depart}T00:00`} onChange={setArriveBy} aria-describedby="by-hint" />
           </label>
         </div>
         <p className="hint" id="by-hint">
@@ -1766,7 +1812,7 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
           <div className="row single">
             <label className="field">
               <span>Returning</span>
-              <input type="date" value={ret} min={depart} onChange={e => setRet(e.target.value)} />
+              <DateBox must value={ret} min={depart} onChange={setRet} />
             </label>
           </div>
         )}
@@ -1815,16 +1861,16 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
           {q.roundTrip && (
             <div className="segmented" role="tablist">
               <button role="tab" aria-selected={direction === 'out'} onClick={() => setDirection('out')}>
-                {q.from} to {q.to}, {fmtDay(q.depart)}
+                {q.from} to {q.to}, {dayLabel(q.depart)}
               </button>
               <button role="tab" aria-selected={direction === 'back'} onClick={() => setDirection('back')}>
-                {q.to} to {q.from}, {fmtDay(q.ret)}
+                {q.to} to {q.from}, {dayLabel(q.ret)}
               </button>
             </div>
           )}
-          <div className="results-head">
+          <div className={folded && !q.roundTrip ? 'sr-only' : 'results-head'}>
             <h2>{currentQuery.from} to {currentQuery.to}</h2>
-            <span className="meta-line">{fmtDay(currentQuery.date)}</span>
+            <span className="meta-line">{dayLabel(currentQuery.date)}</span>
           </div>
           <FareBanner fares={state.fares} settings={settings} />
           {(() => {
@@ -1833,14 +1879,14 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
             if (!better.length) return null;
             return (
               <p className="meta-line better">
-                {fmtDay(currentQuery.date)} looks {LEVEL_LABEL[level(here.score)].toLowerCase()} for standby
+                {dayLabel(currentQuery.date)} looks {LEVEL_LABEL[level(here.score)].toLowerCase()} for standby
                 {here.reasons.filter(r => !r.good).length ? ` (${here.reasons.filter(r => !r.good).map(r => r.text).join(', ')})` : ''}.
                 {' '}Easier nearby: {better.map((b, i) => (
                   <React.Fragment key={b.date}>
                     {i ? ', ' : ''}
-                    <button type="button" className="link" onClick={() => setDepart(b.date)}>{fmtDay(b.date)}</button>
+                    <button type="button" className="link" onClick={() => { setDepart(b.date); setAutoSearch(Date.now()); }}>{dayLabel(b.date)}</button>
                   </React.Fragment>
-                ))}. Tap one, then search again.
+                ))}.
               </p>
             );
           })()}
@@ -1868,8 +1914,8 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
 function statusText(live, arriving) {
   if (!live) return null;
   if (live.status === 'cancelled') return { text: 'Cancelled', cls: 'warn-text' };
-  if (live.actual) return { text: `${arriving ? 'Landed' : 'Departed'} ${live.actual}`, cls: 'ok-text' };
-  if (live.delayed) return { text: `Delayed ${live.delayed}m${live.estimated ? `, est. ${live.estimated}` : ''}`, cls: 'warn-text' };
+  if (live.actual) return { text: `${arriving ? 'Landed' : 'Departed'} ${tm(live.actual)}`, cls: 'ok-text' };
+  if (live.delayed) return { text: `Delayed ${fmtDur(live.delayed)}${live.estimated ? `, est. ${tm(live.estimated)}` : ''}`, cls: 'warn-text' };
   if (live.status === 'active') return { text: 'In the air', cls: 'ok-text' };
   if (live.status === 'landed') return { text: 'Landed', cls: 'ok-text' };
   return { text: 'On time', cls: 'ok-text' };
@@ -1886,20 +1932,20 @@ function boardStatus(f, arriving) {
   if (s === 'diverted') return { label: 'Diverted', tone: 'bad' };
   if (lv.actual) {
     const word = arriving ? 'Landed' : 'Departed';
-    return d >= 15 ? { label: `${word} ${lv.actual} · ${d}m late`, tone: late } : { label: `${word} ${lv.actual}`, tone: 'ok' };
+    return d >= 15 ? { label: `${word} ${tm(lv.actual)} · ${fmtDur(d)} late`, tone: late } : { label: `${word} ${tm(lv.actual)}`, tone: 'ok' };
   }
   if (s === 'landed') return { label: 'Landed', tone: 'ok' };
-  if (s === 'active') return d >= 15 ? { label: `In the air · ${d}m late`, tone: late } : { label: 'In the air', tone: 'info' };
+  if (s === 'active') return d >= 15 ? { label: `In the air · ${fmtDur(d)} late`, tone: late } : { label: 'In the air', tone: 'info' };
   const sched = arriving ? f.arrTime : f.depTime;
   if (lv.estimated && sched) {
     const m = v => Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5));
     let diff = m(lv.estimated) - m(sched);
     if (diff < -720) diff += 1440;
     if (diff > 720) diff -= 1440;
-    if (diff >= 15) return { label: `Delayed ${diff}m`, tone: diff >= 60 ? 'bad' : 'warn' };
-    if (diff <= -5) return { label: `Early ${-diff}m`, tone: 'ok' };
+    if (diff >= 15) return { label: `Delayed ${fmtDur(diff)}`, tone: diff >= 60 ? 'bad' : 'warn' };
+    if (diff <= -5) return { label: `${fmtDur(-diff)} early`, tone: 'ok' };
   }
-  if (d >= 15) return { label: `Delayed ${d}m`, tone: late };
+  if (d >= 15) return { label: `Delayed ${fmtDur(d)}`, tone: late };
   const abs = arriving ? f.arrAbs : f.depAbs;
   if (abs && abs - Date.now() < 3 * 3600e3) return { label: 'On time', tone: 'ok' };
   return { label: 'Scheduled', tone: 'muted' };
@@ -1921,6 +1967,8 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
   const timeOf = x => (arriving ? x.arrTime : x.depTime);
   const otherOf = x => (arriving ? x.dep : x.arr);
   const marks = React.useContext(MarksContext);
+  const seen = useSeen();
+  const feed = useLoadsFeed();
   const [airport, setAirport] = usePersisted(P + 'airport', settings.homeAirport || 'ATL');
   const [airline, setAirline] = usePersisted(P + 'airline', settings.homeAirline || 'DL');
   const [date, setDate] = usePersisted(P + 'date', todayISO());
@@ -2010,7 +2058,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
         <div className="row single">
           <label className="field">
             <span>Date</span>
-            <input type="date" value={date} onChange={e => setDate(e.target.value)} />
+            <DateBox must value={date} onChange={setDate} />
           </label>
         </div>
         <div className="block">
@@ -2051,7 +2099,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
           <div className="results-head">
             <h2>{q.airline ? airlineName(q.airline) : 'All airlines'} {arriving ? 'into' : 'from'} {q.airport}</h2>
             <span className="meta-line">
-              {fmtDay(q.date)}{(q.after || q.before) && `, ${q.after || '00:00'} to ${q.before || '23:59'}`}
+              {dayLabel(q.date)}{(q.after || q.before) && `, ${tm(q.after || '00:00')} to ${tm(q.before || '23:59')}`}
             </span>
           </div>
           <p className="meta-line">
@@ -2133,13 +2181,13 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
           )}
           {total === 0 && (
             <div className="empty">
-              No {q.airline ? airlineName(q.airline) + ' ' : ''}{word}s {arriving ? 'into' : 'from'} {q.airport} are scheduled on {fmtDay(q.date)}. Check the airport code, or choose All airlines to see every carrier.
+              No {q.airline ? airlineName(q.airline) + ' ' : ''}{word}s {arriving ? 'into' : 'from'} {q.airport} are scheduled {onDay(q.date)}. Check the airport code, or choose All airlines to see every carrier.
             </div>
           )}
           {(view === 'time' || arriving) && shownGroups.map(([key, rows]) => (
             <div key={key}>
               <h3 className="hour">
-                {key.split('|')[0] !== q.date && <small>{fmtDay(key.split('|')[0])} </small>}{key.split('|')[1]}:00
+                {key.split('|')[0] !== q.date && <small>{dayLabel(key.split('|')[0])} </small>}{tm(`${key.split('|')[1]}:00`)}
               </h3>
               {rows.map(f => {
                 const st = statusText(f.live, arriving);
@@ -2190,7 +2238,7 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
                             </>
                           );
                         })()}
-                        {f.depTime && (
+                        {seatsFor(seg, seen, feed) ? <SeatPill seg={seg} seats={seatsFor(seg, seen, feed)} time={false} /> : f.depTime && (
                           <OddsTag odds={legOdds({ depDate: seg.date, depTime: f.depTime, aircraft: f.aircraft },
                             { freq: state.data.flights.filter(x => otherOf(x) === otherOf(f)).length })} compact />
                         )}
@@ -2585,12 +2633,12 @@ function flightStatus({ status, depAbs, arrAbs, depDelay, arrDelay, live, schedA
   if (s === 'active' || s === 'en-route' || s === 'started') {
     if (depAbs && now - depAbs < 15 * 60e3) return { label: 'Departed', tone: 'info' };
     // Once it's flying, what matters is the landing: say late or early by the arrival, not the departure.
-    if (arrDelay >= 15) return { label: `In the air · ${arrDelay}m late`, tone: 'warn' };
+    if (arrDelay >= 15) return { label: `In the air · ${fmtDur(arrDelay)} late`, tone: 'warn' };
     const early = schedArrAbs && arrAbs ? mins(schedArrAbs - arrAbs) : 0;
-    if (early >= 10) return { label: `In the air · ${early}m early`, tone: 'ok' };
+    if (early >= 10) return { label: `In the air · ${fmtDur(early)} early`, tone: 'ok' };
     return { label: 'In the air', tone: 'info' };
   }
-  if (depDelay >= 15 && (!depAbs || now < depAbs + 60 * 60e3)) return { label: `Delayed ${depDelay}m`, tone: 'warn' };
+  if (depDelay >= 15 && (!depAbs || now < depAbs + 60 * 60e3)) return { label: `Delayed ${fmtDur(depDelay)}`, tone: 'warn' };
   if (depAbs && now < depAbs) {
     if (live && depAbs - now < 3 * 3600e3) return { label: 'On time', tone: 'ok' };
     return { label: 'Scheduled', tone: 'muted' };
@@ -2711,7 +2759,7 @@ function FlightProgress({ e }) {
   return (
     <section className="panel fl-info">
       <div className="fl-info-head">
-        <h2>Flight info {day && <small>{fmtDay(day)}</small>}</h2>
+        <h2>Flight info {day && <small>{dayLabel(day)}</small>}</h2>
         <StatusPill st={statusOfLeg(e)} small />
       </div>
       <div className="meta-line">{e.duration ? `${fmtDur(e.duration)} flight time` : 'Flight time not listed'}</div>
@@ -2741,7 +2789,7 @@ function FlightProgress({ e }) {
         <span style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
       </div>
       {(t.depDelay > 0 || t.arrDelay > 0) && (
-        <p className="warn-text">Running late{t.depDelay ? `: leaving ${t.depDelay} min behind schedule` : ''}{t.arrDelay ? `, arriving ${t.arrDelay} min late` : ''}.</p>
+        <p className="warn-text">Running late{t.depDelay ? `: leaving ${fmtDur(t.depDelay)} behind schedule` : ''}{t.arrDelay ? `, arriving ${fmtDur(t.arrDelay)} late` : ''}.</p>
       )}
       <p className="hint">Times are local to each airport.{!e.live && ' Live times, gates and status appear close to departure.'}</p>
     </section>
@@ -3875,7 +3923,7 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
               </div>
               <div className="row single">
                 <label className="field"><span>Date</span>
-                  <input type="date" value={q.date} max={todayISO()} onChange={e => setQ({ ...q, date: e.target.value })} /></label>
+                  <DateBox must value={q.date} max={todayISO()} onChange={date => setQ({ ...q, date })} /></label>
               </div>
               <button className="primary" type="submit" disabled={found.status === 'loading' || !q.number}>
                 {found.status === 'loading' ? 'Finding…' : 'Find flight'}
@@ -3911,7 +3959,7 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
                 <label className="field"><span>Tail number (optional)</span>
                   <input value={manual.reg} placeholder="N123DN" autoCapitalize="characters" onChange={e => setManual({ ...manual, reg: e.target.value.toUpperCase() })} /></label>
               </div>
-              <p className="meta-line">Flight {q.airline}{q.number || '—'} on {fmtDay(q.date)}.</p>
+              <p className="meta-line">Flight {q.airline}{q.number || '—'} {onDay(q.date)}.</p>
               <div className="actions">
                 <button type="button" className="primary" disabled={!manual.from || !manual.to || !q.airline || !q.number}
                   onClick={() => {
@@ -4467,11 +4515,14 @@ function LegDetail({ e, checked, flight, actions, settings }) {
     <FlightHero e={e} flight={flight || ''}>{actions}</FlightHero>
     <div className="leg-cols"><div className="leg-a">
     {flight && (
-      <section className="panel">
-        <FlightLoads seg={{
-          flight, date: e.times.schedDep?.date, dep: e.dep, arr: e.arr, airline: e.airline,
-          time: e.airlineSchedule?.schedDep || e.times.schedDep?.time, depAbs: e.depAbs,
-        }} />
+      <section className="panel standby">
+        {(() => {
+          const seg = {
+            flight, date: e.times.schedDep?.date, dep: e.dep, arr: e.arr, airline: e.airline,
+            time: e.airlineSchedule?.schedDep || e.times.schedDep?.time, depAbs: e.depAbs, aircraft: e.aircraft?.type,
+          };
+          return <><StandbyPanel seg={seg} /><FlightLoads seg={seg} /></>;
+        })()}
       </section>
     )}
     {flight && settings?.hasLive && (
@@ -4486,11 +4537,6 @@ function LegDetail({ e, checked, flight, actions, settings }) {
     <FlightMap e={e} />
     <article className="panel detail">
       {checked && <ScheduleCheck e={e} />}
-      <p className="odds-row">
-        <span className="lbl">Standby estimate</span>{' '}
-        <OddsTag odds={legOdds({ depDate: e.times.schedDep?.date, depTime: e.airlineSchedule?.schedDep || e.times.schedDep?.time, aircraft: e.aircraft.type })} />
-      </p>
-      <p className="hint">An estimate from the day, season, time and plane size. It's not real load data; check your airline's employee travel site for that.</p>
 
       <KV rows={[
         ['Operated as', e.codeshareOf],
@@ -4502,7 +4548,7 @@ function LegDetail({ e, checked, flight, actions, settings }) {
           <h3>Where's my plane</h3>
           <p className={e.inbound.likelyDelay ? 'warn-text' : 'ok-text'}>
             {e.aircraft.reg} is coming in as {e.inbound.flight} from {e.inbound.from}, expected at {e.dep} at {tm(e.inbound.expectedArr)}
-            {e.inbound.lateBy > 5 ? ` (${e.inbound.lateBy} min late)` : ''}.
+            {e.inbound.lateBy > 5 ? ` (${fmtDur(e.inbound.lateBy)} late)` : ''}.
             {e.inbound.likelyDelay
               ? ` That likely delays this flight by about ${e.inbound.likelyDelay} minutes.`
               : ' That leaves enough time to turn the plane around.'}
@@ -4563,14 +4609,14 @@ function QuickAdd({ settings, onAdd, inPlan, onClose, onRoutes }) {
     setSt({ status: 'loading' });
     try {
       const d = await apiCached('/api/flight', { flight: q.airline + q.number, date: q.date }, settings, 5 * 60e3);
-      setSt(d.legs?.length ? { status: 'done', d } : { status: 'error', message: d.message || `No ${q.airline}${q.number} found on ${fmtDay(q.date)}.` });
+      setSt(d.legs?.length ? { status: 'done', d } : { status: 'error', message: d.message || `No ${q.airline}${q.number} found ${onDay(q.date)}.` });
     } catch (err) {
       setSt({ status: 'error', message: err.message });
     }
   };
   return (
     <div className="profile-layer" onClick={onClose}>
-      <div className="profile-menu quick-add" role="dialog" aria-label="Add a flight to Home" onClick={e => e.stopPropagation()}>
+      <div className="profile-menu quick-add" role="dialog" aria-label="Add a flight to your trips" onClick={e => e.stopPropagation()}>
         <div className="pm-head">
           <b className="qa-title">Add a flight</b>
           <button type="button" className="pm-close" aria-label="Close" onClick={onClose}>✕</button>
@@ -4586,7 +4632,7 @@ function QuickAdd({ settings, onAdd, inPlan, onClose, onRoutes }) {
           </div>
           <div className="row single">
             <label className="field"><span>Date</span>
-              <input type="date" value={q.date} onChange={e => setQ({ ...q, date: e.target.value })} /></label>
+              <DateBox must value={q.date} onChange={date => setQ({ ...q, date })} /></label>
           </div>
           <button className="primary" type="submit" disabled={st.status === 'loading' || !q.number || (!settings.hasAirLabs && !settings.hasAdb)}>
             {st.status === 'loading' ? 'Finding…' : 'Find flight'}
@@ -4602,11 +4648,11 @@ function QuickAdd({ settings, onAdd, inPlan, onClose, onRoutes }) {
                 <AirlineLogo code={segs[0].airline || st.d.flight.slice(0, 2)} size={26} />
                 <div>
                   <b>{st.d.flight}</b> {segs[0].dep} → {segs[segs.length - 1].arr}
-                  <div className="meta-line">{fmtDay(segs[0].date)}{segs[0].time ? ` · ${tm(segs[0].time)}` : ''}{segs[segs.length - 1].arrTime ? `–${tm(segs[segs.length - 1].arrTime)}` : ''}</div>
+                  <div className="meta-line">{dayLabel(segs[0].date)}{segs[0].time ? ` · ${tm(segs[0].time)}` : ''}{segs[segs.length - 1].arrTime ? `–${tm(segs[segs.length - 1].arrTime)}` : ''}</div>
                 </div>
               </div>
               <button type="button" className="primary" disabled={added} onClick={() => { onAdd({ segments: segs }); onClose(); }}>
-                {added ? '✓ On Home' : '+ Add'}
+                {added ? 'In your trips' : 'Add to trips'}
               </button>
             </div>
           );
@@ -4681,7 +4727,7 @@ function useFitText(ref, options) {
   return pick;
 }
 
-function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFlown, hasAlerts, onFlightAlerts }) {
+function FlightTab({ settings, request, onLoads, onTravelSite, onAddPlan, inPlan, onFlew, isFlown, hasAlerts, onFlightAlerts }) {
   const [airline, setAirline] = usePersisted('f.airline', settings.homeAirline || 'DL');
   const [number, setNumber] = usePersisted('f.number', '');
   const [date, setDate] = usePersisted('f.date', todayISO());
@@ -4767,8 +4813,8 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
           <input ref={queryRef} value={query} onChange={e => setQuery(e.target.value)} placeholder={queryHint} aria-label="Flight number"
             autoCorrect="off" autoCapitalize="characters" spellCheck="false" enterKeyHint="search" />
           <label className="fs-date">
-            <span aria-hidden="true">{date === todayISO() ? 'Today' : new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric' })}</span>
-            <input type="date" value={date} aria-label="Date" onChange={e => setDate(e.target.value || todayISO())} />
+            <span aria-hidden="true">{dayLabel(date).replace(/^\w+, /, '')}</span>
+            <input type="date" value={date} aria-label="Date" onClick={e => { try { e.currentTarget.showPicker(); } catch {} }} onChange={e => setDate(e.target.value || todayISO())} />
           </label>
           <button className="fs-go" type="submit" aria-label="Show flight" disabled={state.status === 'loading' || !settings.hasAirLabs}>
             {state.status === 'loading' ? <span className="spinner" aria-hidden="true" />
@@ -4791,7 +4837,7 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
                   <AirlineLogo code={r.flight.slice(0, 2)} size={30} />
                   <span className="lp-main">
                     <b>{r.flight}{r.dep ? ` · ${r.dep} → ${r.arr}` : ''}</b>
-                    <small>{[r.date !== todayISO() ? fmtDay(r.date) : '', r.time && tm(r.time), r.gate && `Gate ${r.gate}`].filter(Boolean).join(' · ')}</small>
+                    <small>{[r.date !== todayISO() ? dayLabel(r.date) : '', r.time && tm(r.time), r.gate && `Gate ${r.gate}`].filter(Boolean).join(' · ')}</small>
                   </span>
                   {r.label && <span className={`tp-status t-${r.tone}`}>{r.label}</span>}
                 </button>
@@ -4808,7 +4854,7 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
         <section aria-live="polite" ref={resultsRef} className="flight-results">
           <div className="results-head">
             <h2>{airlineName(d.flight.slice(0, 2))} {d.flight}</h2>
-            <span className="meta-line">{fmtDay(d.date)}</span>
+            <span className="meta-line">{dayLabel(d.date)}</span>
           </div>
           {state.failed ? <p className="saved-note warn-text">Showing what this phone saved {ago(state.savedAt)}. Couldn't update: {state.failed}</p>
             : <SavedNote at={state.savedAt} />}
@@ -4817,15 +4863,21 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
             const added = inPlan ? inPlan(segs) : false;
             return (
               <div className="flight-actions">
-                <button type="button" className="primary loads-primary" onClick={() => onLoads({ segments: segs })}>
-                  Check loads, backups and fares
-                </button>
+                {(() => {
+                  const s = segs.find(x => !x.depAbs || x.depAbs > Date.now());
+                  return s ? <CheckLoads seg={s} className="loads-primary" onClick={() => onTravelSite(s)} /> : null;
+                })()}
                 {/* The other actions in one row of small buttons, so the flight itself is on screen right away. */}
                 <div className="quick-actions">
                 {onAddPlan && (
                   <button type="button" className={added ? 'quick-act added' : 'quick-act'} disabled={added}
                     onClick={() => onAddPlan({ segments: segs })}>
-                    <InlineIcon name={added ? 'check' : 'plus'} /><span>{added ? 'On Home' : 'Add to Home'}</span>
+                    <InlineIcon name={added ? 'check' : 'plus'} /><span>{added ? 'In your trips' : 'Add to trips'}</span>
+                  </button>
+                )}
+                {(!segs[0].depAbs || segs[0].depAbs > Date.now() - 6 * 3600e3) && (
+                  <button type="button" className="quick-act" onClick={() => onLoads({ segments: segs, view: 'backups' })}>
+                    <InlineIcon name="routes" /><span>Backups</span>
                   </button>
                 )}
                 {onFlightAlerts && (() => {
@@ -4875,7 +4927,7 @@ function FlightTab({ settings, request, onLoads, onAddPlan, inPlan, onFlew, isFl
           })()}
           {d.adbCheck?.found === false && (
             <div className="error" role="alert">
-              The airline's schedule has no {d.flight} on {fmtDay(d.date)}. It probably doesn't operate that day,
+              The airline's schedule has no {d.flight} {onDay(d.date)}. It probably doesn't operate that day,
               and Waypoint's timetable is out of date.
             </div>
           )}
@@ -5010,28 +5062,22 @@ function legOdds(leg, ctx = {}) {
   return { score, level: level(score), reasons };
 }
 
-// The 3-step meter Home shows beside an estimate: Light = 3 green steps, Moderate = 2 amber, Heavy = 1 red.
-function EstMeter({ level }) {
-  const bars = level === 'light' ? 3 : level === 'heavy' ? 1 : 2;
-  const tone = level === 'light' ? 'ok' : level === 'heavy' ? 'bad' : 'warn';
-  return <span className={`tp-meter t-${tone}`} aria-hidden="true">{[0, 1, 2].map(k => <i key={k} className={k < bars ? 'on' : ''} />)}</span>;
-}
-
-// compact: a small pill (boards, lists). Otherwise the meter and the level, with the reasons on a grey line below,
-// the same colours as Home (Light green, Moderate amber, Heavy red).
+// Waypoint's guess, always drawn in stripes (EstBars, with the seat line below): one bar for Light, two for Moderate,
+// three for Heavy, in Home's colours. compact: bars and the word on one line (boards, lists). Otherwise the reasons
+// on a grey line below.
 function OddsTag({ odds, compact, prefix }) {
   if (!odds) return null;
   const why = odds.reasons.slice(0, compact ? 2 : 4).map(r => r.text).join(', ');
   if (compact) {
     return (
-      <span className={`odds odds-${odds.level}`} title={why}>
-        {prefix && <i className="odds-pre">{prefix} </i>}{LEVEL_LABEL[odds.level]}
+      <span className={`odds est sc-${EST_TONE[odds.level]}`} title={`Estimate${why ? `: ${why}` : ''}`}>
+        <EstBars level={odds.level} />{prefix && <i className="odds-pre">{prefix} </i>}{LEVEL_LABEL[odds.level]}
       </span>
     );
   }
   return (
     <span className={`odds-full lv-${odds.level}`}>
-      <span className="odds-level"><EstMeter level={odds.level} />{prefix && <i className="odds-pre">{prefix} </i>}{LEVEL_LABEL[odds.level]}</span>
+      <span className="odds-level"><EstBars level={odds.level} />{prefix && <i className="odds-pre">{prefix} </i>}{LEVEL_LABEL[odds.level]}</span>
       {why && <span className="odds-why">{why[0].toUpperCase() + why.slice(1)}</span>}
     </span>
   );
@@ -5190,7 +5236,7 @@ function HomeCheck({ trip, settings }) {
       <div className="row">
         <label className="field">
           <span>Coming back</span>
-          <input type="date" value={date} min={segs[0].date} onChange={e => { setDate(e.target.value); setState({ status: 'idle' }); }} />
+          <DateBox must value={date} min={segs[0].date} onChange={v => { setDate(v); setState({ status: 'idle' }); }} />
         </label>
         <button type="button" className="secondary" onClick={check} disabled={state.status === 'loading'}>
           {state.status === 'loading' ? 'Checking…' : `Check ${away} to ${home}`}
@@ -5199,8 +5245,8 @@ function HomeCheck({ trip, settings }) {
       {state.status === 'error' && <p className="meta-line warn-text">{state.message}</p>}
       {state.status === 'done' && (
         <p className={state.total < 3 ? 'meta-line warn-text' : 'meta-line ok-text'}>
-          {state.total ? `${state.total} ways home on ${fmtDay(date)}, ${state.nonstop} nonstop. Last one leaves ${tm(state.last.legs[0].depTime)}.`
-            : `No ways home found on ${fmtDay(date)} within 1 stop.`}
+          {state.total ? `${state.total} ways home ${onDay(date)}, ${state.nonstop} nonstop. Last one leaves ${tm(state.last.legs[0].depTime)}.`
+            : `No ways home found ${onDay(date)} within 1 stop.`}
           {state.total > 0 && state.total < 3 && ' Few options; consider a backup day.'}
         </p>
       )}
@@ -5289,7 +5335,7 @@ function PriceWatches({ settings }) {
             <li key={w.id}>
               <div>
                 <b>{w.flights.join(' + ') || 'Any flight'} · {w.dep} → {w.arr}</b>
-                <div className="meta-line">{fmtDay(w.date)}{w.last != null ? ` · last $${w.last}` : ''}{w.low != null && w.low !== w.last ? ` · lowest $${w.low}` : ''}</div>
+                <div className="meta-line">{dayLabel(w.date)}{w.last != null ? ` · last $${w.last}` : ''}{w.low != null && w.low !== w.last ? ` · lowest $${w.low}` : ''}</div>
               </div>
               <button type="button" className="link" onClick={() => stop(w)}>Remove</button>
             </li>
@@ -5378,8 +5424,8 @@ function Destinations({ flights, from, date, onExplore }) {
 /* ---------- trips: TravelNet card, checklist, backups, fares, reminders ---------- */
 const TRAVELNET_DEFAULT = 'https://travelnet.delta.com/user';
 const segKey = s => `${s.flight}|${s.date}`;
-const RATINGS = [['good', 'Good'], ['tight', 'Tight'], ['unlikely', 'Unlikely']];
-const RATING_LABEL = Object.fromEntries(RATINGS);
+// How it looked, picked by hand before the seat numbers replaced it (Dec 2026); still shown where someone picked one.
+const RATING_LABEL = { good: 'Good', tight: 'Tight', unlikely: 'Unlikely' };
 
 const toSeg = l => ({
   flight: l.flight, airline: l.airline, dep: l.dep, arr: l.arr,
@@ -5485,6 +5531,18 @@ function RatingTag({ mark }) {
   return <span className={`rating r-${mark.rating}`}>{RATING_LABEL[mark.rating]}</span>;
 }
 
+// Check loads opens the employee travel site with the flight number copied. It's the blue button while the numbers for
+// this flight are missing or old, and steps back to grey once they're fresh.
+function CheckLoads({ seg, onClick, className = '', label = 'Check loads' }) {
+  const { checkLoads } = React.useContext(LoadsCtx);
+  const seats = seatsFor(seg, useSeen(), useLoadsFeed());
+  useLiveClock();
+  return (
+    <button type="button" className={`${needsLook(seats, seg.depAbs) ? 'primary' : 'secondary'} ck-loads ${className}`} data-haptic
+      onClick={onClick || (() => checkLoads(seg))}>{label}</button>
+  );
+}
+
 function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet, onStaffTraveler, homeAirline, onAskLoads }) {
   const reminders = seg.depAbs && seg.depAbs - Date.now() > 3600e3;
   return (
@@ -5504,26 +5562,15 @@ function SegmentCard({ seg, index, total, focused, mark, onMark, onOpenTravelNet
         <dt>Search</dt><dd>Standby, One Way</dd>
         <dt>Look for</dt><dd><b>{seg.flight}</b>{seg.time ? ` at ${tm(seg.time)}` : ''}</dd>
       </dl>
-      <button type="button" className="primary seg-open" onClick={() => onOpenTravelNet(seg)}>
-        Copy {seg.flight} and check loads
-      </button>
-      <p className="hint">On your travel site's results, use Safari's Find on Page and paste to jump to {seg.flight}.</p>
+      <CheckLoads seg={seg} className="seg-open" onClick={() => onOpenTravelNet(seg)} />
+      <p className="hint">Opens your employee travel site with {seg.flight} copied. In its results, use Safari's Find on Page and paste to jump to the flight.</p>
+      <div className="seg-standby"><StandbyPanel seg={{ ...seg, est: mark?.est || seg.est }} /></div>
       <FlightLoads seg={seg} />
       {seg.airline && homeAirline && seg.airline !== homeAirline && (
         <button type="button" className="secondary seg-st" onClick={() => onStaffTraveler(seg)}>
           Other airline: request loads in StaffTraveler
         </button>
       )}
-      <div className="chips" role="group" aria-label="How it looks">
-        {RATINGS.map(([v, label]) => (
-          <button type="button" key={v} className="chip" aria-pressed={mark?.rating === v}
-            onClick={() => onMark({ rating: mark?.rating === v ? null : v })}>{label}</button>
-        ))}
-      </div>
-      <div className="seg-rem">
-        <span className="lbl">Waypoint estimate</span>
-        <span className={`odds odds-${mark?.est || segEstimate(seg)}`}>{LEVEL_LABEL[mark?.est || segEstimate(seg)]}</span>
-      </div>
       {(!seg.depAbs || seg.depAbs - Date.now() < 12 * 3600e3) && (
         <div className="chips" role="group" aria-label="After the flight">
           {OUTCOMES.map(([v, label]) => (
@@ -5589,7 +5636,7 @@ function BackupList({ trip, settings, onAddPlan, plans }) {
             </div>
             <button type="button" className="loads-btn" disabled={planned.has(key)}
               onClick={() => onAddPlan({ segments: it.legs.map(toSeg) })}>
-              {planned.has(key) ? 'On Home' : 'Add to Home'}
+              {planned.has(key) ? 'In your trips' : 'Add to trips'}
             </button>
           </li>
         );
@@ -5633,7 +5680,7 @@ function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTra
             </ol>
             <div className="actions">
               <button type="button" className="secondary" disabled={inPlan} onClick={() => onAddPlan(trip)}>
-                {inPlan ? 'On Home' : 'Add to Home'}
+                {inPlan ? 'In your trips' : 'Add to trips'}
               </button>
               <a className="secondary as-link" href={googleFlightsUrl(from, to, segs[0].date)} target="_blank" rel="noopener">
                 Fares on Google Flights
@@ -5665,7 +5712,7 @@ function TripSheet({ trip, settings, marks, setMark, plans, onAddPlan, onOpenTra
 }
 
 /* ---------- one flight, full screen (opened from Plan) ---------- */
-function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoads, onAddPlan }) {
+function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoads, onAddPlan, inPlan }) {
   const [state, setState] = useState({ status: 'loading' });
   useEffect(() => {
     let alive = true;
@@ -5699,13 +5746,18 @@ function FlightSheet({ seg: given, settings, onClose, onOpenTravelNet, onAskLoad
     } catch {}
   };
   const future = !seg.depAbs || seg.depAbs > Date.now();
+  const added = inPlan ? inPlan([seg]) : false;
   // One main action (check loads), the rest as a row of small icon buttons.
   const actions = (
     <div className="fl-actions compact">
-      <button type="button" className="primary loads-primary" onClick={() => onOpenTravelNet(seg)}>Check loads on your travel site</button>
+      {future && <CheckLoads seg={seg} className="loads-primary" onClick={() => onOpenTravelNet(seg)} />}
       <div className="quick-actions">
         {future && <button type="button" className="quick-act" onClick={() => onAskLoads(seg)}><InlineIcon name="requests" /><span>Ask others</span></button>}
-        {onAddPlan && <button type="button" className="quick-act" onClick={() => onAddPlan({ segments: [seg] })}><InlineIcon name="plus" /><span>Add to Home</span></button>}
+        {onAddPlan && (
+          <button type="button" className={added ? 'quick-act added' : 'quick-act'} disabled={added} onClick={() => onAddPlan({ segments: [seg] })}>
+            <InlineIcon name={added ? 'check' : 'plus'} /><span>{added ? 'In your trips' : 'Add to trips'}</span>
+          </button>
+        )}
         {future && <a className="quick-act" href={seatMapUrl(seg)} target="_blank" rel="noopener" title={seatMapHint(seg)}><InlineIcon name="map" /><span>Seat map</span></a>}
         {seg.depAbs && seg.depAbs - Date.now() > 3600e3 && (
           <a className="quick-act" href={reminderUrl(seg, 3, 'Check loads')}><InlineIcon name="clock" /><span>Remind me</span></a>
@@ -5857,7 +5909,7 @@ function PlanFlightCard({ s, st, mark, onOpen, picked, wx, tripDate }) {
         if (!showDate && !gates && !wx && !mark) return null;
         return (
           <span className="plan-card-foot">
-            {showDate && <span className="plan-date">{fmtDay(s.date)}</span>}
+            {showDate && <span className="plan-date">{dayLabel(s.date)}</span>}
             <RatingTag mark={mark} />
             {arriving ? (
               <span className="plan-gates">
@@ -5936,7 +5988,7 @@ function TripChecklist({ plan, onChange }) {
   const count = items.filter(i => done[i.id]).length;
   const set = patch => onChange({ ...plan, checklist: { done, custom: plan.checklist?.custom || [], ...patch } });
   const when = h => (first.depAbs ? new Date(first.depAbs - h * 3600e3) : null);
-  const fmtWhen = d => d && d.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  const fmtWhen = d => d && d.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: !window.__wp24 });
   return (
     <div className="checklist">
       <button type="button" className="link" onClick={() => setOpen(o => !o)}>
@@ -6038,8 +6090,9 @@ function segLeavesAt(s, live) {
   return s.depAbs ? s.depAbs + ((live && live.delay) || 0) * 60000 : null;
 }
 
-// Plan B: is this option in trouble? Cancelled, 30+ min late, a missed/tight connection, or a Heavy estimate.
-function optionTrouble(o, status, settings) {
+// Plan B: is this option in trouble? Cancelled, 30+ min late, a missed/tight connection, fewer seats than you need
+// (when someone saw them), or a Heavy estimate (when nobody has).
+function optionTrouble(o, status, settings, seatsOf) {
   for (let k = 0; k < o.segments.length; k++) {
     const s = o.segments[k];
     const live = liveOfSeg(status, s);
@@ -6053,16 +6106,22 @@ function optionTrouble(o, status, settings) {
       if (spare < 0) return { why: `the connection in ${s.arr} will likely be missed`, from: k + 1, at: s.arr };
     }
     const late = flying ? (live.arrDelay || 0) : (live && live.delay) || 0;
-    if (late >= 30) return { why: flying ? `${s.flight} is landing ${late} min late` : `${s.flight} is ${late} min late`, from: k };
+    if (late >= 30) return { why: flying ? `${s.flight} is landing ${fmtDur(late)} late` : `${s.flight} is ${fmtDur(late)} late`, from: k };
   }
-  const heavy = o.segments.find(s => (s.est || '').toLowerCase() === 'heavy');
-  if (heavy && heavy.depAbs && heavy.depAbs > Date.now()) return { why: `${heavy.flight} looks Heavy for standby`, from: o.segments.indexOf(heavy), soft: true };
+  for (const s of o.segments) {
+    if (!s.depAbs || s.depAbs <= Date.now()) continue;
+    const seats = seatsOf ? seatsOf(s) : null;
+    if (seats) {
+      const c = seatChance(seats);
+      if (c.tone === 'bad') return { why: `${s.flight} ${/short$/.test(c.text) ? 'is' : 'has'} ${c.text}`, from: o.segments.indexOf(s), soft: true };
+    } else if ((s.est || '').toLowerCase() === 'heavy') return { why: `${s.flight} looks Heavy for standby`, from: o.segments.indexOf(s), soft: true };
+  }
   return null;
 }
 
 /* A flight from Home in a dark sheet (Dec 2026, the user's mock-up): status, codes and times, gate, boarding and the
    standby estimate, with Check loads and the full flight screen one tap away. Uses Home's saved live status only. */
-function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
+function FlightPeek({ seg, st, onClose, onLoads, onDetails, seats, on }) {
   useLiveClock();
   const ap = useAirports([seg.dep, seg.arr]);
   useEscape(onClose);
@@ -6085,8 +6144,6 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
   const landed = left && /^(Landed|Arrived)/.test(st2.label);
   const arrGate = live && live.arrGate;
   const belt = live && live.baggage;
-  const est0 = String(segEstimate(seg) || '');
-  const est = est0 ? est0[0].toUpperCase() + est0.slice(1).toLowerCase() : '';
   const plane = (live && (live.aircraftName || live.aircraft)) || seg.aircraftName || seg.aircraft || '';
   const sub = [plane, flying ? (arrAbs ? `Lands in ${fmtDur(Math.max(1, Math.round((arrAbs - now) / 60000)))}` : 'In the air')
     : boardAt && boardAt > now ? `Boards in ${fmtDur(Math.max(1, Math.round((boardAt - now) / 60000)))}` : boardAt && depAbs > now ? 'Boarding now' : ''].filter(Boolean).join(' · ');
@@ -6113,6 +6170,7 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
         <div className="pk-cities"><span>{(ap[seg.dep] && ap[seg.dep].city) || ''}</span><span>{(ap[seg.arr] && ap[seg.arr].city) || ''}</span></div>
         {/* The time difference: "Los Angeles is 3 hours behind", "Lands Wed 7:25 AM · Paris is 6 hours ahead". */}
         <ZoneNote parts={segZoneParts(seg, (ap[seg.arr] && ap[seg.arr].city) || seg.arr)} />
+        {(on || !(left || cancelled)) && <SeatLine seg={seg} seats={seats} on={on} depAbs={depAbs} board />}
         <div className="nd-cells pk-cells">
           {left ? (
             <>
@@ -6127,8 +6185,8 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
             <>
               <span><i>Gate</i><b>{(live && live.gate) || '—'}</b>
                 <GateWas was={gateWas(live && live.gate, seg.flight, seg.date, seg.dep)} /></span>
-              <span><i>Boards</i><b>{boards ? `~${boards}` : '—'}</b></span>
-              <span><i>Standby</i><b className={`pk-est t-${est === 'Light' ? 'ok' : est === 'Moderate' ? 'warn' : 'bad'}`}>{est || '—'}</b></span>
+              <span><i>Boards</i><b>{boards || '—'}</b></span>
+              <span><i>Departs</i><b>{cancelled || !depAbs ? '—' : depAbs - now < 48 * 3600e3 ? untilText(depAbs - now).replace(/^in /, '') : dayLabel(seg.date)}</b></span>
             </>
           )}
         </div>
@@ -6136,7 +6194,7 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
           onDetails && <button type="button" className="primary pk-loads" data-haptic onClick={onDetails}>Flight details</button>
         ) : (
           <>
-            <button type="button" className="primary pk-loads" data-haptic onClick={onLoads}>Check loads</button>
+            {onLoads && <CheckLoads seg={{ ...seg, depAbs }} className="pk-loads" onClick={onLoads} />}
             {onDetails && <button type="button" className="pk-more" onClick={onDetails}>Open full flight details</button>}
           </>
         )}
@@ -6146,10 +6204,15 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails }) {
   );
 }
 
-function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, onEnableAlerts, onCost, onStatus }) {
+function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, onTravelSite, onShare, onAlerts, pushInfo, readOnly, shareId, onOpenFlight, onGo, active = true, onFlew, isFlown, onEnableAlerts, onCost, onStatus }) {
   const [status, setStatus] = useState(() => (shareId ? {} : loadHomeStatus()));
   useEffect(() => { if (onStatus) onStatus(status); }, [status]);
   const [peek, setPeek] = useState(null);
+  // What you saw, or what someone shared, for each flight; a family link shows Waypoint's guess only.
+  const seen = useSeen();
+  const feed = useLoadsFeed(!readOnly);
+  const seatsOf = s => (readOnly ? null : seatsFor(s, seen, feed));
+  useLiveClock();
   const [openTrips, setOpenTrips] = useState(() => new Set());
   const tripAirports = useAirports(plans.flatMap(p => p.options.flatMap(o => o.segments.flatMap(s => [s.dep, s.arr]))));
   const cityOf = c => (tripAirports[c] && tripAirports[c].city) || c;
@@ -6389,7 +6452,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
     const local = depAt ? iso(new Date(depAt)) : f.date;
     const label = depAt && arrAt && now >= depAt && now < arrAt && !landed ? 'In the air'
       : arrAt && (landed || now >= arrAt) ? 'Landed'
-      : local === iso(today) ? 'Today' : local === iso(tomorrow) ? 'Tomorrow' : part({ weekday: 'long' });
+      : local === iso(today) ? 'Today' : local === iso(tomorrow) ? 'Tomorrow' : fmtDay(f.date);
     return {
       date: f.date, dep: f.dep, arr: l.arr, month: part({ month: 'short' }), day: part({ day: 'numeric' }),
       weekday: label,
@@ -6399,12 +6462,23 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
   // Everything else for one flight option, from its ••• button or by pressing and holding its card.
   const optionMenu = (pi, oi, o) => {
     const p = plans[pi];
+    // Got on / Didn't get on for the flight of this option that leaves next (from 12 hours before) or left last.
+    // Kept in this phone's storage only; your seat turns green in the row.
+    const s = o.segments.filter(x => !x.depAbs || x.depAbs - Date.now() < 12 * 3600e3).pop();
+    const was = s && marks[segKey(s)] && marks[segKey(s)].outcome;
+    const mark = v => () => {
+      onMark(segKey(s), was === v ? { outcome: null, est: null }
+        : { outcome: v, est: (marks[segKey(s)] && marks[segKey(s)].est) || estLevel(s), route: `${s.dep}-${s.arr}` });
+      if (was !== v && onToast) onToast(v === 'on' ? `You got on ${s.flight}.` : `Noted: you didn't get on ${s.flight}.`);
+    };
     askActions(flightsIn(o), [
+      onMark && s && { label: was === 'on' ? 'Undo "Got on"' : `Got on ${s.flight}`, run: mark('on') },
+      onMark && s && was !== 'on' && { label: was === 'off' ? 'Undo "Didn\u2019t get on"' : `Didn't get on ${s.flight}`, run: mark('off') },
       onFlew && !isFlown(o.segments) && { label: 'I flew this', run: () => onFlew(o.segments) },
       { label: 'Open flight details', run: () => onOpenFlight && onOpenFlight(o.segments[0]) },
       p.options.length > 1 && oi > 0 && { label: oi === 1 ? 'Make this the first choice' : 'Move up', run: () => move(pi, oi, -1) },
       p.options.length > 1 && oi < p.options.length - 1 && { label: 'Move down', run: () => move(pi, oi, 1) },
-      { label: p.options.length > 1 ? 'Remove this option' : 'Remove from Home', danger: true, run: () => removeOption(pi, oi) },
+      { label: p.options.length > 1 ? 'Remove this option' : 'Remove from your trips', danger: true, run: () => removeOption(pi, oi) },
     ]);
   };
   if (!plans.length) {
@@ -6488,7 +6562,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
               <button type="button" className="tp-title" disabled={selecting}
                 onClick={() => p.options[0] && setPeek({ seg: p.options[0].segments[0], segs: p.options[0].segments })}>
                 <h2 aria-label={p.title}>{w ? `${cityOf(w.dep)} to ${cityOf(w.arr)}` : p.title}</h2>
-                <p>{w ? w.weekday : ''}{w ? ' · ' : ''}{backups > 0 ? `First choice and ${backups} backup${backups === 1 ? '' : 's'}` : 'First choice only'}</p>
+                <p><DotLine parts={[w && w.weekday, backups > 0 ? `First choice and ${backups} backup${backups === 1 ? '' : 's'}` : 'First choice only']} /></p>
                 {!selecting && <svg className="tp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>}
               </button>
             </div>
@@ -6500,29 +6574,40 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
                 const last = o.segments[o.segments.length - 1];
                 const st2 = live ? flightStatus({ status: live.status, depAbs: f.depAbs, arrAbs: last.arrAbs, depDelay: live.delay, arrDelay: live.arrDelay, live: true, schedArrAbs: live.schedArrAbs })
                   : flightStatus({ depAbs: f.depAbs, arrAbs: last.arrAbs });
-                const est0 = String(segEstimate(f) || '');
-                const est = est0 ? est0[0].toUpperCase() + est0.slice(1).toLowerCase() : 'Moderate';
-                const bars = est === 'Light' ? 3 : est === 'Moderate' ? 2 : 1;
-                const tone = est === 'Light' ? 'ok' : est === 'Moderate' ? 'warn' : 'bad';
+                // Which flight of this option counts now: the next one still to leave (the second one once the first is
+                // in the air). Got on turns its row green and stays with the trip.
+                const now = Date.now();
+                const ahead = o.segments.find(x => !((segLeavesAt(x, liveOfSeg(status, x)) || Infinity) <= now));
+                const seat = ahead || last;
+                const gone = (segLeavesAt(f, live) || Infinity) <= now && !(live && /cancel/i.test(String(live.status || '')));
+                const got = o.segments.slice().reverse().find(x => marks[segKey(x)] && marks[segKey(x)].outcome === 'on');
+                const on = Boolean(got) && (got === seat || !ahead);
+                const seats = seatsOf(seat);
+                const day = f.date !== (p.options[0].segments[0] || {}).date ? onDay(f.date).replace(/^on /, '') : '';
+                const time = (live && live.est) || f.time;
+                const gate = live && live.gate && !gone ? `gate\u00a0${live.gate}` : '';
+                const stopsN = o.segments.length - 1;
+                // The status only when it says something: late, cancelled, in the air. A quiet row is on time.
+                const news = !/^(Scheduled|On time)$/.test(st2.label) ? <span className={`tp-status t-${st2.tone}`}>{st2.label}</span> : null;
+                const flown = onFlew && isFlown(o.segments);
                 const isPicked = selecting && picked.has(optId(p, o));
                 return (
                   <li key={o.segments.map(segKey).join('>')}>
                     <Hold className="tp-hold" onHold={readOnly || selecting ? null : () => optionMenu(pi, oi, o)}>
                       <button type="button" className={`tp-row${isPicked ? ' picked' : ''}`}
                         onClick={selecting ? () => toggle([optId(p, o)]) : () => setPeek({ seg: f, segs: o.segments })}
-                        aria-label={`${oi === 0 ? 'First choice' : `Backup ${oi}`}: ${flightsIn(o)}, ${st2.label}`}>
+                        aria-label={[`${oi === 0 ? 'First choice' : `Backup ${oi}`}: ${flightsIn(o)}`, time && `leaves ${tm(time)}`, day, gate,
+                          spokenStatus(st2.label), !gone || ahead || on ? seatSpoken(seats, estLevel(seat), on) : ''].filter(Boolean).join(', ')}>
                         {selecting ? <span className={`tp-tick${isPicked ? ' on' : ''}`} aria-hidden="true" />
                           : <span className={`tp-idx${oi === 0 ? ' first' : ''}`}>{String.fromCharCode(65 + oi)}</span>}
                         <span className="tp-main">
-                          <b><DotLine parts={[o.segments.map(x => x.flight).join(' + '), f.time && tm(f.time)]} /></b>
-                          <span className="tp-est">
-                            <span className={`tp-meter t-${tone}`} aria-hidden="true">{[0, 1, 2].map(k => <i key={k} className={k < bars ? 'on' : ''} />)}</span>
-                            {est}{o.segments.length > 1 ? ` · ${o.segments.length - 1} stop${o.segments.length > 2 ? 's' : ''}` : ''}
-                            {onFlew && isFlown(o.segments) ? ' · ✓ Flown' : ''}
-                            <NightTag kind={segsNight(o.segments)} />
-                          </span>
+                          <b>{tm(time) || o.segments.map(x => x.flight).join(' + ')}{f.time && time !== f.time && <s>{tm(f.time)}</s>}</b>
+                          <span className="tp-sub">{[time && o.segments.map(x => x.flight).join(' + '), stopsN > 0 && `${stopsN}\u00a0stop${stopsN > 1 ? 's' : ''}`, day, gate, flown && 'flown'].filter(Boolean).join(', ')}</span>
+                          {(ahead || !gone) && news}
+                          <NightTag kind={segsNight(o.segments)} />
                         </span>
-                        <span className={`tp-status t-${st2.tone}`}>{st2.label}</span>
+                        {gone && !ahead && !on ? news
+                          : <SeatMini seg={seat} seats={seats} on={on} depAbs={segLeavesAt(seat, liveOfSeg(status, seat))} note={on && !ahead ? news : null} />}
                       </button>
                     </Hold>
                     {o.segments.map(s => {
@@ -6553,7 +6638,8 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
                       );
                     })}
                     {!readOnly && !selecting && (() => {
-                      const t = optionTrouble(o, status, settings);
+                      if (p.options.some(x => x.segments.some(y => marks[segKey(y)] && marks[segKey(y)].outcome === 'on'))) return null;
+                      const t = optionTrouble(o, status, settings, seatsOf);
                       if (!t) return null;
                       const rest = o.segments.slice(t.from);
                       const segs = t.at ? [{ ...rest[0], dep: t.at }, ...rest.slice(1)] : rest;
@@ -6572,6 +6658,12 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
                 );
               })}
             </ol>
+            {(() => {
+              const next = p.options.map(o => o.segments.find(x => !((segLeavesAt(x, liveOfSeg(status, x)) || Infinity) <= Date.now()))).filter(Boolean);
+              const real = next.filter(s => seatsOf(s)).length;
+              if (!real || real === next.length) return null;
+              return <p className="sl-legend" aria-hidden="true"><span><i className="real" />Seats someone saw</span><span><i className="guess" />Waypoint's guess</span></p>;
+            })()}
             {!selecting && (
               <div className="tp-actions">
                 {readOnly ? (
@@ -6582,11 +6674,11 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
                   <>
                     {/* Check loads goes straight to the employee travel site (flight number copied); Details shows
                         Waypoint's own flight screen with everything else. */}
-                    <button type="button" className="primary" data-haptic onClick={() => {
+                    {(() => {
                       const firsts = p.options.map(o => o.segments[0]).filter(Boolean);
                       const s = firsts.find(x => (x.depAbs || Infinity) > Date.now()) || firsts[0];
-                      if (onTravelSite && s) onTravelSite(s); else onLoads({ segments: p.options[0].segments });
-                    }}>Check loads</button>
+                      return <CheckLoads seg={s} onClick={() => onTravelSite(s)} />;
+                    })()}
                     <button type="button" className="secondary" onClick={() => {
                       const firsts = p.options.map(o => o.segments[0]).filter(Boolean);
                       const s = firsts.find(x => (x.depAbs || Infinity) > Date.now()) || firsts[0];
@@ -6630,8 +6722,9 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
       ); })}
       </div>
       {peek && (
-        <FlightPeek seg={peek.seg} st={status[segKey(peek.seg)]} onClose={() => setPeek(null)}
-          onLoads={() => { const segs = peek.segs; setPeek(null); onLoads({ segments: segs }); }}
+        <FlightPeek seg={peek.seg} st={status[segKey(peek.seg)]} onClose={() => setPeek(null)} seats={seatsOf(peek.seg)}
+          on={Boolean(marks[segKey(peek.seg)] && marks[segKey(peek.seg)].outcome === 'on')}
+          onLoads={readOnly || !onTravelSite ? null : () => { const sg = peek.seg; setPeek(null); onTravelSite(sg); }}
           onDetails={onOpenFlight ? () => { const sg = peek.seg; setPeek(null); onOpenFlight(sg); } : null} />
       )}
       {check}
@@ -6647,7 +6740,7 @@ function PlanTab({ settings, plans, setPlans, marks, onLoads, onTravelSite, onSh
  */
 const ago = ms => {
   const m = Math.round((Date.now() - ms) / 60000);
-  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : fmtDay(new Date(ms).toISOString().slice(0, 10));
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : fmtDay(new Date(ms).toISOString().slice(0, 10));
 };
 
 async function reqApi(settings, method, path, body, extraHeaders = {}) {
@@ -6752,7 +6845,7 @@ function RequestCard({ r, settings, onOpenTravelNet, onChanged, onToast }) {
           : <span className="tag warn">Waiting</span>}
       </div>
       <p className="meta-line">
-        {fmtDay(r.date)}{r.time ? ` at ${tm(r.time)}` : ''}. Asked by {r.mine ? 'you' : r.byName}, {ago(r.created)}.
+        {dayLabel(r.date)}{r.time ? ` at ${tm(r.time)}` : ''}. Asked by {r.mine ? 'you' : r.byName}, {ago(r.created)}.
       </p>
       {r.note && <p className="request-note">{r.note}</p>}
       {r.answers.length > 0 && (
@@ -6762,10 +6855,10 @@ function RequestCard({ r, settings, onOpenTravelNet, onChanged, onToast }) {
           ))}
         </ul>
       )}
-      <div className="actions">
-        <button type="button" className="secondary" onClick={() => onOpenTravelNet(seg)}>Copy {r.flight} and check loads</button>
+      <div className="actions fill">
+        <button type="button" className="secondary" onClick={() => onOpenTravelNet(seg)}>Check loads</button>
         <button type="button" className={answering ? 'secondary' : 'primary'} onClick={() => setAnswering(!answering)}>
-          {answering ? 'Cancel' : 'Answer with loads'}
+          {answering ? 'Cancel' : 'Answer'}
         </button>
         {r.canRemove && <button type="button" className="link" onClick={removeIt}>{r.mine ? 'Remove' : 'Remove (admin)'}</button>}
       </div>
@@ -6828,11 +6921,11 @@ function AskForm({ settings, onAsk, prefill }) {
             <label className="field"><span>Flight</span>
               <input type="text" required value={q.flight} onChange={up('flight')} placeholder="DL1234" autoCapitalize="characters" autoCorrect="off" /></label>
           )}
-          <label className="field"><span>Date</span>
-            <input type="date" required value={q.date} min={todayISO()} onChange={e => setQ({ ...q, date: e.target.value })} /></label>
+          <label className={mode === 'route' ? 'field span-all' : 'field'}><span>Date</span>
+            <DateBox must value={q.date} min={todayISO()} onChange={date => setQ({ ...q, date })} /></label>
         </div>
         <div className="actions">
-          <button type="submit" className="secondary" disabled={found.status === 'loading'}>
+          <button type="submit" className={pick ? 'secondary wide' : 'primary wide'} disabled={found.status === 'loading'}>
             {found.status === 'loading' ? 'Searching…' : 'Search flights'}
           </button>
         </div>
@@ -6850,7 +6943,7 @@ function AskForm({ settings, onAsk, prefill }) {
                     <TimeLine depTime={f.time} dep={f.dep} arrTime={f.arrTime} arr={f.arr}
                       mid={f.depAbs && f.arrAbs ? fmtDur(Math.round((f.arrAbs - f.depAbs) / 60000)) : ''} />
                     <span className="meta-line">
-                      {fmtDay(f.date)}{f.aircraft ? ` · ${f.aircraft}` : ''}{f.operatedBy ? ` · flown as ${f.operatedBy}` : ''}
+                      {dayLabel(f.date)}{f.aircraft ? ` · ${f.aircraft}` : ''}{f.operatedBy ? ` · flown as ${f.operatedBy}` : ''}
                     </span>
                   </button>
                 </li>
@@ -6941,7 +7034,7 @@ function RequestsTab({ settings, account, onRenamed, active, onOpenTravelNet, on
       </div>
       {!d.persistent && <div className="notice">The shared cache is off, so requests disappear when the server sleeps.</div>}
       <h2 className="req-head">Open requests{d.requests.length ? ` (${d.requests.length})` : ''}</h2>
-      {d.requests.length === 0 && <div className="empty">No open requests. Ask above, or from any flight's Loads screen.</div>}
+      {d.requests.length === 0 && <div className="empty">No open requests. Ask above, or on any flight's own screen.</div>}
       <div className="req-grid">
       {d.requests.map(r => (
         <RequestCard key={r.id} r={r} settings={settings} onOpenTravelNet={onOpenTravelNet} onChanged={load} onToast={onToast} />
@@ -6952,29 +7045,403 @@ function RequestsTab({ settings, account, onRenamed, active, onOpenTravelNet, on
   );
 }
 
+/* ---------- the seats you saw: one answer to "will I get on?" (Dec 2026) ----------
+ * After Check loads, Waypoint asks "What did you see?": open seats, people ahead of you, how many you are. People type
+ * the numbers from their own employee travel site; nothing is read from it. They stay theirs: on this phone
+ * (localStorage wp.seen) and on their account (GET/POST /api/seen, lib/seen.js), never in shared trips, family links,
+ * Requests or the estimate, and gone the day after the flight.
+ * seatsFor() decides which numbers count for a flight everywhere: what you saw, unless loads someone shared are more
+ * than an hour newer (the same rule as lib/seen.js pick and the app's SeatNumbers.pick). With neither, Waypoint's
+ * guess, always drawn in stripes; numbers someone really saw are always solid.
+ */
+const SEEN_KEY = 'wp.seen';
+const SEEN_FLIGHT = /^[A-Z0-9]{2}\d{1,4}[A-Z]?\|\d{4}-\d{2}-\d{2}\|[A-Z]{3}$/;
+const seatKey = s => `${s.flight}|${s.date}|${s.dep}`;
+// on: signed in (App), so numbers may be sent; unsent: keys saved here that the account doesn't have yet (no signal).
+const seenStore = { map: {}, unsent: [], t: 0, p: null, on: false, subs: new Set() };
+try {
+  const s = JSON.parse(localStorage.getItem(SEEN_KEY) || 'null');
+  if (s && s.map) { seenStore.map = s.map; seenStore.unsent = Array.isArray(s.unsent) ? s.unsent : []; }
+} catch {}
+const seenOver = (k, now = Date.now()) => !(Date.parse(`${k.split('|')[1]}T00:00:00Z`) + 2 * 864e5 + 8 * 3600e3 > now); // like lib/seen.js expiresFor
+function seenChanged() {
+  const map = {};
+  for (const [k, v] of Object.entries(seenStore.map)) if (v && !seenOver(k)) map[k] = v;
+  seenStore.map = map;
+  seenStore.unsent = seenStore.unsent.filter(k => map[k]);
+  lsSet(SEEN_KEY, JSON.stringify({ map, unsent: seenStore.unsent }));
+  seenStore.subs.forEach(f => f(n => n + 1));
+}
+function useSeen() {
+  const [, force] = useState(0);
+  useEffect(() => { seenStore.subs.add(force); return () => seenStore.subs.delete(force); }, []);
+  return seenStore.map;
+}
+// Sends what the account doesn't have yet, else reads it (another device may have newer numbers), once a minute at most.
+function syncSeen(force) {
+  if (!seenStore.on) return Promise.resolve();
+  if (seenStore.p) return seenStore.p;
+  if (!force && !seenStore.unsent.length && Date.now() - seenStore.t < 60e3) return Promise.resolve();
+  const set = {};
+  for (const k of seenStore.unsent) {
+    const v = seenStore.map[k];
+    if (v) set[k] = v.gone ? { gone: true, at: v.at } : { open: v.open, ahead: v.ahead, party: v.party, at: v.at };
+  }
+  const sending = Object.keys(set);
+  seenStore.p = fetch('/api/seen', sending.length
+    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ set }) } : undefined)
+    .then(async r => {
+      // Refused for good (not a flight number the account can keep): stay on this phone, don't send again.
+      if (r.status === 400) { seenStore.unsent = seenStore.unsent.filter(k => !(k in set)); seenChanged(); return; }
+      if (!r.ok) return;
+      const d = await r.json();
+      if (!d || !d.seen) return;
+      seenStore.t = Date.now();
+      // Changed again while it was on its way: still unsent.
+      seenStore.unsent = seenStore.unsent.filter(k => !(k in set) || (seenStore.map[k] && seenStore.map[k].at !== set[k].at));
+      const next = { ...d.seen };
+      for (const k of seenStore.unsent) next[k] = seenStore.map[k];
+      seenStore.map = next;
+      seenChanged();
+    })
+    .catch(() => {})
+    .finally(() => { seenStore.p = null; if (sending.length && seenStore.unsent.some(k => !(k in set))) syncSeen(true); });
+  return seenStore.p;
+}
+function keepSeen(seg, v) {
+  const k = seatKey(seg);
+  if (!SEEN_FLIGHT.test(k)) return;
+  const old = seenStore.map[k];
+  const at = Date.now();
+  // The look before this one, so the row can show that you moved up. Changed again within 3 minutes = a typo fixed.
+  const was = !old || old.gone || v.gone ? null : at - old.at > 3 * 60e3 ? { open: old.open, ahead: old.ahead, at: old.at } : old.was || null;
+  seenStore.map = { ...seenStore.map, [k]: { ...v, at, ...(was ? { was } : {}) } };
+  seenStore.unsent = [...new Set([...seenStore.unsent, k])];
+  if (v.party) lsSet('wp.party', String(v.party));
+  seenChanged();
+  syncSeen(true);
+}
+// Signing out, or someone else signing in on this phone.
+function forgetSeen() {
+  seenStore.map = {}; seenStore.unsent = []; seenStore.t = 0;
+  for (const k of [SEEN_KEY, 'wp.party', 'wp.seenAsk']) lsSet(k, null);
+  seenStore.subs.forEach(f => f(n => n + 1));
+}
+
+// Loads someone shared for this flight, as one number of open seats and the standby list (like lib/requests.js latestLoads).
+function sharedSeats(r) {
+  const a = latestAnswer(r);
+  if (!a) return null;
+  const cab = [a.first, a.comfort, a.main].filter(v => v != null && v !== '' && Number.isFinite(Number(v))).map(Number);
+  if (!cab.length) return null;
+  return { open: cab.reduce((x, y) => x + y, 0), ahead: a.standby != null && a.standby !== '' ? Number(a.standby) : null, party: 0, at: a.at, mine: false, by: a.mine ? 'you' : a.byName };
+}
+function seatsFor(seg, map, feed) {
+  if (!seg) return null;
+  const v = map && map[seatKey(seg)];
+  const mine = v && !v.gone ? v : null;
+  const shared = sharedSeats(loadsFor(feed, seg));
+  if (mine && !(shared && shared.at > mine.at + 3600e3)) return { ...mine, mine: true };
+  return shared;
+}
+/* How old numbers may get before they count as old: loads move fastest just before departure. 0 = fresh, 1 = getting
+   old (the row turns paler), 2 = old (pale, and Check loads turns blue again). */
+function seatAge(at, depAbs, now = Date.now()) {
+  const left = depAbs ? depAbs - now : 24 * 3600e3;
+  const limit = left <= 3 * 3600e3 ? 30 * 60e3 : left <= 24 * 3600e3 ? 3 * 3600e3 : 12 * 3600e3;
+  return now - at > limit ? 2 : now - at > limit / 2 ? 1 : 0;
+}
+const manySeats = n => `${n} seat${n === 1 ? '' : 's'}`;
+// The answer in words. people ahead + you against the open seats; text for a line of its own, short for a row.
+function seatChance({ open, ahead, party }) {
+  if (ahead == null) { // someone shared open seats but not the standby list: no answer, only the number
+    return open > 0 ? { tone: '', word: `${open} open`, text: 'standby list not given', short: `${open} open` }
+      : { tone: 'bad', word: 'Unlikely', text: 'no open seats', short: 'No open seats' };
+  }
+  const spare = open - ahead - party;
+  if (spare < 0) return { tone: 'bad', word: 'Unlikely', text: `${manySeats(-spare)} short`, short: `${-spare} short` };
+  if (!party && open <= 0) return { tone: 'bad', word: 'Unlikely', text: 'no open seats', short: 'No open seats' };
+  if (spare > 4) return { tone: 'ok', word: 'Good chance', text: `${spare} seats to spare`, short: `${spare} to spare` };
+  if (spare) return { tone: 'mid', word: 'Tight', text: `${manySeats(spare)} to spare`, short: `${spare} to spare` };
+  const last = !party ? 'no seats to spare' : party > 1 ? 'the last seats' : 'the last seat';
+  return { tone: 'mid', word: 'Tight', text: last, short: !party ? '0 to spare' : last.slice(4, 5).toUpperCase() + last.slice(5) };
+}
+// The row, front to back: people ahead with a seat, you, seats to spare; past the red line, people without a seat.
+// At most `max` are drawn: the bigger groups shrink first and say "+8"; you are always drawn.
+function seatGroups({ open, ahead, party }, max) {
+  const seats = Math.max(0, open), a = ahead || 0, u = party || 0;
+  const g = { a: Math.min(a, seats), u: 0, f: 0, ax: 0, ux: 0 };
+  g.u = Math.min(u, seats - g.a);
+  g.f = seats - g.a - g.u;
+  g.ax = a - g.a;
+  g.ux = u - g.u;
+  const more = { a: 0, f: 0, ax: 0 };
+  const total = () => g.a + g.u + g.f + g.ax + g.ux + ['a', 'f', 'ax'].filter(k => more[k]).length;
+  while (total() > max) {
+    const k = ['a', 'f', 'ax'].sort((x, y) => g[y] - g[x])[0];
+    if (g[k] <= 1) break;
+    const cut = more[k] ? 1 : 2; // the first "+N" takes a place itself
+    if (g[k] - cut < 1) break;
+    g[k] -= cut; more[k] += cut;
+  }
+  return { g, more, n: total() };
+}
+const SEAT_SHAPE = <><rect x="5" y="1.2" width="12" height="13.6" rx="3.4" /><path className="arm" d="M1.5 9.5v7.3a5 5 0 0 0 5 5h9a5 5 0 0 0 5-5V9.5" /></>;
+const seatShown = new Set(); // rows already filled in once since the page opened (flight + when it was seen)
+function SeatRow({ seats, mini, on, playKey }) {
+  const { open, ahead, party, was } = seats;
+  const { g, more, n } = seatGroups(on ? { open: Math.max(open, (ahead || 0) + party), ahead, party } : seats, mini ? (window.innerWidth < 380 ? 9 : 12) : 14);
+  // First time these numbers are on screen: the row fills seat by seat. When fewer people are ahead than last time, it
+  // starts as it was and slides: the ones who left fold away and you move forward.
+  const fresh = React.useRef(null);
+  if (fresh.current === null) fresh.current = Boolean(playKey) && !mini && !seatShown.has(playKey);
+  const left = fresh.current && !on && was && ahead != null ? Math.min(4, Math.max(0, was.ahead - ahead)) : 0;
+  useEffect(() => {
+    if (!fresh.current) return undefined;
+    seatShown.add(playKey);
+    if (left || !party) return undefined;
+    const t = setTimeout(haptic, 250 + (g.a + (more.a ? 1 : 0)) * 45); // one light tick as it reaches you
+    return () => clearTimeout(t);
+  }, []);
+  let i = 0;
+  const out = [];
+  const draw = (count, cls) => { for (let k = 0; k < count; k++) out.push(<svg key={i} viewBox="0 0 22 24" preserveAspectRatio="xMidYMax meet" className={cls} style={{ '--i': i++ }}>{SEAT_SHAPE}</svg>); };
+  const plus = count => { if (count) out.push(<span key={i} className="sl-more" style={{ '--i': i++ }}>+{count}</span>); };
+  draw(left, 'a go');
+  plus(more.a); draw(g.a, 'a'); draw(g.u, on ? 'u on' : 'u'); draw(g.f, 'f'); plus(more.f);
+  if (g.ax || g.ux) out.push(<b key="door" className="sl-door" />);
+  plus(more.ax); draw(g.ax, 'a x'); draw(g.ux, 'u x');
+  return (
+    <span className={`sl-row${mini ? ' mini' : ''}${fresh.current ? (left ? ' moved' : ' fill') : ''}`} aria-hidden="true"
+      style={{ '--g': mini ? '2px' : n > 13 ? '3.5px' : '5px' }}>{out}</span>
+  );
+}
+const EST_TONE = { light: 'ok', moderate: 'mid', heavy: 'bad' };
+// Waypoint's guess: one striped bar for Light, two for Moderate, three for Heavy (a fuller plane fills more).
+function EstBars({ level, big }) {
+  const n = level === 'light' ? 1 : level === 'heavy' ? 3 : 2;
+  return <span className={`est-bars sc-${EST_TONE[level] || 'mid'}${big ? ' big' : ''}`} aria-hidden="true">{[0, 1, 2].map(k => <i key={k} className={k < n ? 'on' : ''} />)}</span>;
+}
+const estLevel = seg => { const v = String(segEstimate(seg) || '').toLowerCase(); return EST_TONE[v] ? v : 'moderate'; };
+// What the numbers (or the guess) say, for VoiceOver: "Good chance, 6 seats to spare, 4 people ahead of you, seen 4 min ago".
+function seatSpoken(seats, level, on) {
+  if (on) return 'you got on';
+  if (!seats) return level ? `standby estimate ${level}` : '';
+  const c = seatChance(seats);
+  const who = seats.ahead == null ? '' : seats.mine ? `${seats.ahead} ${seats.ahead === 1 ? 'person' : 'people'} ahead of you` : `${seats.ahead} on standby`;
+  return [`${c.word}, ${c.text}`, `${Math.max(0, seats.open)} open seat${seats.open === 1 ? '' : 's'}`, who, `seen ${ago(seats.at)}`].filter(Boolean).join(', ');
+}
+// The seat line: the row, what each colour means, and the answer. Without numbers, the guess in stripes.
+function SeatLine({ seg, seats, on, depAbs, board, live }) {
+  const level = estLevel(seg);
+  const cls = `sl${board ? ' sl-board' : ''}`;
+  if (on) {
+    const s = seats && seats.mine ? seats : { open: 0, ahead: 0, party: Number(lsGet('wp.party')) || 1 };
+    return (
+      <span className={cls}>
+        <SeatRow seats={s} on playKey={`${seatKey(seg)}|on`} />
+        <span className="sl-ans"><b className="sc-ok">You got on</b></span>
+      </span>
+    );
+  }
+  if (!seats) {
+    return (
+      <span className={cls}>
+        <EstBars level={level} big />
+        <span className="sl-ans"><b className={`sc-${EST_TONE[level]}`}>{LEVEL_LABEL[level]}</b><i>Waypoint's guess</i></span>
+      </span>
+    );
+  }
+  const age = live ? 0 : seatAge(seats.at, depAbs || seg.depAbs);
+  const c = seatChance(seats);
+  const short = seats.ahead == null ? 0 : Math.max(0, seats.ahead + seats.party - Math.max(0, seats.open));
+  const spare = seats.ahead == null ? Math.max(0, seats.open) : Math.max(0, seats.open - seats.ahead - seats.party);
+  return (
+    <span className={`${cls} age-${age}`}>
+      <SeatRow key={live ? 'live' : seats.at} seats={seats} playKey={live ? '' : `${seatKey(seg)}|${seats.at}`} />
+      <span className="sl-key">
+        {seats.ahead != null && <span className="a">{seats.ahead} {seats.mine ? 'ahead' : 'on standby'}</span>}
+        {seats.party > 0 && <span className="u">{seats.party === 1 ? 'You' : `${seats.party} of you`}</span>}
+        {seats.ahead != null && (short > 0 ? <span className="x">{short} without a seat</span> : <span className="f">{spare} spare</span>)}
+        {!live && <small>{seats.mine ? ago(seats.at) : `shared ${ago(seats.at)}`}</small>}
+      </span>
+      <span className="sl-ans"><b className={c.tone ? `sc-${c.tone}` : ''}>{c.word}</b><i>{seats.open < 0 ? `oversold by ${-seats.open}` : c.text}</i></span>
+    </span>
+  );
+}
+// The same at the end of a row (Home's options): a small row of seats, "6 to spare", "4 min ago"; or the guess.
+function SeatMini({ seg, seats, on, depAbs, note }) {
+  if (on) {
+    const s = seats && seats.mine ? seats : { open: 0, ahead: 0, party: Number(lsGet('wp.party')) || 1 };
+    return <span className="sl-mini"><SeatRow seats={s} mini on />{note || <b className="sc-ok">You got on</b>}</span>;
+  }
+  if (!seats) {
+    const level = estLevel(seg);
+    return <span className="sl-mini"><EstBars level={level} /><b>{LEVEL_LABEL[level]}</b><small>Estimate</small></span>;
+  }
+  const c = seatChance(seats);
+  return (
+    <span className={`sl-mini age-${seatAge(seats.at, depAbs || seg.depAbs)}`}>
+      <SeatRow seats={seats} mini /><b className={c.tone ? `sc-${c.tone}` : ''}>{c.short}</b><small>{ago(seats.at)}</small>
+    </span>
+  );
+}
+// The same as one small pill (route results, the Departures board): "6 to spare · 4 min ago".
+function SeatPill({ seg, seats, time = true }) {
+  const c = seatChance(seats);
+  return (
+    <span className={`sl-pill${c.tone ? ` sc-${c.tone}` : ''} age-${seatAge(seats.at, seg.depAbs)}`} title={`${c.word}, ${c.text}`}>
+      {c.short}{time && <small>{ago(seats.at)}</small>}
+    </span>
+  );
+}
+
+// Are the numbers for a flight missing or old? Then Check loads is the blue button; once they're fresh it steps back to grey.
+const needsLook = (seats, depAbs) => !seats || seatAge(seats.at, depAbs) === 2;
+// Standby on a flight's own screen: the seat line (or Waypoint's guess with its reasons), who saw it and when, a way to
+// type what you saw, then what other Waypoint travelers shared.
+function StandbyPanel({ seg }) {
+  const { enterSeen } = React.useContext(LoadsCtx);
+  const marks = React.useContext(MarksContext);
+  const seats = seatsFor(seg, useSeen(), useLoadsFeed());
+  useLiveClock();
+  const on = marks[segKey(seg)]?.outcome === 'on';
+  const left = Boolean(seg.depAbs) && seg.depAbs <= Date.now();
+  const odds = legOdds({ depDate: seg.date, depTime: seg.time, aircraft: seg.aircraft });
+  const why = odds.reasons.slice(0, 4).map(r => r.text).join(', ');
+  return (
+    <>
+      <h2>Standby</h2>
+      {(on || !left) && <SeatLine seg={{ ...seg, est: seg.est || odds.level }} seats={seats} on={on} depAbs={seg.depAbs} />}
+      {on ? null : left ? <p className="meta-line">This flight has left, so standby is over.</p> : (
+        <>
+          <p className="meta-line">
+            {!seats ? <>{why ? `${why[0].toUpperCase()}${why.slice(1)}. ` : ''}A guess from the day, season, time and plane size, not real loads. Those are only on your employee travel site.</>
+              : seats.mine ? `You saw this ${ago(seats.at)}.${needsLook(seats, seg.depAbs) ? ' It may have changed, so check again.' : ''} Only you can see it.`
+                : `${seats.by === 'you' ? 'You' : seats.by} shared this ${ago(seats.at)}.${needsLook(seats, seg.depAbs) ? ' It may have changed.' : ''}`}
+          </p>
+          <button type="button" className="secondary seen-btn" data-haptic onClick={() => enterSeen(seg)}>
+            {seats && seats.mine ? 'Change what you saw' : 'Enter what you saw'}
+          </button>
+        </>
+      )}
+    </>
+  );
+}
+
+// "What did you see for DL1234?" Opens by itself once when you come back from Check loads, with your last numbers
+// filled in, so you only change what moved. The row above the numbers follows as you change them.
+function SeenStep({ label, hint, value, min, max, onChange }) {
+  const hold = React.useRef({ t: null, ran: false });
+  const now = React.useRef(value);
+  now.current = value;
+  const step = d => {
+    const v = now.current == null ? (d > 0 ? 1 : 0) : now.current + d;
+    const next = Math.min(max, Math.max(min, v));
+    if (next === now.current) return false;
+    now.current = next; onChange(next); haptic();
+    return true;
+  };
+  const stop = () => { clearTimeout(hold.current.t); hold.current.t = null; };
+  useEffect(() => stop, []);
+  // Press and hold keeps counting, faster after a second.
+  const down = d => {
+    stop(); hold.current.ran = false;
+    const began = Date.now();
+    const again = () => { hold.current.ran = true; if (step(d)) hold.current.t = setTimeout(again, Date.now() - began > 1500 ? 45 : 110); };
+    hold.current.t = setTimeout(again, 420);
+  };
+  const btn = (d, name, path) => (
+    <button type="button" aria-label={`${label}: ${name}`} disabled={d < 0 ? value != null && value <= min : value != null && value >= max}
+      onPointerDown={() => down(d)} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onContextMenu={e => e.preventDefault()}
+      onClick={() => { if (hold.current.ran) { hold.current.ran = false; return; } step(d); }}>
+      <svg viewBox="0 0 18 18" aria-hidden="true"><path d={path} /></svg>
+    </button>
+  );
+  return (
+    <div className="seen-step">
+      <span className="seen-name">{label}{hint && <small>{hint}</small>}</span>
+      {btn(-1, 'one less', 'M3 9h12')}
+      {/* Tap the number to type it (a full flight is quicker typed than counted). */}
+      <input inputMode="numeric" value={value == null ? '' : String(value)} placeholder="–" aria-label={label} maxLength={3} enterKeyHint="done"
+        onFocus={e => { const el = e.target; setTimeout(() => { try { el.select(); } catch {} }, 0); }}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }}
+        onChange={e => {
+          const t = e.target.value.replace(/[−–]/g, '-').replace(/(?!^)-|[^\d-]/g, '');
+          if (t === '' || t === '-') { onChange(null); return; }
+          onChange(Math.min(max, Math.max(min, parseInt(t, 10))));
+        }} />
+      {btn(1, 'one more', 'M3 9h12M9 3v12')}
+    </div>
+  );
+}
+function SeenSheet({ seg, onClose, toast }) {
+  useEscape(onClose);
+  const map = useSeen();
+  const saved = map[seatKey(seg)];
+  const start = saved && !saved.gone ? saved : null;
+  const [v, setV] = useState(() => ({ open: start ? start.open : null, ahead: start ? start.ahead : null, party: (start && start.party) || Number(lsGet('wp.party')) || 1 }));
+  const ready = v.open != null && v.ahead != null && v.party != null;
+  const set = k => n => setV(x => ({ ...x, [k]: n }));
+  const save = e => {
+    e.preventDefault();
+    if (!ready) return;
+    track('seen:save');
+    keepSeen(seg, { open: v.open, ahead: v.ahead, party: v.party });
+    const c = seatChance(v);
+    onClose();
+    toast(`${c.word}: ${v.open < 0 ? `oversold by ${-v.open}` : c.text}. Only you can see your numbers.`);
+  };
+  return ReactDOM.createPortal(
+    <div className="ask-backdrop seen-wrap" onClick={onClose}>
+      <form className="ask-box seen-sheet" role="dialog" aria-modal="true" aria-labelledby="seen-title" onClick={e => e.stopPropagation()} onSubmit={save}>
+        <div className="seen-board">
+          <span className="seen-top"><span>{seg.flight}, {seg.dep} to {seg.arr}</span><span>{[dayLabel(seg.date), seg.time && tm(seg.time)].filter(Boolean).join(', ')}</span></span>
+          <SeatLine seg={seg} seats={ready ? { ...v, at: Date.now(), mine: true } : null} live board />
+        </div>
+        <p id="seen-title" className="ask-title">What did you see for {seg.flight}?</p>
+        <SeenStep label="Open seats" hint={v.open < 0 ? `Oversold by ${-v.open}` : null} value={v.open} min={-99} max={500} onChange={set('open')} />
+        <SeenStep label="People ahead of you" value={v.ahead} min={0} max={300} onChange={set('ahead')} />
+        <SeenStep label="How many you are" value={v.party} min={1} max={9} onChange={set('party')} />
+        <p className="hint">Only you can see this, and it's deleted the day after the flight.
+          {start && <> <button type="button" className="link" onClick={() => { keepSeen(seg, { gone: true }); onClose(); toast(`Cleared your numbers for ${seg.flight}.`); }}>Clear my numbers</button></>}</p>
+        <div className="ask-actions">
+          <button type="button" className="ask-cancel" onClick={onClose}>Not now</button>
+          <button type="submit" className="ask-ok" data-haptic disabled={!ready}>Save</button>
+        </div>
+      </form>
+    </div>,
+    document.body,
+  );
+}
+
 /* ---------- shared loads (from the Requests feed) ----------
  * Everyone signed in sees the same feed; it's fetched once a minute at most and
  * shared by every screen. Loads are what people typed from their travel site.
  */
-const LoadsCtx = React.createContext({ ask: () => {}, toast: () => {}, openRequests: () => {}, openFlight: () => {}, addToPlan: () => {} });
-const loadsFeed = { t: 0, data: null, p: null, subs: new Set() };
+const LoadsCtx = React.createContext({ ask: () => {}, toast: () => {}, openRequests: () => {}, openFlight: () => {}, addToPlan: () => {}, checkLoads: () => {}, enterSeen: () => {} });
+const loadsFeed = { t: 0, data: null, p: null, failed: false, subs: new Set() };
 function refreshLoads(force) {
   if (!force && loadsFeed.p) return loadsFeed.p;
   if (!force && loadsFeed.data && Date.now() - loadsFeed.t < 60e3) return Promise.resolve(loadsFeed.data);
-  loadsFeed.p = fetch('/api/requests').then(r => (r.ok ? r.json() : null)).then(d => {
-    if (d) { loadsFeed.data = d.requests; loadsFeed.t = Date.now(); loadsFeed.subs.forEach(f => f(n => n + 1)); }
+  loadsFeed.p = fetch('/api/requests').then(r => (r.ok ? r.json() : null)).catch(() => null).then(d => {
+    if (d) { loadsFeed.data = d.requests; loadsFeed.t = Date.now(); }
+    loadsFeed.failed = !d; // "Couldn't check" instead of "nobody has shared loads"
+    loadsFeed.subs.forEach(f => f(n => n + 1));
     return loadsFeed.data;
-  }).catch(() => loadsFeed.data).finally(() => { loadsFeed.p = null; });
+  }).finally(() => { loadsFeed.p = null; });
   return loadsFeed.p;
 }
-function useLoadsFeed() {
+// on: false on a family link (nobody is signed in there, and it shows no loads).
+function useLoadsFeed(on = true) {
   const [, force] = useState(0);
   useEffect(() => {
+    if (!on) return undefined;
     loadsFeed.subs.add(force);
     refreshLoads();
     return () => loadsFeed.subs.delete(force);
-  }, []);
-  return loadsFeed.data;
+  }, [on]);
+  return on ? loadsFeed.data : null;
 }
 const loadsFor = (feed, seg) => (feed || []).find(r => r.flight === seg.flight && r.date === seg.date && (!seg.dep || r.dep === seg.dep)) || null;
 
@@ -7041,7 +7508,9 @@ function FlightLoads({ seg, compact }) {
         <span className="lbl">Shared loads</span>
         {a && <ChanceBadge a={a} />}
       </div>
-      {feed == null && <p className="meta-line">Loading…</p>}
+      {feed == null && (loadsFeed.failed
+        ? <p className="meta-line">Couldn't check. <button type="button" className="link" onClick={() => { loadsFeed.failed = false; refreshLoads(true); }}>Try again</button></p>
+        : <p className="meta-line">Checking for loads…</p>)}
       {feed != null && a && (
         <>
           <SeatChips a={a} />
@@ -7058,14 +7527,14 @@ function FlightLoads({ seg, compact }) {
           {r ? `${r.mine ? 'You' : r.byName} asked for loads ${ago(r.created)}; no answers yet.` : `Nobody has shared loads for ${seg.flight} yet.`}
         </p>
       )}
-      <div className="actions">
+      <div className="actions fill">
         {feed != null && !r && future && (
-          <button type="button" className="secondary" onClick={() => ask(seg)}>Ask others for loads</button>
+          <button type="button" className="secondary" onClick={() => ask(seg)}>Ask others</button>
         )}
-        {r && !a && <button type="button" className="secondary" onClick={() => openRequests()}>See the request</button>}
+        {r && !a && <button type="button" className="secondary" onClick={() => openRequests()}>See request</button>}
         {future && (
-          <button type="button" className={sharing ? 'secondary' : 'link'} onClick={() => setSharing(!sharing)}>
-            {sharing ? 'Cancel' : a ? 'Update with what you see' : 'Share loads you saw'}
+          <button type="button" className="secondary" onClick={() => setSharing(!sharing)}>
+            {sharing ? 'Cancel' : a ? 'Share newer loads' : 'Share yours'}
           </button>
         )}
       </div>
@@ -7112,7 +7581,7 @@ function LoadsBoard({ settings, onPrefillRequest }) {
             <button type="button" key={v} className="chip" aria-pressed={f.day === v} onClick={() => up({ day: v })}>{l}</button>
           ))}
           <label className={f.day === 'date' ? 'chip date-chip on' : 'chip date-chip'}>
-            <span>{f.day === 'date' && f.date ? fmtDay(f.date) : 'Pick a date'}</span>
+            <span>{f.day === 'date' && f.date ? dayLabel(f.date) : 'Pick a date'}</span>
             <input type="date" min={today} value={f.date || ''} aria-label="Pick a date"
               onChange={e => up(e.target.value ? { day: 'date', date: e.target.value } : { day: 'all', date: '' })} />
           </label>
@@ -7133,10 +7602,12 @@ function LoadsBoard({ settings, onPrefillRequest }) {
           </div>
         </div>
       </section>
-      {feed == null && <Loading text="Loading shared loads…" />}
+      {feed == null && (loadsFeed.failed
+        ? <div className="empty">Couldn't check for shared loads. <button type="button" className="link" onClick={() => { loadsFeed.failed = false; refreshLoads(true); }}>Try again</button></div>
+        : <Loading text="Checking for shared loads…" />)}
       {feed != null && rows.length === 0 && (
         <div className="empty">
-          No shared loads{f.from || f.to ? ` for ${f.from || 'any airport'} to ${f.to || 'anywhere'}` : ''}{f.day === 'date' ? ` on ${fmtDay(f.date)}` : f.day !== 'all' ? ` ${f.day}` : ''}.
+          No shared loads{f.from || f.to ? ` for ${f.from || 'any airport'} to ${f.to || 'anywhere'}` : ''}{f.day === 'date' ? ` ${onDay(f.date)}` : f.day !== 'all' ? ` ${f.day}` : ''}.
           <div className="actions center">
             <button type="button" className="primary" onClick={() => onPrefillRequest({ from: f.from, to: f.to, date: f.day === 'tomorrow' ? tomorrow : f.day === 'date' ? f.date : today })}>
               Ask for loads{f.from && f.to ? ` ${f.from} to ${f.to}` : ''}
@@ -7153,7 +7624,7 @@ function LoadsBoard({ settings, onPrefillRequest }) {
               <div className="itin-airlines"><AirlineLogo code={r.airline || r.flight.slice(0, 2)} size={28} /><b>{r.flight}</b></div>
               {a ? <ChanceBadge a={a} /> : <span className="tag">Waiting for loads</span>}
             </div>
-            <div className="load-route"><b>{tm(r.time) || '—'}</b> {r.dep} <span aria-hidden="true">→</span> {r.arr}<span className="meta-line"> {fmtDay(r.date)}</span></div>
+            <div className="load-route"><b>{tm(r.time) || '—'}</b> {r.dep} <span aria-hidden="true">→</span> {r.arr}<span className="meta-line"> {dayLabel(r.date)}</span></div>
             {a ? (
               <>
                 <SeatChips a={a} />
@@ -7164,7 +7635,7 @@ function LoadsBoard({ settings, onPrefillRequest }) {
             ) : <p className="meta-line">Asked by {r.mine ? 'you' : r.byName}, {ago(r.created)}.</p>}
             <div className="actions">
               <button type="button" className="secondary" onClick={() => openFlight(r.flight, r.date, seg)}>Flight details</button>
-              <button type="button" className="secondary" onClick={() => addToPlan({ segments: [seg] })}>+ Plan</button>
+              <button type="button" className="secondary" onClick={() => addToPlan({ segments: [seg] })}>Add to trips</button>
               <button type="button" className="link" onClick={() => setSharing(sharing === r.id ? '' : r.id)}>
                 {sharing === r.id ? 'Cancel' : a ? 'Update' : 'Answer'}
               </button>
@@ -8189,9 +8660,9 @@ function TripStaysSheet({ plan, onChange, onClose }) {
             </div>
             <div className="pair">
               <label className="field"><span>{kind === 'hotel' ? 'Check in' : kind === 'car' ? 'Pick up' : 'Date'}</span>
-                <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
+                <DateBox must value={from} onChange={setFrom} /></label>
               {kind !== 'flight' && <label className="field"><span>{kind === 'hotel' ? 'Check out' : 'Drop off'}</span>
-                <input type="date" value={to} min={from} onChange={e => setTo(e.target.value)} /></label>}
+                <DateBox must value={to} min={from} onChange={setTo} /></label>}
             </div>
             <p className="meta-line">{kind === 'flight' ? `${ends?.dep || ''} → ${ends?.arr || ''}, a paid ticket in case standby doesn't work out.`
               : `${city || ends?.arr || ''}${kind === 'hotel' && nights(from, to) ? ` · ${nights(from, to)} night${nights(from, to) === 1 ? '' : 's'}` : ''}`}</p>
@@ -8265,16 +8736,16 @@ function StayEditor({ st, onSave, onCancel }) {
       </div>
       <div className="pair">
         <label className="field"><span>{k === 'hotel' ? 'Check in' : k === 'car' ? 'Pick up' : 'Date'}</span>
-          <input type="date" value={v.from} onChange={e => set({ from: e.target.value })} /></label>
+          <DateBox value={v.from} onChange={from => set({ from })} /></label>
         {k !== 'flight' && <label className="field"><span>{k === 'hotel' ? 'Check out' : 'Drop off'}</span>
-          <input type="date" value={v.to} min={v.from} onChange={e => set({ to: e.target.value })} /></label>}
+          <DateBox value={v.to} min={v.from} onChange={to => set({ to })} /></label>}
       </div>
       {k !== 'flight' && <label className="field"><span>{k === 'hotel' ? 'Address' : 'Pick-up desk'}</span>
         <input value={v.address} onChange={e => set({ address: e.target.value })} /></label>}
       {v.status === 'booked' && (
         <div className="pair">
           <label className="field"><span>Booking reference</span><input value={v.ref} onChange={e => set({ ref: e.target.value })} /></label>
-          <label className="field"><span>Free cancellation until</span><input type="date" value={v.cancelBy} onChange={e => set({ cancelBy: e.target.value })} /></label>
+          <label className="field"><span>Free cancellation until</span><DateBox value={v.cancelBy} onChange={cancelBy => set({ cancelBy })} /></label>
         </div>
       )}
       <label className="field"><span>Notes</span>
@@ -8622,7 +9093,7 @@ function renewsText(ms) {
   if (!Number.isFinite(ms)) return '';
   const left = Math.max(0, ms - Date.now());
   const min = Math.ceil(left / 60000);
-  const span = min < 60 ? `${min}m` : min < 48 * 60 ? `${Math.floor(min / 60)}h ${pad(min % 60)}m` : `${Math.round(min / 1440)} days`;
+  const span = fmtSpan(min);
   const d = new Date(ms);
   const when = left < 20 * 3600e3
     ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: !window.__wp24 })
@@ -10023,7 +10494,7 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
         <label className="check">
           <input type="checkbox" checked={settings.lastCall !== false}
             onChange={e => { const v = e.target.checked; update({ lastCall: v }); postJSON('/api/prefs', { lastCall: v }, 'PUT').catch(() => {}); }} />
-          <span>Last call to check loads, about 45 minutes before your first choice leaves</span>
+          <span>Reminders to check loads: the day before, 3 hours before and about 45 minutes before your first choice leaves</span>
         </label>
         {'setAppBadge' in navigator && (
           <label className="check">
@@ -10173,12 +10644,12 @@ function TripIdea({ pick, home, saved, onSave, onFlights, onRemove, open: startO
  * Requests feed (what people typed in), never from anywhere else.
  */
 const HELP = [
-  { k: ['add', 'home', 'save', 'plan', 'trip'], a: 'To add a flight to Home: tap Add flight at the top of Home and enter the flight number, tap + on a result in Routes, or tap Add to Home on a flight you looked up in Flights. A second flight for the same day and route becomes a backup.', tab: 'plan' },
+  { k: ['add', 'home', 'save', 'plan', 'trip'], a: 'To add a flight to your trips: tap Add flight at the top of Home and enter the flight number, tap + on a result in Routes, or tap Add to trips on a flight you looked up in Flights. A second flight for the same day and route becomes a backup.', tab: 'plan' },
   { k: ['delete', 'remove', 'clear', 'deleting', 'removing'], a: 'On Home, press and hold a flight and tap Remove, or open the trip\u2019s ••• and tap Delete trip. To remove several at once, tap Edit next to Trips, pick them (or Select all) and tap Delete. Flights also leave Home by themselves 2 hours after they land.' },
   { k: ['ask', 'request', 'loads', 'someone'], a: 'To ask for loads: open the Requests tab and use "Ask for loads" at the top. Find the flight by route or number, pick it, then ask. Anyone signed in can answer with what they see on their employee travel site.', tab: 'requests' },
   { k: ['share', 'answer', 'post', 'loads', 'give'], a: 'To share loads: tap "Share loads you saw" on a request in the Requests tab, or on a flight\'s loads. Shared loads are deleted the day after the flight.', tab: 'requests' },
   { k: ['shared', 'board', 'best', 'chance', 'green', 'yellow', 'red'], a: 'Routes → Shared loads lists every flight people have shared loads for. Green means 5+ more open seats than people on standby, yellow 0–4, red more people than seats.', tab: 'routes' },
-  { k: ['route', 'routes', 'search', 'connection', 'connections', 'stop', 'stops'], a: 'Use the Routes tab: pick From, To and a date, choose Nonstop or 1–3+ stops, then Search flights. More options has round trip, nearby airports, Leaving after and Arriving by. Tap a result for full details or + to add it to Home.', tab: 'routes' },
+  { k: ['route', 'routes', 'search', 'connection', 'connections', 'stop', 'stops'], a: 'Use the Routes tab: pick From, To and a date, choose Nonstop or 1–3+ stops, then Search flights. More options has round trip, nearby airports, Leaving after and Arriving by. Tap a result for full details or + to add it to your trips.', tab: 'routes' },
   { k: ['status', 'gate', 'delay', 'delayed', 'track', 'flight', 'number'], a: 'Open the Flights tab, type the flight number (like DL1034; the number alone uses your usual airline), pick the day and tap the arrow for live times, gates, the plane and a map. You can also ask me, e.g. "status of DL1034".', tab: 'flight' },
   { k: ['departures', 'arrivals', 'board', 'airport'], a: 'Flights → Departures or Arrivals shows an airport\'s board for a day. Filter by airline and time.', tab: 'flight' },
   { k: ['my flights', 'logbook', 'flew', 'flown', 'history', 'tail', 'aircraft'], a: 'Flights → My flights is your logbook. Import your travel history from your employee travel site, tap "I flew this" on Home or on a looked-up flight, or "+ Add a flight you took". Views: Places, Flights, Aircraft (with tail numbers) and Year.', tab: 'flight' },
@@ -10201,7 +10672,7 @@ const HELP = [
   { k: ['alerts', 'notifications', 'notify', 'push'], a: 'Phone alerts are on automatically for every flight on Home (delays, gate changes, cancellations). Far from departure they’re checked every 30 minutes, then every 10 in the last 3 hours. For another flight, look it up in Flights and tap Alert me. For requests, choose Notify me in the Requests tab. On iPhone, add Waypoint to your Home Screen first.' },
   { k: ['family', 'share', 'link'], a: 'On Home, open a trip\u2019s ••• and tap Share with family to copy a link that shows your flights and live times without signing in.' },
   { k: ['estimate', 'odds', 'standby', 'light', 'moderate', 'heavy'], a: 'Standby estimates (Light, Moderate, Heavy) are guesses from the day, time, season and plane size, not real loads. Real loads are only on your employee travel site, or shared by others in Requests.' },
-  { k: ['travel', 'site', 'employee', 'check', 'loads'], a: 'Tap Check loads on a trip or a flight: Waypoint copies the flight number and opens your employee travel site, where you search the route and date. Change which site opens in All settings → Employee travel site.' },
+  { k: ['travel', 'site', 'employee', 'check', 'loads'], a: 'Tap Check loads on a trip or a flight: Waypoint copies the flight number and opens your employee travel site, where you search the route and date. When you come back it asks what you saw (open seats, people ahead of you) and shows whether you\u2019d get on. Only you can see your numbers. Change which site opens in All settings → Employee travel site.' },
   { k: ['plan', 'trip', 'itinerary', 'vacation', 'ideas', 'saved'], a: 'Ask me to plan a trip, like "plan a trip somewhere sunny and not too busy with good food under $1500". I ask a few quick questions, suggest three places with a day-by-day plan, and you can save the one you like. Saved trips are in Map → Saved trips.', tab: 'map' },
   { k: ['price', 'fare', 'fares', 'cost'], a: 'Prices on Routes are recent fares from Aviasales and say "from" because yours could be higher. They\'re a guide only.' },
 ];
@@ -10352,7 +10823,7 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
       const lastOne = all[all.length - 1];
       return say({
         from: 'bot',
-        text: `I couldn't find ${kind} from ${route.from} to ${route.to}${whenTxt} on ${fmtDay(date)}.` +
+        text: `I couldn't find ${kind} from ${route.from} to ${route.to}${whenTxt} ${onDay(date)}.` +
           (lastOne ? ` The last one that day leaves at ${fmt12(first(lastOne).depTime)} (${lastOne.legs.map(l => l.flight).join(' + ')}).` : '') +
           (stops ? '' : ' Try "with 1 stop", or another day.'),
       });
@@ -10362,7 +10833,7 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
     ctx.current.list = segsList;
     say({
       from: 'bot',
-      text: `${last ? 'Last' : 'Next'} ${kind} from ${route.from} to ${route.to}${whenTxt} on ${fmtDay(date)}:`,
+      text: `${last ? 'Last' : 'Next'} ${kind} from ${route.from} to ${route.to}${whenTxt} ${onDay(date)}:`,
       trips: segsList,
       foot: 'Times are local. Ask "any loads for that flight?" about the first one, or tap a flight.',
     });
@@ -10372,7 +10843,7 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
     if (!canSearch) return say({ from: 'bot', text: "Flight lookups aren't set up yet. The admin needs to add the flight data key." });
     const d = await apiCached('/api/flight', { flight: seg.flight, date: seg.date }, settings, 5 * 60e3);
     const e = d.legs?.find(x => !seg.dep || x.dep === seg.dep) || d.legs?.[0];
-    if (!e) return say({ from: 'bot', text: d.message || `I couldn't find ${seg.flight} on ${fmtDay(seg.date)}.` });
+    if (!e) return say({ from: 'bot', text: d.message || `I couldn't find ${seg.flight} ${onDay(seg.date)}.` });
     const s = { ...segsFromFlight(d).find(x => x.dep === e.dep), date: seg.date };
     remember(s);
     const st = statusOfLeg(e);
@@ -10386,13 +10857,13 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
       arr ? `${t.actArr ? 'Arrived' : 'Arrives'} ${e.arr} at ${fmt12(arr)}${g.arrGate ? `, gate ${g.arrGate}` : ''}.` : '',
       e.aircraft?.name || e.aircraft?.type ? `Plane: ${e.aircraft.name || e.aircraft.type}${e.aircraft.reg ? ` (${e.aircraft.reg})` : ''}.` : '',
     ].filter(Boolean);
-    say({ from: 'bot', text: `${seg.flight} ${e.dep} → ${e.arr}, ${fmtDay(seg.date)}: ${bits.join(' ')}`, trips: [[s]] });
+    say({ from: 'bot', text: `${seg.flight} ${e.dep} → ${e.arr}, ${dayLabel(seg.date)}: ${bits.join(' ')}`, trips: [[s]] });
   }
 
   async function loadsAnswer(seg) {
     const feed = (await refreshLoads(true)) || [];
     const r = loadsFor(feed, seg) || (!seg.date ? feed.find(x => x.flight === seg.flight) : null);
-    const day = seg.date ? ` on ${fmtDay(seg.date)}` : '';
+    const day = seg.date ? ` ${onDay(seg.date)}` : '';
     if (!r || !r.answers.length) {
       return say({
         from: 'bot',
@@ -10406,12 +10877,10 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
     const ch = loadChance(a);
     const parts = [a.first != null && `First ${a.first}`, a.comfort != null && `Comfort+ ${a.comfort}`, a.main != null && `Main ${a.main}`,
       a.standby != null && `${a.standby} on standby`].filter(Boolean).join(' · ');
-    const ago = Math.max(1, Math.round((Date.now() - a.at) / 60000));
-    const agoTxt = ago < 60 ? `${ago} min ago` : `${Math.round(ago / 60)} h ago`;
     say({
       from: 'bot',
-      text: `Latest shared loads for ${r.flight} ${r.dep} → ${r.arr}, ${fmtDay(r.date)}: ${parts || 'a note only'}${a.note ? ` ("${a.note}")` : ''}. ` +
-        `${ch ? `${ch.label}: ${ch.detail}. ` : ''}Shared by ${a.byName}, ${agoTxt}.` +
+      text: `Latest shared loads for ${r.flight} ${r.dep} → ${r.arr}, ${dayLabel(r.date)}: ${parts || 'a note only'}${a.note ? ` ("${a.note}")` : ''}. ` +
+        `${ch ? `${ch.label}: ${ch.detail}. ` : ''}Shared by ${a.byName}, ${ago(a.at)}.` +
         (r.answers.length > 1 ? ` ${r.answers.length} answers in total; see the Requests tab.` : ''),
       tone: ch?.level,
     });
@@ -10530,7 +10999,7 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
             <span className="meta-line">{segs.map(x => x.flight).join(' + ')} · {s.dep} → {l.arr}{segs.length > 1 ? ` · ${segs.length - 1} stop` : ''}</span>
           </span>
         </button>
-        <button type="button" className={added ? 'plus-btn added' : 'plus-btn'} disabled={added} aria-label="Add to Home"
+        <button type="button" className={added ? 'plus-btn added' : 'plus-btn'} disabled={added} aria-label={added ? 'In your trips' : 'Add to trips'}
           onClick={() => onAddPlan({ segments: segs })}>{added ? '✓' : '+'}</button>
       </div>
     );
@@ -10600,7 +11069,7 @@ const timeAgo = at => {
   if (m < 1) return 'just now';
   if (m < 60) return `${m} min ago`;
   const h = Math.round(m / 60);
-  if (h < 24) return `${h} h ago`;
+  if (h < 24) return `${h}h ago`;
   const d = Math.round(h / 24);
   return d === 1 ? 'yesterday' : `${d} days ago`;
 };
@@ -10887,15 +11356,17 @@ function clearAppBadge() {
   try { Promise.resolve(navigator.clearAppBadge()).catch(() => {}); } catch {}
 }
 const spokenStatus = label => String(label || '').replace(/(\d+)h\b/g, (_, n) => `${n} hour${n === '1' ? '' : 's'}`)
-  .replace(/(\d+)m\b/g, (_, n) => `${n} minute${n === '1' ? '' : 's'}`).replace(/ · /g, ', ');
+  .replace(/(\d+) ?m(?:in)?\b/g, (_, n) => `${n} minute${n === '1' ? '' : 's'}`).replace(/ · /g, ', ');
 function spokenFlight(s) {
   const code = s.airline || String(s.flight || '').slice(0, 2);
   const num = String(s.flight || '').startsWith(code) ? s.flight.slice(code.length) : s.flight;
   return AIRLINE_NAMES[code] ? `${airlineName(code)} ${num}` : s.flight;
 }
 
-function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) {
+function HomeHero({ plans, status, marks, onOpen, onAdd, onRoutes, onTips, tipsOpen }) {
   useLiveClock();
+  const seen = useSeen();
+  const feed = useLoadsFeed();
   const now = Date.now();
   const next = nextFlightOf(plans, status, now);
   const ap = useAirports(next ? [next.s.dep, next.s.arr] : []);
@@ -10918,9 +11389,13 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
       ['Flight', next.s.flight],
       [flying ? 'Arrives' : 'Gate', flying ? ((live && (live.arrGate || live.baggage)) ? (live.arrGate ? `Gate ${live.arrGate}` : `Belt ${live.baggage}`) : '—') : ((live && live.gate) || '—'),
         flying ? gateWas(live && live.arrGate, next.s.flight, next.s.date, next.s.arr, 'arr') : gateWas(live && live.gate, next.s.flight, next.s.date, next.s.dep)],
-      flying ? ['Lands', lands || '—'] : ['Boards', boards ? `~${boards}` : '—'],
+      flying ? ['Lands', lands || '—'] : ['Boards', boards || '—'],
       [flying ? 'Lands in' : (next.dep - now > 0 ? 'Departs' : 'Leaving'), next.cancelled ? '—' : untilText(flying ? next.arr - now : next.dep - now).replace(/^in /, '')],
     ];
+    // Will I get on? The seats someone saw, or Waypoint's guess; once you got on, your seat in green.
+    const seats = seatsFor(next.s, seen, feed);
+    const gotOn = Boolean(marks && marks[segKey(next.s)] && marks[segKey(next.s)].outcome === 'on');
+    const line = gotOn || (!flying && !next.cancelled);
     const at = flying ? next.s.arr : next.s.dep;
     const offset = flying ? arrOffsetOf(next.s) : utcOffsetAt(next.s.date, next.s.time, next.s.depAbs);
     const clock = !next.cancelled && (ap[at]?.tz || offset != null) ? <BoardClock code={at} zone={ap[at]?.tz} offset={offset} /> : null;
@@ -10930,11 +11405,12 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
       : flying ? [`In the air: ${spokenFlight(next.s)}, ${from} to ${to}`, lands && `lands ${lands}${plus > 0 ? ' the next day' : ''}`,
         // "25 minutes late", never "In the air" a second time.
         spokenStatus(String(st.label || '').replace(/^In the air(?: · )?/, ''))].filter(Boolean).join(', ')
-        : [`Next departure ${next.s.date === todayISO() ? 'today' : fmtDay(next.s.date)}: ${spokenFlight(next.s)}, ${from} to ${to}`,
-          next.time && `leaves ${tm(next.time)}`, boards && `boards about ${boards}`, live && live.gate && `gate ${live.gate}`, spokenStatus(st.label)].filter(Boolean).join(', ');
+        : [`Next departure ${onDay(next.s.date)}: ${spokenFlight(next.s)}, ${from} to ${to}`,
+          next.time && `leaves ${tm(next.time)}`, boards && `boards about ${boards}`, live && live.gate && `gate ${live.gate}`, spokenStatus(st.label),
+          seatSpoken(seats, estLevel(next.s), gotOn)].filter(Boolean).join(', ');
     board = (
       <button type="button" className="nd-card" onClick={() => onOpen(next.s)} aria-label={`${spoken}. Opens the flight.`}>
-        <BoardTop label={next.cancelled ? 'Cancelled' : flying ? 'In the air' : next.s.date === todayISO() ? 'Next departure' : `Next departure · ${fmtDay(next.s.date)}`}
+        <BoardTop label={next.cancelled ? 'Cancelled' : flying ? 'In the air' : next.s.date === todayISO() ? 'Next departure' : `Next departure · ${dayLabel(next.s.date)}`}
           clock={clock} status={<span className={`nd-status t-${st.tone}`}>{st.label}</span>} />
         <span className="nd-route">
           <span className="nd-end"><b>{next.s.dep}</b><small><DotLine parts={[next.time && tm(next.time), city(next.s.dep)]} /></small></span>
@@ -10942,6 +11418,7 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
           <span className="nd-end right"><b>{next.s.arr}</b>
             <small><DotLine right parts={[lands && <>{night && <MoonGlyph />}{lands}{plus > 0 && <sup>+{plus}</sup>}</>, city(next.s.arr)]} /></small></span>
         </span>
+        {line && <SeatLine seg={next.s} seats={seats} on={gotOn} depAbs={next.dep} board />}
         <span className="nd-cells">
           {cells.map(([k, v, was]) => <span key={k}><i>{k}</i><b>{v}</b>{was ? <GateWas was={was} /> : null}</span>)}
         </span>
@@ -10952,7 +11429,7 @@ function HomeHero({ plans, status, onOpen, onAdd, onRoutes, onTips, tipsOpen }) 
     const up = plans.map(p => p.options[0]?.segments[0]).filter(x => x && x.date >= todayISO()).sort((a, b) => a.date.localeCompare(b.date))[0];
     if (up) board = (
       <button type="button" className="nd-card" onClick={() => onOpen(up)}>
-        <span className="nd-top"><span className="nd-label">Next trip</span><span className="nd-status t-muted">{up.date === todayISO() ? 'Today' : fmtDay(up.date)}</span></span>
+        <span className="nd-top"><span className="nd-label">Next trip</span><span className="nd-status t-muted">{dayLabel(up.date)}</span></span>
         <span className="nd-route">
           <span className="nd-end"><b>{up.dep}</b><small>{up.time ? tm(up.time) : ''}</small></span>
           <span className="nd-line" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor">{ICON.flights}</svg></span>
@@ -11010,7 +11487,7 @@ function shortUntil(ms) {
   const m = Math.max(0, Math.round(ms / 60000));
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
-  return h < 10 && m % 60 ? `${h}h${String(m % 60).padStart(2, '0')}` : `${h}h`;
+  return h < 10 && m % 60 ? `${h}h\n${m % 60}m` : `${h}h`; // two short lines: the ring is too small for "2h 1m" in one
 }
 // "HH:MM" (airport time) moved by some minutes, for display.
 function hhmmPlus(v, mins) {
@@ -11122,7 +11599,7 @@ function Dock({ tabs, tab, onTab, plans, status, onOpenNext, badge }) {
       return lands ? [join([`Lands ${lands}`, after]), `Lands ${lands}`] : [after ? `In the air · ${after}` : 'In the air', 'In the air'];
     })()
     : now < boardAbs
-      ? (boards ? [join([`Boards ~${boards}`, gate]), join([`~${boards}`, gate]), `Boards ~${boards}`] : [gate || `Leaves ${untilText(next.dep - now)}`])
+      ? (boards ? [join([`Boards ${boards}`, gate]), join([boards, gate]), `Boards ${boards}`] : [gate || `Leaves ${untilText(next.dep - now)}`])
       : [join(['Boarding now', gate]), join(['Boarding', gate]), 'Boarding now'];
   const line2 = line2s[0];
   const line2Fit = useFitText(liveTextRef, line2s);
@@ -11196,6 +11673,42 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     const t = setInterval(again, 3 * 60e3);
     return () => { syncState.user = null; document.removeEventListener('visibilitychange', again); window.removeEventListener('online', again); clearInterval(t); };
   }, [account.id]);
+  // The seats you saw follow the account too (sent when they change, read when Waypoint opens or comes back).
+  useEffect(() => {
+    seenStore.on = true;
+    syncSeen(true);
+    const again = () => { if (document.visibilityState === 'visible') { syncSeen(); if (loadsFeed.data || loadsFeed.failed) refreshLoads(); } };
+    document.addEventListener('visibilitychange', again);
+    window.addEventListener('online', again);
+    const t = setInterval(again, 5 * 60e3);
+    return () => { seenStore.on = false; document.removeEventListener('visibilitychange', again); window.removeEventListener('online', again); clearInterval(t); };
+  }, [account.id]);
+  // "What did you see?": asked once when you come back from Check loads, never by itself later. The phone may have
+  // closed the page meanwhile, so what to ask about is kept in its storage (wp.seenAsk, three hours at most).
+  const [seenFor, setSeenFor] = useState(null);
+  useEffect(() => {
+    let t = null;
+    const ask = () => {
+      if (document.visibilityState !== 'visible') return;
+      let p = null;
+      try { p = JSON.parse(lsGet('wp.seenAsk') || 'null'); } catch {}
+      if (!p || Date.now() - p.at < 2500) return; // the travel site is only just opening
+      lsSet('wp.seenAsk', null);
+      if (Date.now() - p.at > 3 * 3600e3 || (p.depAbs && p.depAbs < Date.now() - 30 * 60e3)) return;
+      clearTimeout(t);
+      t = setTimeout(() => setSeenFor(p), 350);
+    };
+    ask();
+    document.addEventListener('visibilitychange', ask);
+    window.addEventListener('focus', ask);
+    window.addEventListener('pageshow', ask);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('visibilitychange', ask);
+      window.removeEventListener('focus', ask);
+      window.removeEventListener('pageshow', ask);
+    };
+  }, []);
   // Flight-data limit notices: say why results are only saved ones (at most once a minute per message).
   const lastQuota = React.useRef({ msg: '', t: 0 });
   useEffect(() => {
@@ -11288,8 +11801,8 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     else if (qs.get('flight') && qs.get('date')) {
       setFlightRequest({ flight: qs.get('flight'), date: qs.get('date'), n: Date.now() });
       setTab('flight'); setFlightMode('flight');
-      // "Last call to check loads": a browser can't open the travel site by itself, so point at the button.
-      if (qs.get('loads') === '1') setToast(`Last call for ${qs.get('flight')}: tap Check loads to open your employee travel site.`);
+      // A reminder to check loads: a browser can't open the travel site by itself, so point at the button.
+      if (qs.get('loads') === '1') setToast(`Tap Check loads to open your employee travel site for ${qs.get('flight')}.`);
     }
     window.scrollTo(0, 0);
   };
@@ -11380,7 +11893,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     if (qs.get('flight') && qs.get('date')) {
       setFlightRequest({ flight: qs.get('flight'), date: qs.get('date'), n: Date.now() });
       setTab('flight'); setFlightMode('flight');
-      if (qs.get('loads') === '1') setToast(`Last call for ${qs.get('flight')}: tap Check loads to open your employee travel site.`);
+      if (qs.get('loads') === '1') setToast(`Tap Check loads to open your employee travel site for ${qs.get('flight')}.`);
       history.replaceState(null, '', '/');
     }
     if (qs.get('trip')) { openSharedTrip(qs.get('trip')); history.replaceState(null, '', '/'); }
@@ -11397,14 +11910,14 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     try {
       const d = await api(`/api/companions/trip/${encodeURIComponent(id)}`);
       if (d.from.id === account.id) return;
-      if (!await askConfirm(`${d.from.name} shared "${d.plan.title}" with you. Add it to your Home? You'll be able to tell each other when you get on.`, { ok: 'Add to Home' })) return;
+      if (!await askConfirm(`${d.from.name} shared "${d.plan.title}" with you. Add it to your trips? You'll be able to tell each other when you get on.`, { ok: 'Add to trips' })) return;
       const who = { id: d.from.id, name: d.from.name };
       setPlans(ps => {
         const have = ps.find(p => p.key === d.plan.key);
         if (have) return ps.map(p => (p.key === d.plan.key ? { ...p, companions: [...(p.companions || []).filter(c => c.id !== who.id), who] } : p));
         return [...ps, { ...d.plan, companions: [who] }].sort((a, b) => a.key.slice(-10).localeCompare(b.key.slice(-10)));
       });
-      setToast(`Added "${d.plan.title}" to Home.`);
+      setToast(`Added "${d.plan.title}" to your trips.`);
     } catch (e) { setToast(e.message); }
   }
 
@@ -11703,7 +12216,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       return [...ps, { key, title: tripTitle(trip), options: [{ segments: segs }] }]
         .sort((a, b) => a.key.slice(-10).localeCompare(b.key.slice(-10)));
     });
-    setToast(`Added to Home: ${tripTitle(trip)}.`);
+    setToast(`Added to your trips: ${tripTitle(trip)}.`);
   };
 
   const openTravelNet = seg => {
@@ -11711,6 +12224,9 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     try { navigator.clipboard?.writeText(seg.flight); } catch {}
     window.open(settings.loadsUrl || TRAVELNET_DEFAULT, '_blank', 'noopener');
     setLastLoads({ flight: seg.flight, date: seg.date, at: Date.now() });
+    if (SEEN_FLIGHT.test(seatKey(seg)) && !(seg.depAbs && seg.depAbs < Date.now())) {
+      lsSet('wp.seenAsk', JSON.stringify({ flight: seg.flight, date: seg.date, dep: seg.dep, arr: seg.arr, time: seg.time, airline: seg.airline, aircraft: seg.aircraft, est: seg.est, depAbs: seg.depAbs, at: Date.now() }));
+    }
     setToast(`Copied ${seg.flight}. Search ${seg.dep} to ${seg.arr}, ${fmtDay(seg.date)} on your travel site.`);
   };
   useEffect(() => { window.applyTheme?.(stored.theme || 'system'); }, [stored.theme]);
@@ -11743,7 +12259,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       // Home airport and usual airline follow the account (set here, on another device or in the app).
       if (typeof p.homeAirport === 'string') patch.homeAirport = p.homeAirport;
       if (typeof p.homeAirline === 'string') patch.homeAirline = p.homeAirline;
-      // "Last call to check loads" is on unless turned off (here or in the iPhone app).
+      // The reminders to check loads are on unless turned off (here or in the iPhone app).
       if (typeof p.lastCall === 'boolean') patch.lastCall = p.lastCall;
       // So is the number on the app icon.
       if (typeof p.badge === 'boolean') patch.badge = p.badge;
@@ -11801,6 +12317,8 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     openRequests: () => { setTab('requests'); setRequestsKey(Date.now()); window.scrollTo(0, 0); },
     openFlight,
     addToPlan: trip => addToPlan(trip),
+    checkLoads: seg => openTravelNet(seg),
+    enterSeen: seg => setSeenFor(seg),
   };
 
   return (
@@ -11826,7 +12344,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
           </button>
         </div>
         {tab === 'plan' ? (
-          <HomeHero plans={plans} status={homeStatus} tipsOpen={homeInfo}
+          <HomeHero plans={plans} status={homeStatus} marks={marks} tipsOpen={homeInfo}
             onOpen={seg => transition(() => { setFlightRequest({ flight: seg.flight, date: seg.date, n: Date.now() }); setFlightMode('flight'); setTab('flight'); window.scrollTo(0, 0); }, lastTap, 'main.stage')}
             onAdd={() => setQuickAdd(true)} onRoutes={() => { setTab('routes'); window.scrollTo(0, 0); }}
             onTips={() => setHomeInfo(v => !v)} />
@@ -11919,14 +12437,14 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
               <button type="button" key={v} role="tab" aria-selected={flightMode === v} onClick={() => setFlightMode(v)}>{l}</button>
             ))}
           </div>
-          <div className="pane" hidden={flightMode !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} onAddPlan={addToPlan} inPlan={inPlan}
+          <div className="pane" hidden={flightMode !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} onTravelSite={openTravelNet} onAddPlan={addToPlan} inPlan={inPlan}
             onFlew={logFlights} isFlown={isFlown} hasAlerts={hasAlerts} onFlightAlerts={toggleFlightAlerts} /></div>
           <div className="pane" hidden={flightMode !== 'log'}><FlightLog settings={settings} flown={flown} setFlown={setFlown} onToast={setToast} /></div>
           <div className="pane" hidden={flightMode !== 'dep'}><DeparturesTab dir="dep" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
           <div className="pane" hidden={flightMode !== 'arr'}><DeparturesTab dir="arr" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
         </div>
         <div className="pane" hidden={tab !== 'plan'}>
-          <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onLoads={openTrip} onTravelSite={openTravelNet} onShare={shareNow}
+          <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onMark={setMark} onToast={setToast} onLoads={openTrip} onTravelSite={openTravelNet} onShare={shareNow}
             onCost={p => { setCostRequest({ legs: p.options[0].segments.map(x => ({ from: x.dep, to: x.arr, airline: x.airline || x.flight.slice(0, 2) })), n: Date.now() }); setTab('routes'); window.scrollTo(0, 0); }}
             active={tab === 'plan'} onFlew={logFlights} isFlown={isFlown} onStatus={setHomeStatus}
             onEnableAlerts={settings.autoAlerts === false ? null : async () => {
@@ -11958,7 +12476,6 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
           <HelpTab active={tab === 'help'} request={helpRequest} onGo={goUrl}
             onBack={() => { setTab(backTab.current || 'plan'); window.scrollTo(0, 0); }} /></div>
       </main>
-      </MarksContext.Provider>
       {sheet && (
         <TripSheet trip={sheet} settings={settings} marks={marks} setMark={setMark} plans={plans}
           onAddPlan={addToPlan} onOpenTravelNet={openTravelNet} onStaffTraveler={openStaffTraveler} onAskLoads={askLoads}
@@ -11966,8 +12483,10 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       )}
       {flightSheet && (
         <FlightSheet seg={flightSheet} settings={settings} onClose={closeFlight}
-          onOpenTravelNet={openTravelNet} onAskLoads={askLoads} onAddPlan={addToPlan} />
+          onOpenTravelNet={openTravelNet} onAskLoads={askLoads} onAddPlan={addToPlan} inPlan={inPlan} />
       )}
+      </MarksContext.Provider>
+      {seenFor && <SeenSheet key={seatKey(seenFor)} seg={seenFor} onClose={() => setSeenFor(null)} toast={setToast} />}
       {toast && <div className="toast" role="status">{toast}</div>}
       <HomeScreenGuide open={a2hs} onClose={closeA2hs} />
       </LoadsCtx.Provider>
@@ -12040,7 +12559,7 @@ const LAND_STEPS = [
   { pill: ['Standby', 'amber'], line: 'Leaves in 2h 10m · Plan A of 3', note: ['Plan ready', 'DL2235 first, two backups behind it'], cap: 'Plan your first choice and your backups' },
   { pill: ['Good chance', 'green'], line: 'Main: 14 open · 6 on the list', note: ['Maya shared loads', 'DL2235: 14 open seats, 6 standby'], cap: 'Colleagues share what they see' },
   { pill: ['On time', 'green'], line: 'Leaves in 42m · gate B12', note: ['Gate changed', 'DL2235 now leaves from B12'], cap: 'Your phone hears about changes first' },
-  { pill: ['In the air', 'blue'], line: 'Lands 10:02 AM · 10m early', note: ['Wheels up', 'On the way to Los Angeles'], cap: 'Follow it live, gate to gate' },
+  { pill: ['In the air', 'blue'], line: 'Lands 10:02 AM · 10 min early', note: ['Wheels up', 'On the way to Los Angeles'], cap: 'Follow it live, gate to gate' },
   { pill: ['Landed', 'green'], line: 'Landed · bags at belt 7', note: ['Landed in Los Angeles', 'Bags at belt 7'], cap: 'Landed. On to the next one' },
 ];
 function useReveal() {
@@ -12414,6 +12933,7 @@ function Root() {
     await fetch('/api/auth/signout', { method: 'POST' }).catch(() => {});
     try { localStorage.removeItem('wp.me'); } catch {}
     forgetGates();
+    forgetSeen();
     resetRouteSearch();
     clearAppBadge();
     setMe(m => ({ ...m, user: null, admin: false }));
