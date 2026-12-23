@@ -114,10 +114,10 @@ struct FlightStatus: Equatable {
         }
         if s == "active" || s == "en-route" || s == "started" {
             if let d = depAbs, now - d < 15 * 60e3 { return .init(label: "Departed", tone: .info) }
-            if ad >= 15 { return .init(label: "In the air · \(ad)m late", tone: .warn) }
+            if ad >= 15 { return .init(label: "In the air · \(Clock.span(ad)) late", tone: .warn) }
             return .init(label: "In the air", tone: .info)
         }
-        if dd >= 15, depAbs.map({ now < $0 + 60 * 60e3 }) ?? true { return .init(label: "Delayed \(dd)m", tone: .warn) }
+        if dd >= 15, depAbs.map({ now < $0 + 60 * 60e3 }) ?? true { return .init(label: "Delayed \(Clock.span(dd))", tone: .warn) }
         if let d = depAbs, now < d {
             if live && d - now < 3 * 3600e3 { return .init(label: "On time", tone: .ok) }
             return .init(label: "Scheduled", tone: .muted)
@@ -148,12 +148,17 @@ func minutes(_ hhmm: String) -> Int? {
     return h * 60 + m
 }
 
-func fmtDuration(_ mins: Double) -> String {
-    let m = Int(mins.rounded())
-    return m >= 60 ? "\(m / 60)h \(m % 60)m" : "\(m)m"
+/// "25 min", "1h", "1h 5m": the same as everywhere else (Clock.span).
+func fmtDuration(_ mins: Double) -> String { Clock.span(mins) }
+
+/// How long until a moment, for a cell on the board: "2h 5m", "3 days", "now".
+func untilShort(_ ms: Double, now: Date = Date()) -> String {
+    let mins = (ms - now.timeIntervalSince1970 * 1000) / 60000
+    if mins < 1 { return "now" }
+    return mins >= 2880 ? "\(Int((mins / 1440).rounded())) days" : Clock.span(mins)
 }
 
-/// "Departs in 2h 5m" / "Arrives in 40m".
+/// "Departs in 2h 5m" / "Arrives in 40 min".
 func untilText(_ ms: Double?, prefix: String) -> String? {
     guard let ms else { return nil }
     let mins = (ms - Date().timeIntervalSince1970 * 1000) / 60000
@@ -304,18 +309,28 @@ struct LoadRequest: Decodable, Hashable {
 
 private struct RequestsReply: Decodable { let requests: [Lossy<LoadRequest>]? }
 
-/// The shared feed, fetched at most once a minute.
+/// The shared feed, fetched at most once a minute. Each new list also goes to Seen, whose seat lines follow it.
 actor LoadsFeed {
     static let shared = LoadsFeed()
     private var cache: (at: Date, list: [LoadRequest])?
+    /// The last try didn't get through: screens say "Couldn't check" then, not "nobody has shared loads".
+    private(set) var failed = false
 
     func list(fresh: Bool = false) async -> [LoadRequest] {
         if !fresh, let cache, Date().timeIntervalSince(cache.at) < 60 { return cache.list }
-        guard let r: RequestsReply = try? await API.shared.get("api/requests") else { return cache?.list ?? [] }
+        guard let r: RequestsReply = try? await API.shared.get("api/requests") else {
+            failed = true
+            return cache?.list ?? []
+        }
+        failed = false
         let list = r.requests?.compactMap(\.value) ?? []
         cache = (Date(), list)
+        await Seen.shared.take(list)
         return list
     }
+
+    /// Signed out: the next person's list is read afresh (it says which answers are theirs).
+    func forget() { cache = nil; failed = false }
 
     func request(flight: String, date: String, dep: String?) async -> LoadRequest? {
         await list().first { $0.flight == flight && $0.date == date && (dep == nil || $0.dep == dep) }

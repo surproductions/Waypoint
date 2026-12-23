@@ -65,11 +65,29 @@ final class LiveActivities: ObservableObject {
         for a in Activity<FlightAttributes>.activities where a.attributes.flight == ref.flight && a.attributes.date == ref.date {
             var state = leg.activityState
             state.loads = await LiveActivities.loadsLine(ref)
+            // Before take-off, the seat line: what you saw, else what someone shared (the feed was just read).
+            if state.waiting {
+                let f = leg.seat(ref)
+                state.seats = Seen.shared.numbers(f)
+                state.got = Marks.get(f) == "on" ? true : nil
+            }
             if state.phase == "landed" || state.phase == "cancelled" {
                 await a.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(2 * 3600)))
             } else {
                 await a.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(45 * 60)))
             }
+        }
+    }
+
+    /// New numbers, or Got on / Didn't get on: the Lock Screen shows it straight away, without a flight lookup.
+    func showSeats(_ f: SeatFlight) async {
+        for a in Activity<FlightAttributes>.activities
+        where a.attributes.flight == f.flight && a.attributes.date == f.date && a.attributes.dep == f.dep {
+            var state = a.content.state
+            guard state.waiting else { continue }
+            state.seats = Seen.shared.numbers(f)
+            state.got = Marks.get(f) == "on" ? true : nil
+            await a.update(ActivityContent(state: state, staleDate: a.content.staleDate))
         }
     }
 

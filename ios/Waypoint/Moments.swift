@@ -186,6 +186,7 @@ private struct NextUpSheet: View {
         .presentationDetents([.height(contentHeight > 0 ? contentHeight + bottomInset : (n == nil ? 260 : 400))])
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.card)
+        .seenHost(1)
         .task(id: n?.seg) {
             guard let s = n?.seg, s.inLiveWindow else { return }
             leg = try? await FlightCache.shared.leg(s.ref)
@@ -194,25 +195,24 @@ private struct NextUpSheet: View {
 
     @ViewBuilder private func content(_ n: (index: Int, seg: Segment)?) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Didn't get on \(missed.seg.flight)").font(.subheadline).foregroundStyle(.secondary)
+            Text("Didn't get on \(missed.seg.flight)").font(.subheadline).foregroundStyle(Theme.ink2)
             if let n {
                 Text("Next up: Plan \(String(UnicodeScalar(UInt8(65 + min(n.index, 25)))))").font(.title2.weight(.bold))
                 board(n.seg)
                 HStack(spacing: 10) {
-                    Button { TravelSite.open(n.seg) } label: {
-                        Label("Check loads", systemImage: "arrow.up.right").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.wpProminent)
+                    CheckLoadsButton(flight: n.seg.seat(leg), height: 44) { TravelSite.open(n.seg.seat(leg)) }
                     Button {
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onOpen(n.seg.ref) }
                     } label: {
-                        Text("Details").frame(maxWidth: .infinity)
+                        Text("Details").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity).frame(height: 44)
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
                     }
-                    .buttonStyle(.wp)
+                    .buttonStyle(PressStyle(scale: 0.97))
                 }
                 Text("Check loads copies \(n.seg.flight) and opens your employee travel site.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
             } else {
                 let from = missed.seg.dep, to = missed.plan.options.first?.segments.last?.arr ?? missed.seg.arr
                 Text("That was your last option").font(.title2.weight(.bold))
@@ -231,28 +231,27 @@ private struct NextUpSheet: View {
         }
     }
 
-    /// The backup on the black board: when it leaves (with the countdown), its gate and the standby estimate.
+    /// The backup on the black board: when it leaves (with the countdown), its gate, and will you get on.
     private func board(_ s: Segment) -> some View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
             let now = ctx.date.timeIntervalSince1970 * 1000
             let depAbs = leg?.depAbs ?? s.depAbs
             let time = leg?.depBest ?? leg?.depScheduled ?? s.time
-            let odds = Odds.estimate(date: s.date, time: s.time, aircraft: leg?.aircraft?.type)
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     Text("\(s.flight) · \(s.dep) → \(s.arr)").font(.headline)
                     Spacer(minLength: 6)
                     if let d = depAbs, d > now {
-                        Text("in \(fmtDuration((d - now) / 60000))").font(.subheadline.weight(.semibold)).monospacedDigit()
+                        Text("in \(untilShort(d, now: ctx.date))").font(.subheadline.weight(.semibold)).monospacedDigit()
                             .foregroundStyle(Theme.boardDim)
                     }
                 }
+                SeatAnswer(flight: s.seat(leg), board: true)
                 Rectangle().fill(Theme.boardLine).frame(height: 1)
-                HStack(alignment: .top, spacing: 0) {
-                    cell("LEAVES", time.map { Clock.show($0) } ?? "—")
-                    cell("GATE", leg?.gates?.depGate ?? "—",
+                HStack(alignment: .top, spacing: 8) {
+                    cell("Leaves", time.map { Clock.show($0) } ?? "—")
+                    cell("Gate", leg?.gates?.depGate ?? "—",
                          was: GateMemory.was(leg?.gates?.depGate, flight: s.flight, date: s.date, airport: s.dep))
-                    cell("STANDBY", odds?.level.rawValue ?? "—")
                 }
             }
             .foregroundStyle(Theme.boardInk)
@@ -263,7 +262,7 @@ private struct NextUpSheet: View {
 
     private func cell(_ k: String, _ v: String, was: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
+            Text(k).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.boardDim).lineLimit(1)
             FlapText(v).font(.system(size: 18, weight: .semibold))
             GateWas(was: was, dim: Theme.boardDim)
         }
@@ -332,7 +331,7 @@ struct WelcomeCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("ARRIVED · \(seg.flight)").font(.system(size: 11.5, weight: .semibold)).tracking(1.4)
+                        Text("Arrived · \(seg.flight)").font(.system(size: 14, weight: .medium))
                             .foregroundStyle(Theme.boardDim)
                         Text(athome ? "Welcome home" : "Welcome to \(city.isEmpty ? seg.arr : city)")
                             .font(.system(size: 24, weight: .semibold)).tracking(-0.3)
@@ -348,12 +347,12 @@ struct WelcomeCard: View {
                 }
                 Rectangle().fill(Theme.boardLine).frame(height: 1).padding(.top, 14)
                 HStack(alignment: .top, spacing: 0) {
-                    cell("LOCAL TIME", localTime(ctx.date) ?? "—")
-                    cell("WEATHER", weather?.tempF.map { "\(Int($0.rounded()))°F" } ?? "—", sub: weather?.condition)
+                    cell("Local time", localTime(ctx.date) ?? "—")
+                    cell("Weather", weather?.tempF.map { "\(Int($0.rounded()))°F" } ?? "—", sub: weather?.condition)
                     if let belt = welcome.leg?.gates?.baggage {
-                        cell("BAGS", "Belt \(belt)")
+                        cell("Bags", "Belt \(belt)")
                     } else {
-                        cell("GATE", welcome.leg?.gates?.arrGate ?? "—")
+                        cell("Gate", welcome.leg?.gates?.arrGate ?? "—")
                     }
                 }
                 .padding(.top, 12)
@@ -375,7 +374,7 @@ struct WelcomeCard: View {
 
     private func cell(_ k: String, _ v: String, sub: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
+            Text(k).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.boardDim).lineLimit(1)
             FlapText(v).font(.system(size: 17, weight: .semibold))
             if let sub, !sub.isEmpty {
                 Text(sub).font(.caption).foregroundStyle(Theme.boardDim).lineLimit(2)

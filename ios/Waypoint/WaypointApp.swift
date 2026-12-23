@@ -137,6 +137,8 @@ final class AppState: ObservableObject {
         forgetOtherOwner(u.id)
         phase = .signedIn(u)
         webReload += 1
+        // The seats this person saw, maybe typed on another device.
+        Task { await Seen.shared.sync(force: true) }
         // After signing out, the intro opens on its last page with Sign in first.
         if !UserDefaults.standard.bool(forKey: "wp.hadAccount") { UserDefaults.standard.set(true, forKey: "wp.hadAccount") }
         // Already allowed: register this phone. Not asked yet: MainView shows NotificationPrompt once.
@@ -172,6 +174,7 @@ final class AppState: ObservableObject {
         if let was = d.string(forKey: key), was != id {
             for k in ["wp.appWatches", "wp.flightAlerts", "wp.marks", "wp.lookedUp", "wp.recentFlights", "wp.recentRoutes",
                       "wp.fbDraft", "wp.supportDraft", "wp.surveyLater"] { d.removeObject(forKey: k) }
+            Seen.shared.forget()
         }
         if d.string(forKey: key) != id { d.set(id, forKey: key) }
     }
@@ -199,6 +202,8 @@ final class AppState: ObservableObject {
         InboxMemory.items = nil
         AskWeb.shared.forget()
         LiveLandings.shared.clear()
+        Seen.shared.forget()
+        Task { await LoadsFeed.shared.forget() }
         NextFlights.clear()
         AppBadge.clear()
         UserDefaults.standard.removeObject(forKey: Welcome.hiddenKey)
@@ -217,8 +222,12 @@ final class AppState: ObservableObject {
         if let f = q["flight"], let d = q["date"] {
             tab = .flights
             openFlight = FlightRef(flight: f, date: d)
-            // "Last call to check loads": the employee travel site too, with the flight number copied.
-            if q["loads"] == "1" { present { _ in TravelSite.open(flight: f) } }
+            // "Look again: loads for DL1234": the employee travel site too, with the flight number copied. The flight as
+            // it is on Home, so Waypoint can ask what you saw when you come back.
+            if q["loads"] == "1" {
+                let s = user.flatMap { HomeCache.segment(flight: f, date: d, for: $0.id) }
+                present { _ in if let s { TravelSite.open(s) } else { TravelSite.open(flight: f) } }
+            }
         } else if let t = q["trip"], !t.isEmpty {
             tab = .home; present { $0.tripInvite = TripInvite(id: t) }
         } else if q["survey"] != nil {
@@ -301,7 +310,10 @@ struct RootView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .wpHomeReady)) { _ in
-            if !homeReady { homeReady = true }
+            guard !homeReady else { return }
+            homeReady = true
+            // iPhone closed Waypoint while you were on the employee travel site: ask once the splash has lifted.
+            Task { try? await Task.sleep(for: .seconds(1)); Seen.shared.cameBack() }
         }
         .task { await app.check() }
         .onChange(of: scenePhase) { _, phase in
@@ -310,6 +322,9 @@ struct RootView: View {
                 WatchLink.shared.push(signedIn: true, name: app.user?.name)
                 UsageQueue.shared.opened()
                 Task { await Beta.shared.load() }
+                // Back from the employee travel site: "What did you see?" (once), and numbers typed elsewhere.
+                if homeReady { Seen.shared.cameBack() }
+                Task { await Seen.shared.refresh() }
             }
             // Feature counts go out before iPhone pauses the app.
             if phase == .background { UsageQueue.shared.flush() }

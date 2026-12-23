@@ -113,7 +113,7 @@ struct FlightsView: View {
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text([r.flight, r.dep.map { "\($0) → \(r.arr ?? "")" }].compactMap { $0 }.joined(separator: " · "))
                                                 .font(.system(size: 16.5, weight: .semibold)).lineLimit(1)
-                                            Text([r.date != Day.today ? Day.pretty(r.date) : nil, r.time.map { Clock.show($0) }, r.gate.map { "Gate \($0)" }].compactMap { $0 }.joined(separator: " · "))
+                                            Text([r.date != Day.today ? Day.label(r.date) : nil, r.time.map { Clock.show($0) }, r.gate.map { "Gate \($0)" }].compactMap { $0 }.joined(separator: " · "))
                                                 .font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1)
                                         }
                                         Spacer(minLength: 6)
@@ -202,11 +202,11 @@ struct FlightDetailView: View {
                     ListingChip(flight: ref.flight, date: ref.date, depAbs: leg.depAbs)
                     if let n = reply?.liveNote { Text(n).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
                     if let note { Text(note).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+                    StandbyPanel(flight: leg.seat(ref))
                     SharedLoadsPanel(ref: ref, leg: leg)
                     info(leg)
                     flightTime(leg)
                     plane(leg)
-                    odds(leg)
                     if let i = leg.inbound { inbound(i, leg) }
                     if let p = leg.position { inFlight(p) }
                     weather(leg)
@@ -222,6 +222,7 @@ struct FlightDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load(fresh: true) }
         .task { Usage.track("flight:open"); await load(fresh: false); await checkTrips() }
+        .task { await Seen.shared.refresh() }
         .onChange(of: legIndex) { _, _ in Task { await loadAirports() } }
     }
 
@@ -264,15 +265,13 @@ struct FlightDetailView: View {
                     // The two main actions, side by side: check loads (filled blue) and keep this flight as a
                     // trip on Home (blue tint, a tick once it's there).
                     HStack(spacing: 10) {
-                        Button { openTravelSite() } label: {
-                            Label("Check loads", systemImage: "arrow.up.right")
-                                .font(.headline).lineLimit(1).minimumScaleFactor(0.85)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 12)
-                                .frame(maxWidth: .infinity).frame(height: 50)
-                                .background(Color.accentColor, in: .rect(cornerRadius: 12))
+                        // Once it has left, standby is over.
+                        if !leg.seat(ref).left {
+                            CheckLoadsButton(flight: leg.seat(ref), height: 50, big: true) {
+                                note = TravelSite.note(leg.seat(ref))
+                                TravelSite.open(leg.seat(ref))
+                            }
                         }
-                        .buttonStyle(PressStyle(scale: 0.97))
                         Button { Task { await addToHome(leg) } } label: {
                             Label(onTrips ? "In your trips" : "Add to trips", systemImage: onTrips ? "checkmark" : "plus")
                                 .font(.headline).lineLimit(1).minimumScaleFactor(0.85)
@@ -342,16 +341,6 @@ struct FlightDetailView: View {
         var c = URLComponents(string: "https://www.google.com/travel/flights")
         c?.queryItems = [URLQueryItem(name: "q", value: "Flights from \(leg.dep) to \(leg.arr) on \(ref.date) one way")]
         return c?.url
-    }
-
-    /// Like the website: copy the flight number, then open the employee travel site to search the route.
-    private func openTravelSite() {
-        Usage.track("loads:check")
-        UIPasteboard.general.string = ref.flight
-        note = "Copied \(ref.flight). Search \(leg?.dep ?? "") to \(leg?.arr ?? ""), \(Day.pretty(ref.date)) on your travel site."
-        if let url = URL(string: (UserDefaults.standard.string(forKey: "wp.loadsUrl")).flatMap { $0.isEmpty ? nil : $0 } ?? "https://travelnet.delta.com/user") {
-            UIApplication.shared.open(url)
-        }
     }
 
     // MARK: sections
@@ -486,25 +475,6 @@ struct FlightDetailView: View {
         return out
     }
 
-    @ViewBuilder private func odds(_ leg: Leg) -> some View {
-        if let o = Odds.estimate(date: leg.times?.schedDep?.date ?? ref.date, time: leg.depScheduled, aircraft: leg.aircraft?.type) {
-            Panel(title: "Standby estimate") {
-                HStack(spacing: 8) {
-                    Text(o.level.rawValue).font(.subheadline.weight(.bold))
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .foregroundStyle(o.color).background(o.color.opacity(0.16), in: .capsule)
-                    Spacer()
-                }
-                ForEach(Array(o.reasons.prefix(4).enumerated()), id: \.offset) { _, r in
-                    Label(r.text, systemImage: r.good ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                        .font(.subheadline).foregroundStyle(r.good ? Theme.ok : Theme.warn)
-                }
-                Text("An estimate from the day, season, time and plane size. It's not real load data; check your airline's employee travel site for that.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-    }
-
     private func inbound(_ i: Inbound, _ leg: Leg) -> some View {
         Panel(title: "Where's my plane") {
             let late = (i.likelyDelay ?? 0) > 0
@@ -514,20 +484,20 @@ struct FlightDetailView: View {
     }
 
     private func lateText(_ leg: Leg) -> String {
-        var s = "Running late"
-        let d = Int(leg.times?.depDelay ?? 0), a = Int(leg.times?.arrDelay ?? 0)
-        if d > 0 { s += ": leaving \(d) min behind schedule" }
-        if a > 0 { s += ", arriving \(a) min late" }
-        return s + "."
+        let d = leg.times?.depDelay ?? 0, a = leg.times?.arrDelay ?? 0
+        var parts: [String] = []
+        if d > 0 { parts.append("leaving \(Clock.span(d)) behind schedule") }
+        if a > 0 { parts.append("arriving \(Clock.span(a)) late") }
+        return "Running late: \(parts.joined(separator: ", "))."
     }
 
     private func inboundText(_ i: Inbound, _ leg: Leg) -> String {
         var s = "\(leg.aircraft?.reg ?? "The plane") is coming in as \(i.flight ?? "another flight") from \(i.from ?? "?"), "
         let expected = i.expectedArr.map { Clock.show($0) } ?? "?"
         s += "expected at \(leg.dep) at \(expected)"
-        if let l = i.lateBy, l > 5 { s += " (\(Int(l)) min late)" }
+        if let l = i.lateBy, l > 5 { s += " (\(Clock.span(l)) late)" }
         s += "."
-        if let d = i.likelyDelay, d > 0 { s += " That likely delays this flight by about \(Int(d)) minutes." }
+        if let d = i.likelyDelay, d > 0 { s += " That likely delays this flight by about \(Clock.span(d))." }
         else { s += " That leaves enough time to turn the plane around." }
         return s
     }
@@ -640,6 +610,48 @@ private struct WeatherSide: View {
     }
 }
 
+/// Will I get on? The seat line on the flight screen (Dec 2026, like the website's Standby panel): what you saw, what
+/// someone shared, or Waypoint's guess in stripes with its reasons, and "Enter what you saw".
+private struct StandbyPanel: View {
+    let flight: SeatFlight
+
+    var body: some View {
+        let seats = Seen.shared.numbers(flight)
+        let got = Marks.get(flight) == "on"
+        Panel(title: "Standby") {
+            if got || !flight.left {
+                SeatAnswer(flight: flight, got: got).padding(.vertical, 2)
+            }
+            if got {} else if flight.left {
+                Text("This flight has left, so standby is over.").font(.subheadline).foregroundStyle(Theme.ink2)
+            } else {
+                TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                    Text(words(seats, ctx.date)).font(.footnote).foregroundStyle(Theme.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button { Seen.shared.question = flight } label: {
+                    Text(seats?.mine == true ? "Change what you saw" : "Enter what you saw").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.wp)
+            }
+        }
+    }
+
+    private func words(_ seats: SeatNumbers?, _ now: Date) -> String {
+        guard let n = seats else {
+            let why = (flight.odds?.reasons ?? []).prefix(4).map(\.text).joined(separator: ", ")
+            let first = why.isEmpty ? "" : why.prefix(1).uppercased() + why.dropFirst() + ". "
+            return first + "A guess from the day, season, time and plane size, not real loads. Those are only on your employee travel site."
+        }
+        let old = SeatNumbers.needsLook(n, depAbs: flight.depAbs, now: now)
+        if n.mine {
+            return "You saw this \(Clock.ago(n.at, now: now)).\(old ? " It may have changed, so check again." : "") Only you can see it."
+        }
+        return "\(n.by == "you" ? "You" : n.by ?? "Someone") shared this \(Clock.ago(n.at, now: now)).\(old ? " It may have changed." : "")"
+    }
+}
+
 /// Shared loads from the Requests feed, with the website's chance colours.
 private struct SharedLoadsPanel: View {
     let ref: FlightRef
@@ -647,12 +659,14 @@ private struct SharedLoadsPanel: View {
     @EnvironmentObject private var app: AppState
     @State private var request: LoadRequest?
     @State private var loaded = false
+    /// The list couldn't be read: "Couldn't check", never "nobody has shared loads".
+    @State private var failed = false
     @State private var sharing = false
 
     var body: some View {
         Panel(title: "Shared loads") {
             if !loaded {
-                Text("Loading…").font(.subheadline).foregroundStyle(.secondary)
+                Text("Checking for loads…").font(.subheadline).foregroundStyle(Theme.ink2)
             } else if let r = request, let a = r.answers.last {
                 if let c = a.chance {
                     HStack(spacing: 6) {
@@ -667,18 +681,22 @@ private struct SharedLoadsPanel: View {
                     if let v = a.standby { SeatChip(count: v, label: "Standby", tint: Theme.warn) }
                 }
                 if let n = a.note { Text(n).font(.subheadline) }
-                Text(fromText(a)).font(.footnote).foregroundStyle(.secondary)
+                Text(fromText(a)).font(.footnote).foregroundStyle(Theme.ink2)
             } else if let r = request {
-                Text("\(r.mine ? "You" : r.byName) asked for loads; no answers yet.").font(.subheadline).foregroundStyle(.secondary)
+                Text("\(r.mine ? "You" : r.byName) asked for loads; no answers yet.").font(.subheadline).foregroundStyle(Theme.ink2)
+            } else if failed {
+                Text("Couldn't check for shared loads.").font(.subheadline).foregroundStyle(Theme.ink2)
             } else {
-                Text("Nobody has shared loads for \(ref.flight) yet.").font(.subheadline).foregroundStyle(.secondary)
+                Text("Nobody has shared loads for \(ref.flight) yet.").font(.subheadline).foregroundStyle(Theme.ink2)
             }
             HStack(spacing: 10) {
-                if request == nil {
+                if loaded, failed, request == nil {
+                    Button { loaded = false; Task { await load(fresh: true) } } label: { Text("Try again").frame(maxWidth: .infinity) }.buttonStyle(.wp)
+                } else if request == nil {
                     Button { app.tab = .requests } label: { Text("Ask others").frame(maxWidth: .infinity) }.buttonStyle(.wp)
                 }
                 Button { sharing = true } label: {
-                    Text(request?.answers.isEmpty == false ? "Update loads" : "Share loads you saw").frame(maxWidth: .infinity)
+                    Text(request?.answers.isEmpty == false ? "Share newer loads" : "Share yours").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.wp)
             }
@@ -692,7 +710,7 @@ private struct SharedLoadsPanel: View {
 
     private func fromText(_ a: LoadAnswer) -> String {
         var s = "From " + (a.mine ? "you" : (a.byName ?? "someone"))
-        if let at = a.at { s += ", " + Date(timeIntervalSince1970: at / 1000).formatted(.relative(presentation: .named)) }
+        if let at = a.at { s += ", " + Clock.ago(at) }
         if let c = a.chance { s += ". " + c.detail + "." }
         return s
     }
@@ -700,6 +718,7 @@ private struct SharedLoadsPanel: View {
     private func load(fresh: Bool) async {
         if fresh { _ = await LoadsFeed.shared.list(fresh: true) }
         request = await LoadsFeed.shared.request(flight: ref.flight, date: ref.date, dep: leg.dep)
+        failed = await LoadsFeed.shared.failed
         loaded = true
     }
 }

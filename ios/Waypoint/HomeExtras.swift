@@ -90,17 +90,33 @@ enum Flown {
     }
 }
 
+/// Redraws the views that read a mark when one changes (like ClockWatch): Got on turns your seat green at once.
+@Observable
+final class MarksWatch {
+    static let shared = MarksWatch()
+    private var version = 0
+    func touch() { if Thread.isMainThread { _ = version } }
+    func bump() { version += 1 }
+}
+
 /// Estimate check: "Got on" / "Didn't get on", kept on this iPhone only (never sent), like the website's marks.
 enum Marks {
     static let key = "wp.marks"
     static func all() -> [String: String] {
-        (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
+        MarksWatch.shared.touch()
+        return (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
     }
     static func get(_ s: Segment) -> String? { all()["\(s.flight)|\(s.date)"] }
+    static func get(_ f: SeatFlight) -> String? { all()["\(f.flight)|\(f.date)"] }
     static func set(_ s: Segment, _ v: String?) {
         var m = all()
         m["\(s.flight)|\(s.date)"] = v
         UserDefaults.standard.set(m, forKey: key)
+        // Got on: your seat turns green, on the Lock Screen too.
+        Task { @MainActor in
+            MarksWatch.shared.bump()
+            await LiveActivities.shared.showSeats(s.seat())
+        }
     }
 }
 
@@ -227,58 +243,97 @@ struct OptionMenu: View {
 
 // MARK: - Plan B (the website's optionTrouble on the first choice)
 
-struct PlanBBox: View {
-    let plan: Plan
-    @EnvironmentObject private var app: AppState
-    @State private var why: String?
-    @State private var at: String?
+/// What's wrong with Plan A, and from where to look for another way.
+struct PlanTrouble: Equatable {
+    let why: String
+    /// Where the next search starts: the flight's own airport, or where the connection breaks.
+    let from: String
+    /// Nothing went wrong yet: the numbers you saw (or Waypoint's guess) say you may not get on.
+    var soft = false
 
-    var body: some View {
-        Group {
-            if let why {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("Plan B: \(why)", systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.warn)
-                    Text(plan.options.count > 1 ? "Your backups are below. Check their loads before you switch." : "Look for other flights to \(last ?? "your destination").")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    if let last {
-                        Button { app.openRoute = ["from": at ?? plan.options.first?.segments.first?.dep ?? "", "to": last]; app.tab = .routes } label: {
-                            Label("Find other flights \(at ?? plan.options.first?.segments.first?.dep ?? "") → \(last)", systemImage: "magnifyingglass")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.wp)
-                    }
-                }
-                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.warn.opacity(0.12), in: .rect(cornerRadius: 18))
-            }
+    /// From the live reports. look: also ask for the flights leaving soon (kept 5 minutes); else only what's here.
+    static func live(_ option: TripOption, look: Bool) async -> PlanTrouble? {
+        let segs = option.segments
+        var legs: [Leg?] = []
+        for s in segs {
+            var leg = await FlightCache.shared.peek(s.ref)
+            if look, s.inLiveWindow, let l = try? await FlightCache.shared.leg(s.ref) { leg = l }
+            legs.append(leg)
         }
-        .task { await check() }
-    }
-
-    private var last: String? { plan.options.first?.segments.last?.arr }
-
-    private func check() async {
-        guard let segs = plan.options.first?.segments, segs.contains(where: \.inLiveWindow) else { return }
-        for (k, s) in segs.enumerated() where s.inLiveWindow {
-            guard let leg = try? await FlightCache.shared.leg(s.ref) else { continue }
+        for (k, s) in segs.enumerated() {
+            guard let leg = legs[k] else { continue }
             let st = (leg.status ?? "").lowercased()
-            if st.hasPrefix("cancel") { why = "\(s.flight) is cancelled"; at = s.dep; return }
-            let flying = ["active", "en-route", "started", "landed", "arrived"].contains(st)
+            if st.hasPrefix("cancel") { return PlanTrouble(why: "\(s.flight) is cancelled", from: s.dep) }
+            let landed = ["landed", "arrived"].contains(st)
+            let flying = landed || ["active", "en-route", "started"].contains(st)
             // Against the next flight's own live departure: it is often late too (same storm, same airport), and its
             // timetable time called two flights an hour late each a missed connection.
-            if k + 1 < segs.count, let lands = leg.arrAbs {
-                let n = segs[k + 1]
-                var nextLeg: Leg?
-                if n.inLiveWindow { nextLeg = try? await FlightCache.shared.leg(n.ref) }
-                if let nd = nextLeg?.depAbs ?? n.depAbs, (nd - lands) / 60000 < 0 {
-                    why = "the connection in \(s.arr) will likely be missed"; at = s.arr; return
-                }
+            if k + 1 < segs.count, let lands = leg.arrAbs, let leaves = legs[k + 1]?.depAbs ?? segs[k + 1].depAbs, leaves < lands {
+                return PlanTrouble(why: "the connection in \(s.arr) will likely be missed", from: s.arr)
             }
-            let late = Int((flying ? leg.times?.arrDelay : leg.times?.depDelay) ?? 0)
-            if late >= 30 { why = flying ? "\(s.flight) is landing \(late) min late" : "\(s.flight) is \(late) min late"; at = s.dep; return }
+            if landed { continue }
+            let late = (flying ? leg.times?.arrDelay : leg.times?.depDelay) ?? 0
+            if late >= 30 {
+                return PlanTrouble(why: flying ? "\(s.flight) is landing \(Clock.span(late)) late" : "\(s.flight) is \(Clock.span(late)) late", from: s.dep)
+            }
         }
+        return nil
+    }
+
+    /// From the seats: "DL456 is 3 seats short", "DL456 has no open seats", or "DL456 looks Heavy for standby".
+    @MainActor
+    static func seats(_ option: TripOption) -> PlanTrouble? {
+        for s in option.segments {
+            let f = s.seat()
+            guard s.depAbs != nil, !f.left else { continue }
+            if let n = Seen.shared.numbers(f) {
+                let c = n.chance
+                if c.tone == .bad { return PlanTrouble(why: "\(s.flight) \(c.text.hasSuffix("short") ? "is" : "has") \(c.text)", from: s.dep, soft: true) }
+            } else if f.guess == .heavy {
+                return PlanTrouble(why: "\(s.flight) looks Heavy for standby", from: s.dep, soft: true)
+            }
+        }
+        return nil
+    }
+}
+
+/// Under a trip whose first choice is in trouble: what happened, the next backup by name, and the next ways there.
+/// `trouble` comes from the trip (TripSection), which keeps it up to date: a box that isn't on screen yet can't look.
+struct PlanBBox: View {
+    let plan: Plan
+    let trouble: PlanTrouble?
+    @EnvironmentObject private var app: AppState
+
+    var body: some View {
+        if !plan.options.contains(where: { $0.segments.contains { Marks.get($0) == "on" } }),
+           let first = plan.options.first, let t = trouble ?? PlanTrouble.seats(first), let last = first.segments.last?.arr {
+            let tint = t.soft ? Color.accentColor : Theme.warn
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Plan B").font(.subheadline.weight(.semibold)).foregroundStyle(tint)
+                Text(words(t, last)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                Button {
+                    app.openRoute = ["from": t.from, "to": last, "stops": "1", "sort": "early"]
+                    app.tab = .routes
+                } label: {
+                    Text("Next flights to \(last)").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.wp)
+            }
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(tint.opacity(0.11), in: .rect(cornerRadius: 18))
+        }
+    }
+
+    private func words(_ t: PlanTrouble, _ last: String) -> String {
+        let why = t.why.prefix(1).uppercased() + t.why.dropFirst()
+        let now = Date().timeIntervalSince1970 * 1000
+        if let b = plan.options.enumerated().dropFirst().first(where: { ($0.element.segments.first?.depAbs ?? 0) > now }),
+           let s = b.element.segments.first {
+            let letter = String(UnicodeScalar(UInt8(65 + min(b.offset, 25))))
+            let day = s.date == plan.options.first?.segments.first?.date ? "" : " \(Day.on(s.date))"
+            return "\(why). Plan \(letter) is \(s.flight)\(s.time.map { " at \(Clock.show($0))" } ?? "")\(day), or see the next ways to \(last)."
+        }
+        return "\(why). See the next ways to \(last)."
     }
 }
 
@@ -577,18 +632,17 @@ struct SelectDeleteSheet: View {
 // MARK: - Estimate check summary (Home, only when you've marked flights; never leaves the iPhone)
 
 struct EstimateCheck: View {
-    @State private var marks: [String: String] = [:]
     var body: some View {
-        Group {
-            if !marks.isEmpty {
-                let on = marks.values.filter { $0 == "on" }.count
-                Panel(title: "Estimate check") {
-                    Text("You got on \(on) of \(marks.count) flight\(marks.count == 1 ? "" : "s") you marked. Mark more by pressing and holding a flight in your trips. Kept only on this iPhone.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+        // Read here, so it's redrawn by itself when a flight is marked (MarksWatch). It used to wait for its own
+        // .onAppear, which never came while there was nothing to show.
+        let marks = Marks.all()
+        if !marks.isEmpty {
+            let on = marks.values.filter { $0 == "on" }.count
+            Panel(title: "Estimate check") {
+                Text("You got on \(on) of \(marks.count) flight\(marks.count == 1 ? "" : "s") you marked. Mark more by pressing and holding a flight in your trips. Kept only on this iPhone.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .onAppear { marks = Marks.all() }
     }
 }
 
@@ -612,14 +666,14 @@ struct SharedTripSheet: View {
                         Text("\(from ?? "Someone") shared a trip with you").font(.title3.weight(.bold))
                         Text(plan["title"] as? String ?? "A trip").font(.headline)
                         ForEach(Array(((plan["options"] as? [[String: Any]]) ?? []).enumerated()), id: \.offset) { i, o in
-                            Panel(title: i == 0 ? "First choice" : "Backup \(i)") {
+                            Panel(title: i == 0 ? "Plan A · First choice" : "Plan \(String(UnicodeScalar(UInt8(65 + min(i, 25)))))") {
                                 ForEach(Array(((o["segments"] as? [[String: Any]]) ?? []).enumerated()), id: \.offset) { _, s in
-                                    Text("\(s["flight"] as? String ?? "") · \(s["dep"] as? String ?? "") → \(s["arr"] as? String ?? "") · \(Day.pretty(s["date"] as? String ?? ""))\((s["time"] as? String).map { " · " + Clock.show($0) } ?? "")")
+                                    Text("\(s["flight"] as? String ?? "") · \(s["dep"] as? String ?? "") → \(s["arr"] as? String ?? "") · \(Day.label(s["date"] as? String ?? ""))\((s["time"] as? String).map { " · " + Clock.show($0) } ?? "")")
                                 }
                             }
                         }
                         Button { Task { await add() } } label: {
-                            Text(added ? "Added to Home" : "Add to my Home").font(.headline).frame(maxWidth: .infinity).frame(height: 30)
+                            Text(added ? "In your trips" : "Add to trips").font(.headline).frame(maxWidth: .infinity).frame(height: 30)
                         }
                         .buttonStyle(.wpProminent).disabled(added)
                     }
@@ -873,7 +927,7 @@ struct PriceWatchesView: View {
         }
         var title: String { "\(flights.isEmpty ? "Any flight" : flights.joined(separator: " + ")) · \(dep) → \(arr)" }
         var detail: String {
-            var parts = [Day.pretty(date)]
+            var parts = [Day.label(date)]
             if let last { parts.append("last seen $\(last)") }
             if let low, low != last { parts.append("lowest $\(low)") }
             return parts.joined(separator: " · ")

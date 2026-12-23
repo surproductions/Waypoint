@@ -22,6 +22,11 @@ struct NextFlight: Codable, Hashable, Identifiable {
     var gate: String?
     /// Minutes before departure that boarding usually starts (the board's boardingLead).
     var boardLead: Int?
+    /// The seats seen for it (yours, else the newest loads someone shared), and Waypoint's guess for when there are none.
+    var seats: SeatNumbers? = nil
+    var est: String? = nil
+    /// You marked it Got on.
+    var got: Bool? = nil
     var id: String { "\(flight)|\(date)|\(dep)" }
 
     var departs: Date { Date(timeIntervalSince1970: depAbs / 1000) }
@@ -32,7 +37,9 @@ struct NextFlight: Codable, Hashable, Identifiable {
                                    date: "2026-12-15", depTime: "10:15", arrTime: "11:50",
                                    depAbs: Date().addingTimeInterval(7500).timeIntervalSince1970 * 1000,
                                    arrAbs: Date().addingTimeInterval(7500 + 5 * 3600 + 35 * 60).timeIntervalSince1970 * 1000,
-                                   gate: "B14", boardLead: 40)
+                                   gate: "B14", boardLead: 40,
+                                   seats: SeatNumbers(open: 11, ahead: 4, party: 1, at: Date().addingTimeInterval(-240).timeIntervalSince1970 * 1000, mine: true),
+                                   est: "Moderate")
 }
 
 enum NextFlights {
@@ -159,12 +166,12 @@ struct NextFlightFace: View {
     let state: NextFlights.State
     let is24: Bool
 
-    static let board = Color(red: 0.067, green: 0.075, blue: 0.094)
-    static let ink = Color(red: 0.949, green: 0.953, blue: 0.961)
-    static let dim = Color(red: 0.557, green: 0.573, blue: 0.604)
-    static let line = Color(red: 0.149, green: 0.161, blue: 0.192)
-    static let amber = Color(red: 0.941, green: 0.694, blue: 0.353)
-    static let sky = Color(red: 0.561, green: 0.69, blue: 1)
+    static let board = SeatInk.rgb(0x111318)
+    static let ink = SeatInk.rgb(0xF2F3F5)
+    static let dim = SeatInk.rgb(0xA3A7B0)
+    static let line = SeatInk.rgb(0x2A2D35)
+    static let amber = SeatInk.rgb(0xF2B85C)
+    static let sky = SeatInk.rgb(0x8FB0FF)
 
     private var flight: NextFlight? {
         if case .flights(let list) = state { return list.first { $0.lands > now } }
@@ -186,13 +193,13 @@ struct NextFlightFace: View {
 
     private func label(_ f: NextFlight) -> String {
         switch phase(f) {
-        case .flying: return "IN THE AIR"
-        case .boarding: return "BOARDING"
+        case .flying: return "In the air"
+        case .boarding: return "Boarding"
         case .waiting:
             let cal = Calendar.current
-            if cal.isDate(f.departs, inSameDayAs: now) { return "NEXT DEPARTURE" }
-            if let t = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(f.departs, inSameDayAs: t) { return "TOMORROW" }
-            return f.departs.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()).uppercased()
+            if cal.isDate(f.departs, inSameDayAs: now) { return "Next departure" }
+            if let t = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(f.departs, inSameDayAs: t) { return "Tomorrow" }
+            return f.departs.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
         }
     }
 
@@ -206,83 +213,138 @@ struct NextFlightFace: View {
         }
     }
 
+    /// Bigger, sentence-case words (Dec 2026: they were 9.5-point capitals), and the same row of seats as in the app.
     // MARK: Home Screen
 
     private var small: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let f = flight {
-                Text(label(f)).font(.system(size: 10.5, weight: .semibold)).tracking(1.1)
-                    .foregroundStyle(phase(f) == .boarding ? Self.amber : phase(f) == .flying ? Self.sky : Self.dim)
+                Text(label(f)).font(.system(size: 13, weight: .medium)).foregroundStyle(labelColor(f))
                     .lineLimit(1).minimumScaleFactor(0.8)
-                Spacer(minLength: 4)
+                Spacer(minLength: 2)
                 HStack(alignment: .center, spacing: 5) {
                     Text(f.dep)
                     Image(systemName: "airplane").font(.system(size: 11, weight: .semibold)).foregroundStyle(Self.dim)
                     Text(f.arr)
                 }
                 .font(.system(size: 25, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
-                Text(phase(f) == .flying ? "Lands \(clock(f.arrTime))" : "\(clock(f.depTime)) · \(f.flight)")
-                    .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Self.dim).lineLimit(1).minimumScaleFactor(0.8)
-                Spacer(minLength: 6)
-                Rectangle().fill(Self.line).frame(height: 1)
-                HStack(alignment: .top) {
-                    cell(phase(f) == .flying ? "FLIGHT" : "GATE", phase(f) == .flying ? f.flight : (f.gate ?? "—"))
-                    Spacer(minLength: 6)
-                    countdown(f, trailing: true)
+                Text(phase(f) == .flying ? "Lands \(clock(f.arrTime))" : "\(clock(f.depTime)), \(f.flight)")
+                    .font(.system(size: 13)).monospacedDigit().foregroundStyle(Self.dim).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 5)
+                if phase(f) == .flying {
+                    countdown(f, size: 17)
+                    Text(f.flight).font(.system(size: 13)).foregroundStyle(Self.dim).lineLimit(1)
+                } else {
+                    seats(f, most: 10)
+                    Spacer(minLength: 2)
+                    leaving(f)
                 }
-                .padding(.top, 8)
             } else {
                 emptySmall
             }
         }
         .foregroundStyle(Self.ink)
-        .padding(14)
+        .padding(13)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var medium: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let f = flight {
-                HStack {
-                    Text(label(f)).font(.system(size: 10.5, weight: .semibold)).tracking(1.2)
-                        .foregroundStyle(phase(f) == .boarding ? Self.amber : phase(f) == .flying ? Self.sky : Self.dim)
-                    Spacer()
-                    Text(f.flight).font(.system(size: 12, weight: .semibold)).foregroundStyle(Self.dim)
+                HStack(spacing: 8) {
+                    Text(label(f)).foregroundStyle(labelColor(f))
+                    Spacer(minLength: 6)
+                    Text(f.flight).foregroundStyle(Self.dim)
                 }
-                Spacer(minLength: 4)
+                .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Spacer(minLength: 3)
                 HStack(alignment: .center, spacing: 8) {
-                    end(f.dep, clock(f.depTime), f.depCity, trailing: false)
+                    end(f.dep, clock(f.depTime), trailing: false)
                     Spacer(minLength: 4)
                     Image(systemName: "airplane").font(.system(size: 14, weight: .semibold)).foregroundStyle(Self.dim)
                     Spacer(minLength: 4)
-                    end(f.arr, clock(f.arrTime), f.arrCity, trailing: true)
+                    end(f.arr, clock(f.arrTime), trailing: true)
                 }
-                Spacer(minLength: 6)
+                Spacer(minLength: 5)
                 Rectangle().fill(Self.line).frame(height: 1)
-                HStack(alignment: .top, spacing: 0) {
-                    cell("GATE", f.gate ?? "—").frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 5)
+                HStack(alignment: .bottom, spacing: 12) {
                     if phase(f) == .flying {
-                        cell("LANDS", clock(f.arrTime)).frame(maxWidth: .infinity, alignment: .leading)
+                        countdown(f, size: 17)
+                        Spacer(minLength: 6)
                     } else {
-                        cell("BOARDS", "~\(boardsText(f))").frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 4) { seats(f, most: 12) }
+                        Spacer(minLength: 6)
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(f.gate.map { "Gate \($0)" } ?? "Gate not shown yet").font(.system(size: 15, weight: .semibold))
+                            phase(f) == .boarding ? Text("Boarding now") : Text("Boards \(boardsText(f))")
+                        }
+                        .font(.system(size: 13)).monospacedDigit().foregroundStyle(Self.ink)
+                        .lineLimit(1).minimumScaleFactor(0.8)
                     }
-                    countdown(f, trailing: false).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.top, 8)
             } else {
                 emptySmall
             }
         }
         .foregroundStyle(Self.ink)
-        .padding(.horizontal, 16).padding(.vertical, 14)
+        .padding(.horizontal, 16).padding(.vertical, 13)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func end(_ code: String, _ time: String, _ city: String?, trailing: Bool) -> some View {
-        VStack(alignment: trailing ? .trailing : .leading, spacing: 1) {
-            Text(code).font(.system(size: 30, weight: .semibold))
-            Text(time).font(.system(size: 12.5, weight: .medium)).monospacedDigit().foregroundStyle(Self.dim)
-            if let city { Text(city).font(.system(size: 11.5)).foregroundStyle(Self.dim).lineLimit(1) }
+    private func labelColor(_ f: NextFlight) -> Color {
+        phase(f) == .boarding ? Self.amber : phase(f) == .flying ? Self.sky : Self.dim
+    }
+
+    /// The row of seats and its answer, or Waypoint's guess in stripes. Old numbers are paler; the widget says when they
+    /// were seen on the medium size only (no room on the small one).
+    @ViewBuilder private func seats(_ f: NextFlight, most: Int) -> some View {
+        let ink = SeatInk.board
+        if f.got == true {
+            SeatRow(seats: .got(f.seats, party: 1), ink: ink, mini: true, on: true, most: most)
+            answer(ink.ok, "You got on")
+        } else if let n = f.seats {
+            let old = n.age(depAbs: f.depAbs, now: now), c = n.chance
+            SeatRow(seats: n, ink: ink, mini: true, most: most).opacity(old == 2 ? 0.45 : old == 1 ? 0.72 : 1)
+            answer(ink.tone(c.tone), c.short, at: size == .medium ? n.at : nil)
+        } else {
+            let g = SeatGuess(word: f.est)
+            EstBars(guess: g, ink: ink, size: CGSize(width: 24, height: 9))
+            answer(ink.tone(g.tone), g.rawValue, note: size == .medium ? "Waypoint's guess" : "guess")
+        }
+    }
+
+    private func answer(_ color: Color, _ words: String, at: Double? = nil, note: String? = nil) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(words).fontWeight(.semibold).foregroundStyle(color)
+            if let at { Text("at \(clockAt(at))").foregroundStyle(Self.dim) }
+            if let note { Text(note).foregroundStyle(Self.dim) }
+        }
+        .font(.system(size: 14)).monospacedDigit()
+        .lineLimit(1).minimumScaleFactor(0.75)
+        .padding(.top, 4)
+    }
+
+    /// When the numbers were seen, in the time format chosen in Waypoint.
+    private func clockAt(_ ms: Double) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: ms / 1000))
+        return clock(String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0))
+    }
+
+    /// "Gate B14, in 2h 5m" at the foot of the small widget.
+    private func leaving(_ f: NextFlight) -> some View {
+        Group {
+            if let g = f.gate { Text("Gate \(g), in \(Ticking.left(f.departs))") } else { Text("Leaves in \(Ticking.left(f.departs))") }
+        }
+        .font(.system(size: 13)).monospacedDigit().foregroundStyle(Self.dim)
+        .lineLimit(1).minimumScaleFactor(0.75)
+    }
+
+    private func end(_ code: String, _ time: String, trailing: Bool) -> some View {
+        VStack(alignment: trailing ? .trailing : .leading, spacing: 0) {
+            Text(code).font(.system(size: 28, weight: .semibold))
+            Text(time).font(.system(size: 13)).monospacedDigit().foregroundStyle(Self.dim)
         }
         .lineLimit(1).minimumScaleFactor(0.75)
     }
@@ -296,35 +358,24 @@ struct NextFlightFace: View {
         return clock(String(format: "%02d:%02d", m / 60, m % 60))
     }
 
-    private func cell(_ k: String, _ v: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(k).font(.system(size: 9.5, weight: .semibold)).tracking(1).foregroundStyle(Self.dim)
-            Text(v).font(.system(size: 14, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-        }
-    }
-
-    private func countdown(_ f: NextFlight, trailing: Bool) -> some View {
+    private func countdown(_ f: NextFlight, size: CGFloat) -> some View {
         let flying = phase(f) == .flying
-        return VStack(alignment: trailing ? .trailing : .leading, spacing: 3) {
-            Text(flying ? "LANDS IN" : "LEAVES IN").font(.system(size: 9.5, weight: .semibold)).tracking(1).foregroundStyle(Self.dim)
-            Text(flying ? f.lands : f.departs, style: .relative)
-                .font(.system(size: 14, weight: .semibold)).monospacedDigit()
-                .multilineTextAlignment(trailing ? .trailing : .leading)
-                .lineLimit(1).minimumScaleFactor(0.6)
-        }
+        return Text("\(flying ? "Lands" : "Leaves") in \(Ticking.left(flying ? f.lands : f.departs))")
+            .font(.system(size: size, weight: .semibold)).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.6)
     }
 
     private var emptyText: (String, String) {
         switch state {
-        case .cantShare: return ("WAYPOINT", "This copy of Waypoint can't share flights with widgets yet.")
-        case .notYet: return ("WAYPOINT", "Open Waypoint once to show your next flight here.")
-        case .flights: return ("NO FLIGHTS COMING UP", "Add a flight in Waypoint and it shows up here.")
+        case .cantShare: return ("Waypoint", "This copy of Waypoint can't share flights with widgets yet.")
+        case .notYet: return ("Waypoint", "Open Waypoint once to show your next flight here.")
+        case .flights: return ("No flights coming up", "Add a flight in Waypoint and it shows up here.")
         }
     }
 
     private var emptySmall: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(emptyText.0).font(.system(size: 10.5, weight: .semibold)).tracking(1.1).foregroundStyle(Self.dim)
+            Text(emptyText.0).font(.system(size: 13, weight: .medium)).foregroundStyle(Self.dim)
             Spacer(minLength: 0)
             Image(systemName: "airplane").font(.system(size: 20, weight: .semibold)).foregroundStyle(Self.dim)
             Text(emptyText.1).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
@@ -346,14 +397,21 @@ struct NextFlightFace: View {
                     Text("Lands \(clock(f.arrTime))").lineLimit(1).minimumScaleFactor(0.8)
                 } else if let gate = f.gate {
                     ViewThatFits(in: .horizontal) {
-                        Text("Leaves \(clock(f.depTime)) · Gate \(gate)")
-                        Text("\(clock(f.depTime)) · Gate \(gate)")
+                        Text("Leaves \(clock(f.depTime)), gate \(gate)")
+                        Text("\(clock(f.depTime)), gate \(gate)")
                         Text("Leaves \(clock(f.depTime))").lineLimit(1).minimumScaleFactor(0.8)
                     }
                 } else {
                     Text("Leaves \(clock(f.depTime))").lineLimit(1).minimumScaleFactor(0.8)
                 }
-                Text(phase(f) == .flying ? f.lands : f.departs, style: .relative).lineLimit(1)
+                // What the seats say, in words (the Lock Screen draws widgets in one colour), then how long is left.
+                Group {
+                    if phase(f) == .flying { Text("In \(Ticking.left(f.lands))") }
+                    else if f.got == true { Text("You got on, in \(Ticking.left(f.departs))") }
+                    else if let c = f.seats?.chance { Text("\(c.short), in \(Ticking.left(f.departs))") }
+                    else { Text("In \(Ticking.left(f.departs))") }
+                }
+                .lineLimit(1).minimumScaleFactor(0.75)
             } else {
                 Text("Waypoint").font(.headline)
                 Text(emptyText.1).lineLimit(2)
@@ -367,7 +425,7 @@ struct NextFlightFace: View {
         Group {
             if let f = flight {
                 Label(phase(f) == .flying ? "\(f.flight) lands \(clock(f.arrTime))"
-                      : "\(f.flight) \(clock(f.depTime))\(f.gate.map { " · \($0)" } ?? "")", systemImage: "airplane")
+                      : "\(f.flight) \(clock(f.depTime))\(f.gate.map { ", \($0)" } ?? "")", systemImage: "airplane")
             } else {
                 Label("No flights coming up", systemImage: "airplane")
             }

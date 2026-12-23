@@ -343,6 +343,32 @@ struct ModeSwitch: View {
     @State private var link = PillLink()
     /// That slide is on its way: the SwiftUI segment steps aside until it has landed.
     @State private var gliding = false
+    /// The room between the track's edges, once laid out.
+    @State private var room: CGFloat = 0
+    /// Grows with the iPhone's text size, like every other word.
+    @ScaledMetric(relativeTo: .subheadline) private var largest: CGFloat = 15
+
+    /// One text size for the whole switch: the largest at which every label fits, in equal segments or else in ones as
+    /// wide as their words (Dec 2026: each label used to shrink by itself, so "Routes" stood beside a smaller "Non-rev
+    /// cost").
+    private var face: (size: CGFloat, even: Bool) {
+        guard room > 0, !items.isEmpty else { return (largest, !fit) }
+        var size = largest
+        while true {
+            let words = items.map { Self.width($0.label, size) + 16 }
+            if !fit, (words.max() ?? 0) * CGFloat(words.count) <= room { return (size, true) }
+            if words.reduce(0, +) <= room || size <= 11 { return (size, false) }
+            size = max(11, size - 0.5)
+        }
+    }
+    private static var measured: [String: CGFloat] = [:]
+    private static func width(_ s: String, _ size: CGFloat) -> CGFloat {
+        let key = "\(size)|\(s)"
+        if let w = measured[key] { return w }
+        let w = ceil((s as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .semibold)]).width)
+        measured[key] = w
+        return w
+    }
 
     init(items: [(id: String, label: String)], selected: String, height: CGFloat = 36, fit: Bool = false,
          pick: @escaping (String) -> Void) {
@@ -364,7 +390,8 @@ struct ModeSwitch: View {
     /// the page under the switch is built (a SwiftUI slide stood still for 2–3 frames then); once it lands, SwiftUI's
     /// segment takes over again on the same spot.
     var body: some View {
-        let layout = fit ? AnyLayout(FitSegments()) : AnyLayout(HStackLayout(spacing: 0))
+        let face = face
+        let layout = face.even ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(FitSegments())
         let at = items.firstIndex { $0.id == shown } ?? 0
         layout {
             ForEach(items, id: \.id) { item in
@@ -380,8 +407,8 @@ struct ModeSwitch: View {
                         pick(id)
                     }
                 } label: {
-                    Text(item.label).font(.subheadline.weight(.semibold))
-                        .lineLimit(1).minimumScaleFactor(0.75)
+                    Text(item.label).font(.system(size: face.size, weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.85)
                         .padding(.horizontal, 8)
                         .frame(maxWidth: .infinity).frame(height: height)
                         .foregroundStyle(item.id == shown ? Color.primary : Theme.ink2)
@@ -392,6 +419,7 @@ struct ModeSwitch: View {
             }
         }
         .coordinateSpace(.named("wp.modeswitch"))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
         .background {
             ZStack {
                 GlidePill(link: link, spot: spots[shown], index: at, count: items.count, color: Theme.segmentUI) {

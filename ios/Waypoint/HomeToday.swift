@@ -6,115 +6,42 @@ import UIKit
 
 // MARK: - The board's "now" part
 
-/// Under the next-departure board from 12 hours before the next first-choice flight until it leaves: the boarding
-/// countdown, the gate (tap to copy), the newest shared loads and when the backup leaves. Live status only in the
-/// live window, through the same 5-minute FlightCache; loads from the shared feed (one fetch a minute at most).
+/// At the foot of the next-departure board from 12 hours before the next first-choice flight until it leaves: the
+/// boarding countdown and when the backup leaves. (The gate and the seats have their own places on the board.)
 struct NowStrip: View {
     let seg: Segment
+    let leg: Leg?
     let backup: Segment?
-    /// Live gates by "flight|date", handed up to the board for VoiceOver's sentence.
-    @Binding var gates: [String: String]
-    /// The live report, kept with its flight: when the next flight changes, the last one's gate and countdown never
-    /// show for the new one (they did when the new one wasn't in its live window yet).
-    @State private var live: KeyedLeg?
-    @State private var loads: String?
-    private let amber = Color(red: 0.94, green: 0.69, blue: 0.35)
-    private var leg: Leg? { live?.of(seg) }
+    let now: Date
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 15)) { ctx in
-            let now = ctx.date.timeIntervalSince1970 * 1000
-            let dep = leg?.depAbs ?? seg.depAbs ?? now
-            let board = dep - Double(boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name)) * 60000
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 10) {
-                    line("clock", countdown(now: now, board: board, dep: dep), tint: now >= board - 15 * 60000 ? amber : Theme.boardInk)
-                    Spacer(minLength: 6)
-                    gate
-                }
-                line("bubble.left.and.bubble.right", loads ?? "No loads shared for \(seg.flight) yet", tint: loads == nil ? Theme.boardDim : Theme.boardInk)
-                if let b = backup {
-                    line("arrow.triangle.branch", "Backup \(b.flight)" + (b.time.map { " leaves \(Clock.show($0))" } ?? ""), tint: Theme.boardDim)
-                }
-            }
-        }
-        .task(id: seg) { await load() }
-        .onReceive(NotificationCenter.default.publisher(for: .wpLiveRefreshed)) { _ in Task { await load() } }
-        // A newer report for this flight came in (Home's rows look again every 5 minutes): follow it, no lookup here.
-        .onReceive(NotificationCenter.default.publisher(for: .wpFlightCached)) { n in
-            guard (n.object as? String) == "\(seg.flight)|\(seg.date)" else { return }
-            Task {
-                if let k = await FlightCache.live(seg, lookup: false), k != live { live = k }
-                publishGate()
+        let t = now.timeIntervalSince1970 * 1000
+        let dep = leg?.depAbs ?? seg.depAbs ?? t
+        let board = dep - Double(boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name ?? seg.aircraft)) * 60000
+        VStack(alignment: .leading, spacing: 8) {
+            line("clock", countdown(now: t, board: board, dep: dep), tint: t >= board - 15 * 60000 ? SeatInk.board.mid : Theme.boardInk)
+            if let b = backup {
+                line("arrow.triangle.branch", "Backup \(b.flight)" + (b.time.map { " leaves \(Clock.show($0))" } ?? ""), tint: Theme.boardDim)
             }
         }
     }
 
     private func line(_ icon: String, _ text: String, tint: Color) -> some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: icon).font(.system(size: 13, weight: .semibold)).frame(width: 18)
-            // Two lines rather than "…": the countdown and the loads line are never cut off.
-            // Even-width digits: the countdown ticks without the words after it shifting.
-            Text(text).font(.system(size: 14.5, weight: .medium)).monospacedDigit().lineLimit(2).minimumScaleFactor(0.85)
+            // Two lines rather than "…"; even-width digits, so the countdown ticks without the words after it moving.
+            Text(text).font(.system(size: 14.5, weight: .medium)).monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(tint)
     }
 
-    @ViewBuilder private var gate: some View {
-        if let g = leg?.gates?.depGate {
-            HStack(spacing: 8) {
-                // The gate it had before, crossed out, beside the new one.
-                GateWas(was: GateMemory.was(g, flight: seg.flight, date: seg.date, airport: seg.dep), dim: Theme.boardDim)
-                HStack(spacing: 6) {
-                    Text("GATE").font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(Theme.boardDim)
-                        // Never "GAT / E" on a narrow phone (iPhone SE screenshots): the countdown beside it wraps instead.
-                        .lineLimit(1).fixedSize()
-                    FlapText(g).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.boardInk)
-                }
-                .padding(.horizontal, 10).frame(height: 30)
-                .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 8))
-                .copyOnTap(g)
-                .accessibilityLabel("Gate \(g)")
-                .gateTick(g)
-            }
-        } else {
-            Text(seg.inLiveWindow ? "Gate not posted yet" : "Gate later")
-                .font(.system(size: 13)).foregroundStyle(Theme.boardDim)
-        }
-    }
-
     private func countdown(now: Double, board: Double, dep: Double) -> String {
         let doors = dep - 15 * 60000
-        if now < board { return "Boarding in \(fmtDuration((board - now) / 60000))" }
-        if now < doors { return "Boarding now · doors close in \(fmtDuration((doors - now) / 60000))" }
-        if now < dep { return "Doors closing · leaves in \(fmtDuration((dep - now) / 60000))" }
+        if now < board { return "Boarding in \(Clock.span((board - now) / 60000))" }
+        if now < doors { return "Boarding now, doors close in \(Clock.span((doors - now) / 60000))" }
+        if now < dep { return "Doors closing, leaves in \(Clock.span((dep - now) / 60000))" }
         return "Leaving now"
-    }
-
-    /// The gate, handed up to the board for VoiceOver's sentence.
-    private func publishGate() {
-        let key = "\(seg.flight)|\(seg.date)"
-        if gates[key] != leg?.gates?.depGate { gates[key] = leg?.gates?.depGate }
-    }
-
-    private func load() async {
-        let k = await FlightCache.live(seg)
-        if k != live { live = k }
-        publishGate()
-        if let r = await LoadsFeed.shared.request(flight: seg.flight, date: seg.date, dep: seg.dep), let a = r.answers.last {
-            let seats = [a.first, a.comfort, a.main].compactMap { $0 }
-            if !seats.isEmpty {
-                var s = "\(seats.reduce(0, +)) open" + (a.standby.map { " · \($0) on standby" } ?? "")
-                if let at = a.at { s += " · \(ago(at))" }
-                loads = s
-            }
-        }
-    }
-
-    private func ago(_ ms: Double) -> String {
-        let m = Int((Date().timeIntervalSince1970 * 1000 - ms) / 60000)
-        return m < 1 ? "just now" : m < 60 ? "\(m) min ago" : "\(m / 60)h ago"
     }
 }
 
@@ -250,8 +177,8 @@ struct CommuteCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("COMMUTE" + (commute.label.isEmpty ? "" : " · \(commute.label.uppercased())"))
-                        .font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Color.accentColor)
+                    Text("Commute" + (commute.label.isEmpty ? "" : " · \(commute.label)"))
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.accentColor)
                     TripHeading(from: cities[commute.from] ?? commute.from, to: cities[commute.to] ?? commute.to, codes: "", size: 19)
                     Text(day.map { "\($0.label) · next nonstop flights" } ?? commute.daysText)
                         .font(.subheadline).foregroundStyle(Theme.ink2)
@@ -317,11 +244,7 @@ struct CommuteCard: View {
                     Text("\(Clock.show(l.depTime)) → \(Clock.show(l.arrTime))").font(.subheadline).foregroundStyle(Theme.ink2)
                 }
                 Spacer(minLength: 6)
-                if let o = Odds.estimate(date: l.depDate, time: l.depTime, aircraft: l.aircraft) {
-                    Text(o.level.rawValue).font(.caption.weight(.bold))
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(o.color.opacity(0.15), in: .capsule).foregroundStyle(o.color)
-                }
+                SeatTag(flight: l.seat, time: false)
                 Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
             }
             .padding(.vertical, 8)
@@ -520,6 +443,13 @@ extension Itin {
             if let a = l.aircraft { s["aircraft"] = a }
             return s
         }
+    }
+}
+
+extension ItinLeg {
+    /// For the seat line and its small tags.
+    var seat: SeatFlight {
+        SeatFlight(flight: flight, date: depDate, dep: dep, arr: arr, time: depTime, aircraft: aircraft, depAbs: depAbs)
     }
 }
 

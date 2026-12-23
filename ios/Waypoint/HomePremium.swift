@@ -1,53 +1,70 @@
 import SwiftUI
 
 /// A flight from Home in a dark sheet (Dec 2026, the user's mock-up, same as the website's FlightPeek): status, codes
-/// and times, gate, boarding and the standby estimate, with Check loads. Live status only in the live window, through
-/// the same 5-minute FlightCache as Home's rows (no extra lookups).
+/// and times, the seat line, gate, boarding and departure, with Check loads. Live status only in the live window,
+/// through the same 5-minute FlightCache as Home's rows (no extra lookups).
 struct FlightPeekSheet: View {
     let seg: Segment
     let onLoads: () -> Void
     @State private var leg: Leg?
     @State private var depCity = ""
     @State private var arrCity = ""
+    /// The sheet is as tall as what it says (a fixed height left a gap, or cut off the buttons).
+    @State private var contentHeight: CGFloat = 0
+    @State private var bottomInset: CGFloat = 0
 
     private var ink: Color { Theme.boardInk }
     /// Read where it's drawn, so the sheet follows a change of theme.
     private var dim: Color { Theme.boardDim }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 15)) { _ in content }
-            .task(id: seg) {
-                depCity = await Airports.shared.get(seg.dep)?.city ?? ""
-                arrCity = await Airports.shared.get(seg.arr)?.city ?? ""
-                if seg.inLiveWindow { leg = try? await FlightCache.shared.leg(seg.ref) }
-            }
-            .presentationDetents([.height(580)])
-            .presentationDragIndicator(.visible)
-            .presentationBackground(Theme.board)
-            .presentationCornerRadius(28)
+        ScrollView {
+            TimelineView(.periodic(from: .now, by: 15)) { ctx in content(ctx.date) }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
+        .task(id: seg) {
+            leg = await FlightCache.shared.peek(seg.ref)
+            depCity = await Airports.shared.get(seg.dep)?.city ?? ""
+            arrCity = await Airports.shared.get(seg.arr)?.city ?? ""
+            if seg.inLiveWindow, let l = try? await FlightCache.shared.leg(seg.ref) { leg = l }
+        }
+        .task { await Seen.shared.refresh() }
+        .presentationDetents([.height(contentHeight > 0 ? contentHeight + bottomInset : 600)])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.board)
+        .presentationCornerRadius(28)
+        // "What did you see?" opens over this sheet when you come back from Check loads.
+        .seenHost(1)
     }
 
-    private var content: some View {
+    private func content(_ date: Date) -> some View {
         let depAbs = leg?.depAbs ?? seg.depAbs
         let arrAbs = leg?.arrAbs ?? seg.arrAbs
         let status = leg?.status2 ?? FlightStatus.of(status: nil, depAbs: depAbs, arrAbs: arrAbs, depDelay: nil, arrDelay: nil, live: false)
         let depTime = leg?.depBest ?? leg?.depScheduled ?? seg.time
         let arrTime = leg?.arrBest ?? leg?.arrScheduled ?? seg.arrTime
         let plus = leg?.plusDays ?? seg.plusDays
-        let lead = boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name)
-        let now = Date().timeIntervalSince1970 * 1000
+        let lead = boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name ?? seg.aircraft)
+        let now = date.timeIntervalSince1970 * 1000
         let boardAt = depAbs.map { $0 - Double(lead) * 60000 }
         let flying = depAbs.map { now >= $0 } ?? false && !(arrAbs.map { now >= $0 } ?? false)
-        let odds = Odds.estimate(date: seg.date, time: seg.time, aircraft: leg?.aircraft?.type)
         // Once the flight has left, boarding and loads are behind it: show where and when it lands (like the board on
         // Home) and make Details the main button.
         let cancelled = (leg?.status ?? "").lowercased().hasPrefix("cancel")
         let left = (depAbs.map { now >= $0 } ?? false) && !cancelled
         let landed = left && (status.label.hasPrefix("Landed") || status.label.hasPrefix("Arrived"))
+        let got = Marks.get(seg) == "on"
+        let flight = seg.seat(leg)
+        let departs: String = cancelled ? "—" : depAbs.map { d -> String in
+            d - now < 48 * 3600e3 ? untilShort(d, now: date) : Day.label(seg.date)
+        } ?? "—"
+        let boards: String = cancelled ? "—" : depTime.flatMap { boardsTime($0, lead) } ?? "—"
         var sub: [String] = []
         if let p = leg?.aircraft?.name ?? leg?.aircraft?.type { sub.append(p) }
-        if flying, let a = arrAbs { sub.append("Lands in \(fmtDuration((a - now) / 60000))") }
-        else if let b = boardAt, b > now { sub.append("Boards in \(fmtDuration((b - now) / 60000))") }
+        if cancelled {} else if flying, let a = arrAbs { sub.append("Lands in \(Clock.span(max(1, (a - now) / 60000)))") }
+        else if let b = boardAt, b > now { sub.append("Boards in \(Clock.span(max(1, (b - now) / 60000)))") }
         else if let d = depAbs, d > now { sub.append("Boarding now") }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
@@ -55,12 +72,15 @@ struct FlightPeekSheet: View {
                     .frame(width: 40, height: 40).background(.white.opacity(0.08), in: .rect(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(seg.flight).font(.system(size: 20, weight: .semibold)).copyOnTap(seg.flight)
-                    if !sub.isEmpty { Text(sub.joined(separator: " · ")).font(.subheadline).monospacedDigit().foregroundStyle(dim).lineLimit(1) }
+                    if !sub.isEmpty {
+                        Text(sub.joined(separator: " · ")).font(.subheadline).monospacedDigit().foregroundStyle(dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 6)
                 HStack(spacing: 6) {
                     Circle().frame(width: 7, height: 7)
-                    Text(status.label).font(.subheadline.weight(.medium))
+                    Text(status.label).font(.subheadline.weight(.medium)).multilineTextAlignment(.trailing)
                 }
                 .foregroundStyle(boardColor(status))
             }
@@ -71,7 +91,7 @@ struct FlightPeekSheet: View {
                 }
                 ArcLine().stroke(dim, style: StrokeStyle(lineWidth: 1.6, dash: [4, 5]))
                     .frame(height: 40).padding(.horizontal, 6).padding(.bottom, 26)
-                    .overlay(alignment: .bottomLeading) { Circle().fill(Color(red: 0.36, green: 0.82, blue: 0.56)).frame(width: 9, height: 9).padding(.bottom, 22).padding(.leading, 2) }
+                    .overlay(alignment: .bottomLeading) { Circle().fill(SeatInk.board.ok).frame(width: 9, height: 9).padding(.bottom, 22).padding(.leading, 2) }
                     .overlay(alignment: .bottomTrailing) { Circle().fill(ink).frame(width: 9, height: 9).padding(.bottom, 22).padding(.trailing, 2) }
                 VStack(alignment: .trailing, spacing: 4) {
                     Text(seg.arr).font(.system(size: 44, weight: .semibold))
@@ -92,50 +112,44 @@ struct FlightPeekSheet: View {
             if let zone = seg.zoneNote(arrCity: arrCity.isEmpty ? seg.arr : arrCity) {
                 ZoneNoteLine(parts: zone, tint: dim).padding(.top, 10)
             }
-            Rectangle().fill(Theme.boardLine).frame(height: 1).padding(.top, 16)
-            HStack(alignment: .top, spacing: 0) {
+            // Will I get on? The seats seen, Waypoint's guess in stripes, or your green seat.
+            if got || !(left || cancelled) {
+                SeatAnswer(flight: flight, got: got, board: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 20)
+            }
+            Rectangle().fill(Theme.boardLine).frame(height: 1).padding(.top, 18)
+            HStack(alignment: .top, spacing: 8) {
                 if left {
-                    cell(landed ? "ARRIVED" : "ARRIVES", leg?.gates?.arrGate.map { "Gate \($0)" } ?? "—").copyOnTap(leg?.gates?.arrGate)
+                    cell(landed ? "Arrived" : "Arrives", leg?.gates?.arrGate.map { "Gate \($0)" } ?? "—").copyOnTap(leg?.gates?.arrGate)
                     if landed {
-                        cell("BAGS", leg?.gates?.baggage.map { "Belt \($0)" } ?? "—")
-                        cell("LANDED", arrTime.map { Clock.show($0) } ?? "—")
+                        cell("Bags", leg?.gates?.baggage.map { "Belt \($0)" } ?? "—")
+                        cell("Landed", arrTime.map { Clock.show($0) } ?? "—")
                     } else {
-                        cell("LANDS", arrTime.map { Clock.show($0) } ?? "—")
-                        cell("LANDS IN", arrAbs.map { fmtDuration(max(1, ($0 - now) / 60000)) } ?? "—")
+                        cell("Lands", arrTime.map { Clock.show($0) } ?? "—")
+                        cell("Lands in", arrAbs.map { untilShort($0, now: date) } ?? "—")
                     }
                 } else {
-                    cell("GATE", leg?.gates?.depGate ?? "—",
+                    cell("Gate", leg?.gates?.depGate ?? "—",
                          was: GateMemory.was(leg?.gates?.depGate, flight: seg.flight, date: seg.date, airport: seg.dep))
                         .copyOnTap(leg?.gates?.depGate).gateTick(leg?.gates?.depGate)
-                    cell("BOARDS", depTime.flatMap { boardsTime($0, lead) }.map { "~\($0)" } ?? "—")
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("STANDBY").font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(dim)
-                        Text(odds?.level.rawValue ?? "—").font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(odds.map { o -> Color in
-                                switch o.level { case .light: return Color(red: 0.36, green: 0.82, blue: 0.56); case .moderate: return Color(red: 0.94, green: 0.69, blue: 0.35); case .heavy: return Color(red: 1, green: 0.49, blue: 0.4) }
-                            } ?? ink)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    cell("Boards", boards)
+                    cell("Departs", departs)
                 }
             }
             .padding(.top, 14)
             ListingChip(flight: seg.flight, date: seg.date, depAbs: depAbs, dark: true).padding(.top, 18)
-            if left {
+            if left || cancelled {
                 Button(action: onLoads) {
                     Text("Flight details").font(.headline).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).frame(height: 52)
-                        .background(Color(red: 0.176, green: 0.357, blue: 0.890), in: .rect(cornerRadius: 12))
+                        .background(CheckLoadsButton.boardBlue, in: .rect(cornerRadius: 12))
                 }
                 .buttonStyle(PressStyle(scale: 0.97))
                 .padding(.top, 14)
             } else {
                 HStack(spacing: 10) {
-                    Button { TravelSite.open(seg) } label: {
-                        Label("Check loads", systemImage: "arrow.up.right").font(.headline).foregroundStyle(.white)
-                            .frame(maxWidth: .infinity).frame(height: 52)
-                            .background(Color(red: 0.176, green: 0.357, blue: 0.890), in: .rect(cornerRadius: 12))
-                    }
-                    .buttonStyle(PressStyle(scale: 0.97))
+                    CheckLoadsButton(flight: flight, height: 52, board: true) { TravelSite.open(flight) }
                     Button(action: onLoads) {
                         Text("Details").font(.headline).foregroundStyle(ink)
                             .padding(.horizontal, 20).frame(height: 52)
@@ -145,18 +159,17 @@ struct FlightPeekSheet: View {
                 }
                 .padding(.top, 14)
                 Text("Check loads copies \(seg.flight) and opens your employee travel site.")
-                    .font(.footnote).foregroundStyle(dim).padding(.top, 8)
+                    .font(.footnote).foregroundStyle(dim).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
             }
         }
         .foregroundStyle(ink)
-        .padding(.horizontal, 22).padding(.top, 26)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .padding(.horizontal, 22).padding(.top, 26).padding(.bottom, 14)
     }
 
     private func cell(_ k: String, _ v: String, was: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(k).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(dim)
-            FlapText(v).font(.system(size: 19, weight: .semibold))
+            Text(k).font(.system(size: 13, weight: .medium)).foregroundStyle(dim).lineLimit(1)
+            FlapText(v).font(.system(size: 18, weight: .semibold))
             GateWas(was: was, dim: dim)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -164,10 +177,10 @@ struct FlightPeekSheet: View {
 
     private func boardColor(_ s: FlightStatus) -> Color {
         switch s.tone {
-        case .ok: return Color(red: 0.36, green: 0.82, blue: 0.56)
-        case .warn: return Color(red: 0.94, green: 0.69, blue: 0.35)
-        case .bad: return Color(red: 1, green: 0.49, blue: 0.4)
-        case .info: return Color(red: 0.56, green: 0.69, blue: 1)
+        case .ok: return SeatInk.board.ok
+        case .warn: return SeatInk.board.mid
+        case .bad: return SeatInk.board.bad
+        case .info: return NextFlightFace.sky
         case .muted: return dim
         }
     }
@@ -177,9 +190,26 @@ struct FlightPeekSheet: View {
 /// where they search the route and day. Waypoint never reads that site.
 enum TravelSite {
     @MainActor
-    static func open(_ s: Segment) { open(flight: s.flight) }
+    static func open(_ s: Segment) {
+        // The live departure when there's a report, so a late flight still gets the question.
+        Task { Seen.shared.willAsk(s.seat(await FlightCache.shared.peek(s.ref))) }
+        go(s.flight)
+    }
     @MainActor
-    static func open(flight: String) {
+    static func open(_ f: SeatFlight) {
+        Seen.shared.willAsk(f)
+        go(f.flight)
+    }
+    /// Said after the tap: the number is copied, the route and day are typed on that site.
+    static func note(_ s: Segment) -> String { "Copied \(s.flight). Search \(s.dep) to \(s.arr), \(Day.pretty(s.date)) on your travel site." }
+    static func note(_ f: SeatFlight) -> String { "Copied \(f.flight). Search \(f.dep) to \(f.arr), \(Day.pretty(f.date)) on your travel site." }
+
+    /// The number alone (a reminder's link for a flight that isn't among the trips): there's nothing to ask about it.
+    @MainActor
+    static func open(flight: String) { go(flight) }
+
+    @MainActor
+    private static func go(_ flight: String) {
         Usage.track("loads:check")
         UIPasteboard.general.string = flight
         let saved = UserDefaults.standard.string(forKey: "wp.loadsUrl") ?? ""
@@ -223,7 +253,7 @@ struct CompactTrip: View {
         Button(action: onOpen) {
             HStack(spacing: 14) {
                 VStack(spacing: 2) {
-                    Text(month).font(.system(size: 11, weight: .semibold)).tracking(0.9).foregroundStyle(.tertiary)
+                    Text(month).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink2)
                     Text(day).font(.system(size: 26, weight: .semibold)).monospacedDigit()
                 }
                 .frame(minWidth: 40)
@@ -245,7 +275,7 @@ struct CompactTrip: View {
                     .font(.subheadline).foregroundStyle(Theme.ink2)
                 }
                 Spacer(minLength: 6)
-                Text(until).font(.subheadline).foregroundStyle(.tertiary)
+                Text(until).font(.subheadline).foregroundStyle(Theme.ink2)
             }
             .padding(.horizontal, 18).padding(.vertical, 14)
             .background(Theme.card, in: .rect(cornerRadius: 18))
@@ -263,7 +293,7 @@ struct CompactTrip: View {
     }
 
     private var date: Date? { Day.iso.date(from: plan.firstDate) }
-    private var month: String { date.map { let f = DateFormatter(); f.dateFormat = "MMM"; f.timeZone = Day.iso.timeZone; return f.string(from: $0).uppercased() } ?? "" }
+    private var month: String { date.map { let f = DateFormatter(); f.dateFormat = "MMM"; f.timeZone = Day.iso.timeZone; return f.string(from: $0) } ?? "" }
     private var day: String { date.map { let f = DateFormatter(); f.dateFormat = "d"; f.timeZone = Day.iso.timeZone; return f.string(from: $0) } ?? "" }
     private var until: String {
         guard let d = date, let t = Day.iso.date(from: Day.today) else { return "" }
@@ -356,7 +386,7 @@ extension FlightCache {
 }
 
 /// The website's flight bar above the Departure dock: from 24 h before the next first-choice flight until it lands,
-/// "DL1234 · ATL → LAX", "Boards ~5:20 PM · Gate B12" (or "Lands …" in the air) and a countdown ring. Tap opens the
+/// "DL1234 · ATL → LAX", "Boards 5:20 PM · Gate B12" (or "Lands …" in the air) and a countdown ring. Tap opens the
 /// flight. Times and the gate come from the same 5-minute FlightCache Home uses, only inside the live window: a delay
 /// moves the countdown, and "Lands" shows only once the flight has really left (it went by the timetable).
 struct DockFlightBar: View {
@@ -378,7 +408,7 @@ struct DockFlightBar: View {
             // The ring drains: the time left of the last 24 hours before take-off, then of the flight itself.
             let span = flying ? max(1, arr - dep) : 24 * 3600 * 1000
             let left = cancelled ? 0 : min(1, max(0, (target - now) / span))
-            let lead = boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name)
+            let lead = boardingLead(leg?.aircraft?.type ?? leg?.aircraft?.name ?? seg.aircraft)
             // Amber from 15 minutes before boarding until take-off.
             let boardAt = dep - Double(lead) * 60000
             let soon = !flying && !cancelled && now >= boardAt - 15 * 60000
@@ -401,7 +431,10 @@ struct DockFlightBar: View {
                             // fastest refresh rate for a movement too small to see.)
                             .animation(.easeOut(duration: 0.6), value: left)
                             .animation(.easeInOut(duration: 0.6), value: soon)
-                        Text(cancelled ? "—" : mins >= 60 ? "\(mins / 60)h" : "\(mins)m").font(.system(size: 11, weight: .bold)).monospacedDigit()
+                        // "1h" over "58m" while there are hours and minutes to say, like the website's ring.
+                        Text(cancelled ? "—" : mins < 60 ? "\(mins)m" : mins < 600 && mins % 60 > 0 ? "\(mins / 60)h\n\(mins % 60)m" : "\(mins / 60)h")
+                            .font(.system(size: mins >= 60 && mins < 600 && mins % 60 > 0 ? 9.5 : 11, weight: .bold)).monospacedDigit()
+                            .multilineTextAlignment(.center).lineSpacing(-1.5)
                             .foregroundStyle(soon ? Theme.warn : Color.primary)
                             .contentTransition(.numericText(countsDown: true))
                             .animation(.wpSpring, value: mins)
@@ -436,7 +469,7 @@ struct DockFlightBar: View {
         if flying {
             if let t = leg?.arrBest ?? seg.arrTime { parts.append("Lands \(Clock.show(t))") } else { parts.append("In the air") }
         } else if let t = leg?.depBest ?? seg.time, let b = boardsTime(t, lead) {
-            parts.append("Boards ~\(b)")
+            parts.append("Boards \(b)")
         }
         if !flying, let gate = leg?.gates?.depGate, !gate.isEmpty { parts.append("Gate \(gate)") }
         return parts.joined(separator: " · ")

@@ -342,3 +342,152 @@ struct WPPromptSheet: View {
         .onAppear { focused = true }
     }
 }
+
+// MARK: - A day
+
+/// A day as a box that says "Today", "Tomorrow" or "Wed, Dec 23"; tap it for a calendar that closes itself once a day is
+/// picked (Dec 2026: the system's compact picker always wrote "Dec 23, 2026", and opened in Liquid Glass).
+struct WPDateBox: View {
+    enum Style {
+        /// "Date ........ [Tomorrow]", in a card or a form.
+        case row
+        /// An outlined box as tall as the text boxes beside it.
+        case box
+        /// The words alone, in a tight spot (Flights' search box).
+        case chip
+    }
+    let title: String
+    @Binding var date: Date
+    var range: ClosedRange<Date> = WPDateBox.anyDay
+    var style: Style = .row
+    @State private var open = false
+
+    /// Two years either way.
+    static var anyDay: ClosedRange<Date> { Date().addingTimeInterval(-731 * 86400)...Date().addingTimeInterval(731 * 86400) }
+    /// Today or later.
+    static var upcoming: ClosedRange<Date> { from(Date()) }
+    /// That day or later.
+    static func from(_ d: Date) -> ClosedRange<Date> {
+        let start = Calendar.current.startOfDay(for: d)
+        return start...max(start, Date()).addingTimeInterval(731 * 86400)
+    }
+
+    private var words: String { Day.label(Day.iso.string(from: date)) }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if style == .row {
+                Text(title)
+                Spacer(minLength: 8)
+            }
+            Button { hideKeyboard(); open = true } label: { face }
+                .buttonStyle(PressStyle(scale: 0.97))
+                .accessibilityLabel("\(title), \(words)")
+                .accessibilityHint("Opens a calendar")
+        }
+        .sheet(isPresented: $open) { WPDateSheet(title: title, date: $date, range: range) }
+    }
+
+    @ViewBuilder private var face: some View {
+        switch style {
+        case .box:
+            HStack(spacing: 9) {
+                Image(systemName: "calendar").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.ink2)
+                Text(words).font(.body.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14).frame(minHeight: 50)
+            .background(Theme.card, in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+            .contentShape(.rect)
+        case .row, .chip:
+            Text(words).font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor).lineLimit(1)
+                .padding(.horizontal, 12).frame(minHeight: 36)
+                .background(Theme.sunken, in: .rect(cornerRadius: 10))
+                .contentShape(.rect)
+        }
+    }
+}
+
+/// The calendar behind WPDateBox: Today and Tomorrow as buttons, then the month.
+private struct WPDateSheet: View {
+    let title: String
+    @Binding var date: Date
+    let range: ClosedRange<Date>
+    @Environment(\.dismiss) private var dismiss
+    @State private var picked: Date
+    @State private var height: CGFloat = 470
+
+    init(title: String, date: Binding<Date>, range: ClosedRange<Date>) {
+        self.title = title
+        _date = date
+        self.range = range
+        _picked = State(initialValue: min(range.upperBound, max(range.lowerBound, date.wrappedValue)))
+    }
+
+    private struct Quick: Identifiable { let name: String; let day: Date; var id: String { name } }
+    private var quick: [Quick] {
+        let cal = Calendar.current
+        return [("Yesterday", -1), ("Today", 0), ("Tomorrow", 1)].compactMap { name, n in
+            guard let d = cal.date(byAdding: .day, value: n, to: Date()) else { return nil }
+            // Yesterday only where the days ahead don't count (a flight you took).
+            if n < 0, range.upperBound > Date().addingTimeInterval(3 * 86400) { return nil }
+            let start = cal.startOfDay(for: d)
+            return start > range.upperBound || start.addingTimeInterval(86399) < range.lowerBound ? nil : Quick(name: name, day: d)
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(title).font(.system(size: 19, weight: .semibold))
+                    Spacer()
+                    Button { dismiss() } label: { CloseCircle() }.buttonStyle(PressStyle(scale: 0.9)).accessibilityLabel("Close")
+                }
+                HStack(spacing: 8) {
+                    ForEach(quick) { q in
+                        let on = Calendar.current.isDate(q.day, inSameDayAs: picked)
+                        Button { choose(q.day) } label: {
+                            Text(q.name).font(.subheadline.weight(.semibold))
+                                .foregroundStyle(on ? Color.white : Color.primary)
+                                .frame(maxWidth: .infinity).frame(height: 42)
+                                .background(on ? Color.accentColor : Theme.sunken, in: .rect(cornerRadius: 12))
+                        }
+                        .buttonStyle(PressStyle(scale: 0.97))
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+                DatePicker(title, selection: $picked, in: range, displayedComponents: .date)
+                    .datePickerStyle(.graphical).labelsHidden()
+                    .tint(Color.accentColor)
+            }
+            .padding(.horizontal, 18).padding(.top, 20).padding(.bottom, 8)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .presentationDetents([.height(height + 6)])
+        .presentationBackground(Theme.card)
+        .presentationCornerRadius(28)
+        .presentationDragIndicator(.hidden)
+        .onChange(of: picked) { old, new in
+            date = new
+            // A tap on a day closes it; the month and year wheels keep the day's number, so they don't.
+            let cal = Calendar.current
+            if cal.component(.day, from: old) != cal.component(.day, from: new) { close() }
+        }
+    }
+
+    private func choose(_ day: Date) {
+        // The day changes, the time of day stays (Arriving by has one).
+        let cal = Calendar.current, t = cal.dateComponents([.hour, .minute], from: picked)
+        let d = cal.date(bySettingHour: t.hour ?? 12, minute: t.minute ?? 0, second: 0, of: day) ?? day
+        date = min(range.upperBound, max(range.lowerBound, d))
+        dismiss()
+    }
+
+    private func close() {
+        Haptic.select()
+        Task { try? await Task.sleep(for: .milliseconds(180)); dismiss() }
+    }
+}

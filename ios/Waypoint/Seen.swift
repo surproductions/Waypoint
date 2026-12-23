@@ -36,7 +36,7 @@ extension Segment {
 
 extension Leg {
     func seat(_ ref: FlightRef) -> SeatFlight {
-        SeatFlight(flight: ref.flight, date: ref.date, dep: dep, arr: arr, time: depScheduled ?? depShown,
+        SeatFlight(flight: ref.flight, date: times?.schedDep?.date ?? ref.date, dep: dep, arr: arr, time: depScheduled ?? depShown,
                    aircraft: aircraft?.type, depAbs: depAbs)
     }
 }
@@ -202,6 +202,13 @@ final class Seen {
         if !sending.isEmpty, !unsent.isEmpty { await sync(force: true) }
     }
 
+    /// What a screen with seat lines asks for when it opens: the newest shared loads and your own numbers (both kept
+    /// for a minute; no flight lookups).
+    func refresh() async {
+        _ = await LoadsFeed.shared.list()
+        await sync()
+    }
+
     /// Signing out, or someone else signing in on this iPhone.
     func forget() {
         map = [:]; loads = [:]; unsent = []; readAt = 0; party = 1; question = nil
@@ -304,6 +311,41 @@ struct SeatTag: View {
         if let n = Seen.shared.numbers(flight) { SeatPill(seats: n, ink: .page, depAbs: flight.depAbs, time: time) }
         else if let o = flight.odds { EstTag(odds: o) }
     }
+}
+
+/// "Check loads": the blue button while there are no numbers for the flight or they're old; once they're fresh (or you
+/// got on) it steps back to grey.
+struct CheckLoadsButton: View {
+    let flight: SeatFlight
+    var height: CGFloat = 46
+    /// On the black board of the flight sheets.
+    var board = false
+    /// The main button of a page (the flight screen): larger words and corners.
+    var big = false
+    let action: () -> Void
+
+    var body: some View {
+        // Numbers get old while you look at them.
+        TimelineView(.periodic(from: .now, by: 60)) { _ in
+            let main = Seen.shared.needsLook(flight) && Marks.get(flight) != "on"
+            let shape = RoundedRectangle(cornerRadius: board || big ? 12 : 10, style: .continuous)
+            Button(action: action) {
+                Label("Check loads", systemImage: "arrow.up.right")
+                    .font(board || big ? .headline : .subheadline.weight(.semibold))
+                    .foregroundStyle(main ? Color.white : board ? Theme.boardInk : Color.primary)
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity).frame(height: height)
+                    .background(main ? (board ? Self.boardBlue : Color.accentColor) : board ? Color.white.opacity(0.1) : Color.clear, in: shape)
+                    .overlay(shape.strokeBorder(main || board ? Color.clear : Theme.line))
+                    .contentShape(shape)
+            }
+            .buttonStyle(PressStyle(scale: 0.97))
+        }
+    }
+
+    /// The website's button blue: white words on it read well on black too.
+    static let boardBlue = SeatInk.rgb(0x2D5BE3)
 }
 
 // MARK: - The question

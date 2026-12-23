@@ -198,6 +198,10 @@ struct MovableOptionRow<Content: View>: View {
             .scaleEffect(carried ? 1.02 : 1)
             .shadow(color: .black.opacity(carried ? 0.18 : 0), radius: 12, y: 6)
             .zIndex(carried ? 1 : 0)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onTap() }
+            .accessibilityAction(named: "More choices") { onMenu() }
             .accessibilityAction(named: "Remove") { onRemove() }
             .accessibilityAction(named: "Make Plan A") { if canLead { onLead() } }
     }

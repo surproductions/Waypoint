@@ -40,15 +40,19 @@ struct NextFlightProvider: TimelineProvider {
         let saved = NextFlights.load()
         var moments: Set<Date> = [now]
         if case .flights(let list) = saved.state, !list.isEmpty {
-            // The face changes when boarding starts, at take-off, after landing and at midnight ("TOMORROW" becomes
-            // "NEXT DEPARTURE"); the countdowns tick by themselves in between.
+            // The face changes when boarding starts, at take-off, after landing and at midnight ("Tomorrow" becomes
+            // "Next departure"); the countdowns tick by themselves in between.
             if let midnight = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now)) {
                 moments.insert(midnight)
             }
             for f in list {
-                for d in [f.boards, f.departs, f.lands.addingTimeInterval(60)] where d > now && d < now.addingTimeInterval(2 * 86400) {
-                    moments.insert(d)
+                var changes = [f.boards, f.departs, f.lands.addingTimeInterval(60)]
+                // The row of seats turns paler as its numbers get old (SeatNumbers.age).
+                if let at = f.seats?.at {
+                    let seen = Date(timeIntervalSince1970: at / 1000)
+                    changes += [15, 30, 90, 180, 360, 720].map { seen.addingTimeInterval($0 * 60 + 1) }.filter { $0 < f.departs }
                 }
+                for d in changes where d > now && d < now.addingTimeInterval(2 * 86400) { moments.insert(d) }
             }
         }
         let entries = moments.sorted().prefix(30).map { NextFlightEntry(date: $0, state: saved.state, is24: saved.is24) }

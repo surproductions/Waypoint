@@ -320,7 +320,7 @@ struct Leg: Decodable, Hashable {
         case "diverted": return "Diverted"
         case "landed": return "Landed"
         case "enroute": return "In the air"
-        case "delayed": return "Delayed \(delayMin)m"
+        case "delayed": return "Delayed \(Clock.span(delayMin))"
         default:
             if live, let d = depDate, d.timeIntervalSinceNow < 3 * 3600 { return "On time" }
             return "Scheduled"
@@ -354,7 +354,7 @@ struct Leg: Decodable, Hashable {
         }
         if let from = inbound?.from {
             let late = Int(inbound?.lateBy ?? 0)
-            s.inbound = late >= 10 ? "Plane coming from \(from), \(late)m late" : "Plane coming from \(from)"
+            s.inbound = late >= 10 ? "Plane coming from \(from), \(Clock.span(late)) late" : "Plane coming from \(from)"
         }
         let temp = weather?.arr?.forecast?.tempF ?? weather?.arr?.now?.tempF
         let sky = weather?.arr?.forecast?.condition ?? weather?.arr?.now?.wx
