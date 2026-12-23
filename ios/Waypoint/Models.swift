@@ -60,8 +60,10 @@ struct Segment: Decodable, Hashable {
     let arrTime: String?
     let depAbs: Double?
     let arrAbs: Double?
+    /// The plane it was added with, for the standby estimate until there's a live report.
+    let aircraft: String?
 
-    enum CodingKeys: String, CodingKey { case flight, airline, dep, arr, date, time, arrTime, depAbs, arrAbs }
+    enum CodingKeys: String, CodingKey { case flight, airline, dep, arr, date, time, arrTime, depAbs, arrAbs, aircraft }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         flight = c.str(.flight) ?? ""
@@ -73,6 +75,7 @@ struct Segment: Decodable, Hashable {
         arrTime = c.str(.arrTime)
         depAbs = c.num(.depAbs)
         arrAbs = c.num(.arrAbs)
+        aircraft = c.str(.aircraft)
     }
 
     var ref: FlightRef { FlightRef(flight: flight, date: date, dep: dep) }
@@ -554,5 +557,16 @@ enum Day {
     static func pretty(_ s: String) -> String {
         guard let d = iso.date(from: s) else { return s }
         return d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+    }
+    /// The calendar's next day (24 hours on would skip a day the night the clocks change).
+    static var tomorrow: String { iso.string(from: Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()) }
+    /// "Today", "Tomorrow" or "Wed, Dec 23", like the website's dayLabel. For what's on screen; text that's saved, copied
+    /// or sent keeps the full date (`pretty`), since "today" is wrong a day later.
+    static func label(_ s: String) -> String {
+        s == today ? "Today" : s == tomorrow ? "Tomorrow" : pretty(s)
+    }
+    /// The same inside a sentence: "today", "tomorrow", "on Wed, Dec 23".
+    static func on(_ s: String) -> String {
+        s == today ? "today" : s == tomorrow ? "tomorrow" : "on \(pretty(s))"
     }
 }

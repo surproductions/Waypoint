@@ -27,6 +27,32 @@ enum Clock {
         return "\(h12):\(String(p[1]))\(gap)\(h < 12 ? "AM" : "PM")"
     }
 
+    /// A length of time, written one way everywhere (Dec 2026): "25 min", "1h", "1h 5m". The website's fmtDur and the
+    /// server's lib/span.js do the same.
+    static func span(_ minutes: Double) -> String {
+        guard minutes.isFinite else { return "" }
+        let t = max(0, Int(minutes.rounded())), h = t / 60, m = t % 60
+        if h == 0 { return "\(m) min" }
+        return m == 0 ? "\(h)h" : "\(h)h \(m)m"
+    }
+    static func span(_ minutes: Int) -> String { span(Double(minutes)) }
+
+    /// How long ago (ms since 1970): "just now", "4 min ago", "2h ago", then the day.
+    static func ago(_ ms: Double, now: Date = Date()) -> String {
+        let m = Int(((now.timeIntervalSince1970 * 1000 - ms) / 60000).rounded())
+        if m < 1 { return "just now" }
+        if m < 60 { return "\(m) min ago" }
+        if m < 1440 { return "\(Int((Double(m) / 60).rounded()))h ago" }
+        return Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+    }
+
+    /// The time of day at a moment, on this iPhone's own clock: "5:12 PM" or "17:12". For what doesn't redraw by
+    /// itself (the Lock Screen), where "4 min ago" would soon be wrong.
+    static func at(_ ms: Double) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: ms / 1000))
+        return show(String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0))
+    }
+
     /// "1:05 PM" → "1:05", for tight spots like the Dynamic Island. Takes either space (times from the server's
     /// Live Activity updates use a plain one).
     static func short(_ t: String) -> String {

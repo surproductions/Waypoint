@@ -16,7 +16,7 @@ struct FlightLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FlightAttributes.self) { context in
             ActivityRoot(attrs: context.attributes, state: context.state)
-                .activityBackgroundTint(Color.black.opacity(0.55))
+                .activityBackgroundTint(Color.black.opacity(0.7))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let s = context.state, a = context.attributes
@@ -41,11 +41,25 @@ struct FlightLiveActivity: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 6) {
-                        Progress(state: s)
-                        if Tiles.shows(s) { Tiles(state: s) } else { Facts(state: s).font(.caption.weight(.semibold)) }
-                        if let extra = s.extraLine ?? s.aircraft {
-                            Text(extra).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    if s.waiting {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Text(s.depGate.map { "Gate \($0)" } ?? "Gate not shown yet")
+                                Spacer(minLength: 6)
+                                if s.boardingStage == "soon", let b = s.boardTime { Text("Boards \(b)") }
+                                else if let d = s.doorsDate, s.boardingStage == "boarding" { Text("Doors close \(Clock.at(d.timeIntervalSince1970 * 1000))") }
+                            }
+                            .font(.subheadline.weight(.semibold)).lineLimit(1)
+                            SeatStrip(state: s, tall: false)
+                        }
+                        .padding(.top, 4)
+                    } else {
+                        VStack(spacing: 6) {
+                            Progress(state: s)
+                            Facts(state: s).font(.caption.weight(.semibold))
+                            if let extra = s.extraLine ?? s.aircraft {
+                                Text(extra).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }
                     }
                 }
@@ -73,12 +87,14 @@ struct FlightLiveActivity: Widget {
     }
 }
 
+/// The board's own status colours (SeatInk.board), so the Lock Screen reads like the app.
 private func tone(_ s: FlightAttributes.ContentState) -> Color {
-    if s.isBad { return .red }
-    if s.phase == "landed" { return .green }
-    if s.isLate { return .orange }
-    if s.inAir { return .cyan }
-    return .green
+    let ink = SeatInk.board
+    if s.isBad { return ink.bad }
+    if s.phase == "landed" { return ink.ok }
+    if s.isLate { return ink.mid }
+    if s.inAir { return NextFlightFace.sky }
+    return ink.ok
 }
 
 /// Lock Screen on the iPhone, the small layout on the watch.
@@ -101,6 +117,37 @@ private struct LockScreenView: View {
     let state: FlightAttributes.ContentState
 
     var body: some View {
+        Group {
+            if state.waiting { waiting } else { flying }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 13)
+        .foregroundStyle(.white)
+    }
+
+    /// Before take-off (Dec 2026): when it boards, the gate, and the same row of seats as in the app. Four lines, so it
+    /// stays inside the 160 points iPhone allows.
+    private var waiting: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Text("\(attrs.flight), \(attrs.dep) to \(attrs.arr)")
+                Spacer(minLength: 6)
+                Text("\(state.depTime), \(lowered(state.statusText))").foregroundStyle(tone(state))
+            }
+            .font(.system(size: 14, weight: .semibold)).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.75)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Countdown(state: state)
+                Spacer(minLength: 6)
+                if let g = state.depGate { Text("Gate \(g)").lineLimit(1).fixedSize() }
+            }
+            .font(.system(size: 20, weight: .semibold))
+            SeatStrip(state: state, tall: true)
+        }
+    }
+
+    private func lowered(_ s: String) -> String { s.prefix(1).lowercased() + s.dropFirst() }
+
+    private var flying: some View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "airplane").font(.subheadline.weight(.bold))
@@ -128,20 +175,50 @@ private struct LockScreenView: View {
                 Spacer(minLength: 4)
                 TimeText(best: state.arrTime, sched: state.arrSched, late: state.arrLate, dim: .white.opacity(0.9))
             }
-            if Tiles.shows(state) {
-                Tiles(state: state)
-                if let r = state.rightFacts {
-                    Text("Arrives \(r)").font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
-                }
-            } else {
-                Facts(state: state).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
-            }
+            Facts(state: state).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
             if let extra = state.extraLine {
                 Text(extra).font(.caption2).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .foregroundStyle(.white)
+    }
+}
+
+/// The seat line in two short rows: the seats, then the answer and when they were seen. Without numbers, Waypoint's
+/// guess in stripes. What's shown here doesn't redraw by itself, so it says when ("at 5:12 PM"), never "4 min ago".
+private struct SeatStrip: View {
+    let state: FlightAttributes.ContentState
+    let tall: Bool
+
+    var body: some View {
+        let ink = SeatInk.board
+        VStack(alignment: .leading, spacing: tall ? 7 : 5) {
+            if state.got == true {
+                SeatRow(seats: .got(state.seats, party: 1), ink: ink, mini: !tall, on: true)
+                line(ink.ok, "You got on", nil, nil)
+            } else if let n = state.seats {
+                let old = n.age(depAbs: state.depAbs), c = n.chance
+                SeatRow(seats: n, ink: ink, mini: !tall).opacity(old == 2 ? 0.45 : old == 1 ? 0.72 : 1)
+                line(ink.tone(c.tone), c.word, n.answer, "at \(Clock.at(n.at))")
+            } else {
+                let g = SeatGuess(word: state.standby)
+                EstBars(guess: g, ink: ink, size: tall ? CGSize(width: 48, height: 12) : CGSize(width: 24, height: 9))
+                line(ink.tone(g.tone), g.rawValue, "Waypoint's guess", nil)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SeatLine.spoken(state.seats, guess: SeatGuess(word: state.standby), got: state.got == true))
+    }
+
+    private func line(_ color: Color, _ word: String, _ rest: String?, _ at: String?) -> some View {
+        HStack(spacing: 7) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(word).fontWeight(.semibold).foregroundStyle(color)
+            if let rest { Text(rest) }
+            Spacer(minLength: 4)
+            if let at { Text(at).foregroundStyle(SeatInk.board.dim) }
+        }
+        .font(.system(size: tall ? 15 : 14)).monospacedDigit()
+        .lineLimit(1).minimumScaleFactor(0.75)
     }
 }
 
@@ -155,7 +232,12 @@ private struct SmallView: View {
             HStack {
                 Text(attrs.flight).font(.caption.weight(.bold))
                 Spacer(minLength: 4)
-                Text(state.statusText).font(.caption2.weight(.bold)).foregroundStyle(tone(state)).lineLimit(1)
+                // Nothing wrong with the flight: whether you'd get on says more than "On time".
+                if state.waiting, !state.isLate, let c = state.seats?.chance, state.got != true {
+                    Text(c.short).font(.caption2.weight(.bold)).foregroundStyle(SeatInk.board.tone(c.tone)).lineLimit(1)
+                } else {
+                    Text(state.statusText).font(.caption2.weight(.bold)).foregroundStyle(tone(state)).lineLimit(1)
+                }
             }
             HStack(spacing: 6) {
                 Text(attrs.dep).font(.headline)
@@ -196,7 +278,7 @@ private struct TimeText: View {
     }
 }
 
-/// "Leaves in 2 hr" before departure, "Lands in 1 hr" in the air; counts down by itself.
+/// "Boards in 1h 5m" before departure, "Lands in 2h 1m" in the air; counts down by itself (Ticking).
 private struct Countdown: View {
     let state: FlightAttributes.ContentState
 
@@ -205,20 +287,19 @@ private struct Countdown: View {
             if state.done {
                 EmptyView()
             } else if state.boardingStage == "soon", let b = state.boardDate {
-                Text("Boarding in \(b, style: .relative)")
+                Text("Boards in \(Ticking.left(b))")
             } else if state.boardingStage == "boarding", let c = state.doorsDate {
-                Text("Boarding now · doors close in \(c, style: .relative)")
+                Text("Doors close in \(Ticking.left(c))")
             } else if state.boardingStage == "closing", let d = state.depDate {
-                Text("Doors closing · leaves in \(d, style: .relative)")
+                Text("Doors closing, leaves in \(Ticking.left(d))")
             } else if state.inAir, let a = state.arrDate, a > Date() {
-                Text("Lands in \(a, style: .relative)")
+                Text("Lands in \(Ticking.left(a))")
             } else if !state.inAir, let d = state.depDate, d > Date() {
-                Text("Leaves in \(d, style: .relative)")
+                Text("Leaves in \(Ticking.left(d))")
             }
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .multilineTextAlignment(.center)
+        .minimumScaleFactor(0.7)
         // Even-width digits, so the Lock Screen countdown doesn't wobble as it ticks.
         .monospacedDigit()
     }
@@ -251,43 +332,5 @@ private struct Progress: View {
         } else {
             ProgressView(value: 0).tint(tone(state))
         }
-    }
-}
-
-/// Before take-off, the facts you look for at the airport, in boxes like the airline's own Live Activity:
-/// boarding time (an estimate), gate, and Waypoint's standby estimate (or the terminal).
-private struct Tiles: View {
-    let state: FlightAttributes.ContentState
-
-    static func shows(_ s: FlightAttributes.ContentState) -> Bool {
-        !s.inAir && !s.done && (s.boardTime != nil || s.depGate != nil)
-    }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            tile(state.boardingStage == "soon" || state.boardingStage == nil ? "BOARDS ~" : "BOARDING",
-                 state.boardingStage == "soon" || state.boardingStage == nil ? (state.boardTime.map { Clock.short($0) } ?? "—") : "Now",
-                 highlight: state.boardingStage == "boarding")
-            tile("GATE", state.depGate ?? "TBD", highlight: state.depGate != nil)
-            if let sb = state.standby {
-                tile("STANDBY", sb, color: sb == "Light" ? Color.green : sb == "Heavy" ? Color.red : Color.orange)
-            } else if let t = state.depTerminal {
-                tile("TERMINAL", t)
-            } else if let d = state.doorsDate {
-                tile("DOORS", d.formatted(date: .omitted, time: .shortened))
-            }
-        }
-    }
-
-    private func tile(_ label: String, _ value: String, highlight: Bool = false, color: Color? = nil) -> some View {
-        VStack(spacing: 1) {
-            Text(label).font(.system(size: 9, weight: .bold)).tracking(0.5).opacity(0.65)
-            Text(value).font(.system(size: 17, weight: .bold, design: .rounded))
-                .foregroundStyle(color ?? (highlight ? Color.cyan : Color.white))
-                .lineLimit(1).minimumScaleFactor(0.7)
-        }
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .frame(maxWidth: .infinity)
-        .background(.white.opacity(0.12), in: .rect(cornerRadius: 10))
     }
 }

@@ -6,7 +6,7 @@ import Foundation
 struct FlightAttributes: ActivityAttributes {
     public struct ContentState: Codable, Hashable {
         var phase: String          // scheduled, delayed, enroute, landed, cancelled
-        var statusText: String     // "On time", "Delayed 25m", "In the air", ...
+        var statusText: String     // "On time", "Delayed 25 min", "In the air", ...
         var delayMin: Int
         var depTime: String        // local "HH:mm" (best known: actual, estimated, else scheduled)
         var arrTime: String
@@ -25,13 +25,17 @@ struct FlightAttributes: ActivityAttributes {
         var tail: String?
         var altFt: Int?            // while in the air
         var speedMph: Int?
-        var inbound: String?       // "Plane coming from MSP, 20m late" (set by the app only)
+        var inbound: String?       // "Plane coming from MSP, 20 min late" (set by the app only)
         var arrWeather: String?    // "54°F, light rain" where it lands (set by the app only)
         // Boarding (an estimate: airlines don't publish it openly) and standby help.
         var boardTime: String?     // local time boarding usually starts, e.g. "7:20 AM"
         var boardAbs: Double?      // the same as ms since 1970
         var standby: String?       // Waypoint's standby estimate: "Light", "Moderate", "Heavy"
-        var loads: String?         // latest shared loads: "16 open · 6 on standby"
+        var loads: String?         // latest shared loads: "16 open · 6 on standby" (older copies of the app show it)
+        // The seat line before take-off: what you saw on your employee travel site, else the newest loads someone
+        // shared (lib/seen.js pick), and whether you marked it Got on (set by the app only).
+        var seats: SeatNumbers?
+        var got: Bool?
     }
 
     var flight: String
@@ -86,9 +90,10 @@ extension FlightAttributes.ContentState {
         let parts = [arrTerminal.map { "Terminal \($0)" }, arrGate.map { "Gate \($0)" }, baggage.map { "Belt \($0)" }].compactMap { $0 }
         return parts.isEmpty ? nil : parts.suffix(2).joined(separator: " · ")
     }
+    /// Still to leave: the seat line, the gate and the boarding countdown are what matters.
+    var waiting: Bool { !inAir && !done }
     /// One more line when there's something worth knowing.
     var extraLine: String? {
-        if !inAir, !done, let l = loads { return "Shared loads: \(l)" }
         if phase == "scheduled" || phase == "delayed", let i = inbound { return i }
         if !done, let w = arrWeather { return "Landing weather: \(w)" }
         if let t = tail { return "Plane \(t)" }
