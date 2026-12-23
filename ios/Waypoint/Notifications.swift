@@ -13,6 +13,18 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     private let tokenKey = "wp.pushToken"
     private let onKey = "wp.notify"      // this iPhone wants Waypoint notifications (default on)
     static let askedKey = "wp.notifyAsked" // the first-launch prompt was shown
+    private let pushKey = "wp.pushReady" // Waypoint's server can reach this iPhone with Apple push
+
+    /// Apple push reaches this copy of the app: the server sends the reminders to check loads. Otherwise the iPhone sets
+    /// them itself (LookAgain).
+    private(set) var pushed: Bool {
+        get { UserDefaults.standard.bool(forKey: pushKey) && UserDefaults.standard.string(forKey: tokenKey) != nil }
+        set {
+            guard newValue != UserDefaults.standard.bool(forKey: pushKey) else { return }
+            UserDefaults.standard.set(newValue, forKey: pushKey)
+            Task { await LookAgain.again() }
+        }
+    }
 
     var wanted: Bool {
         get { UserDefaults.standard.object(forKey: onKey) as? Bool ?? true }
@@ -56,6 +68,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         if allowed {
             wanted = true
             Usage.track("alerts:on")
+            await LookAgain.again()
             await MainActor.run { UIApplication.shared.registerForRemoteNotifications() }
         }
         return allowed
@@ -65,6 +78,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     func setWanted(_ on: Bool) async -> Bool {
         if on { return await askAndRegister() }
         wanted = false
+        await LookAgain.again()
         if let t = UserDefaults.standard.string(forKey: tokenKey) {
             let _: Empty? = try? await API.shared.send("api/apns/register/\(t)", method: "DELETE")
         }
@@ -82,9 +96,15 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         UserDefaults.standard.set(hex, forKey: tokenKey)
         guard wanted else { return }
         Task {
-            let _: Empty? = try? await API.shared.send("api/apns/register", body: ["token": hex, "env": Config.pushEnvironment])
+            struct Reply: Decodable { let ready: Bool? }
+            if let r: Reply = try? await API.shared.send("api/apns/register", body: ["token": hex, "env": Config.pushEnvironment]) {
+                pushed = r.ready == true
+            }
         }
     }
+
+    /// This copy of the app has no Apple push (it isn't signed with the Apple Developer account).
+    func notRegistered() { pushed = false }
 
     /// "Send a test notification": through the server (Apple push) when that's set up, otherwise a test
     /// made on this iPhone so you can still see what a Waypoint notification looks like.
@@ -128,33 +148,42 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
 struct NotificationPrompt: View {
     @Environment(\.dismiss) private var dismiss
     @State private var busy = false
+    @State private var height: CGFloat = 500
 
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "bell.fill")
-                .font(.system(size: 44)).foregroundStyle(Color.accentColor)
-                .padding(.top, 28)
-            Text("Turn on notifications?").font(.title2.weight(.bold))
-            VStack(alignment: .leading, spacing: 12) {
-                row("airplane", "Delays, gate changes and cancellations for flights on Home")
-                row("bubble.left.and.bubble.right.fill", "Answers when someone shares loads for your request")
-                row("clock.badge.exclamationmark", "Tight connections, so you can plan a backup")
+        ScrollView {
+            VStack(spacing: 18) {
+                Image(systemName: "bell.fill")
+                    .font(.system(size: 44)).foregroundStyle(Color.accentColor)
+                    .padding(.top, 20)
+                Text("Turn on notifications?").font(.title2.weight(.bold))
+                VStack(alignment: .leading, spacing: 12) {
+                    row("airplane", "Delays, gate changes and cancellations for flights on Home")
+                    row("arrow.up.right", "When to check the loads again: the day before, 3 hours before and just before boarding")
+                    row("bubble.left.and.bubble.right", "Answers when someone shares loads for your request")
+                    row("clock.badge.exclamationmark", "Tight connections, so you can plan a backup")
+                }
+                .padding(.horizontal, 6)
+                Button {
+                    Task { busy = true; await Notifications.shared.askAndRegister(); busy = false; dismiss() }
+                } label: { Text("Turn on notifications").font(.headline).frame(maxWidth: .infinity).frame(height: 32) }
+                    .buttonStyle(.wpProminent).disabled(busy)
+                    .padding(.top, 6)
+                Button("Not now") {
+                    UserDefaults.standard.set(true, forKey: Notifications.askedKey)
+                    dismiss()
+                }
+                .font(.subheadline)
+                Text("You can change this any time: profile picture → Notifications.").font(.footnote).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
-            .padding(.horizontal, 6)
-            Spacer(minLength: 0)
-            Button {
-                Task { busy = true; await Notifications.shared.askAndRegister(); busy = false; dismiss() }
-            } label: { Text("Turn on notifications").font(.headline).frame(maxWidth: .infinity).frame(height: 32) }
-                .buttonStyle(.wpProminent).disabled(busy)
-            Button("Not now") {
-                UserDefaults.standard.set(true, forKey: Notifications.askedKey)
-                dismiss()
-            }
-            .font(.subheadline)
-            Text("You can change this any time: profile picture → Notifications.").font(.footnote).foregroundStyle(.secondary)
+            .padding(24)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
-        .padding(24)
-        .presentationDetents([.medium, .large])
+        .scrollBounceBehavior(.basedOnSize)
+        // As tall as its words; it scrolls on a small iPhone or with large text (half a screen cut it off there).
+        .presentationDetents([.height(height + 6)])
+        .presentationDragIndicator(.visible)
     }
 
     private func row(_ icon: String, _ text: String) -> some View {
@@ -192,8 +221,8 @@ struct NotificationSettingsView: View {
     @State private var on = Notifications.shared.wanted
     @State private var message: String?
     @State private var busy = false
-    /// "Last call to check loads" about 45 minutes before a first choice leaves (saved on the account, on unless off).
-    @State private var lastCall = true
+    /// Reminders to check loads: the day before, 3 hours and about 45 minutes before (saved on the account, on unless off).
+    @State private var lastCall = LookAgain.on
     /// The red number of unread notifications on the app icon (saved on the account, on unless off).
     @State private var badge = AppBadge.on
     private struct Prefs: Decodable { let lastCall: Bool?; let badge: Bool? }
@@ -226,15 +255,21 @@ struct NotificationSettingsView: View {
                     Text("Delays, gate changes and cancellations for flights on Home, answers to your load requests, and tight connections. If your first choice is cancelled, late or its connection will be missed, you also hear which backup to try.")
                 }
                 Section {
-                    Toggle("Last call to check loads", isOn: Binding(get: { lastCall }, set: { v in
+                    Toggle("Reminders to check loads", isOn: Binding(get: { lastCall }, set: { v in
                         lastCall = v
+                        UserDefaults.standard.set(v, forKey: LookAgain.onKey)
                         Task {
                             let r: Prefs? = try? await API.shared.send("api/prefs", method: "PUT", body: ["lastCall": v])
-                            if r == nil { lastCall = !v; message = "Couldn't save that. Try again." }
+                            if r == nil {
+                                lastCall = !v
+                                UserDefaults.standard.set(!v, forKey: LookAgain.onKey)
+                                message = "Couldn't save that. Try again."
+                            }
+                            await LookAgain.again()
                         }
                     }))
                 } footer: {
-                    Text("About 45 minutes before your first choice leaves, a reminder to check loads one more time. Tapping it opens your employee travel site with the flight number copied.")
+                    Text("The day before, 3 hours before and about 45 minutes before your first choice leaves. Not when you've just looked. Tapping one opens your employee travel site with the flight number copied.")
                 }
                 Section {
                     Toggle("Number on the app icon", isOn: Binding(get: { badge }, set: { v in
@@ -279,7 +314,9 @@ struct NotificationSettingsView: View {
         system = await Notifications.shared.status()
         on = Notifications.shared.wanted
         if let p: Prefs = try? await API.shared.get("api/prefs") {
-            lastCall = p.lastCall ?? true
+            let l = p.lastCall ?? true
+            if l != lastCall { lastCall = l }
+            if l != LookAgain.on { UserDefaults.standard.set(l, forKey: LookAgain.onKey); await LookAgain.again() }
             let b = p.badge ?? true
             if b != badge { badge = b }
             if b != AppBadge.on { UserDefaults.standard.set(b, forKey: AppBadge.key); await AppBadge.refresh() }

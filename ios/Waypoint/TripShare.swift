@@ -61,8 +61,7 @@ enum TripPDF {
 
     private static func span(_ a: Double?, _ b: Double?) -> String {
         guard let a, let b, b > a else { return "" }
-        let m = Int(((b - a) / 60000).rounded())
-        return m >= 60 ? "\(m / 60)h \(String(format: "%02d", m % 60))m" : "\(m)m"
+        return Clock.span((b - a) / 60000)
     }
 
     private static func money(_ v: Double) -> String { "$" + Int(v.rounded()).formatted() }
@@ -81,7 +80,7 @@ enum TripPDF {
             if i + 1 < segs.count, let a = s.arrAbs, let d = segs[i + 1].depAbs, d > a {
                 let m = Int(((d - a) / 60000).rounded())
                 let c = cities[s.arr].map { "\($0) (\(s.arr))" } ?? s.arr
-                out += "<tr class=conn><td colspan=4>Connection in \(esc(c)) &middot; <b>\(m >= 60 ? "\(m / 60)h \(String(format: "%02d", m % 60))m" : "\(m)m")</b>\(m < 45 ? " &middot; <span class=tight>tight</span>" : "")</td></tr>"
+                out += "<tr class=conn><td colspan=4>Connection in \(esc(c)) &middot; <b>\(Clock.span(m))</b>\(m < 45 ? " &middot; <span class=tight>tight</span>" : "")</td></tr>"
             }
         }
         return out

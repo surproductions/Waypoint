@@ -484,6 +484,8 @@ struct ProfileSheet: View {
     var onClose: (() -> Void)? = nil
     /// Told where the profile picture goes, when it travels there from Home's header (ProfileDrop draws it).
     var placeAvatar: ((CGRect) -> Void)? = nil
+    /// The room the drop-down has: it starts just under the clock, closer together on a short screen.
+    var room: DropRoom? = nil
     /// The menu's own coordinates (its top left is the screen's).
     static let space = "wp.profilemenu"
     @EnvironmentObject private var app: AppState
@@ -502,8 +504,18 @@ struct ProfileSheet: View {
         }
     }
 
+    private var compact: Bool { room?.compact ?? false }
+
+    /// A label right above its switch.
+    private func choice<S: View>(_ label: String, @ViewBuilder _ control: () -> S) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 6 : 8) {
+            Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink2)
+            control()
+        }
+    }
+
     @ViewBuilder private var menu: some View {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: compact ? 10 : 18) {
                 HStack(spacing: 12) {
                     Avatar(user: app.user, size: 52)
                         .opacity(placeAvatar == nil ? 1 : 0)
@@ -514,39 +526,49 @@ struct ProfileSheet: View {
                     }
                     Spacer()
                 }
-                Text("APPEARANCE").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-                ModeSwitch(items: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selected: theme) { t in
-                    theme = t; NotificationCenter.default.post(name: .wpTheme, object: t)
+                choice("Appearance") {
+                    ModeSwitch(items: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selected: theme) { t in
+                        theme = t; NotificationCenter.default.post(name: .wpTheme, object: t)
+                    }
                 }
-                Text("THEME").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-                ModeSwitch(items: Look.allCases.map { (id: $0.rawValue, label: $0.name) }, selected: Look.current.rawValue) { id in
-                    guard let look = Look(rawValue: id) else { return }
-                    Look.set(look)
-                    Usage.track("theme:\(look.rawValue)")
+                choice("Theme") {
+                    ModeSwitch(items: Look.allCases.map { (id: $0.rawValue, label: $0.name) }, selected: Look.current.rawValue) { id in
+                        guard let look = Look(rawValue: id) else { return }
+                        Look.set(look)
+                        Usage.track("theme:\(look.rawValue)")
+                    }
                 }
-                Text("TIME FORMAT").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-                ModeSwitch(items: [("12", "12-hour"), ("24", "24-hour")], selected: clock) { c in
-                    clock = c
-                    NotificationCenter.default.post(name: .wpClock, object: c)
-                    WatchLink.shared.push(signedIn: true, name: app.user?.name)
-                    Task { let _: Empty? = try? await API.shared.send("api/prefs", method: "PUT", body: ["clock": c]) }
+                choice("Time format") {
+                    ModeSwitch(items: [("12", "12-hour"), ("24", "24-hour")], selected: clock) { c in
+                        clock = c
+                        NotificationCenter.default.post(name: .wpClock, object: c)
+                        WatchLink.shared.push(signedIn: true, name: app.user?.name)
+                        Task { let _: Empty? = try? await API.shared.send("api/prefs", method: "PUT", body: ["clock": c]) }
+                    }
                 }
                 // The same rows as Settings (RowIcon tiles, lines from the words): only Sign out is coloured, except in
                 // Colorful, where every icon has its own colour.
                 Panel {
-                    CardRow(icon: "bell", title: "Notifications", action: onNotifications)
-                    RowDivider()
-                    CardRow(icon: "slider.horizontal.3", title: "All settings") { later { app.showSettings = true } }
-                    RowDivider()
-                    CardRow(icon: "questionmark.circle", title: "Help & support") { later { app.helpOpen = .home } }
-                    RowDivider()
-                    CardRow(icon: "text.bubble", title: "Send feedback") { later { app.betaSheet = .feedback } }
-                    RowDivider()
-                    CardRow(icon: "rectangle.portrait.and.arrow.right", title: "Sign out", danger: true, chevron: false, action: onSignOut)
+                    VStack(spacing: compact ? 4 : 12) {
+                        CardRow(icon: "bell", title: "Notifications", action: onNotifications)
+                        RowDivider()
+                        CardRow(icon: "slider.horizontal.3", title: "All settings") { later { app.showSettings = true } }
+                        RowDivider()
+                        CardRow(icon: "questionmark.circle", title: "Help & support") { later { app.helpOpen = .home } }
+                        RowDivider()
+                        CardRow(icon: "text.bubble", title: "Send feedback") { later { app.betaSheet = .feedback } }
+                        RowDivider()
+                        CardRow(icon: "rectangle.portrait.and.arrow.right", title: "Sign out", danger: true, chevron: false, action: onSignOut)
+                    }
+                    .padding(.vertical, compact ? -6 : 0)
                 }
             }
             .padding(20)
-            .padding(.top, onClose == nil ? 0 : 50) // below the clock when it drops down from the top
+            // The drop-down starts just under the clock, however tall it is on this iPhone (62 points beside the Dynamic
+            // Island, 20 on an iPhone SE, where a fixed 50 made the menu taller than the screen and pushed the profile
+            // picture up behind the clock).
+            .padding(.top, room.map { max(0, $0.top - 10) } ?? 0)
+            .padding(.bottom, compact ? -8 : 0)
             if onClose != nil {
                 Capsule().fill(Color.secondary.opacity(0.4)).frame(width: 40, height: 5).frame(maxWidth: .infinity).padding(.bottom, 10)
             }

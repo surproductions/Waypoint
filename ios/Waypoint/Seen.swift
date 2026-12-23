@@ -287,11 +287,15 @@ struct SeatPillFor: View {
 
 /// Waypoint's estimate in a list: the striped bars and the level.
 struct EstTag: View {
-    let odds: Odds
+    /// "Light", "Moderate" or "Heavy".
+    let word: String
     @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 13
 
+    init(word: String) { self.word = word }
+    init(odds: Odds) { word = odds.level.rawValue }
+
     var body: some View {
-        let g = SeatGuess(word: odds.level.rawValue)
+        let g = SeatGuess(word: word)
         HStack(spacing: 6) {
             EstBars(guess: g, ink: .page, size: CGSize(width: 11, height: 7))
             Text(g.rawValue).font(.system(size: size, weight: .semibold)).foregroundStyle(SeatInk.page.tone(g.tone))

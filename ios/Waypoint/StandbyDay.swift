@@ -2,9 +2,9 @@ import SwiftUI
 import Charts
 import UIKit
 
-// "Standby chances over the day" (Dec 2026): above Routes results, one column per departure hour with the best
-// standby estimate among the ways leaving in that hour. Taller = a better chance (Light), so the level reads from
-// the height and the axis words, not from colour alone. Waypoint's estimate (season, day, time, plane size), never
+// "How full the day looks" (Dec 2026): above Routes results, one column per departure hour with the best standby
+// estimate among the ways leaving in that hour. Taller = fuller (Heavy), like the striped bars everywhere else, so the
+// level reads from the height and the axis words, not from colour alone. Waypoint's estimate (season, day, time, plane size), never
 // loads. Nothing is fetched: it's drawn from the results already on screen.
 
 enum StandbyRank {
@@ -39,7 +39,7 @@ struct StandbyDayChart: View {
         let rank: Int // the best (lowest) among the ways leaving in this hour
         let ways: [Itin]
         var id: Int { hour }
-        var height: Int { 3 - rank } // Light 3, Moderate 2, Heavy 1
+        var height: Int { rank + 1 } // Light 1, Moderate 2, Heavy 3
     }
 
     private var hours: [Hour] {
@@ -64,11 +64,12 @@ struct StandbyDayChart: View {
         let lo = max(0, (hs.first?.hour ?? 6) - 1), hi = min(24, (hs.last?.hour ?? 22) + 2)
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Standby chances over the day").font(.system(size: 16, weight: .semibold))
-                Text("Waypoint's estimate by departure hour, not loads").font(.footnote).foregroundStyle(Theme.ink2)
+                Text("How full the day looks").font(.system(size: 16, weight: .semibold))
+                Text("Shorter is better. Waypoint's estimate by departure hour, not loads.").font(.footnote).foregroundStyle(Theme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Chart(hs) { h in
-                BarMark(x: .value("Hour", h.hour), y: .value("Chance", h.height), width: .fixed(10))
+                BarMark(x: .value("Hour", h.hour), y: .value("How full", h.height), width: .fixed(10))
                     .foregroundStyle(Self.fills[h.rank])
                     .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 4))
                     .opacity(picked == nil || picked == h.hour ? 1 : 0.35)
@@ -87,7 +88,7 @@ struct StandbyDayChart: View {
                 AxisMarks(position: .leading, values: [1, 2, 3]) { v in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Theme.line)
                     AxisValueLabel {
-                        if let n = v.as(Int.self), (1...3).contains(n) { Text(StandbyRank.names[3 - n]) }
+                        if let n = v.as(Int.self), (1...3).contains(n) { Text(StandbyRank.names[n - 1]) }
                     }
                     .foregroundStyle(Theme.ink2)
                 }

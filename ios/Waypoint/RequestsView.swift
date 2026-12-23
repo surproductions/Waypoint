@@ -54,9 +54,8 @@ struct RequestsView: View {
                     if feed != nil && shown.isEmpty {
                         EmptyState(icon: "bubble.left.and.bubble.right",
                                    title: show == .mine ? "You haven't asked yet" : "No open requests",
-                                   text: show == .mine ? "Ask other Waypoint travelers to look up loads on a flight you want to list for."
-                                       : "When someone asks for loads, it shows here. Ask about a flight you're listing for.",
-                                   action: "Ask for loads", run: { asking = true })
+                                   text: show == .mine ? "Ask above, and Waypoint travelers who can see the loads answer here."
+                                       : "When someone asks for loads, it shows here. Ask above about a flight you're listing for.")
                             .transition(.opacity)
                     }
                     ForEach(shown) { r in
@@ -134,7 +133,7 @@ private struct RequestCard: View {
                 AirlineLogo(code: item.airline ?? String(item.flight.prefix(2)), size: 30)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(item.flight) · \(item.dep) → \(item.arr)").font(.headline)
-                    Text([Day.pretty(item.date), item.time.map { Clock.show($0) }].compactMap { $0 }.joined(separator: " · "))
+                    Text([Day.label(item.date), item.time.map { Clock.show($0) }].compactMap { $0 }.joined(separator: ", "))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -166,7 +165,7 @@ private struct RequestCard: View {
                     if let c = a.chance { Text(c.detail).font(.caption).foregroundStyle(c.color) }
                     if let n = a.note { Text(n).font(.subheadline) }
                     HStack {
-                        Text("\(a.mine ? "You" : a.byName)\(a.at.map { " · \(ago($0))" } ?? "")").font(.caption).foregroundStyle(.secondary)
+                        Text("\(a.mine ? "You" : a.byName)\(a.at.map { ", \(Clock.ago($0))" } ?? "")").font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         if a.canRemove {
                             Button(role: .destructive) { removeAnswer(a) } label: { Image(systemName: "trash") }
@@ -195,13 +194,6 @@ private struct RequestCard: View {
         .shadow(color: Theme.shadow, radius: 10, y: 4)
     }
 
-    private func ago(_ ms: Double) -> String {
-        let min = Int((Date().timeIntervalSince1970 * 1000 - ms) / 60000)
-        if min < 1 { return "just now" }
-        if min < 60 { return "\(min) min ago" }
-        if min < 48 * 60 { return "\(min / 60) h ago" }
-        return "\(min / 1440) days ago"
-    }
 }
 
 private struct NotifyPicker: View {
@@ -255,7 +247,7 @@ private struct AskSheet: View {
                             TextField("Flight number", text: $number).keyboardType(.numberPad)
                         }
                     }
-                    DatePicker("Date", selection: $date, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
+                    WPDateBox(title: "Date", date: $date, range: WPDateBox.upcoming)
                     Button { Task { await find() } } label: {
                         if busy && picked == nil { ProgressView() } else { Text("Find the flight") }
                     }
@@ -356,7 +348,7 @@ private struct AnswerSheet: View {
                     field("Main", $main); field("Standby list", $standby)
                     TextField("Note (optional)", text: $note)
                 } header: {
-                    Text("\(item.flight) · \(item.dep) → \(item.arr) · \(Day.pretty(item.date))")
+                    Text("\(item.flight) · \(item.dep) → \(item.arr) · \(Day.label(item.date))")
                 } footer: {
                     Text("Open seats as your employee travel site shows them. Leave a box empty if it isn't shown.")
                 }

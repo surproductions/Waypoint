@@ -626,6 +626,43 @@ struct HomeView: View {
         NextFlights.save(list, is24: Clock.is24)
     }
 
+    /// What the reminders to check loads depend on: the plans of each trip, your last look, Got on, the time format.
+    private var remindKey: String {
+        upcoming.map { p in
+            let first = p.options.first?.segments.first
+            let looked = first.flatMap { Seen.shared.mine($0.seat().id) }.map { String(Int($0.at)) } ?? ""
+            let mark = first.flatMap { s in Marks.get(s) } ?? ""
+            let flights = p.options.compactMap(\.segments.first).map { "\($0.flight)|\($0.date)|\($0.time ?? "")" }
+            return flights.joined(separator: ">") + "|" + looked + "|" + mark
+        }
+        .joined(separator: ",") + (Clock.is24 ? "|24" : "|12") + (loaded ? "|loaded" : "")
+    }
+
+    /// Hands the first choices still to leave to LookAgain, which sets the reminders on this iPhone. Live times and gates
+    /// come from lookups Home already made.
+    private func planReminders() async {
+        guard loaded else { return }
+        let now = Date().timeIntervalSince1970 * 1000
+        var list: [LookAgain.Flight] = []
+        for p in upcoming {
+            guard let s = p.options.first?.segments.first, let dep = s.depAbs, Marks.get(s) == nil else { continue }
+            let leg = await FlightCache.shared.peek(s.ref)
+            let at = leg?.depAbs ?? dep
+            guard at > now, leg?.phase != "cancelled" else { continue }
+            var backups: [LookAgain.Backup] = []
+            for b in p.options.dropFirst().compactMap(\.segments.first) {
+                guard let d = b.depAbs else { continue }
+                let l = await FlightCache.shared.peek(b.ref)
+                if l?.phase == "cancelled" { continue }
+                backups.append(LookAgain.Backup(flight: b.flight, time: l?.depBest ?? b.time, depAbs: l?.depAbs ?? d))
+            }
+            list.append(LookAgain.Flight(flight: s.flight, date: s.date, dep: s.dep, arr: s.arr, time: leg?.depBest ?? s.time, depAbs: at,
+                                         offset: TimeZoneNote.offset(date: s.date, time: s.time, abs: dep), gate: leg?.gates?.depGate,
+                                         lookedAt: Seen.shared.mine(s.seat().id)?.at, backups: backups))
+        }
+        await LookAgain.plan(list)
+    }
+
     /// The next flight among first choices (still to leave, or in the air), for the board.
     private var nextFlight: Segment? {
         let now = Date().timeIntervalSince1970 * 1000
@@ -819,10 +856,10 @@ struct HomeView: View {
             // The profile menu unrolls from the top, the profile picture travelling with it (ProfileDrop, Fluid.swift).
             .overlay {
                 if profileBuilt {
-                    ProfileDrop(open: $showProfile, user: app.user, start: avatarSpot) { place in
+                    ProfileDrop(open: $showProfile, user: app.user, start: avatarSpot) { room, place in
                         ProfileSheet(onNotifications: { closeProfile(); after { showNotifications = true } },
                                      onSignOut: { closeProfile(); after { confirmSignOut = true } },
-                                     onClose: { closeProfile() }, placeAvatar: place)
+                                     onClose: { closeProfile() }, placeAvatar: place, room: room)
                     }
                 }
             }
@@ -857,12 +894,14 @@ struct HomeView: View {
             // The next-flight widget follows Home's first choices (and the time format); live times and the gate come
             // from lookups Home already made, never a new one.
             .task(id: widgetKey) { await writeWidget() }
-            .onReceive(NotificationCenter.default.publisher(for: .wpLiveRefreshed)) { _ in Task { await writeWidget() } }
+            .task(id: remindKey) { await planReminders() }
+            .onReceive(NotificationCenter.default.publisher(for: .wpLiveRefreshed)) { _ in Task { await writeWidget(); await planReminders() } }
             // A live report came in (a delay, a gate): which flight is next, and the widget, follow it.
             .onReceive(NotificationCenter.default.publisher(for: .wpFlightCached)) { _ in
                 Task {
                     await readLiveEnds()
                     await writeWidget()
+                    await planReminders()
                 }
             }
             .sheet(item: $app.helpOpen) { start in HelpView(start: start) }

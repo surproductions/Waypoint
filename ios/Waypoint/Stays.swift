@@ -93,7 +93,7 @@ struct StayTotalCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text("PAID SO FAR").font(.system(size: 11.5, weight: .bold)).tracking(1.2).foregroundStyle(Theme.ink2)
+                Text("Paid so far").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink2)
                 Spacer()
                 Text(StayTotals.money(totals.paid)).font(.system(size: 22, weight: .bold)).monospacedDigit().rollingNumber(totals.paid)
             }
@@ -250,9 +250,9 @@ struct StaysSheet: View {
                     WPSegmented(selection: $kind, items: [(Stay.Kind.hotel, "Hotel"), (.car, "Rental car"), (.flight, "Flight")], animation: nil)
 
                     Panel(title: kind == .hotel ? "Find a hotel" : kind == .car ? "Find a rental car" : "Find a paid flight") {
-                        DatePicker(kind.startLabel, selection: $from, displayedComponents: .date)
+                        WPDateBox(title: kind.startLabel, date: $from)
                         if kind != .flight {
-                            DatePicker(kind.endLabel, selection: $to, in: from..., displayedComponents: .date)
+                            WPDateBox(title: kind.endLabel, date: $to, range: WPDateBox.from(from))
                         }
                         Button { browsing = expediaURL() } label: {
                             Label(kind == .flight ? "Search Expedia: \(departure?.dep ?? "") to \(arrival?.arr ?? "")" : "Search Expedia near \(arrival?.arr ?? "your destination")",
@@ -579,9 +579,9 @@ private struct StayEditor: View {
                         Text("Total price $")
                         TextField("0", text: $priceText).keyboardType(.decimalPad)
                     }
-                    DatePicker(stay.kind.startLabel, selection: $fromDate, displayedComponents: .date)
+                    WPDateBox(title: stay.kind.startLabel, date: $fromDate)
                     if stay.kind != .flight {
-                        DatePicker(stay.kind.endLabel, selection: $toDate, in: fromDate..., displayedComponents: .date)
+                        WPDateBox(title: stay.kind.endLabel, date: $toDate, range: WPDateBox.from(fromDate))
                     }
                     TextField(stay.kind == .flight ? "Notes (fare type, bags, refundable…)" : "Notes (area, breakfast, free cancellation…)", text: $stay.note, axis: .vertical)
                 } footer: {
@@ -595,7 +595,7 @@ private struct StayEditor: View {
                         TextField(stay.kind == .flight ? "Confirmation code / ticket number" : "Booking reference / itinerary number", text: $stay.ref)
                             .textInputAutocapitalization(.characters)
                         Toggle(stay.kind == .flight ? "Refundable until" : "Free cancellation until", isOn: $hasCancel)
-                        if hasCancel { DatePicker("Cancel by", selection: $cancelDate, displayedComponents: .date) }
+                        if hasCancel { WPDateBox(title: "Cancel by", date: $cancelDate) }
                         Link(destination: URL(string: "https://www.expedia.com/trips")!) {
                             Label("Manage or cancel on Expedia", systemImage: "arrow.up.right")
                         }

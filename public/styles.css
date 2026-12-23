@@ -3500,6 +3500,7 @@ svg[data-icon="requests"] { --ic: #A452D6; }
 .sl-legend .guess { background: repeating-linear-gradient(135deg, var(--ink-2) 0 2.5px, transparent 2.5px 5px); box-shadow: inset 0 0 0 1.4px var(--ink-2); }
 .sl-legend + .tp-actions { border-top: 0; padding-top: 12px; }
 .tp-sub { font-size: 14.5px; line-height: 1.35; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.tp-next { color: var(--ink); font-weight: 500; }
 .tp-main { gap: 3px; }
 .tp-main b s { margin-left: 7px; font-size: 14px; font-weight: 400; color: var(--ink-2); }
 .tp-main .tp-status, .tp-main .night-tag { justify-self: start; margin-top: 1px; }

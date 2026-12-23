@@ -46,6 +46,14 @@ struct RoutesView: View {
     @State private var searchedFrom = ""
     @State private var searchedTo = ""
     @State private var commuteDraft: Commute?
+    /// What the results below answer. The form then folds to one line ("ATL to LAX", "Tomorrow, nonstop", Edit), so the
+    /// flights come first; it opens again on Edit, on an error, and when what it says no longer matches them.
+    @State private var asked: Asked?
+    @State private var editing = false
+    private struct Asked: Equatable { let from, to, date: String; let roundTrip: Bool }
+    private var folded: Bool {
+        !editing && asked == Asked(from: clean(from), to: clean(to), date: Day.iso.string(from: date), roundTrip: roundTrip)
+    }
     @ObservedObject private var commutes = Commutes.shared
     @FocusState private var focus: Field?
     enum Field { case from, to }
@@ -83,7 +91,7 @@ struct RoutesView: View {
                     case "cost": CostView(request: costLegs)
                     case "loads": SharedLoadsView { path.append($0) }
                     default:
-                        form
+                        if folded { foldedForm.transition(.opacity) } else { form.transition(.opacity) }
                         recentList
                         if let note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4) }
                         if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad).padding(.horizontal, 4) }
@@ -150,12 +158,7 @@ struct RoutesView: View {
     private var dateField: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Date").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            DatePicker("Date", selection: $date, displayedComponents: .date)
-                .labelsHidden().datePickerStyle(.compact)
-                .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                .padding(.horizontal, 8)
-                .background(Theme.card, in: .rect(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+            WPDateBox(title: "Date", date: $date, style: .box)
         }
     }
 
@@ -170,6 +173,56 @@ struct RoutesView: View {
         }
         .frame(maxWidth: .infinity)
     }
+
+    /// After a search: one line that says what was asked. Tap it to change anything.
+    private var foldedForm: some View {
+        Button { withAnimation(.wpSpring) { editing = true } } label: {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(clean(from)) to \(clean(to))").font(.system(size: 17, weight: .semibold))
+                    Text(foldWords).font(.system(size: 14.5)).foregroundStyle(Theme.ink2).monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if busy { ProgressView() }
+                else { Text("Edit").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.accentColor) }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.card, in: .rect(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.cardLine))
+            .shadow(color: Theme.shadow, radius: 8, y: 3)
+            .contentShape(.rect)
+        }
+        .buttonStyle(PressStyle(scale: 0.985))
+        .disabled(busy)
+        .accessibilityHint("Opens the search form")
+    }
+
+    /// "Tomorrow, nonstop, after 7:00 AM": what was asked beyond the route, the website's words.
+    private var foldWords: String {
+        let most = stops.max() ?? 0
+        var w = [Day.label(Day.iso.string(from: date))]
+        if roundTrip { w.append("back \(Self.dayWord(returnDate))") }
+        w.append(most == 0 ? "nonstop" : "up to \(most == 3 ? "3+" : String(most)) stop\(most == 1 ? "" : "s")")
+        if useAfter { w.append("after \(Clock.show(Self.hm.string(from: after)))") }
+        if useArrive { w.append("there by \(Self.dayWord(arriveBy)), \(Clock.show(Self.hm.string(from: arriveBy)))") }
+        if nearbyOn { w.append("airports nearby too") }
+        if airline != homeAirline.uppercased() { w.append(airline.isEmpty ? "any airline" : AirlineNames.name(airline) ?? airline) }
+        return w.joined(separator: ", ")
+    }
+    /// "today", "tomorrow" or "Wed, Dec 30".
+    private static func dayWord(_ d: Date) -> String {
+        let s = Day.iso.string(from: d)
+        return s == Day.today ? "today" : s == Day.tomorrow ? "tomorrow" : Day.pretty(s)
+    }
+    private static let hm: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f
+    }()
 
     /// The website's Dec 2026 form: From / To, Date and Stops up front, everything else under More options.
     private var form: some View {
@@ -204,12 +257,15 @@ struct RoutesView: View {
             DisclosureGroup(isExpanded: $moreOpen.animation(.wpSpring)) {
                 VStack(alignment: .leading, spacing: 12) {
                     Toggle("Round trip", isOn: $roundTrip.animation(.wpSpring))
-                    if roundTrip { DatePicker("Coming back", selection: $returnDate, in: date..., displayedComponents: .date) }
+                    if roundTrip { WPDateBox(title: "Coming back", date: $returnDate, range: WPDateBox.from(date)) }
                     Toggle("Also try airports near \(to.count == 3 ? to : "the destination")", isOn: $nearbyOn)
                     Toggle("Leaving after", isOn: $useAfter.animation(.wpSpring))
                     if useAfter { DatePicker("Time", selection: $after, displayedComponents: .hourAndMinute) }
                     Toggle("Arriving by", isOn: $useArrive.animation(.wpSpring))
-                    if useArrive { DatePicker("Date and time", selection: $arriveBy, in: date...) }
+                    if useArrive {
+                        WPDateBox(title: "Day", date: $arriveBy, range: WPDateBox.from(date))
+                        DatePicker("Time", selection: $arriveBy, displayedComponents: .hourAndMinute)
+                    }
                     HStack(alignment: .bottom, spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Airline (blank = any)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -267,7 +323,7 @@ struct RoutesView: View {
                             Image(systemName: "clock").font(.system(size: 18)).foregroundStyle(.tertiary)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("\(cityNames[r.from] ?? r.from) to \(cityNames[r.to] ?? r.to)").font(.system(size: 16.5, weight: .semibold)).lineLimit(1)
-                                Text("\(r.stops == 0 ? "Nonstop" : "Up to \(r.stops == 3 ? "3+" : String(r.stops)) stop\(r.stops == 1 ? "" : "s")") · \(r.date > Day.today ? Day.pretty(r.date) : "Today")")
+                                Text("\(r.stops == 0 ? "Nonstop" : "Up to \(r.stops == 3 ? "3+" : String(r.stops)) stop\(r.stops == 1 ? "" : "s")") · \(Day.label(max(r.date, Day.today)))")
                                     .font(.subheadline).foregroundStyle(Theme.ink2)
                             }
                             Spacer()
@@ -356,13 +412,11 @@ struct RoutesView: View {
                     .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
             } else {
                 if StandbyDayChart.worthShowing(list) { StandbyDayChart(list: list) }
-                let ways = "\(list.count) WAY\(list.count == 1 ? "" : "S")"
-                ViewThatFits(in: .horizontal) {
-                    Text("\(ways) · TAP FOR DETAILS, + TO ADD TO YOUR TRIPS")
-                    Text("\(ways) · TAP FOR DETAILS, + TO ADD TO TRIPS")
-                    Text("\(ways) · + ADDS TO YOUR TRIPS")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(list.count) way\(list.count == 1 ? "" : "s")").font(.system(size: 18, weight: .semibold))
+                    Text("Tap one for details, + to add it to your trips.").font(.footnote).foregroundStyle(Theme.ink2)
                 }
-                .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4)
+                .padding(.horizontal, 4)
                 if sort == "chance" {
                     Text("Best chance first: Waypoint's standby estimate for the first flight (season, day, time and plane size), not real loads.")
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
@@ -409,8 +463,8 @@ struct RoutesView: View {
     /// Round trip: the flights back, under the ones out.
     @ViewBuilder private var backResults: some View {
         if let b = back {
-            Text(b.itineraries.isEmpty ? "NO FLIGHTS BACK THAT DAY" : "THE WAY BACK · \(b.itineraries.count)")
-                .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4).padding(.top, 8)
+            Text(b.itineraries.isEmpty ? "No flights back that day" : "The way back, \(b.itineraries.count) way\(b.itineraries.count == 1 ? "" : "s")")
+                .font(.system(size: 18, weight: .semibold)).padding(.horizontal, 4).padding(.top, 8)
             ForEach(shown(b.itineraries, dest: "")) { it in resultRow(it) }
         }
     }
@@ -472,9 +526,9 @@ struct RoutesView: View {
         if airline.count == 2 { common["airline"] = airline }
         var q = common.merging(["from": f, "to": t, "date": iso]) { a, _ in a }
         if !Calendar.current.isDateInToday(date) { q["hideDeparted"] = "0" }
-        let hm = DateFormatter(); hm.dateFormat = "HH:mm"; hm.locale = Locale(identifier: "en_US_POSIX")
-        if useAfter { q["after"] = hm.string(from: after) }
-        if useArrive { q["arriveBy"] = "\(Day.iso.string(from: arriveBy))T\(hm.string(from: arriveBy))" }
+        if useAfter { q["after"] = Self.hm.string(from: after) }
+        if useArrive { q["arriveBy"] = "\(Day.iso.string(from: arriveBy))T\(Self.hm.string(from: arriveBy))" }
+        let ask = Asked(from: f, to: t, date: iso, roundTrip: roundTrip)
         do {
             let r: SearchReply = try await API.shared.get("api/search", q)
             var all = r.itineraries.map { $0.tagged(t) }
@@ -487,7 +541,7 @@ struct RoutesView: View {
                     if let ra: SearchReply = try? await API.shared.get("api/search", qa) { all += ra.itineraries.map { $0.tagged(a) } }
                 }
             }
-            withAnimation(.wpSpring) { reply = r; outs = all; destFilter = "" }
+            withAnimation(.wpSpring) { reply = r; outs = all; destFilter = ""; asked = ask; editing = false }
             Task { await loadInTrips() }
             if let n = r.quotaNotice { note = n }
             back = nil
@@ -495,7 +549,10 @@ struct RoutesView: View {
                 let b: SearchReply = try await API.shared.get("api/search", common.merging(["from": t, "to": f, "date": Day.iso.string(from: returnDate)]) { a, _ in a })
                 withAnimation(.wpSpring) { back = b }
             }
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            withAnimation(.wpSpring) { editing = true }
+            self.error = error.localizedDescription
+        }
     }
 
     /// Which results are already in your trips on Home (an option with the same flights on the same days, in any
@@ -618,12 +675,8 @@ private struct ItinRow: View {
                 // Two lines rather than "…" when three flights and the + don't fit on one.
                 Text(it.legs.map(\.flight).joined(separator: " + ")).font(.headline).lineLimit(2)
                 Spacer()
-                if let o = Odds.estimate(date: first?.depDate ?? "", time: first?.depTime, aircraft: first?.aircraft) {
-                    Text(o.level.rawValue).font(.caption.weight(.bold))
-                        .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(o.color.opacity(0.16), in: .capsule).foregroundStyle(o.color)
-                        .fixedSize()
-                }
+                // Seats someone saw on the first flight, else Waypoint's guess for it.
+                if let first { SeatTag(flight: first.seat, time: false) }
                 if let onAdd { AddToTripsButton(inTrips: inTrips, busy: adding, action: onAdd) }
             }
             HStack(alignment: .firstTextBaseline) {
@@ -633,7 +686,7 @@ private struct ItinRow: View {
                 }
                 Spacer()
                 VStack(spacing: 2) {
-                    Text(duration).font(.subheadline.weight(.semibold))
+                    Text(Clock.span(it.totalMin)).font(.subheadline.weight(.semibold))
                     Text(stopsText).font(.caption).foregroundStyle(it.stops == 0 ? Theme.ok : .secondary)
                     if let night = NightFlight.kind(dep: first?.depTime, arr: last?.arrTime, plus: plusDays, minutes: Double(it.totalMin)) {
                         NightTag(kind: night).padding(.top, 1)
@@ -658,10 +711,6 @@ private struct ItinRow: View {
         .foregroundStyle(.primary)
     }
 
-    private var duration: String {
-        let h = it.totalMin / 60, m = it.totalMin % 60
-        return h > 0 ? "\(h)h \(String(format: "%02d", m))m" : "\(m)m"
-    }
     private var stopsText: String {
         if it.stops == 0 { return "Nonstop" }
         let via = it.legs.dropLast().map(\.arr).joined(separator: ", ")

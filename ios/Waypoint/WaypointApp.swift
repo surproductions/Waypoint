@@ -35,7 +35,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        // Happens on builds without push (no Apple Developer account yet). The bell in the app still works.
+        // Happens on builds without push (no Apple Developer account yet). The bell in the app still works, and the
+        // reminders to check loads are set on the iPhone itself.
+        Notifications.shared.notRegistered()
     }
 }
 
@@ -145,11 +147,12 @@ final class AppState: ObservableObject {
         Task { await Notifications.shared.registerIfAllowed() }
         // Time format saved on the account (set on the website or another device).
         Task {
-            struct Prefs: Decodable { let clock: String?; let homeAirport: String?; let homeAirline: String?; let badge: Bool? }
+            struct Prefs: Decodable { let clock: String?; let homeAirport: String?; let homeAirline: String?; let badge: Bool?; let lastCall: Bool? }
             guard let p: Prefs = try? await API.shared.get("api/prefs") else { return }
             let d = UserDefaults.standard
             // The number on the app icon (on unless turned off here, on the website or another iPhone).
             if (p.badge ?? true) != AppBadge.on { d.set(p.badge ?? true, forKey: AppBadge.key); await AppBadge.refresh() }
+            if (p.lastCall ?? true) != LookAgain.on { d.set(p.lastCall ?? true, forKey: LookAgain.onKey); await LookAgain.again() }
             if let c = p.clock, ["12", "24"].contains(c), d.string(forKey: Clock.key) != c {
                 d.set(c, forKey: Clock.key)
                 WatchLink.shared.push(signedIn: true, name: u.name)
@@ -206,6 +209,7 @@ final class AppState: ObservableObject {
         Task { await LoadsFeed.shared.forget() }
         NextFlights.clear()
         AppBadge.clear()
+        LookAgain.clear()
         UserDefaults.standard.removeObject(forKey: Welcome.hiddenKey)
         // The last landing ("Get me home"): someone else signing in on this iPhone mustn't get the previous person's.
         UserDefaults.standard.removeObject(forKey: "wp.lastLanded")

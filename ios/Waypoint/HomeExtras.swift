@@ -858,7 +858,7 @@ struct FlightExtras: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("PAID TICKET PRICE").font(.system(size: 11, weight: .bold)).tracking(1.1).foregroundStyle(Theme.ink2)
+                    Text("Paid ticket price").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink2)
                     Text(mine.map { "$\(Int($0))" } ?? "No price for this flight").font(.title3.weight(.bold))
                 }
                 Spacer()

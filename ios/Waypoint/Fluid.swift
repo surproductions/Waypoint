@@ -172,6 +172,14 @@ enum PageSlide {
 /// nothing on Home shows it.
 final class AvatarSpot { var rect: CGRect = .zero }
 
+/// The room the profile menu has when it drops down.
+struct DropRoom {
+    /// The height of the status bar: the menu starts just under the clock.
+    var top: CGFloat = 0
+    /// A short screen (iPhone SE, mini): the rows sit closer together.
+    var compact = false
+}
+
 /// The profile menu: a solid panel that unrolls from the top of the screen while the profile picture travels from the
 /// header to its place in the menu, growing on the way; closing plays it back. It can be caught at any moment: drag it
 /// up and it follows the finger, let go and it carries on at that speed.
@@ -182,8 +190,8 @@ struct ProfileDrop<Menu: View>: View {
     @Binding var open: Bool
     let user: User?
     let start: AvatarSpot
-    /// The menu, given a way to say where its own profile picture goes.
-    @ViewBuilder let menu: (@escaping (CGRect) -> Void) -> Menu
+    /// The menu, given the room it has and a way to say where its own profile picture goes.
+    @ViewBuilder let menu: (DropRoom, @escaping (CGRect) -> Void) -> Menu
 
     /// How far the panel is open: 0 closed, 1 open (a finger can take it anywhere between).
     @State private var p: CGFloat = 0
@@ -193,21 +201,39 @@ struct ProfileDrop<Menu: View>: View {
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        DropCurtain(p: p, height: height, from: start.rect == .zero ? spot : start.rect, to: spot, still: still,
-                    user: user, tapOutside: { open = false },
-                    menu: menu { if $0 != spot { spot = $0 } }
-                        .coordinateSpace(.named(ProfileSheet.space))
-                        .frame(maxWidth: .infinity)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 })
-            .simultaneousGesture(drag)
-            .allowsHitTesting(open)
-            .accessibilityHidden(!open)
-            .accessibilityAddTraits(open ? .isModal : [])
-            .accessibilityAction(.escape) { open = false }
-            .onChange(of: open, initial: true) { _, o in move(o) }
-            // The system took the finger away (a call, a notification pulled down): carry on opening.
-            .onChange(of: dragging) { _, d in if !d, open, p != 1 { move(true) } }
+        GeometryReader { geo in
+            let top = geo.safeAreaInsets.top
+            let full = geo.size.height + top + geo.safeAreaInsets.bottom
+            // A strip of Home stays in sight under the panel (tapping it closes the menu).
+            let most = full - 28
+            // Taller than that (very large text): the menu scrolls inside the panel, and only a tap beside it closes it.
+            let tall = height > most
+            DropCurtain(p: p, height: min(height, most), from: start.rect == .zero ? spot : start.rect, to: spot, still: still,
+                        user: user, tapOutside: { open = false },
+                        menu: page(DropRoom(top: top, compact: full < 830), most: most, tall: tall)
+                            .coordinateSpace(.named(ProfileSheet.space)))
+                .simultaneousGesture(drag, including: tall ? .subviews : .all)
+                .allowsHitTesting(open)
+                .accessibilityHidden(!open)
+                .accessibilityAddTraits(open ? .isModal : [])
+                .accessibilityAction(.escape) { open = false }
+        }
+        .onChange(of: open, initial: true) { _, o in move(o) }
+        // The system took the finger away (a call, a notification pulled down): carry on opening.
+        .onChange(of: dragging) { _, d in if !d, open, p != 1 { move(true) } }
+    }
+
+    /// The menu at its own height, or in a scrolling window as tall as there is room for.
+    @ViewBuilder private func page(_ room: DropRoom, most: CGFloat, tall: Bool) -> some View {
+        let rows = menu(room) { if $0 != spot { spot = $0 } }
+            .frame(maxWidth: .infinity)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        if tall {
+            ScrollView { rows }.scrollIndicators(.hidden).frame(height: most)
+        } else {
+            rows
+        }
     }
 
     private func move(_ o: Bool) {

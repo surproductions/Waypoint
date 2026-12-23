@@ -128,13 +128,13 @@ enum TimeZoneNote {
         return off > 14 * 60 || off < -12 * 60 ? nil : off
     }
 
-    /// "3 hours", "1 hour", "5½ hours", "5 h 45 min", "30 minutes".
+    /// "3 hours", "1 hour", "5½ hours", "5h 45m", "30 minutes".
     static func hours(_ minutes: Int) -> String {
         let a = abs(minutes), h = a / 60, m = a % 60
         if m == 0 { return "\(h) hour\(h == 1 ? "" : "s")" }
         if h == 0 { return "\(m) minutes" }
         if m == 30 { return "\(h)½ hours" }
-        return "\(h) h \(m) min"
+        return "\(h)h \(m)m"
     }
 
     /// The parts of the note, or nil when nothing changes (same time zone, same day).

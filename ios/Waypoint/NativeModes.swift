@@ -76,8 +76,7 @@ private let hhmm: DateFormatter = {
 
 private func fmtMin(_ m: Double?) -> String {
     guard let m, m > 0 else { return "" }
-    let h = Int(m) / 60, r = Int(m) % 60
-    return h > 0 ? "\(h)h \(String(format: "%02d", r))m" : "\(r)m"
+    return Clock.span(m)
 }
 
 func milesBetween(_ a: Airport, _ b: Airport) -> Int {
@@ -154,19 +153,19 @@ private func boardStatus(_ f: BoardFlight, arriving: Bool) -> FlightStatus {
     if s == "diverted" { return .init(label: "Diverted", tone: .bad) }
     if let a = lv?.actual {
         let word = arriving ? "Landed" : "Departed"
-        return d >= 15 ? .init(label: "\(word) \(Clock.show(a)) · \(d)m late", tone: late) : .init(label: "\(word) \(Clock.show(a))", tone: .ok)
+        return d >= 15 ? .init(label: "\(word) \(Clock.show(a)) · \(Clock.span(d)) late", tone: late) : .init(label: "\(word) \(Clock.show(a))", tone: .ok)
     }
     if s == "landed" { return .init(label: "Landed", tone: .ok) }
-    if s == "active" { return d >= 15 ? .init(label: "In the air · \(d)m late", tone: late) : .init(label: "In the air", tone: .info) }
+    if s == "active" { return d >= 15 ? .init(label: "In the air · \(Clock.span(d)) late", tone: late) : .init(label: "In the air", tone: .info) }
     let sched = arriving ? f.arrTime : f.depTime
     if let e = lv?.estimated, let m1 = minutes(e), let m2 = minutes(sched) {
         var diff = m1 - m2
         if diff < -720 { diff += 1440 }
         if diff > 720 { diff -= 1440 }
-        if diff >= 15 { return .init(label: "Delayed \(diff)m", tone: diff >= 60 ? .bad : .warn) }
-        if diff <= -5 { return .init(label: "Early \(-diff)m", tone: .ok) }
+        if diff >= 15 { return .init(label: "Delayed \(Clock.span(diff))", tone: diff >= 60 ? .bad : .warn) }
+        if diff <= -5 { return .init(label: "\(Clock.span(-diff)) early", tone: .ok) }
     }
-    if d >= 15 { return .init(label: "Delayed \(d)m", tone: late) }
+    if d >= 15 { return .init(label: "Delayed \(Clock.span(d))", tone: late) }
     if let abs = arriving ? f.arrAbs : f.depAbs, abs - Date().timeIntervalSince1970 * 1000 < 3 * 3600e3 {
         return .init(label: "On time", tone: .ok)
     }
@@ -207,7 +206,7 @@ struct BoardView: View {
                     CodeBox(title: "Airport", text: $airport)
                     CodeBox(title: "Airline (blank = all)", text: $airline, placeholder: "DL", length: 2)
                 }
-                DatePicker("Date", selection: $date, displayedComponents: .date)
+                WPDateBox(title: "Date", date: $date)
                 fieldLabel(arriving ? "Arrival time" : "Departure time")
                 FlowLayout(spacing: 6) {
                     Group {
@@ -292,7 +291,7 @@ struct BoardView: View {
         let shown = hide ? all.filter { !isPast($0) } : all
         VStack(alignment: .leading, spacing: 4) {
             Text("\(q.airline.isEmpty ? "All airlines" : q.airline) \(arriving ? "into" : "from") \(q.airport)").font(.title3.weight(.bold))
-            Text("\(Day.pretty(q.date)) · \(r.flights.count) scheduled \(word)\(r.flights.count == 1 ? "" : "s")\(r.live ? ", with live status for today" : "")")
+            Text("\(Day.label(q.date)) · \(r.flights.count) scheduled \(word)\(r.flights.count == 1 ? "" : "s")\(r.live ? ", with live status for today" : "")")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 4)
@@ -322,7 +321,7 @@ struct BoardView: View {
             .buttonStyle(.plain)
         }
         if r.flights.isEmpty {
-            Text("No \(q.airline.isEmpty ? "" : q.airline + " ")\(word)s \(arriving ? "into" : "from") \(q.airport) are scheduled on \(Day.pretty(q.date)). Check the airport code, or leave the airline blank to see every carrier.")
+            Text("No \(q.airline.isEmpty ? "" : q.airline + " ")\(word)s \(arriving ? "into" : "from") \(q.airport) are scheduled \(Day.on(q.date)). Check the airport code, or leave the airline blank to see every carrier.")
                 .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
         } else if shown.isEmpty {
             Text("No \(word)s match these filters.").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
@@ -368,7 +367,7 @@ struct BoardView: View {
             // dropped them and reading the hour crashed), and head its group "Time not given".
             let parts = k.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
             let day = parts.first ?? q.date, hour = parts.count > 1 ? parts[1] : ""
-            Text((day != q.date ? Day.pretty(day) + " " : "") + (hour.count == 2 ? Clock.show("\(hour):00") : "Time not given"))
+            Text((day != q.date ? Day.label(day) + ", " : "") + (hour.count == 2 ? Clock.show("\(hour):00") : "Time not given"))
                 .font(.caption.weight(.bold)).foregroundStyle(.secondary).padding(.leading, 4).padding(.top, 6)
             ForEach(groups[k] ?? [], id: \.self) { f in
                 Button {
@@ -391,7 +390,8 @@ struct BoardView: View {
         let gate = f.live?.gate
         let term = arriving ? f.arrTerminal : f.depTerminal
         let today = q.date == Day.today && !isPast(f) && !(f.live?.status ?? "").lowercased().hasPrefix("cancel")
-        let odds = Odds.estimate(date: arriving ? (f.depDate ?? q.date) : q.date, time: f.depTime, aircraft: f.aircraft)
+        let seat = SeatFlight(flight: f.flight, date: arriving ? (f.depDate ?? q.date) : q.date, dep: arriving ? f.dep : q.airport,
+                              arr: arriving ? q.airport : f.arr, time: f.depTime.isEmpty ? nil : f.depTime, aircraft: f.aircraft, depAbs: f.depAbs)
         return rowCard {
             HStack(alignment: .top, spacing: 12) {
                 // "10:15 AM" only just fits 74 pt: with larger text it shrinks a little instead of putting AM/PM on a
@@ -415,14 +415,13 @@ struct BoardView: View {
                     Text([f.flight, f.aircraft, f.codeshareOf.map { "operated as \($0)" }].compactMap { $0 }.joined(separator: ", "))
                         .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     if f.live != nil { Pill(status: boardStatus(f, arriving: arriving), small: true) }
-                    HStack(spacing: 6) {
-                        if let term { tag("Term", term) }
-                        if let gate { tag("Gate", gate) } else if today { tag("Gate", "TBD") }
-                        if arriving, let b = f.live?.baggage { tag("Bags", b) }
-                        if let odds {
-                            Text(odds.level.rawValue).font(.caption2.weight(.bold))
-                                .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(odds.color.opacity(0.16), in: .capsule).foregroundStyle(odds.color)
+                    // Wraps when they don't fit side by side (a small iPhone, larger text).
+                    FlowLayout(spacing: 6) {
+                        Group {
+                            if let term { tag("Term", term) }
+                            if let gate { tag("Gate", gate) } else if today { tag("Gate", "TBD") }
+                            if arriving, let b = f.live?.baggage { tag("Bags", b) }
+                            if !f.depTime.isEmpty { SeatTag(flight: seat, time: false).padding(.vertical, 3) }
                         }
                     }
                 }
@@ -676,7 +675,7 @@ struct MyFlightsView: View {
                     TextField("1234", text: $number).keyboardType(.numberPad).font(.title3.weight(.semibold)).fieldBox()
                 }
             }
-            DatePicker("Date", selection: $date, in: ...Date().addingTimeInterval(86400), displayedComponents: .date)
+            WPDateBox(title: "Date", date: $date, range: Date(timeIntervalSince1970: 0)...Date().addingTimeInterval(86400))
             PrimaryButton(title: "Find and save", busy: busy, disabled: airline.count != 2 || number.isEmpty) { Task { await add() } }
             Button(manual ? "Hide" : "Can't find it? Add it by hand") { withAnimation(.wpSpring) { manual.toggle() } }.font(.subheadline)
             if manual {
@@ -1263,12 +1262,12 @@ struct AnywhereView: View {
                     CodeBox(title: "From", text: $from)
                     CodeBox(title: "Airline (blank = any)", text: $airline, placeholder: "DL", length: 2)
                 }
-                DatePicker("Day", selection: $date, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
+                WPDateBox(title: "Day", date: $date, range: WPDateBox.upcoming)
                 PrimaryButton(title: "Show destinations", busy: busy, disabled: from.count != 3) { Task { await load() } }
             }
             if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad).padding(.horizontal, 4) }
             if let d = reply {
-                Text("\(d.total) nonstop destination\(d.total == 1 ? "" : "s") from \(d.from) on \(Day.pretty(d.date))\(d.truncated ? " (the free flight data shows only part of a big airport)" : ""). Tap one to see its flights.")
+                Text("\(d.total) nonstop destination\(d.total == 1 ? "" : "s") from \(d.from) \(Day.on(d.date))\(d.truncated ? " (the free flight data shows only part of a big airport)" : ""). Tap one to see its flights.")
                     .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
                 if d.source?.kind == "site", let n = d.source?.name {
                     Text("From the \(n) website\(d.source?.until.map { ", which only lists flights until \($0)" } ?? "").")
@@ -1291,9 +1290,7 @@ struct AnywhereView: View {
     }
 
     private func row(_ x: AnywhereReply.Dest) -> some View {
-        let lvl = (x.level ?? "").capitalized
-        let color: Color = lvl == "Light" ? Theme.ok : lvl == "Heavy" ? Theme.bad : Theme.warn
-        return rowCard {
+        rowCard {
             HStack(spacing: 12) {
                 Text(x.code).font(.headline.monospaced()).frame(width: 52, height: 44)
                     .background(Color.accentColor.opacity(0.12), in: .rect(cornerRadius: 12)).foregroundStyle(Color.accentColor)
@@ -1303,10 +1300,7 @@ struct AnywhereView: View {
                         .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 0)
-                if !lvl.isEmpty {
-                    Text(lvl).font(.caption.weight(.bold)).padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(color.opacity(0.16), in: .capsule).foregroundStyle(color)
-                }
+                if let l = x.level, !l.isEmpty { EstTag(word: l.capitalized) }
             }
         }
         .foregroundStyle(.primary)
@@ -1335,6 +1329,8 @@ struct SharedLoadsView: View {
     @State private var waiting = false
     @State private var list: [LoadRequest] = []
     @State private var loaded = false
+    /// The last try didn't get through.
+    @State private var failed = false
 
     private func spare(_ r: LoadRequest) -> Int? {
         guard let a = r.answers.last else { return nil }
@@ -1358,10 +1354,17 @@ struct SharedLoadsView: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 CodeBox(title: "From (blank = anywhere)", text: $from)
                 Toggle("Any day", isOn: $anyDay.animation(.wpSpring))
-                if !anyDay { DatePicker("Day", selection: $day, displayedComponents: .date) }
+                if !anyDay { WPDateBox(title: "Day", date: $day, range: WPDateBox.upcoming) }
                 Toggle("Show flights still waiting for loads", isOn: $waiting)
             }
-            if loaded && shown.isEmpty {
+            if !loaded {
+                Text("Checking for shared loads…").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
+            } else if failed && list.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Couldn't check for shared loads.").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
+                    Button { Task { await load(fresh: true) } } label: { Text("Try again").frame(maxWidth: .infinity) }.buttonStyle(.wp)
+                }
+            } else if shown.isEmpty {
                 Text(list.isEmpty ? "Nobody has shared loads yet." : "No shared loads match. Try another airport or any day.")
                     .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
             }
@@ -1379,6 +1382,7 @@ struct SharedLoadsView: View {
     private func load(fresh: Bool) async {
         Usage.track("routes:loads")
         list = await LoadsFeed.shared.list(fresh: fresh)
+        failed = await LoadsFeed.shared.failed
         loaded = true
     }
 
@@ -1389,7 +1393,7 @@ struct SharedLoadsView: View {
                 HStack(spacing: 10) {
                     AirlineLogo(code: String(r.flight.prefix(2)), size: 26)
                     Text(r.flight).font(.headline)
-                    Text("\(r.dep) · \(Day.pretty(r.date))").font(.subheadline).foregroundStyle(.secondary)
+                    Text("\(r.dep) · \(Day.label(r.date))").font(.subheadline).foregroundStyle(.secondary)
                     Spacer()
                     if let ch = a?.chance {
                         Text(ch.label).font(.caption.weight(.bold)).padding(.horizontal, 10).padding(.vertical, 4)
@@ -1404,7 +1408,7 @@ struct SharedLoadsView: View {
                         if let v = a.standby { seat("Standby", v) }
                     }
                     if let ch = a.chance { Text(ch.detail).font(.footnote).foregroundStyle(.secondary) }
-                    Text("Shared by \(a.byName ?? "someone")\(a.at.map { " · " + Date(timeIntervalSince1970: $0 / 1000).formatted(.relative(presentation: .named)) } ?? "")")
+                    Text("Shared by \(a.byName ?? "someone")\(a.at.map { ", " + Clock.ago($0) } ?? "")")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("Waiting for loads · asked by \(r.byName)").font(.footnote).foregroundStyle(.secondary)

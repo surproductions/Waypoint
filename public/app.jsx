@@ -909,7 +909,7 @@ function hoursText(min) {
   if (!m) return `${h} hour${h === 1 ? '' : 's'}`;
   if (!h) return `${m} minutes`;
   if (m === 30) return `${h}½ hours`;
-  return `${h} h ${m} min`;
+  return `${h}h ${m}m`;
 }
 function zoneParts({ depOff, arrOff, days, arrTime, arrAbs, arrCity }) {
   if (depOff == null || arrOff == null) return null;
@@ -5535,10 +5535,11 @@ function RatingTag({ mark }) {
 // this flight are missing or old, and steps back to grey once they're fresh.
 function CheckLoads({ seg, onClick, className = '', label = 'Check loads' }) {
   const { checkLoads } = React.useContext(LoadsCtx);
+  const on = React.useContext(MarksContext)[segKey(seg)]?.outcome === 'on'; // got on: nothing left to check
   const seats = seatsFor(seg, useSeen(), useLoadsFeed());
   useLiveClock();
   return (
-    <button type="button" className={`${needsLook(seats, seg.depAbs) ? 'primary' : 'secondary'} ck-loads ${className}`} data-haptic
+    <button type="button" className={`${!on && needsLook(seats, seg.depAbs) ? 'primary' : 'secondary'} ck-loads ${className}`} data-haptic
       onClick={onClick || (() => checkLoads(seg))}>{label}</button>
   );
 }
@@ -6105,6 +6106,7 @@ function optionTrouble(o, status, settings, seatsOf) {
       const spare = (leavesAt - landsAt) / 60000;
       if (spare < 0) return { why: `the connection in ${s.arr} will likely be missed`, from: k + 1, at: s.arr };
     }
+    if (live && /landed|arrived/i.test(String(live.status || ''))) continue; // down already: how late it was no longer matters
     const late = flying ? (live.arrDelay || 0) : (live && live.delay) || 0;
     if (late >= 30) return { why: flying ? `${s.flight} is landing ${fmtDur(late)} late` : `${s.flight} is ${fmtDur(late)} late`, from: k };
   }
@@ -6572,11 +6574,15 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
                 const lv = status[segKey(f)];
                 const live = lv && !lv.error && !lv.missing ? lv : null;
                 const last = o.segments[o.segments.length - 1];
-                const st2 = live ? flightStatus({ status: live.status, depAbs: f.depAbs, arrAbs: last.arrAbs, depDelay: live.delay, arrDelay: live.arrDelay, live: true, schedArrAbs: live.schedArrAbs })
-                  : flightStatus({ depAbs: f.depAbs, arrAbs: last.arrAbs });
-                // Which flight of this option counts now: the next one still to leave (the second one once the first is
-                // in the air). Got on turns its row green and stays with the trip.
+                // The status is the flight's that counts at this moment: the first one that hasn't landed. The seats are
+                // the next one's still to leave (the second one's once the first is in the air). Got on turns its row
+                // green and stays with the trip.
                 const now = Date.now();
+                const cur = o.segments.find(x => (segLandsAt(x, liveOfSeg(status, x)) || Infinity) > now) || last;
+                const curLive = liveOfSeg(status, cur);
+                const st2 = curLive ? flightStatus({ status: curLive.status, depAbs: curLive.depAbs || cur.depAbs, arrAbs: curLive.arrAbs || cur.arrAbs,
+                  depDelay: curLive.delay, arrDelay: curLive.arrDelay, live: true, schedArrAbs: curLive.schedArrAbs })
+                  : flightStatus({ depAbs: cur.depAbs, arrAbs: cur.arrAbs });
                 const ahead = o.segments.find(x => !((segLeavesAt(x, liveOfSeg(status, x)) || Infinity) <= now));
                 const seat = ahead || last;
                 const gone = (segLeavesAt(f, live) || Infinity) <= now && !(live && /cancel/i.test(String(live.status || '')));
@@ -6589,6 +6595,10 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
                 const stopsN = o.segments.length - 1;
                 // The status only when it says something: late, cancelled, in the air. A quiet row is on time.
                 const news = !/^(Scheduled|On time)$/.test(st2.label) ? <span className={`tp-status t-${st2.tone}`}>{st2.label}</span> : null;
+                // On the way: which flight the seats at the end of the row are about.
+                const nextLive = gone && ahead ? liveOfSeg(status, ahead) : null;
+                const nextUp = gone && ahead ? [`Next: ${ahead.flight}`, tm((nextLive && nextLive.est) || ahead.time),
+                  nextLive && nextLive.gate && `gate\u00a0${nextLive.gate}`].filter(Boolean).join(', ') : '';
                 const flown = onFlew && isFlown(o.segments);
                 const isPicked = selecting && picked.has(optId(p, o));
                 return (
@@ -6597,12 +6607,13 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
                       <button type="button" className={`tp-row${isPicked ? ' picked' : ''}`}
                         onClick={selecting ? () => toggle([optId(p, o)]) : () => setPeek({ seg: f, segs: o.segments })}
                         aria-label={[`${oi === 0 ? 'First choice' : `Backup ${oi}`}: ${flightsIn(o)}`, time && `leaves ${tm(time)}`, day, gate,
-                          spokenStatus(st2.label), !gone || ahead || on ? seatSpoken(seats, estLevel(seat), on) : ''].filter(Boolean).join(', ')}>
+                          spokenStatus(st2.label), nextUp, !gone || ahead || on ? seatSpoken(seats, estLevel(seat), on) : ''].filter(Boolean).join(', ')}>
                         {selecting ? <span className={`tp-tick${isPicked ? ' on' : ''}`} aria-hidden="true" />
                           : <span className={`tp-idx${oi === 0 ? ' first' : ''}`}>{String.fromCharCode(65 + oi)}</span>}
                         <span className="tp-main">
                           <b>{tm(time) || o.segments.map(x => x.flight).join(' + ')}{f.time && time !== f.time && <s>{tm(f.time)}</s>}</b>
                           <span className="tp-sub">{[time && o.segments.map(x => x.flight).join(' + '), stopsN > 0 && `${stopsN}\u00a0stop${stopsN > 1 ? 's' : ''}`, day, gate, flown && 'flown'].filter(Boolean).join(', ')}</span>
+                          {nextUp && <span className="tp-sub tp-next">{nextUp}</span>}
                           {(ahead || !gone) && news}
                           <NightTag kind={segsNight(o.segments)} />
                         </span>

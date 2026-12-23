@@ -81,8 +81,7 @@ struct FlightsView: View {
                             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { queryWidth = $0 }
                             .submitLabel(.search)
                             .onSubmit(lookUp)
-                        DatePicker("Date", selection: $date, displayedComponents: .date)
-                            .labelsHidden().datePickerStyle(.compact).scaleEffect(0.9)
+                        WPDateBox(title: "Date", date: $date, style: .chip)
                         Button(action: lookUp) {
                             Image(systemName: "arrow.right").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
                                 .frame(width: 40, height: 40).background(Color.accentColor, in: .rect(cornerRadius: 10))

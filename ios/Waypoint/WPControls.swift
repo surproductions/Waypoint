@@ -58,7 +58,7 @@ struct WPActionSheet: View {
                 ForEach(groups) { g in
                     VStack(alignment: .leading, spacing: 6) {
                         if let h = g.header {
-                            Text(h.uppercased()).font(.system(size: 11.5, weight: .bold)).tracking(1.1).foregroundStyle(Theme.ink2)
+                            Text(h).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink2)
                                 .padding(.horizontal, 4).padding(.top, 4)
                         }
                         VStack(spacing: 0) {
@@ -428,7 +428,7 @@ private struct WPDateSheet: View {
     private struct Quick: Identifiable { let name: String; let day: Date; var id: String { name } }
     private var quick: [Quick] {
         let cal = Calendar.current
-        return [("Yesterday", -1), ("Today", 0), ("Tomorrow", 1)].compactMap { name, n in
+        return [("Yesterday", -1), ("Today", 0), ("Tomorrow", 1)].compactMap { (name: String, n: Int) -> Quick? in
             guard let d = cal.date(byAdding: .day, value: n, to: Date()) else { return nil }
             // Yesterday only where the days ahead don't count (a flight you took).
             if n < 0, range.upperBound > Date().addingTimeInterval(3 * 86400) { return nil }

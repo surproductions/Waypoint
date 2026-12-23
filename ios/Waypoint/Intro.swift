@@ -961,7 +961,7 @@ private struct LiveStage: View {
                 }
             }
             HStack(spacing: 6) {
-                tile("BOARDS", "~" + Clock.show("09:00"))
+                tile("BOARDS", Clock.show("09:00"))
                 tile("GATE", step >= 3 ? "B14" : "B12", highlight: step == 3)
                 tile("STANDBY", "Light", tint: IntroInk.ok)
             }

@@ -125,16 +125,56 @@ struct RouteEnd: View {
                 FlapText((best ?? sched).map { Clock.show($0) } ?? "—")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(timeColor(best: best, sched: sched, delay: delay))
-                if plus > 0 { Text("+\(plus)").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
+                if plus > 0 { Text("+\(plus)").font(.caption2.weight(.bold)).foregroundStyle(.secondary).fixedSize() }
             }
             if let best, let sched, best != sched {
                 Text(Clock.show(sched)).font(.caption).strikethrough().foregroundStyle(.secondary)
             }
             if let city, !city.isEmpty {
-                Text(city).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Text(city).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    .multilineTextAlignment(trailing ? .trailing : .leading)
             }
         }
-        .frame(maxWidth: .infinity, alignment: trailing ? .trailing : .leading)
+    }
+}
+
+/// A route's two ends with the arc between them. The ends get the room their words need and the arc what is left, 56 to
+/// 110 points wide (Dec 2026: it was always 110, so on a small iPhone the card was wider than the screen and pushed the
+/// whole page out past its margins).
+private struct RouteRow: Layout {
+    var gap: CGFloat = 6
+    var narrow: CGFloat = 56
+    var wide: CGFloat = 110
+
+    private func widths(_ total: CGFloat, _ v: Subviews) -> [CGFloat] {
+        guard v.count == 3 else { return [] }
+        let tight = ProposedViewSize(width: 0, height: nil)
+        let room = max(0, total - gap * 2)
+        // The least each end needs (its time on one line), and what it would like (its city on one line too).
+        let least = (v[0].sizeThatFits(tight).width, v[2].sizeThatFits(tight).width)
+        let like = max(v[0].sizeThatFits(.unspecified).width, v[2].sizeThatFits(.unspecified).width)
+        let middle = min(wide, max(narrow, v[1].sizeThatFits(tight).width, room - like * 2))
+        let rest = max(0, room - middle)
+        var left = rest / 2
+        if least.0 > left { left = least.0 } else if least.1 > rest - left { left = rest - least.1 }
+        left = max(0, min(rest, left))
+        return [left, middle, rest - left]
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.reduce(gap * 2) { $0 + $1.sizeThatFits(.unspecified).width }
+        let total = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? ideal
+        let heights = zip(subviews, widths(total, subviews)).map { v, w in v.sizeThatFits(ProposedViewSize(width: w, height: nil)).height }
+        return CGSize(width: total, height: heights.max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let w = widths(bounds.width, subviews)
+        guard w.count == 3 else { return }
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: ProposedViewSize(width: w[0], height: nil))
+        subviews[1].place(at: CGPoint(x: bounds.minX + w[0] + gap + w[1] / 2, y: bounds.minY), anchor: .top,
+                          proposal: ProposedViewSize(width: w[1], height: nil))
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.minY), anchor: .topTrailing, proposal: ProposedViewSize(width: w[2], height: nil))
     }
 }
 
@@ -161,23 +201,30 @@ struct FlightCard<Footer: View>: View {
     var zone: [String]? = nil
     @ViewBuilder let footer: () -> Footer
 
+    @ViewBuilder private var heading: some View {
+        Text(flight).font(.headline).copyOnTap(flight)
+        if let name = AirlineNames.name(airline) {
+            Text(name).font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 AirlineLogo(code: airline, size: 32)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(flight).font(.headline).copyOnTap(flight)
-                    if let name = AirlineNames.name(airline) {
-                        Text(name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    }
+                // The airline beside the number, or under it when the status needs the room ("Delayed 1h 5m").
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) { heading }
+                    VStack(alignment: .leading, spacing: 1) { heading }
                 }
+                .layoutPriority(1)
                 Spacer(minLength: 6)
-                Pill(status: status, small: true)
+                Pill(status: status, small: true).fixedSize()
             }
-            HStack(alignment: .top, spacing: 6) {
+            RouteRow {
                 RouteEnd(code: dep, city: depCity, best: depBest, sched: depSched, delay: depDelay)
                 VStack(spacing: 2) {
-                    GlidingArc(progress: progress).frame(width: 110)
+                    GlidingArc(progress: progress).frame(maxWidth: .infinity)
                     if let minutes, minutes > 0 {
                         Text(fmtDuration(minutes)).font(.caption).foregroundStyle(.secondary)
                     }

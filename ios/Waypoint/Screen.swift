@@ -390,7 +390,7 @@ struct ModeSwitch: View {
     /// the page under the switch is built (a SwiftUI slide stood still for 2–3 frames then); once it lands, SwiftUI's
     /// segment takes over again on the same spot.
     var body: some View {
-        let face = face
+        let face = self.face
         let layout = face.even ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(FitSegments())
         let at = items.firstIndex { $0.id == shown } ?? 0
         layout {
