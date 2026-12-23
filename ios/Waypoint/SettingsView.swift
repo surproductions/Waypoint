@@ -113,7 +113,7 @@ struct SettingsView: View {
                     }
                 }
                 #if DEBUG
-                .onReceive(NotificationCenter.default.publisher(for: Demo.openThemes)) { _ in jump("appearance", proxy) }
+                .onReceive(NotificationCenter.default.publisher(for: Demo.openPanel)) { n in jump(n.object as? String ?? "", proxy) }
                 #endif
                 }
             }
@@ -148,7 +148,7 @@ struct SettingsView: View {
     private static let words: [String: String] = [
         "account": "account name email sign in profile",
         "appearance": "appearance theme themes colorful colourful color colour icons midnight sand classic dark light mode time format clock 12 24 hour",
-        "travel": "travel home airport airline usual employee site loads",
+        "travel": "travel home airport airline usual employee site loads leave by when to be drive time location maps",
         "commutes": "commute commuting route routes regular days",
         "help": "help feedback support survey privacy",
         "notifications": "notifications alerts phone push ticket price watches fare drop last call backup",
@@ -316,6 +316,8 @@ struct SettingsView: View {
                 }
             }
             if let airportCity { Text(airportCity).font(.footnote).foregroundStyle(.secondary) }
+            AirportTimeRows().padding(.vertical, 4)
+            RowDivider()
             label("Employee travel site")
             TextField("Blank = Delta's", text: $loadsUrl)
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().fieldBox()

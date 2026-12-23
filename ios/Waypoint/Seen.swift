@@ -398,7 +398,6 @@ struct SeenSheet: View {
     @State private var party: Int?
     @FocusState private var focus: SeenField?
     @State private var height: CGFloat = 0
-    @State private var bottomInset: CGFloat = 0
     private let saved: Bool
 
     init(flight: SeatFlight) {
@@ -425,9 +424,8 @@ struct SeenSheet: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { v in if v < 60 { bottomInset = v } }
-        // As tall as what it says (bottomInset leaves the keyboard out).
-        .presentationDetents([.height(height > 0 ? height + bottomInset : 520)])
+        // As tall as what it says; iOS adds the room at the bottom of the screen itself.
+        .presentationDetents([.height(height > 0 ? height : 520)])
         .presentationBackground(Theme.card)
         .presentationCornerRadius(28)
         .presentationDragIndicator(.hidden)
@@ -456,8 +454,15 @@ struct SeenSheet: View {
             }
             .font(.subheadline).monospacedDigit()
             .foregroundStyle(SeatInk.board.dim)
-            SeatLine(seats: numbers, guess: flight.guess, ink: .board, depAbs: flight.depAbs, stamp: .none)
-                .frame(minHeight: 92, alignment: .topLeading)
+            // About as tall with the guess as with the numbers, so the form stays where it is while you type.
+            VStack(alignment: .leading, spacing: 8) {
+                SeatLine(seats: numbers, guess: flight.guess, ink: .board, depAbs: flight.depAbs, stamp: .none)
+                if numbers == nil {
+                    Text("Fill in the three numbers to see your real chance.").font(.subheadline).foregroundStyle(SeatInk.board.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(minHeight: 92, alignment: .topLeading)
         }
         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 36)
         .frame(maxWidth: .infinity, alignment: .leading)

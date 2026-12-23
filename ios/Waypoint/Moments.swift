@@ -158,7 +158,6 @@ private struct NextUpSheet: View {
     @State private var leg: Leg?
     /// The sheet is as tall as what it says (a fixed height left a gap under it, and cut it off with very large text).
     @State private var contentHeight: CGFloat = 0
-    @State private var bottomInset: CGFloat = 0
 
     /// The next option after the one missed whose first flight hasn't left yet.
     private var next: (index: Int, seg: Segment)? {
@@ -182,8 +181,7 @@ private struct NextUpSheet: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
-        .presentationDetents([.height(contentHeight > 0 ? contentHeight + bottomInset : (n == nil ? 260 : 400))])
+        .presentationDetents([.height(contentHeight > 0 ? contentHeight : (n == nil ? 260 : 400))])
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.card)
         .seenHost(1)

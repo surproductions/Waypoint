@@ -44,6 +44,8 @@ targets:
         # animations (the dock, switches, springs) at 60 Hz; scrolling was already 120 Hz.
         CADisableMinimumFrameDurationOnPhone: true
         ITSAppUsesNonExemptEncryption: false
+        # Asked only after a tap ("When should I leave?" on Home's board, or the switch in Settings): LeaveBy.swift.
+        NSLocationWhenInUseUsageDescription: To tell you when to leave for the airport. Apple Maps works out the drive from where you are; Waypoint doesn't keep your location or send it to its server.
         WPServerURL: https://waypoint-025t.onrender.com
         # The next-flight widget's tap opens the app with "app.waypoint.standby://open?flight=…&date=…".
         CFBundleURLTypes:

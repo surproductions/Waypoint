@@ -99,6 +99,8 @@ struct DayBoard: View {
     /// How long before departure you like to be at the airport, in minutes; 0 = 2 hours, 3 when going abroad.
     static let leadKey = "wp.airportLead"
 
+    private struct DriveKey: Hashable { let trip: LeaveBy.Trip?; let ready: Bool; let tries: Int }
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
             content(ctx.date.timeIntervalSince1970 * 1000)
@@ -115,12 +117,20 @@ struct DayBoard: View {
             let chances = DayRules.chances(r, day, marks, now)
             let off = TimeZoneNote.offset(date: x.s.date, time: x.s.time, abs: DayRules.known(x.s.depAbs))
             let seat = x.s.seat(status[x.s.ref.id])
-            let b = DayRules.card(r, context(r, x, now: now, day: day, chances: chances, seats: Seen.shared.numbers(seat), level: seat.guess.rawValue))
+            let c = context(r, x, now: now, day: day, chances: chances, seats: Seen.shared.numbers(seat), level: seat.guess.rawValue)
+            let b = DayRules.card(r, c)
+            // The flight there's still a drive to, for "Leave by" (LeaveBy.swift).
+            let trip = off.flatMap { o in
+                DayRules.driveAhead(r, lead: c.lead, now: now).map {
+                    LeaveBy.Trip(flight: x.s.flight, date: x.s.date, airport: x.s.dep, there: $0, dep: x.dep ?? 0, leaves: DayRules.show(x.time), offset: o)
+                }
+            }
             VStack(alignment: .leading, spacing: 12) {
-                DayCardView(card: b, words: "\(b.kind.rawValue)|\(DayRules.key(x.s))", spoken: spoken(b, r, seat),
+                DayCardView(card: b, words: "\(b.kind.rawValue)|\(DayRules.key(x.s))|\(b.big.prefix { !$0.isNumber })", spoken: spoken(b, r, seat),
                             clock: clock(b, x, off), seat: seat, got: r.on, from: x.s.dep, to: x.s.arr, adding: adding, error: error,
                             onOpen: { onOpen(b.seg.ref) }, onGot: { got(x.s) }, onNot: { notOn(x.s) },
-                            onAdd: { a in Task { await add(a, to: r.plan) } }, onFind: find)
+                            onAdd: { a in Task { await add(a, to: r.plan) } }, onFind: find,
+                            leave: b.kind == .go && trip != nil && c.drive == nil ? LeaveBy.shared : nil)
                 // Every chance left today: while you wait for one (not once you're on, or already on your way).
                 if let day, let off, DayRules.date(now, off) == x.s.date, b.kind != .air, !r.on, !r.ask, r.k == 0,
                    chances.filter({ $0.gone == nil }).count > (day.failed ? 1 : 0) {
@@ -131,6 +141,7 @@ struct DayBoard: View {
             }
             .animation(.wpSpring, value: day?.loading)
             .task(id: ask) { await look(ask) }
+            .task(id: DriveKey(trip: trip, ready: LeaveBy.shared.ready, tries: LeaveBy.shared.tries)) { await LeaveBy.shared.follow(trip) }
             .task(id: r.segs.map(\.s)) {
                 let flights = r.segs.map(\.s)
                 await lookUp(flights.flatMap { [$0.dep, $0.arr] })
@@ -194,7 +205,8 @@ struct DayBoard: View {
     private func context(_ r: DayTrip, _ x: DayFlight, now: Double, day: DayList?, chances: [DayChance], seats: SeatNumbers?, level: String) -> DayContext {
         let a = airports[x.s.dep]?.country ?? "", b = airports[x.s.arr]?.country ?? ""
         let wx = r.segs.last.flatMap { weather($0.s) }, names = cities
-        return DayContext(now: now, lead: DayRules.lead(lead, abroad: !a.isEmpty && !b.isEmpty && a != b), seats: seats, level: level,
+        return DayContext(now: now, lead: DayRules.lead(lead, abroad: !a.isEmpty && !b.isEmpty && a != b),
+                          drive: LeaveBy.shared.minutes(to: x.s.dep), seats: seats, level: level,
                           city: { names[$0] ?? "" },
                           weather: wx.map { DayRules.weather($0.condition, storm: $0.storm, tempF: $0.tempF) } ?? "",
                           day: day, chances: chances, airline: airline(x.s))
@@ -266,7 +278,7 @@ struct DayBoard: View {
 }
 
 /// The card itself: everything it shows is handed to it.
-private struct DayCardView: View {
+struct DayCardView: View {
     let card: DayCard
     /// The big words fade up when the moment or the flight changes, not when a minute passes.
     let words: String
@@ -284,6 +296,8 @@ private struct DayCardView: View {
     let onNot: () -> Void
     let onAdd: (DayCard.Add) -> Void
     let onFind: (DayCard.Find) -> Void
+    /// "When should I leave?", offered on the day until the drive is known.
+    let leave: LeaveBy?
 
     @State private var pressed = false
     @State private var narrow = false
@@ -315,6 +329,12 @@ private struct DayCardView: View {
                 }
             } else if let f = card.find {
                 buttons { BoardButton("Find other flights", main: true) { onFind(f) } }
+            } else if let leave {
+                if let b = leave.button { buttons { BoardButton(b.title) { leave.turnOn() }.disabled(b.busy) } }
+                if let note = leave.note {
+                    Text(note).font(.footnote).foregroundStyle(Self.soft).fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 18).padding(.bottom, 14)
+                }
             }
             if let error, card.add != nil {
                 Text(error).font(.footnote).foregroundStyle(SeatInk.board.bad).fixedSize(horizontal: false, vertical: true)

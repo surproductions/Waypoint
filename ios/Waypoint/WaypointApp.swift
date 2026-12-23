@@ -101,6 +101,8 @@ final class AppState: ObservableObject {
                 Demo.stage(self)
             } else {
                 phase = .signedOut
+                // The films on the tour's pages run about 4 seconds.
+                Task { await Demo.ready(after: 8) }
             }
             return
         }
@@ -148,12 +150,14 @@ final class AppState: ObservableObject {
         Task { await Notifications.shared.registerIfAllowed() }
         // Time format saved on the account (set on the website or another device).
         Task {
-            struct Prefs: Decodable { let clock: String?; let homeAirport: String?; let homeAirline: String?; let badge: Bool?; let lastCall: Bool? }
+            struct Prefs: Decodable { let clock: String?; let homeAirport: String?; let homeAirline: String?; let badge: Bool?; let lastCall: Bool?; let airportLead: Int? }
             guard let p: Prefs = try? await API.shared.get("api/prefs") else { return }
             let d = UserDefaults.standard
             // The number on the app icon (on unless turned off here, on the website or another iPhone).
             if (p.badge ?? true) != AppBadge.on { d.set(p.badge ?? true, forKey: AppBadge.key); await AppBadge.refresh() }
             if (p.lastCall ?? true) != LookAgain.on { d.set(p.lastCall ?? true, forKey: LookAgain.onKey); await LookAgain.again() }
+            // When you like to be at the airport (0 = 2 hours before, 3 when going abroad).
+            if d.integer(forKey: DayBoard.leadKey) != p.airportLead ?? 0 { d.set(p.airportLead ?? 0, forKey: DayBoard.leadKey) }
             if let c = p.clock, ["12", "24"].contains(c), d.string(forKey: Clock.key) != c {
                 d.set(c, forKey: Clock.key)
                 WatchLink.shared.push(signedIn: true, name: u.name)
@@ -177,7 +181,8 @@ final class AppState: ObservableObject {
         let d = UserDefaults.standard, key = "wp.owner"
         if let was = d.string(forKey: key), was != id {
             for k in ["wp.appWatches", "wp.flightAlerts", "wp.marks", "wp.lookedUp", "wp.recentFlights", "wp.recentRoutes",
-                      "wp.fbDraft", "wp.supportDraft", "wp.surveyLater"] { d.removeObject(forKey: k) }
+                      "wp.fbDraft", "wp.supportDraft", "wp.surveyLater", DayBoard.leadKey] { d.removeObject(forKey: k) }
+            LeaveBy.shared.turnOff()
             Seen.shared.forget()
         }
         if d.string(forKey: key) != id { d.set(id, forKey: key) }
@@ -206,6 +211,8 @@ final class AppState: ObservableObject {
         InboxMemory.items = nil
         AskWeb.shared.forget()
         LiveLandings.shared.clear()
+        DayFlights.shared.forget()
+        LeaveBy.shared.forget()
         Seen.shared.forget()
         Task { await LoadsFeed.shared.forget() }
         NextFlights.clear()
@@ -309,6 +316,7 @@ struct RootView: View {
             #if DEBUG
             if Demo.shot == "demo-widget", case .signedIn = app.phase { DemoWidgetGallery() }
             if Demo.shot == "demo-lock", case .signedIn = app.phase { DemoLockGallery() }
+            if let n = Demo.boardsPage, case .signedIn = app.phase { DemoBoardGallery(page: n) }
             #endif
             if splash {
                 SplashCurtain(stage: splashStage) { splash = false }

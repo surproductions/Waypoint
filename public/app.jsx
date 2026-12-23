@@ -7437,7 +7437,11 @@ function SeenSheet({ seg, onClose, toast }) {
       <form className="ask-box seen-sheet" role="dialog" aria-modal="true" aria-labelledby="seen-title" onClick={e => e.stopPropagation()} onSubmit={save}>
         <div className="seen-board">
           <span className="seen-top"><span>{seg.flight}, {seg.dep} to {seg.arr}</span><span>{[dayLabel(seg.date), seg.time && tm(seg.time)].filter(Boolean).join(', ')}</span></span>
-          <SeatLine seg={seg} seats={ready ? { ...v, at: Date.now(), mine: true } : null} live board />
+          {/* About as tall with the guess as with the numbers, so the form stays where it is while you type. */}
+          <div className="seen-now">
+            <SeatLine seg={seg} seats={ready ? { ...v, at: Date.now(), mine: true } : null} live board />
+            {!ready && <p>Fill in the three numbers to see your real chance.</p>}
+          </div>
         </div>
         <p id="seen-title" className="ask-title">What did you see for {seg.flight}?</p>
         <SeenStep label="Open seats" hint={v.open < 0 ? `Oversold by ${-v.open}` : null} value={v.open} min={-99} max={500} onChange={set('open')} />

@@ -706,6 +706,7 @@ private struct SharedLoadsPanel: View {
         .sheet(isPresented: $sharing) {
             ShareLoadsSheet(ref: ref, leg: leg) { Task { await load(fresh: true) } }
                 .presentationDetents([.medium, .large])
+                .presentationBackground(Theme.background)
         }
     }
 

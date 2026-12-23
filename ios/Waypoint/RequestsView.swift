@@ -367,6 +367,7 @@ private struct AnswerSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationBackground(Theme.background)
     }
 
     private func field(_ label: String, _ v: Binding<String>) -> some View {

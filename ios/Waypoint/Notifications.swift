@@ -183,6 +183,7 @@ struct NotificationPrompt: View {
         .scrollBounceBehavior(.basedOnSize)
         // As tall as its words; it scrolls on a small iPhone or with large text (half a screen cut it off there).
         .presentationDetents([.height(height + 6)])
+        .presentationBackground(Theme.card)
         .presentationDragIndicator(.visible)
     }
 

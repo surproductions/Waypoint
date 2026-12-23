@@ -221,6 +221,8 @@ struct DayContext {
     let now: Double
     /// How long before departure you like to be at the airport, in minutes.
     var lead = 120
+    /// The drive there from where you are, in minutes (LeaveBy.swift: Apple Maps, only when you asked for it). The app only.
+    var drive: Int? = nil
     var seats: SeatNumbers? = nil
     /// Waypoint's guess for this flight: "Light", "Moderate" or "Heavy".
     var level = "Moderate"
@@ -298,6 +300,22 @@ enum DayRules {
     static let leads: [(minutes: Int, label: String)] = [(45, "45 minutes before"), (60, "1 hour before"), (90, "1½ hours before"),
                                                         (120, "2 hours before"), (150, "2½ hours before"), (180, "3 hours before")]
     static func lead(_ chosen: Int, abroad: Bool) -> Int { chosen > 0 ? chosen : abroad ? 180 : 120 }
+
+    /// When to be at the airport: from the timetable's time even when it's running late (a delay can get shorter again).
+    static func thereAt(_ x: DayFlight, lead: Int) -> Double {
+        let dep = x.dep ?? 0
+        return min(dep, known(x.s.depAbs) ?? dep) - Double(lead) * 60000
+    }
+    /// When to leave for it: the drive before that, on a round five minutes.
+    static func goAt(there: Double, drive: Int) -> Double { ((there - Double(drive) * 60000) / 300_000).rounded(.down) * 300_000 }
+    /// The drive is still ahead of you: when to be there (up to a day ahead). nil once you've been to the airport for an earlier
+    /// plan, when it's time to be there, and between two flights.
+    static func driveAhead(_ r: DayTrip, lead: Int, now: Double) -> Double? {
+        guard !r.over, !r.ask, r.k == 0, let dep = r.x.dep, dep > now else { return nil }
+        if let lost = r.lost, lost.why == .off || (lost.x.dep ?? 0) <= now { return nil }
+        let there = thereAt(r.x, lead: lead)
+        return now < there && there - now < 28 * hour ? there : nil
+    }
 
     /// "Clear, 64°" for the board's weather cell.
     static func weather(_ condition: String?, storm: Bool, tempF: Double?) -> String {
@@ -549,9 +567,11 @@ enum DayRules {
         let boardAt = dep - Double(lead) * 60000
         let boardsAt = plus(x.time, -lead)
         let boards = DayCard.Cell(label: "Boards", value: boardsAt.isEmpty ? "—" : boardsAt)
-        // From the timetable's time even when it's running late: a delay can get shorter again.
-        let thereAt = min(dep, known(s.depAbs) ?? dep) - Double(c.lead) * 60000
+        let thereAt = Self.thereAt(x, lead: c.lead)
         let there = DayCard.Cell(label: "Be there by", value: { let t = at(thereAt); return t.isEmpty ? plus(x.time, -c.lead) : t }())
+        // With the drive known, when to leave comes first; then when to be there.
+        let goAt: Double? = off == nil ? nil : c.drive.map { Self.goAt(there: thereAt, drive: $0) }
+        let start = goAt.flatMap { $0 > now ? DayCard.Cell(label: "Leave by", value: at($0)) : nil } ?? there
         let lateBy = live?.delay ?? 0, late = lateBy >= 15
         let reason = live?.why.map { times($0.text) } ?? ""
         let say = c.seats?.chance
@@ -596,7 +616,7 @@ enum DayRules {
             b.text = dead + (say != nil ? "Loads still move a lot on the day, so look again before you go."
                 : "From now on the numbers mean something. Look again before you go.")
             b.line = say != nil ? .plain : .full
-            b.cells = [backups, there, wx]
+            b.cells = [backups, start, wx]
             return b
         }
 
@@ -629,7 +649,7 @@ enum DayRules {
             let words = [reason, advice].filter { !$0.isEmpty }.joined(separator: " ")
             b.text = !words.isEmpty ? words : s.time != nil ? "It was due to leave at \(show(s.time))." : "It leaves later than planned."
             b.line = .full
-            b.cells = [r.k == 0 && now < thereAt && !r.on ? there : gateCell, boards, backCell("Next flight")]
+            b.cells = [r.k == 0 && now < thereAt && !r.on ? start : gateCell, boards, backCell("Next flight")]
             return b
         }
 
@@ -665,12 +685,23 @@ enum DayRules {
             b.text = "\(lost.why == .cancelled ? "\(lost.x.s.flight) is cancelled. " : "")\(s.flight) leaves in \(span(dep - now))"
                 + "\(gate.map { " from gate \($0)" } ?? "").\(reason.isEmpty ? "" : " \(reason)")"
             b.line = .full
-            b.cells = [now < thereAt && lost.x.dep! > now ? there : gateCell, boards, backCell("After that")]
+            b.cells = [now < thereAt && lost.x.dep! > now ? start : gateCell, boards, backCell("After that")]
             return b
         }
         if r.k == 0, now < thereAt {
+            let on = r.on ? "You're on this one. " : "", news = reason.isEmpty ? swap : " \(reason)"
+            if let goAt, let drive = c.drive {
+                var b = card(.go, status, now < goAt ? "Leave by \(at(goAt))" : "Leave now")
+                let way = "\(on)About \(span(Double(drive) * 60000)) by car", early = dep - now - Double(drive) * 60000
+                b.text = now < goAt ? "\(way), then \(TimeZoneNote.hours(c.lead)) at the airport.\(news)"
+                    : early < lastIn ? "\(way), so you'd get there too late for this one."
+                    : "\(way). You'd be there at \(at(dep - early)), \(span(early)) before it leaves.\(news)"
+                b.line = .full
+                b.cells = [there, gateCell, boards]
+                return b
+            }
             var b = card(.go, status, "Be there by \(there.value)")
-            b.text = "\(r.on ? "You're on this one. " : "")That's \(TimeZoneNote.hours(c.lead)) before it leaves.\(reason.isEmpty ? swap : " \(reason)")"
+            b.text = "\(on)That's \(TimeZoneNote.hours(c.lead)) before it leaves.\(news)"
             b.line = .full
             b.cells = [gateCell, boards, r.on ? wx : seen]
             return b

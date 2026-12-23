@@ -3480,7 +3480,8 @@ svg[data-icon="requests"] { --ic: #A452D6; }
 .seen-sheet > :not(.seen-board) { margin-left: 18px; margin-right: 18px; }
 .seen-board { background: var(--board); color: var(--board-ink); padding: 18px 18px 34px; margin-bottom: -16px; }
 .seen-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin-bottom: 16px; font-size: 14px; color: #A3A7B0; font-variant-numeric: tabular-nums; }
-.seen-board .sl { min-height: 92px; }
+.seen-now { min-height: 92px; }
+.seen-now p { margin: 8px 0 0; font-size: 15px; line-height: 1.35; color: #A3A7B0; }
 .seen-sheet > .ask-title { position: relative; margin: 0; padding: 18px 18px 4px; background: var(--sheet); border-radius: 20px 20px 0 0; font-weight: 650; }
 .seen-step { display: grid; grid-template-columns: minmax(0, 1fr) 46px 50px 46px; align-items: center; padding-top: 10px; }
 .seen-name { font-size: 16px; line-height: 1.25; }

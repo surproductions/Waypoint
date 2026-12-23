@@ -58,6 +58,9 @@ struct ResultList: View, Equatable {
         }
         .onChange(of: stamp) { _, _ in openID = ""; shown = ResultRules.page }
         .task(id: openID) { await lookAtWeather() }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: Demo.openResult)) { n in openID = n.object as? String ?? "" }
+        #endif
     }
 
     private func heading(_ n: Int) -> some View {

@@ -11,7 +11,6 @@ struct FlightPeekSheet: View {
     @State private var arrCity = ""
     /// The sheet is as tall as what it says (a fixed height left a gap, or cut off the buttons).
     @State private var contentHeight: CGFloat = 0
-    @State private var bottomInset: CGFloat = 0
 
     private var ink: Color { Theme.boardInk }
     /// Read where it's drawn, so the sheet follows a change of theme.
@@ -23,7 +22,6 @@ struct FlightPeekSheet: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
         .task(id: seg) {
             leg = await FlightCache.shared.peek(seg.ref)
             depCity = await Airports.shared.get(seg.dep)?.city ?? ""
@@ -31,7 +29,8 @@ struct FlightPeekSheet: View {
             if seg.inLiveWindow, let l = try? await FlightCache.shared.leg(seg.ref) { leg = l }
         }
         .task { await Seen.shared.refresh() }
-        .presentationDetents([.height(contentHeight > 0 ? contentHeight + bottomInset : 600)])
+        // iOS adds the room at the bottom of the screen itself.
+        .presentationDetents([.height(contentHeight > 0 ? contentHeight : 600)])
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.board)
         .presentationCornerRadius(28)

@@ -1092,7 +1092,7 @@ struct ExploreNativeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { data = try? await API.shared.json("api/explore") as? [String: Any]; Usage.track("map:explore") }
         .sheet(isPresented: Binding(get: { open != nil }, set: { if !$0 { open = nil } })) {
-            if let p = open { sheet(p).presentationDetents([.medium, .large]) }
+            if let p = open { sheet(p).presentationDetents([.medium, .large]).presentationBackground(Theme.card) }
         }
     }
 

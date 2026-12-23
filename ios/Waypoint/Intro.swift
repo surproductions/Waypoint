@@ -664,9 +664,9 @@ private struct PlanStage: View {
         let order: Int
     }
 
-    private static let a = Option(id: "a", flight: "DL 2235", time: "07:25", level: 2, order: 0)
-    private static let b = Option(id: "b", flight: "DL 1532", time: "09:40", level: 1, order: 1)
-    private static let c = Option(id: "c", flight: "DL 900", time: "12:05", level: 0, order: 2)
+    private static let a = Option(id: "a", flight: "DL2235", time: "07:25", level: 2, order: 0)
+    private static let b = Option(id: "b", flight: "DL1532", time: "09:40", level: 1, order: 1)
+    private static let c = Option(id: "c", flight: "DL900", time: "12:05", level: 0, order: 2)
 
     /// 1 the trip, 2 the estimates, 3 Plan A is cancelled, 4 the alert, 5 a finger on Plan B, 6 it swipes right,
     /// 7 Plan B is Plan A.
@@ -691,12 +691,12 @@ private struct PlanStage: View {
         let done = step >= 7
         return ZStack {
             if done {
-                MockNotice(icon: "checkmark.circle.fill", tint: IntroInk.ok, title: "DL 1532 is your Plan A now",
+                MockNotice(icon: "checkmark.circle.fill", tint: IntroInk.ok, title: "DL1532 is your Plan A now",
                            text: "It leaves \(Clock.show("09:40")) from gate B12. Your other flights moved down.")
                     .transition(.opacity)
             } else {
                 MockNotice(icon: "arrow.triangle.branch", tint: IntroInk.warn, title: "Switch to Plan B?",
-                           text: "DL 2235 is cancelled. DL 1532 leaves \(Clock.show("09:40")) from gate B12.")
+                           text: "DL2235 is cancelled. DL1532 leaves \(Clock.show("09:40")) from gate B12.")
                     .transition(.opacity)
             }
         }
@@ -804,7 +804,7 @@ private struct LoadsStage: View {
     var body: some View {
         VStack(spacing: 12) {
             if step >= 2 {
-                MockNotice(title: "Maya shared loads", text: "DL 88: 14 open in Main, 6 on standby.")
+                MockNotice(title: "Maya shared loads", text: "DL88: 14 open in Main, 6 on standby.")
                     .frame(width: 330)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -821,7 +821,7 @@ private struct LoadsStage: View {
                     .frame(width: 30, height: 30)
                     .background(IntroInk.raised, in: .circle)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("DL 88").font(.system(size: 16, weight: .semibold)).foregroundStyle(IntroInk.ink)
+                    Text("DL88").font(.system(size: 16, weight: .semibold)).foregroundStyle(IntroInk.ink)
                     Text("HKG → LAX · Tomorrow · \(Clock.show("23:45"))").font(.system(size: 13)).foregroundStyle(IntroInk.dim)
                 }
                 Spacer(minLength: 4)
@@ -901,6 +901,7 @@ private struct LoadsStage: View {
 private struct LiveStage: View {
     let active: Bool
     @State private var step = 0
+    @State private var began = Date()
 
     /// 1 the Lock Screen, 2 the Live Activity, 3 the gate changes, 4 boarding.
     private static let times = [100, 650, 2300, 3700]
@@ -921,7 +922,8 @@ private struct LiveStage: View {
                 Text(dateLine)
                     .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
                     .padding(.top, 14)
-                Text(Clock.is24 ? "08:42" : "8:42")
+                // The big clock has no AM or PM, like iPhone's.
+                Text(Clock.at(began.timeIntervalSince1970 * 1000).prefix { $0.isNumber || $0 == ":" })
                     .font(.system(size: 60, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.92))
                 Spacer(minLength: 0)
                 VStack(spacing: 8) {
@@ -929,7 +931,7 @@ private struct LiveStage: View {
                         activity.transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     if step >= 3 {
-                        MockNotice(title: "Gate change", text: "DL 1532 now leaves from gate B14.")
+                        MockNotice(title: "Gate change", text: "DL1532 now leaves from gate B14.")
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -942,54 +944,23 @@ private struct LiveStage: View {
         .scaleEffect(step >= 1 ? 1 : 0.96)
         .opacity(step >= 1 ? 1 : 0)
         .film(active, Self.times, step: $step)
+        .onChange(of: active) { _, on in if on { began = Date() } }
     }
 
-    /// Waypoint's Live Activity: flight, status, the boarding / gate / standby tiles and the countdown.
+    /// The flight as the Lock Screen really shows it (LockScreenCard), with a made-up day: on time, 11 open seats and 4
+    /// people ahead. Then the gate changes and boarding begins.
     private var activity: some View {
-        let boarding = step >= 4
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                AppIconMark(size: 22)
-                Text("DL 1532").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                Text("ATL → LAX").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.65))
-                Spacer(minLength: 4)
-                HStack(spacing: 5) {
-                    Circle().fill(boarding ? IntroInk.blue : IntroInk.ok).frame(width: 6, height: 6)
-                    FlapText(boarding ? "Boarding" : "On time")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(boarding ? IntroInk.blue : IntroInk.ok)
-                }
-            }
-            HStack(spacing: 6) {
-                tile("BOARDS", Clock.show("09:00"))
-                tile("GATE", step >= 3 ? "B14" : "B12", highlight: step == 3)
-                tile("STANDBY", "Light", tint: IntroInk.ok)
-            }
-            ZStack(alignment: .leading) {
-                if boarding {
-                    Text("Boarding now · doors close in 25 min").foregroundStyle(IntroInk.blue).transition(.opacity)
-                } else {
-                    Text("Boarding in 18 min").foregroundStyle(.white.opacity(0.85)).transition(.opacity)
-                }
-            }
-            .font(.system(size: 13, weight: .semibold))
-        }
-        .padding(14)
-        .background(Color.black.opacity(0.5), in: .rect(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
-    }
-
-    private func tile(_ label: String, _ value: String, tint: Color = .white, highlight: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.system(size: 9, weight: .bold)).kerning(0.8).foregroundStyle(.white.opacity(0.55))
-            FlapText(value)
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(highlight ? IntroInk.warn : tint)
-        }
-        .padding(.horizontal, 8).padding(.vertical, 7)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(highlight ? IntroInk.warn.opacity(0.18) : Color.white.opacity(0.08),
-                    in: .rect(cornerRadius: 10, style: .continuous))
+        let t = began.timeIntervalSince1970 * 1000, minute = 60_000.0
+        let boards = step >= 4 ? t - minute : t + 18 * minute, leaves = boards + 40 * minute
+        var s = FlightAttributes.ContentState(phase: "scheduled", statusText: "On time", delayMin: 0,
+                                              depTime: Clock.at(leaves), arrTime: Clock.at(leaves + 290 * minute),
+                                              depGate: step >= 3 ? "B14" : "B12", depAbs: leaves, arrAbs: leaves + 290 * minute)
+        s.boardAbs = boards
+        s.boardTime = Clock.at(boards)
+        s.seats = SeatNumbers(open: 11, ahead: 4, party: 1, at: t - 4 * minute, mine: true)
+        return LockScreenCard(attrs: FlightAttributes(flight: "DL1532", airline: "DL", dep: "ATL", arr: "LAX", date: ""), state: s)
+            .background(Color.black.opacity(0.5), in: .rect(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
     }
 }
 

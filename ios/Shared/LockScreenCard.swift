@@ -11,9 +11,13 @@ func activityTone(_ s: FlightAttributes.ContentState) -> Color {
     let ink = SeatInk.board
     if s.isBad { return ink.bad }
     if s.phase == "landed" { return ink.ok }
-    if s.isLate { return ink.mid }
-    if s.inAir { return NextFlightFace.sky }
-    return ink.ok
+    if s.inAir { return s.arrLate ? ink.mid : NextFlightFace.sky }
+    return s.isLate ? ink.mid : ink.ok
+}
+
+/// In the air only how late it lands: the countdown already says that it's flying.
+private func pill(_ s: FlightAttributes.ContentState) -> String {
+    s.inAir && s.arrLate ? "\(Clock.span(s.arrDelayMin ?? 0)) late" : s.statusText
 }
 
 struct LockScreenCard: View {
@@ -60,7 +64,7 @@ struct LockScreenCard: View {
                     Text(plane).font(.caption).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
                 }
                 Spacer(minLength: 6)
-                Text(state.statusText)
+                Text(pill(state))
                     .font(.caption.weight(.bold))
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(activityTone(state).opacity(0.25), in: .capsule)
@@ -140,7 +144,7 @@ struct ActivitySmall: View {
                 if state.waiting, !state.isLate, let c = state.seats?.chance, state.got != true {
                     Text(c.short).font(.caption2.weight(.bold)).foregroundStyle(SeatInk.board.tone(c.tone)).lineLimit(1)
                 } else {
-                    Text(state.statusText).font(.caption2.weight(.bold)).foregroundStyle(activityTone(state)).lineLimit(1)
+                    Text(pill(state)).font(.caption2.weight(.bold)).foregroundStyle(activityTone(state)).lineLimit(1)
                 }
             }
             HStack(spacing: 6) {

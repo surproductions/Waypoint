@@ -29,6 +29,9 @@ struct FlapText: View {
             }
         }
         .fixedSize()
+        // From "not known" to a gate: the whole word at once ("—14" while only the first letter turned).
+        .id(text == "—")
+        .transition(.identity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text)
     }

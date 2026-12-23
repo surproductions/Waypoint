@@ -666,6 +666,7 @@ struct HomeView: View {
                                          lookedAt: Seen.shared.mine(s.seat().id)?.at, backups: backups))
         }
         await LookAgain.plan(list)
+        LeaveBy.shared.keep(Set(plans.flatMap(\.options).flatMap(\.segments).map { "\($0.flight)|\($0.date)" }))
     }
 
     /// The flight you're waiting for or sitting in, for the dock's bar and "Get me home".
