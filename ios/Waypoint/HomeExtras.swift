@@ -719,10 +719,9 @@ struct FlightExtras: View {
     @State private var note: String?
     @State private var flown = false
     @State private var alertOn = false
-    @State private var price: [String: Any]?
-    @State private var priceBusy = false
-    @State private var priceError: String?
-    @State private var watching = false
+    /// "Check the ticket price" was picked from the menu.
+    @State private var priceAsked = false
+    @AppStorage(ServerHas.livePricesKey) private var livePrices = false
     private static let alertsKey = "wp.flightAlerts" // flight|date → watch id
 
     private var seg: [String: Any] {
@@ -761,7 +760,7 @@ struct FlightExtras: View {
                         a.append(WPAction(flown ? "In My flights" : "I flew this", icon: "checkmark.seal") { Task { await flew() } })
                         if onAdd != nil { a.append(WPAction("Remind me (calendar)", icon: "calendar.badge.plus") { remind() }) }
                         if let seatMap { a.append(WPAction("See the seat map", icon: "square.grid.3x3", run: seatMap)) }
-                        a.append(WPAction("Check the ticket price (paid fare)", icon: "ticket") { Task { await checkPrice() } })
+                        if livePrices { a.append(WPAction("Check the ticket price (paid fare)", icon: "ticket") { withAnimation(.wpSpring) { priceAsked = true } }) }
                     } else {
                         a.append(WPAction("Remind me (calendar)", icon: "calendar.badge.plus") { remind() })
                     }
@@ -771,9 +770,7 @@ struct FlightExtras: View {
                 }
                 .buttonStyle(PressStyle(scale: 0.95))
             }
-            if priceBusy { HStack(spacing: 8) { ProgressView(); Text("Checking the price…").font(.footnote).foregroundStyle(.secondary) } }
-            if let p = price { priceView(p).padding(.top, 2) }
-            if let priceError { Text(priceError).font(.footnote).foregroundStyle(.secondary) }
+            if priceAsked { LivePrice(dep: leg.dep, arr: leg.arr, date: ref.date, flights: [ref.flight], asked: true).padding(.top, 2) }
             if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
         }
         .task {
@@ -838,18 +835,58 @@ struct FlightExtras: View {
         UIApplication.shared.open(url)
     }
 
-    private func checkPrice() async {
-        priceBusy = true; priceError = nil
-        defer { priceBusy = false }
+}
+
+/// "Check ticket price": what a regular ticket costs right now on Google Flights, only on a tap (one search a route and
+/// day, shared by everyone for 45 minutes), and "Alert me if it drops". The website's LivePrice. Nothing when the server
+/// has no key for it.
+struct LivePrice: View {
+    let dep, arr, date: String
+    let flights: [String]
+    /// The flight screen opened it from its menu: it asks straight away.
+    var asked = false
+    @AppStorage(ServerHas.livePricesKey) private var on = false
+    @State private var price: [String: Any]?
+    @State private var busy = false
+    @State private var error: String?
+    @State private var watching = false
+    @State private var note: String?
+
+    @ViewBuilder var body: some View {
+        if on || asked {
+            VStack(alignment: .leading, spacing: 10) {
+                if busy {
+                    HStack(spacing: 8) { ProgressView(); Text("Checking Google Flights…").font(.footnote).foregroundStyle(Theme.ink2) }
+                } else if let p = price {
+                    priceView(p)
+                } else {
+                    if let error { Text(error).font(.footnote).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
+                    if !asked || error != nil {
+                        Button { Task { await check() } } label: {
+                            Text(error == nil ? "Check ticket price" : "Try again").font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor)
+                                .padding(.vertical, 6).contentShape(.rect)
+                        }
+                        .buttonStyle(PressStyle(scale: 0.97))
+                    }
+                }
+                if let note { Text(note).font(.footnote).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
+            }
+            .task { if asked, price == nil, !busy { await check() } }
+        }
+    }
+
+    private func check() async {
+        busy = true; error = nil
+        defer { busy = false }
         do {
-            var req = URLRequest(url: API.shared.url("api/live-price", ["dep": leg.dep, "arr": leg.arr, "date": ref.date, "flights": ref.flight]))
+            var req = URLRequest(url: API.shared.url("api/live-price", ["dep": dep, "arr": arr, "date": date, "flights": flights.joined(separator: ",")]))
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             let (data, resp) = try await API.shared.session.data(for: req)
             let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            if (resp as? HTTPURLResponse)?.statusCode ?? 0 >= 300 { priceError = obj?["error"] as? String ?? "Couldn't get a price."; return }
+            if (resp as? HTTPURLResponse)?.statusCode ?? 0 >= 300 { error = obj?["error"] as? String ?? "Couldn't get a price."; return }
             price = obj
             Usage.track("price:live")
-        } catch { priceError = "Couldn't reach Waypoint." }
+        } catch { self.error = "Couldn't reach Waypoint." }
     }
 
     @ViewBuilder private func priceView(_ p: [String: Any]) -> some View {
@@ -859,7 +896,7 @@ struct FlightExtras: View {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Paid ticket price").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink2)
-                    Text(mine.map { "$\(Int($0))" } ?? "No price for this flight").font(.title3.weight(.bold))
+                    Text(mine.map { "$\(Int($0))" } ?? "No price for \(flights.count > 1 ? "these flights" : "this flight")").font(.title3.weight(.bold))
                 }
                 Spacer()
                 if let lvl = (p["insights"] as? [String: Any])?["level"] as? String {
@@ -871,27 +908,27 @@ struct FlightExtras: View {
             // Two equal buttons across the card, or one above the other when their words don't fit side by side.
             let link = (p["link"] as? String).flatMap { URL(string: $0) }
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { priceButtons(link, last: mine ?? cheap) }
-                VStack(spacing: 8) { priceButtons(link, last: mine ?? cheap) }
+                HStack(spacing: 8) { buttons(link, last: mine ?? cheap) }
+                VStack(spacing: 8) { buttons(link, last: mine ?? cheap) }
             }
             .padding(.top, 4)
         }
     }
 
-    @ViewBuilder private func priceButtons(_ link: URL?, last: Double?) -> some View {
+    @ViewBuilder private func buttons(_ link: URL?, last: Double?) -> some View {
         if let link {
             Button { UIApplication.shared.open(link) } label: { Text("Open Google Flights").frame(maxWidth: .infinity) }
                 .buttonStyle(.wp)
         }
-        Button { Task { await watchPrice(last) } } label: {
+        Button { Task { await watch(last) } } label: {
             Text(watching ? "Watching the price" : "Alert me if it drops").frame(maxWidth: .infinity)
         }
         .buttonStyle(.wp).disabled(watching)
     }
 
-    private func watchPrice(_ last: Double?) async {
+    private func watch(_ last: Double?) async {
         do {
-            var body: [String: Any] = ["dep": leg.dep, "arr": leg.arr, "date": ref.date, "flights": ref.flight]
+            var body: [String: Any] = ["dep": dep, "arr": arr, "date": date, "flights": flights.joined(separator: ",")]
             if let last { body["last"] = last }
             let _: Empty = try await API.shared.send("api/farewatch", body: body)
             watching = true

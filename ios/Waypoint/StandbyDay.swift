@@ -8,16 +8,19 @@ import UIKit
 // loads. Nothing is fetched: it's drawn from the results already on screen.
 
 enum StandbyRank {
-    /// The estimate the result shows (its first flight): Light 0, Moderate 1, Heavy 2 (unknown counts as Moderate).
-    static func of(_ it: Itin) -> Int {
-        guard let l = it.legs.first, let o = Odds.estimate(date: l.depDate, time: l.depTime, aircraft: l.aircraft) else { return 1 }
-        switch o.level { case .light: return 0; case .moderate: return 1; case .heavy: return 2 }
+    /// Waypoint's guess for the whole way there, its hardest flight's: Light 0, Moderate 1, Heavy 2.
+    static func of(_ r: ResultRow) -> Int {
+        switch r.odds.max(by: { $0.score < $1.score })?.level {
+        case .light?: return 0
+        case .heavy?: return 2
+        default: return 1
+        }
     }
     static let names = ["Light", "Moderate", "Heavy"]
 }
 
 struct StandbyDayChart: View {
-    let list: [Itin]
+    let rows: [ResultRow]
     @State private var picked: Int?
 
     /// Column fills, checked for colour-blind separation and contrast on the card in both modes (the pills' text
@@ -37,26 +40,26 @@ struct StandbyDayChart: View {
     struct Hour: Identifiable {
         let hour: Int
         let rank: Int // the best (lowest) among the ways leaving in this hour
-        let ways: [Itin]
+        let ways: [ResultRow]
         var id: Int { hour }
         var height: Int { rank + 1 } // Light 1, Moderate 2, Heavy 3
     }
 
     private var hours: [Hour] {
-        var by: [Int: [Itin]] = [:]
-        for it in list {
-            guard let t = it.legs.first?.depTime, let h = Int(t.prefix(2)), (0..<24).contains(h) else { continue }
-            by[h, default: []].append(it)
+        var by: [Int: [ResultRow]] = [:]
+        for r in rows {
+            guard let t = r.it.legs.first?.depTime, let h = Int(t.prefix(2)), (0..<24).contains(h) else { continue }
+            by[h, default: []].append(r)
         }
         return by.keys.sorted().map { h in
-            let ways = by[h]!.sorted { $0.legs.first?.depTime ?? "" < $1.legs.first?.depTime ?? "" }
+            let ways = by[h]!.sorted { $0.it.legs.first?.depTime ?? "" < $1.it.legs.first?.depTime ?? "" }
             return Hour(hour: h, rank: ways.map(StandbyRank.of).min() ?? 1, ways: ways)
         }
     }
 
     /// Shown when the results cover at least two different hours.
-    static func worthShowing(_ list: [Itin]) -> Bool {
-        list.count >= 3 && Set(list.compactMap { $0.legs.first.flatMap { Int($0.depTime.prefix(2)) } }).count >= 2
+    static func worthShowing(_ rows: [ResultRow]) -> Bool {
+        rows.count >= 3 && Set(rows.compactMap { $0.it.legs.first.flatMap { Int($0.depTime.prefix(2)) } }).count >= 2
     }
 
     var body: some View {
@@ -110,8 +113,8 @@ struct StandbyDayChart: View {
     /// Touching a column names its flights; otherwise the best hours.
     private func caption(_ hs: [Hour]) -> String {
         if let p = picked, let h = hs.min(by: { abs($0.hour - p) < abs($1.hour - p) }), abs(h.hour - p) <= 1 {
-            let names = h.ways.prefix(3).map { it in
-                "\(it.legs.map(\.flight).joined(separator: " + ")) at \(Clock.show(it.legs.first?.depTime ?? ""))"
+            let names = h.ways.prefix(3).map { r in
+                "\(r.it.legs.map(\.flight).joined(separator: " + ")) at \(Clock.show(r.it.legs.first?.depTime ?? ""))"
             }
             return "\(Self.hourText(h.hour)): \(names.joined(separator: ", "))\(h.ways.count > 3 ? " and \(h.ways.count - 3) more" : ""). Best \(StandbyRank.names[h.rank])."
         }

@@ -57,7 +57,18 @@ struct Odds {
         ]
     }
 
-    static func estimate(date iso: String, time: String?, aircraft: String?) -> Odds? {
+    enum Size { case wide, regional, mainline }
+    /// A big plane, a small regional jet or something in between, from its type code ("B77W", "CRJ9"); nil when it isn't known.
+    static func size(_ aircraft: String?) -> Size? {
+        guard let a = aircraft, !a.isEmpty else { return nil }
+        if a.range(of: #"^(A3[3-9]|A35|A38|B7[4-8]|B77|B78|A34|B76|IL9)"#, options: .regularExpression) != nil { return .wide }
+        if a.range(of: #"^(CRJ|CR[279]|E1[3-9]|E7|E75|E17|E14|E45|DH8|AT[4-7]|SF3|B19|J31|E29|BCS1)"#, options: .regularExpression) != nil { return .regional }
+        return .mainline
+    }
+
+    /// freq: nonstops on this route that day, when the whole list is known. fareRatio: this flight's ticket price against
+    /// the cheapest that day.
+    static func estimate(date iso: String, time: String?, aircraft: String?, freq: Int? = nil, fareRatio: Double? = nil) -> Odds? {
         let ymdParts = iso.split(separator: "-").compactMap { Int($0) }
         guard ymdParts.count == 3, (1...12).contains(ymdParts[1]), (1...31).contains(ymdParts[2]) else { return nil }
         let y = ymdParts[0], m = ymdParts[1] - 1, day = ymdParts[2]
@@ -80,12 +91,19 @@ struct Odds {
         if hour < 7.5 { score -= 10; reasons.append((true, "early flight")) }
         else if hour >= 15 && hour < 19 { score += 5; reasons.append((false, "evening rush")) }
         else if hour >= 21 { score -= 4 }
-        if let a = aircraft {
-            if a.range(of: #"^(A3[3-9]|A35|A38|B7[4-8]|B77|B78|A34|B76|IL9)"#, options: .regularExpression) != nil {
-                score -= 6; reasons.append((true, "big plane"))
-            } else if a.range(of: #"^(CRJ|CR[279]|E1[3-9]|E7|E75|E17|E14|E45|DH8|AT[4-7]|SF3|B19|J31|E29|BCS1)"#, options: .regularExpression) != nil {
-                score += 8; reasons.append((false, "small regional jet"))
-            }
+        switch size(aircraft) {
+        case .wide?: score -= 6; reasons.append((true, "big plane"))
+        case .regional?: score += 8; reasons.append((false, "small regional jet"))
+        default: break
+        }
+        if let n = freq {
+            if n >= 10 { score -= 8; reasons.append((true, "\(n) flights that day")) }
+            else if n <= 2 { score += 8; reasons.append((false, n == 1 ? "only flight that day" : "only 2 flights that day")) }
+        }
+        if let f = fareRatio {
+            if f >= 2 { score += 12; reasons.append((false, "fares are high (usually a full plane)")) }
+            else if f >= 1.5 { score += 6; reasons.append((false, "fares above the cheapest")) }
+            else if f <= 1.1 { score -= 5; reasons.append((true, "cheap fare (usually space)")) }
         }
         let level: Level = score < 40 ? .light : score <= 65 ? .moderate : .heavy
         return Odds(score: score, level: level, reasons: reasons.map { (good: $0.0, text: $0.1) })

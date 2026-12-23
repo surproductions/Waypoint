@@ -682,10 +682,12 @@ struct SeatPill: View {
     let ink: SeatInk
     var depAbs: Double? = nil
     var time = true
-    @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 13.5
+    /// In the results, where it's the main thing on the line.
+    var large = false
+    @ScaledMetric(relativeTo: .footnote) private var base: CGFloat = 13.5
 
     var body: some View {
-        let c = seats.chance, old = seats.age(depAbs: depAbs)
+        let c = seats.chance, old = seats.age(depAbs: depAbs), size = large ? base + 1 : base
         HStack(spacing: 6) {
             if c.tone != .plain { Circle().fill(ink.tone(c.tone)).frame(width: 8, height: 8) }
             Text(c.short).font(.system(size: size, weight: .semibold)).foregroundStyle(ink.tone(c.tone)).opacity(old == 2 ? 0.72 : 1)

@@ -111,6 +111,7 @@ final class AppState: ObservableObject {
         if case .loading = phase, let saved = Self.remembered { signedIn(saved) }
         do {
             let me: Me = try await API.shared.get("api/auth/me")
+            ServerHas.take(me.keys)
             if let u = me.user {
                 if user != u { signedIn(u) }
             } else if case .signedIn = phase {

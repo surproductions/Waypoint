@@ -291,16 +291,18 @@ struct SeatPillFor: View {
 struct EstTag: View {
     /// "Light", "Moderate" or "Heavy".
     let word: String
+    /// In the results, where it's the main thing on the line.
+    let large: Bool
     @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 13
 
-    init(word: String) { self.word = word }
-    init(odds: Odds) { word = odds.level.rawValue }
+    init(word: String, large: Bool = false) { self.word = word; self.large = large }
+    init(odds: Odds) { self.init(word: odds.level.rawValue) }
 
     var body: some View {
         let g = SeatGuess(word: word)
         HStack(spacing: 6) {
             EstBars(guess: g, ink: .page, size: CGSize(width: 11, height: 7))
-            Text(g.rawValue).font(.system(size: size, weight: .semibold)).foregroundStyle(SeatInk.page.tone(g.tone))
+            Text(g.rawValue).font(.system(size: large ? size + 1.5 : size, weight: .semibold)).foregroundStyle(SeatInk.page.tone(g.tone))
         }
         .lineLimit(1).fixedSize()
         .accessibilityElement(children: .ignore)

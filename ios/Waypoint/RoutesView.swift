@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Routes tab, native: from / to / date / stops → the same /api/search as the website (AirLabs routes checked
-/// against the airline's dated schedule, or Google Flights when AirLabs is used up). Tap a result for the
-/// flight; its round + adds the whole trip to your trips on Home (press and hold for the same and each flight).
+/// against the airline's dated schedule, or Google Flights when AirLabs is used up). The answer is one card with a line
+/// per way there (ResultList.swift): tap one for the rest, its round + adds the whole trip to your trips on Home (press
+/// and hold for the same and each flight).
 /// The switch on top opens the other Routes views (Anywhere, Cost, Shared loads) right here, natively
 /// (NativeModes.swift).
 struct RoutesView: View {
@@ -19,6 +20,10 @@ struct RoutesView: View {
     @State private var nearbyOn = false
     @State private var destFilter = ""
     @State private var outs: [Itin] = [] // the outbound results, with nearby airports' ones added
+    // They count the answers, so the result lines know when there's a new one.
+    @State private var answer = 0
+    @State private var backAnswer = 0
+    @State private var fares: Fares? // recent ticket prices, a moment after the results
     @State private var path: [FlightRef] = []
     @State private var reply: SearchReply?
     @State private var busy = false
@@ -384,7 +389,6 @@ struct RoutesView: View {
 
     @ViewBuilder private var results: some View {
         if let r = reply {
-            let list = shown(outs, dest: destFilter)
             if r.source == "google", let w = r.warnings.first {
                 Text(w).font(.footnote).foregroundStyle(Theme.warn).padding(.horizontal, 4)
             }
@@ -407,21 +411,11 @@ struct RoutesView: View {
                     }
                 }
             }
-            if list.isEmpty {
+            if !fits(outs, dest: destFilter) {
                 Text("No flights found for that day with these stops. Try allowing more stops, another airline, or another day.")
                     .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
             } else {
-                if StandbyDayChart.worthShowing(list) { StandbyDayChart(list: list) }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(list.count) way\(list.count == 1 ? "" : "s")").font(.system(size: 18, weight: .semibold))
-                    Text("Tap one for details, + to add it to your trips.").font(.footnote).foregroundStyle(Theme.ink2)
-                }
-                .padding(.horizontal, 4)
-                if sort == "chance" {
-                    Text("Best chance first: Waypoint's standby estimate for the first flight (season, day, time and plane size), not real loads.")
-                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
-                }
-                ForEach(list) { it in resultRow(it) }
+                lines(outs, stamp: answer, dest: destFilter, day: asked?.date ?? "", to: asked?.to ?? "", fares: fares)
             }
         }
     }
@@ -463,48 +457,26 @@ struct RoutesView: View {
     /// Round trip: the flights back, under the ones out.
     @ViewBuilder private var backResults: some View {
         if let b = back {
-            Text(b.itineraries.isEmpty ? "No flights back that day" : "The way back, \(b.itineraries.count) way\(b.itineraries.count == 1 ? "" : "s")")
-                .font(.system(size: 18, weight: .semibold)).padding(.horizontal, 4).padding(.top, 8)
-            ForEach(shown(b.itineraries, dest: "")) { it in resultRow(it) }
-        }
-    }
-
-    /// A result: tap for its first flight, + adds it to your trips on Home (a tick once it's there), press and
-    /// hold for the same and each of its flights.
-    private func resultRow(_ it: Itin) -> some View {
-        let s = OptionSig.of(it), on = inTrips.contains(s)
-        return ItinRow(it: it, inTrips: on, adding: adding.contains(s), onAdd: { Task { await addToHome(it) } })
-            .wpTapHold(it.legs.map(\.flight).joined(separator: " + "), tap: { open(it) }) {
-                var a: [WPAction] = on ? [] : [WPAction("Add to trips", icon: "plus") { Task { await addToHome(it) } }]
-                a += it.legs.map { l in
-                    WPAction("Open \(l.flight)", icon: "airplane") { path.append(FlightRef(flight: l.flight, date: l.depDate, dep: l.dep)) }
-                }
-                return a
+            if fits(b.itineraries, dest: "") {
+                lines(b.itineraries, stamp: backAnswer, dest: "", day: Day.iso.string(from: returnDate), to: asked?.from ?? "", fares: nil, back: true)
+                    .padding(.top, 8)
+            } else {
+                Text("No flights back that day").font(.system(size: 18, weight: .semibold)).padding(.horizontal, 4).padding(.top, 8)
             }
-    }
-
-    /// The chosen stops, destination and sort (the website's ResultList).
-    private func shown(_ list: [Itin], dest: String) -> [Itin] {
-        let f = list.filter { stops.contains(min($0.stops, 3)) && (dest.isEmpty || $0.dest == dest) }
-        switch sort {
-        case "stops": return f.sorted { ($0.stops, $0.totalMin) < ($1.stops, $1.totalMin) }
-        case "chance":
-            return f.sorted { (StandbyRank.of($0), $0.legs.first?.depAbs ?? 0) < (StandbyRank.of($1), $1.legs.first?.depAbs ?? 0) }
-        case "duration": return f.sorted { $0.totalMin < $1.totalMin }
-        default: return f.sorted { ($0.legs.first?.depAbs ?? 0) < ($1.legs.first?.depAbs ?? 0) }
         }
     }
 
-    private var stopCounts: [Int: Int]? {
-        guard reply != nil else { return nil }
-        var c = [0: 0, 1: 0, 2: 0, 3: 0]
-        for it in outs where destFilter.isEmpty || it.dest == destFilter { c[min(it.stops, 3), default: 0] += 1 }
-        return c
+    private func lines(_ all: [Itin], stamp: Int, dest: String, day: String, to: String, fares: Fares?, back: Bool = false) -> some View {
+        ResultList(all: all, stamp: stamp, stops: stops, dest: dest, sort: sort, fares: fares, day: day, to: to, back: back,
+                   inTrips: inTrips, adding: adding,
+                   onAdd: { it in Task { await addToHome(it) } },
+                   onOpen: { l in path.append(FlightRef(flight: l.flight, date: l.depDate, dep: l.dep)) })
+            .equatable()
     }
 
-    private func open(_ it: Itin) {
-        guard let l = it.legs.first else { return }
-        path.append(FlightRef(flight: l.flight, date: l.depDate, dep: l.dep))
+    /// Does anything match the stops and the destination picked?
+    private func fits(_ list: [Itin], dest: String) -> Bool {
+        list.contains { !$0.legs.isEmpty && stops.contains(min($0.stops, 3)) && (dest.isEmpty || $0.dest == dest) }
     }
 
     // MARK: data
@@ -541,18 +513,29 @@ struct RoutesView: View {
                     if let ra: SearchReply = try? await API.shared.get("api/search", qa) { all += ra.itineraries.map { $0.tagged(a) } }
                 }
             }
-            withAnimation(.wpSpring) { reply = r; outs = all; destFilter = ""; asked = ask; editing = false }
+            withAnimation(.wpSpring) { reply = r; outs = all; fares = nil; answer += 1; destFilter = ""; asked = ask; editing = false }
             Task { await loadInTrips() }
             if let n = r.quotaNotice { note = n }
             back = nil
+            Task { await loadFares(from: f, to: t, date: iso) }
             if roundTrip {
                 let b: SearchReply = try await API.shared.get("api/search", common.merging(["from": t, "to": f, "date": Day.iso.string(from: returnDate)]) { a, _ in a })
-                withAnimation(.wpSpring) { back = b }
+                withAnimation(.wpSpring) { back = b; backAnswer += 1 }
             }
         } catch {
             withAnimation(.wpSpring) { editing = true }
             self.error = error.localizedDescription
         }
+    }
+
+    /// What tickets on this route went for lately (Aviasales, one cached request per route and day): shown in an opened
+    /// line, and a hint how full a flight is. Without prices the results simply don't have them.
+    private func loadFares(from f: String, to t: String, date: String) async {
+        guard ServerHas.fares else { return }
+        var q = ["from": f, "to": t, "date": date]
+        if roundTrip { q["ret"] = Day.iso.string(from: returnDate) }
+        guard let x: Fares = try? await API.shared.get("api/fares", q), searchedFrom == f, searchedTo == t, asked?.date == date else { return }
+        withAnimation(.wpSpring) { fares = x }
     }
 
     /// Which results are already in your trips on Home (an option with the same flights on the same days, in any
@@ -600,163 +583,5 @@ struct RoutesView: View {
             self.error = "Couldn't add \(flights.joined(separator: " + ")) to your trips: \(error.localizedDescription)"
             addFailed += 1
         }
-    }
-}
-
-// MARK: - search results
-
-struct SearchReply: Decodable {
-    let itineraries: [Itin]
-    let warnings: [String]
-    let source: String?
-    let quotaNotice: String?
-    let uncheckedNote: String?
-    enum CodingKeys: String, CodingKey { case itineraries, warnings, source, quotaNotice, uncheckedNote }
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        itineraries = ((try? c.decode([Lossy<Itin>].self, forKey: .itineraries)) ?? []).compactMap(\.value)
-        warnings = (try? c.decode([String].self, forKey: .warnings)) ?? []
-        source = c.str(.source)
-        quotaNotice = c.str(.quotaNotice)
-        uncheckedNote = c.str(.uncheckedNote)
-    }
-}
-
-struct Itin: Decodable, Identifiable {
-    let id: String
-    let stops: Int
-    let totalMin: Int
-    let legs: [ItinLeg]
-    let price: Double?
-    var dest: String? = nil // which To airport it was searched for (nearby airports)
-    func tagged(_ d: String) -> Itin { var c = self; c.dest = d; return c }
-    enum CodingKeys: String, CodingKey { case id, stops, totalMin, legs, price }
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        legs = ((try? c.decode([Lossy<ItinLeg>].self, forKey: .legs)) ?? []).compactMap(\.value)
-        id = c.str(.id) ?? legs.map(\.flight).joined(separator: "-")
-        stops = Int(c.num(.stops) ?? Double(max(0, legs.count - 1)))
-        totalMin = Int(c.num(.totalMin) ?? 0)
-        price = c.num(.price)
-    }
-}
-
-struct ItinLeg: Decodable {
-    let flight, dep, arr, depDate, depTime, arrTime: String
-    let airline, arrDate, aircraft, aircraftName, operatedBy: String?
-    let depAbs, arrAbs: Double?
-    enum CodingKeys: String, CodingKey { case flight, dep, arr, depDate, depTime, arrTime, airline, arrDate, aircraft, aircraftName, operatedBy, depAbs, arrAbs }
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        guard let f = c.str(.flight), let d = c.str(.dep), let a = c.str(.arr), let dd = c.str(.depDate) else {
-            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "leg"))
-        }
-        flight = f; dep = d; arr = a; depDate = dd
-        depTime = c.str(.depTime) ?? ""; arrTime = c.str(.arrTime) ?? ""
-        airline = c.str(.airline); arrDate = c.str(.arrDate); aircraft = c.str(.aircraft)
-        aircraftName = c.str(.aircraftName); operatedBy = c.str(.operatedBy)
-        depAbs = c.num(.depAbs); arrAbs = c.num(.arrAbs)
-    }
-}
-
-/// One way to get there: times, flights, stops, length, the standby estimate for the first flight and the round +
-/// that adds it to your trips on Home.
-private struct ItinRow: View {
-    let it: Itin
-    var inTrips = false
-    var adding = false
-    var onAdd: (() -> Void)? = nil
-
-    var body: some View {
-        let first = it.legs.first, last = it.legs.last
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                AirlineLogo(code: first?.airline ?? String(first?.flight.prefix(2) ?? ""), size: 30)
-                // Two lines rather than "…" when three flights and the + don't fit on one.
-                Text(it.legs.map(\.flight).joined(separator: " + ")).font(.headline).lineLimit(2)
-                Spacer()
-                // Seats someone saw on the first flight, else Waypoint's guess for it.
-                if let first { SeatTag(flight: first.seat, time: false) }
-                if let onAdd { AddToTripsButton(inTrips: inTrips, busy: adding, action: onAdd) }
-            }
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(first.map { Clock.show($0.depTime) } ?? "").font(.title3.weight(.bold))
-                    Text(first?.dep ?? "").font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer()
-                VStack(spacing: 2) {
-                    Text(Clock.span(it.totalMin)).font(.subheadline.weight(.semibold))
-                    Text(stopsText).font(.caption).foregroundStyle(it.stops == 0 ? Theme.ok : .secondary)
-                    if let night = NightFlight.kind(dep: first?.depTime, arr: last?.arrTime, plus: plusDays, minutes: Double(it.totalMin)) {
-                        NightTag(kind: night).padding(.top, 1)
-                    }
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 2) {
-                        Text(last.map { Clock.show($0.arrTime) } ?? "").font(.title3.weight(.bold))
-                        if plusDays > 0 { Text("+\(plusDays)").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
-                    }
-                    Text(last?.arr ?? "").font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
-            if let extra = extraLine {
-                Text(extra).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-            }
-        }
-        .padding(16)
-        .background(Theme.card, in: .rect(cornerRadius: 20))
-        .shadow(color: Theme.shadow, radius: 10, y: 4)
-        .foregroundStyle(.primary)
-    }
-
-    private var stopsText: String {
-        if it.stops == 0 { return "Nonstop" }
-        let via = it.legs.dropLast().map(\.arr).joined(separator: ", ")
-        return "\(it.stops) stop\(it.stops == 1 ? "" : "s") · \(via)"
-    }
-    private var plusDays: Int {
-        guard let a = it.legs.first?.depDate, let b = it.legs.last?.arrDate,
-              let x = Day.iso.date(from: a), let y = Day.iso.date(from: b) else { return 0 }
-        return max(0, Int((y.timeIntervalSince(x) / 86400).rounded()))
-    }
-    private var extraLine: String? {
-        var parts: [String] = []
-        if let op = it.legs.compactMap(\.operatedBy).first { parts.append("Operated by \(op)") }
-        if let p = it.price { parts.append("paid ticket from $\(Int(p.rounded()))") }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-}
-
-/// The round + on a result (the website's .plus-btn): a filled blue circle with a white +, a spinner while it saves,
-/// then a pale blue circle with a blue tick once the trip is on Home. The circle is 34 pt; the touch area 44.
-private struct AddToTripsButton: View {
-    let inTrips: Bool
-    let busy: Bool
-    let action: () -> Void
-
-    var body: some View {
-        // Never disabled: a disabled button would pass the tap on to the card and open the flight instead.
-        Button { if !inTrips && !busy { action() } } label: {
-            ZStack {
-                if busy {
-                    ProgressView().controlSize(.small).tint(.white)
-                } else {
-                    Image(systemName: inTrips ? "checkmark" : "plus")
-                        .font(.system(size: 15, weight: .bold))
-                        .contentTransition(.symbolEffect(.replace))
-                }
-            }
-            .foregroundStyle(inTrips ? Color.accentColor : Color.white)
-            .frame(width: 34, height: 34)
-            .background(inTrips ? Color.accentColor.opacity(0.14) : Color.accentColor, in: .circle)
-            .padding(5)
-            .contentShape(.rect)
-        }
-        .buttonStyle(PressStyle(scale: inTrips ? 1 : 0.88))
-        .padding(-5)
-        .accessibilityLabel(inTrips ? "In your trips" : "Add to trips")
-        .accessibilityHint(inTrips ? "" : "Adds these flights to your trips on Home")
     }
 }

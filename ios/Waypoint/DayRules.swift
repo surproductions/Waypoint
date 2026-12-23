@@ -270,6 +270,8 @@ enum DayRules {
     static func add(_ days: Int, to date: String) -> String {
         iso.date(from: date).map { iso.string(from: $0.addingTimeInterval(Double(days) * 86400)) } ?? date
     }
+    /// Midnight UTC of a day, in ms.
+    static func midnight(_ date: String) -> Double? { iso.date(from: date).map { $0.timeIntervalSince1970 * 1000 } }
     static func days(from a: String, to b: String) -> Int {
         guard let x = iso.date(from: a), let y = iso.date(from: b) else { return 0 }
         return Int((y.timeIntervalSince(x) / 86400).rounded())

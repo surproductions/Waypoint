@@ -35,6 +35,21 @@ struct User: Codable, Equatable {
 struct Me: Decodable {
     let user: User?
     let admin: Bool?
+    /// Which outside services this server has a key for.
+    let keys: [String: Bool]?
+}
+
+/// What this server can do that needs a key of its own, from the last session check: live ticket prices (Google Flights)
+/// and recent ones (Aviasales). A button that could only say "not set up" isn't shown.
+enum ServerHas {
+    static let livePricesKey = "wp.hasLive", faresKey = "wp.hasFares"
+    static var livePrices: Bool { UserDefaults.standard.bool(forKey: livePricesKey) }
+    static var fares: Bool { UserDefaults.standard.bool(forKey: faresKey) }
+    static func take(_ keys: [String: Bool]?) {
+        guard let keys else { return }
+        let d = UserDefaults.standard
+        for (k, v) in [(livePricesKey, keys["serpapi"] ?? false), (faresKey, keys["tp"] ?? false)] where d.bool(forKey: k) != v { d.set(v, forKey: k) }
+    }
 }
 
 struct StartReply: Decodable {

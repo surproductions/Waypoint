@@ -1001,8 +1001,8 @@ function ItinCard({ it, open, onToggle, best, left, seats, odds, onOpenFlight, o
   // The flight of the trip that's hardest to get on answers for all of it.
   const ranks = it.legs.map((l, k) => chanceRank(seats[k], odds.legs[k]));
   const weak = ranks.indexOf(Math.max(...ranks));
-  const facts = l => [AIRLINE_NAMES[l.airline] && airlineName(l.airline), l.aircraft && (l.aircraftName || l.aircraft), l.depTerminal && `Terminal ${l.depTerminal}`,
-    l.codeshareOf && `Operated as ${l.codeshareOf}`, l.alsoSoldAs?.length > 0 && `Also sold as ${l.alsoSoldAs.slice(0, 3).join(', ')}`];
+  const facts = l => [AIRLINE_NAMES[l.airline] && airlineName(l.airline), l.aircraftName || l.aircraft, l.depTerminal && `Terminal ${l.depTerminal}`,
+    l.codeshareOf && `Operated as ${l.codeshareOf}`, l.operatedBy && `Operated by ${l.operatedBy}`, l.alsoSoldAs?.length > 0 && `Also sold as ${l.alsoSoldAs.slice(0, 3).join(', ')}`];
   const notes = l => (
     <>
       {l.verified === 'corrected' && <p className="rs-note warn-text">The airline's schedule says {tm(l.depTime)} (its weekly timetable said {tm(l.airlabsDep)}).</p>}
@@ -1018,7 +1018,7 @@ function ItinCard({ it, open, onToggle, best, left, seats, odds, onOpenFlight, o
     <li className={`rs${open ? ' open' : ''}${left ? ' left' : ''}`} id={legKey(first.flight, first.depDate)}>
       <div className="rs-line">
         <button type="button" className="rs-row" aria-expanded={open} onClick={onToggle}
-          aria-label={[best && 'Best chance', `${tm(first.depTime)} to ${tm(last.arrTime)}${plus > 0 ? ` ${plus === 1 ? 'the next day' : `${plus} days later`}` : ''}`, line.replace(/(\d+)h/, '$1 hours').replace(/(\d+)m\b/, '$1 minutes'),
+          aria-label={[best && 'Best chance', `${tm(first.depTime)} to ${tm(last.arrTime)}${plus > 0 ? ` ${plus === 1 ? 'the next day' : `${plus} days later`}` : ''}`, line.replace(/\b(\d+)h\b/, (x, n) => `${n} hour${n === '1' ? '' : 's'}`).replace(/\b(\d+)m\b/, (x, n) => `${n} minute${n === '1' ? '' : 's'}`),
             left ? 'already left' : seatSpoken(seats[weak], odds.legs[weak].level), !left && after].filter(Boolean).join(', ')}>
           {best && <em className="rs-best">Best chance</em>}
           <span className="rs-l">
@@ -1070,7 +1070,7 @@ function ItinCard({ it, open, onToggle, best, left, seats, odds, onOpenFlight, o
             </ol>
           )}
           {seats[weak] ? null : why && <p className="rs-facts">Waypoint's guess: {why}.</p>}
-          {price && <p className="rs-facts">{price.exact ? 'Recent ticket price' : 'Tickets from'} ${price.price}{price.rt ? ' round trip' : ''}</p>}
+          {price && <p className="rs-facts">{price.now ? 'Ticket price' : price.exact ? 'Recent ticket price' : 'Tickets from'} ${price.price}{price.rt ? ' round trip' : ''}</p>}
           {settings?.hasLive && <LivePrice compact dep={first.dep} arr={last.arr} date={first.depDate} flights={it.legs.map(l => l.flight)} settings={settings} />}
           <div className="actions fill">
             <CheckLoads seg={segs[0]} />
@@ -1096,6 +1096,7 @@ function ResultList({ data, stops, sort, query, onOpenFlight, onLoads, destFilte
   // Exact fare for this first flight if known, otherwise the airline's
   // starting price for this number of stops (or any stops).
   const priceFor = it => {
+    if (it.price != null) return { price: Math.round(it.price), now: true }; // Google answered the search: today's price
     if (!fares || fares.error) return null;
     const first = it.legs[0];
     const numbers = [first.flight, ...(first.alsoSoldAs || [])];
@@ -5419,7 +5420,7 @@ function Destinations({ flights, from, date, onExplore }) {
                 <span className="dep-dest">{code}</span>
                 <span className="dest-city">{names[code]?.city || ''}</span>
                 <span className="dest-count">{list.length} flight{list.length === 1 ? '' : 's'}</span>
-                <span className="meta-line">{times[0]}{times.length > 1 ? ` to ${times[times.length - 1]}` : ''}</span>
+                <span className="meta-line">{tm(times[0])}{times.length > 1 ? ` to ${tm(times[times.length - 1])}` : ''}</span>
               </button>
             </li>
           );
