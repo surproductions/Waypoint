@@ -11,13 +11,16 @@ enum IntentInbox {
     static let note = Notification.Name("wpIntentOpen")
     /// "next", "loads" or "track"
     static func leave(_ what: String) {
-        UserDefaults.standard.set(what, forKey: key)
+        UserDefaults.standard.set("\(what)|\(Int(Date().timeIntervalSince1970))", forKey: key)
         NotificationCenter.default.post(name: note, object: what)
     }
+    /// What was asked for in the last 10 minutes: one asked while signed out doesn't open at a sign-in days later.
     static func take() -> String? {
-        let v = UserDefaults.standard.string(forKey: key)
-        if v != nil { UserDefaults.standard.removeObject(forKey: key) }
-        return v
+        guard let v = UserDefaults.standard.string(forKey: key) else { return nil }
+        UserDefaults.standard.removeObject(forKey: key)
+        let parts = v.split(separator: "|")
+        if parts.count == 2, let at = Double(parts[1]), Date().timeIntervalSince1970 - at > 600 { return nil }
+        return parts.first.map(String.init)
     }
 }
 

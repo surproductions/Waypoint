@@ -27,7 +27,11 @@ enum SiriWords {
 
     static func willIGetOn(_ list: [NextFlight]) -> String {
         guard let f = next(list) else { return "You have no flights coming up in Waypoint. Add one on Home." }
-        if f.got == true { return "You're on \(flight(f)). It leaves \(when(f))." }
+        if f.got == true {
+            // The landing time where it lands (Home saves it in that airport's time); the phone's own clock only without it.
+            if f.departs < Date() { return "You're on \(flight(f)). It lands at \(Clock.show(f.arrTime ?? hm(f.lands)))." }
+            return "You're on \(flight(f)). It leaves \(when(f))."
+        }
         if f.departs < Date() { return "\(flight(f)) has left. Open Waypoint to say whether you got on." }
         let gate = f.gate.map { " from gate \($0)" } ?? ""
         if let n = f.seats {
@@ -45,8 +49,15 @@ enum SiriWords {
         let from = f.depCity.flatMap { $0.isEmpty ? nil : $0 } ?? f.dep
         var s = "Your next flight is \(f.flight) from \(from) to \(f.arrCity ?? f.arr), \(when(f))"
         if let g = f.gate { s += ", gate \(g)" }
-        if f.boards > Date() { s += ". It boards about \(Clock.show(hm(f.boards)))" }
+        if f.boards > Date() { s += ". It boards about \(Clock.show(boardTime(f) ?? hm(f.boards)))" }
         return s + "."
+    }
+
+    /// Boarding in the departure airport's time (its departure time less the usual lead), like the Lock Screen card.
+    static func boardTime(_ f: NextFlight) -> String? {
+        guard let m = Calm.minutes(String((f.depTime ?? "").prefix(5))) else { return nil }
+        let b = ((m - (f.boardLead ?? 40)) % 1440 + 1440) % 1440
+        return String(format: "%02d:%02d", b / 60, b % 60)
     }
 
     static func hm(_ d: Date) -> String {

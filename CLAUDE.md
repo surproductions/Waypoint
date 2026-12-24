@@ -1472,6 +1472,25 @@ iPhone (often saved to the Home Screen).
   light mode; website prefers-contrast: more in styles.css and index.html fitText (.big-text). Demo shots take "-big" and
   "-contrast" after the name (ios-shots.yml sets the simulator's text size and contrast). Help: at-the-airport, undo,
   siri, larger-text; live-activity and phone-alerts rewritten.
+- Seventh debugging round (Dec 2026, .227; server, website, app): signing out stops this device's notifications for
+  good. Website: forgetThisBrowser (Root's signOut, before /api/auth/signout) sends the browser's push endpoint to POST
+  /api/push/forget {endpoint} (signed in; alerts.forgetEndpoint deletes that person's watches on it, requests.forgetEndpoint
+  takes it off Notify me; 2 s at most). App: a sign-out with no signal is finished later (SignOutLater in WaypointApp.swift,
+  UserDefaults wp.signOutLater { session, push }: on the next open with a connection it deletes the iPhone's push token
+  and ends the session with its own cookie header on a cookieless URLSession; kept only while there's no connection).
+  Someone else signing in also forgets the previous person's home airport and usual airline (website and app; the
+  account's own come from /api/prefs). Cost tables: countries, airportFees, deltaAirports and levels are saved whole
+  (lib/costs.js WHOLE/current()), so an entry the admin deleted stays deleted (it was merged back from the defaults).
+  Arrives on the board and the flight sheet: gate, else "Terminal X", else the airport code (never "—"; DayRules and
+  boardOf in step). Every Form/List sheet in the app uses .wpForm() (Screen.swift: page colour, no system grey or glass);
+  the feedback sheet's kind is a WPPicker. "Add as Plan X" on the overnight card can't add the same flight twice.
+  lib/planes.js reads its memory with store.need (a failed read saved today's plane as the first one and hid a swap).
+  Website: one screen-awake lock at a time (useStayAwake); quiet-hours From and To both save when changed quickly
+  (NoticeSettings keeps the newest settings in a ref). App: a Lock Screen card started now ends one still scheduled for
+  later first (it showed twice); a background refresh is marked finished once and books the next one first; numbers
+  typed while a read was on its way are sent at once (Seen.sync); Siri says when you land once you're on and gone, and
+  boarding in the departure airport's time; a Siri / Control Center request waits for the sign-in check at a cold start
+  (onChange of app.user) and expires after 10 minutes (IntentInbox "what|time").
 - Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
   inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or
   production); alerts.run calls updateActivities (la:all; liveActivityState in server.js from the cached

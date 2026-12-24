@@ -199,7 +199,8 @@ final class Seen {
         for k in unsent { next[k] = map[k] }
         if next != map { map = next }
         persist()
-        if !sending.isEmpty, !unsent.isEmpty { await sync(force: true) }
+        // Typed while this was on its way (a read, or a send of older numbers): sent now, not at the next screen.
+        if !unsent.isEmpty { await sync(force: true) }
     }
 
     /// What a screen with seat lines asks for when it opens: the newest shared loads and your own numbers (both kept

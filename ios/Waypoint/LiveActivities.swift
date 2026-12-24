@@ -204,10 +204,11 @@ final class LiveActivities: ObservableObject {
         if ends < Date() || isTracking(s.ref) || Started.recently(k) { return }
         var start = dep.addingTimeInterval(-Self.lead)
         if start <= Date() {
-            // In the 3 hours (or already flying): now, once Waypoint has a live report for it.
+            // In the 3 hours (or already flying): now, once Waypoint has a live report for it. A card still scheduled for
+            // later (moved out of quiet hours) goes first, or the flight showed up twice when that one started too.
             guard let leg else { return }
+            await dropPlanned()
             try? self.start(leg, ref: s.ref, auto: true)
-            Planned.write(nil)
             return
         }
         guard start.timeIntervalSinceNow < 48 * 3600 else { await dropPlanned(); return }

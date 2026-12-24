@@ -359,6 +359,8 @@ struct RootView: View {
         .task { await app.check() }
         // Siri, Shortcuts, Control Center: what they asked to open.
         .onReceive(NotificationCenter.default.publisher(for: IntentInbox.note)) { _ in openIntent() }
+        // Asked for before the app had signed you back in (it was closed): opened once it has.
+        .onChange(of: app.user?.id) { _, id in if id != nil { openIntent() } }
         .onContinueUserActivity(CSSearchableItemActionType) { a in
             if let id = a.userInfo?[CSSearchableItemActivityIdentifier] as? String, id.hasPrefix("/?") { app.open(id) }
         }

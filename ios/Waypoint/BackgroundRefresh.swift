@@ -19,12 +19,21 @@ enum BackgroundRefresh {
         guard allowed else { return }
         _ = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { task in
             guard let task = task as? BGAppRefreshTask else { task.setTaskCompleted(success: false); return }
+            // Finished once: when time runs out the work is cancelled, but it may still reach its end afterwards.
+            let done = Once()
             let work = Task { @MainActor in
-                await LiveActivities.shared.refreshAll(soft: true)
+                // The next one is booked first, so it's there even if this one runs out of time.
                 schedule()
-                task.setTaskCompleted(success: true)
+                await LiveActivities.shared.refreshAll(soft: true)
+                guard !Task.isCancelled else { return }
+                // Booked again: a card may have ended (landed) or been planned meanwhile.
+                schedule()
+                if done.first() { task.setTaskCompleted(success: true) }
             }
-            task.expirationHandler = { work.cancel(); task.setTaskCompleted(success: false) }
+            task.expirationHandler = {
+                work.cancel()
+                if done.first() { task.setTaskCompleted(success: false) }
+            }
         }
     }
 
@@ -40,5 +49,17 @@ enum BackgroundRefresh {
         }
         r.earliestBeginDate = at
         try? BGTaskScheduler.shared.submit(r)
+    }
+}
+
+/// True the first time only (from any thread).
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var used = false
+    func first() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if used { return false }
+        used = true
+        return true
     }
 }
