@@ -631,6 +631,7 @@ struct HomeView: View {
             list.append(f)
         }
         NextFlights.save(list, is24: Clock.is24)
+        FlightSearch.update(list)
     }
 
     /// What the reminders to check loads depend on: the plans of each trip, your last look, Got on, the time format.

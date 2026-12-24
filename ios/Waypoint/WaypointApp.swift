@@ -1,3 +1,4 @@
+import CoreSpotlight
 import SwiftUI
 import UIKit
 
@@ -223,6 +224,7 @@ final class AppState: ObservableObject {
         Seen.shared.forget()
         Task { await LoadsFeed.shared.forget() }
         NextFlights.clear()
+        FlightSearch.clear()
         AppBadge.clear()
         LookAgain.clear()
         UserDefaults.standard.removeObject(forKey: Welcome.hiddenKey)
@@ -246,6 +248,13 @@ final class AppState: ObservableObject {
             if q["loads"] == "1" {
                 let s = user.flatMap { HomeCache.segment(flight: f, date: d, for: $0.id) }
                 present { _ in if let s { TravelSite.open(s) } else { TravelSite.open(flight: f) } }
+            }
+            // "Put my flight on the Lock Screen" (Shortcuts, Control Center).
+            if q["track"] == "1" {
+                let ref = FlightRef(flight: f, date: d)
+                Task { @MainActor in
+                    if let leg = try? await FlightCache.shared.leg(ref) { try? LiveActivities.shared.start(leg, ref: ref) }
+                }
             }
         } else if let t = q["trip"], !t.isEmpty {
             tab = .home; present { $0.tripInvite = TripInvite(id: t) }
@@ -337,7 +346,13 @@ struct RootView: View {
             Task { try? await Task.sleep(for: .seconds(1)); Seen.shared.cameBack() }
         }
         .task { await app.check() }
+        // Siri, Shortcuts, Control Center: what they asked to open.
+        .onReceive(NotificationCenter.default.publisher(for: IntentInbox.note)) { _ in openIntent() }
+        .onContinueUserActivity(CSSearchableItemActionType) { a in
+            if let id = a.userInfo?[CSSearchableItemActivityIdentifier] as? String, id.hasPrefix("/?") { app.open(id) }
+        }
         .onChange(of: scenePhase) { _, phase in
+            if phase == .active { openIntent() }
             if phase == .active, app.user != nil {
                 Task { await LiveActivities.shared.refreshAll() }
                 WatchLink.shared.push(signedIn: true, name: app.user?.name)
@@ -408,3 +423,17 @@ enum Theme {
 }
 
 struct TripInvite: Identifiable, Equatable { let id: String }
+
+extension RootView {
+    /// Opens what Siri, Shortcuts or a Control Center button asked for: the next flight (with loads, or on the Lock Screen).
+    func openIntent() {
+        guard app.user != nil, let what = IntentInbox.take() else { return }
+        guard let f = SiriWords.next(NextFlights.mine()) else { app.tab = .home; return }
+        let link = "/?flight=\(f.flight)&date=\(f.date)"
+        switch what {
+        case "loads": app.open(link + "&loads=1")
+        case "track": app.open(link + "&track=1")
+        default: app.open(link)
+        }
+    }
+}

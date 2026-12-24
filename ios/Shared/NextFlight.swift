@@ -59,6 +59,8 @@ enum NextFlights {
     /// The app keeps the widget's list in step; only a real change reloads the widget (iOS limits reloads).
     static func save(_ list: [NextFlight], is24: Bool) {
         let saved = Saved(flights: list, clock: is24 ? "24" : "12")
+        // The app's own copy, for Siri and Shortcuts (they run in the app, also where widgets can't share).
+        if let mine = try? JSONEncoder().encode(list) { UserDefaults.standard.set(mine, forKey: appKey) }
         guard let data = try? JSONEncoder().encode(saved), read() != data else { return }
         if let d = groupDefaults { d.set(data, forKey: key) } else if !SharedKeychain.write(data) { return }
         WidgetCenter.shared.reloadTimelines(ofKind: kind)
@@ -66,10 +68,17 @@ enum NextFlights {
 
     /// Signed out: the widget forgets the flights.
     static func clear() {
+        UserDefaults.standard.removeObject(forKey: appKey)
         guard read() != nil else { return }
         groupDefaults?.removeObject(forKey: key)
         SharedKeychain.delete()
         WidgetCenter.shared.reloadTimelines(ofKind: kind)
+    }
+
+    private static let appKey = "wp.nextApp"
+    /// The app's own copy (in the app only).
+    static func mine() -> [NextFlight] {
+        UserDefaults.standard.data(forKey: appKey).flatMap { try? JSONDecoder().decode([NextFlight].self, from: $0) } ?? []
     }
 
     private static func read() -> Data? {

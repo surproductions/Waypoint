@@ -7,6 +7,33 @@ struct WaypointWidgets: WidgetBundle {
     var body: some Widget {
         FlightLiveActivity()
         NextFlightWidget()
+        NextFlightControl()
+        CheckLoadsControl()
+    }
+}
+
+/// Control Center and the Action button: open the next flight, or check its loads (Dec 2026).
+struct NextFlightControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "app.waypoint.standby.control.next") {
+            ControlWidgetButton(action: OpenNextFlightIntent()) {
+                Label("Next flight", systemImage: "airplane.departure")
+            }
+        }
+        .displayName("Next flight")
+        .description("Opens Waypoint on your next flight.")
+    }
+}
+
+struct CheckLoadsControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "app.waypoint.standby.control.loads") {
+            ControlWidgetButton(action: CheckLoadsIntent()) {
+                Label("Check loads", systemImage: "person.2")
+            }
+        }
+        .displayName("Check loads")
+        .description("Opens your next flight and your employee travel site, with the flight number copied.")
     }
 }
 
