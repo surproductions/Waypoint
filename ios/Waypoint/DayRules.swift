@@ -525,7 +525,7 @@ enum DayRules {
             let st = FlightStatus.of(status: live?.status, depAbs: dep, arrAbs: arr, depDelay: live?.delay, arrDelay: live?.arrDelay,
                                      live: live?.live ?? false, schedArrAbs: live?.schedArrAbs, now: now)
             let gate = live?.arrGate
-            let arrives = DayCard.Cell(label: "Arrives", value: gate.map { "Gate \($0)" } ?? live?.arrTerminal.map { "Terminal \($0)" } ?? "—",
+            let arrives = DayCard.Cell(label: "Arrives", value: gate.map { "Gate \($0)" } ?? live?.arrTerminal.map { "Terminal \($0)" } ?? s.arr,
                                        was: GateMemory.was(gate, flight: s.flight, date: s.date, airport: s.arr, side: "arr"))
             var news = st.label
             for start in ["In the air · ", "In the air"] where news.hasPrefix(start) { news = String(news.dropFirst(start.count)); break }

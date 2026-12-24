@@ -86,6 +86,9 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Signing out: this iPhone stops getting this person's notifications (their choice to have them stays for next time).
+    /// This iPhone's Apple push token, when it has one.
+    var pushToken: String? { UserDefaults.standard.string(forKey: tokenKey) }
+
     func forgetPhone() async {
         guard let t = UserDefaults.standard.string(forKey: tokenKey) else { return }
         let _: Empty? = try? await API.shared.send("api/apns/register/\(t)", method: "DELETE")

@@ -205,6 +205,13 @@ function forgetOtherOwner(accountId) {
   try {
     for (const k of ['marks', 'flightAlerts']) localStorage.removeItem(STATE_KEY + k);
     for (const k of ['wp.recentFlights', 'wp.recentRoutes', 'wp.homeStatus']) localStorage.removeItem(k);
+    // Home airport and usual airline belong to the account: the previous person's were saved onto a new account
+    // that had none yet. This account's own come from /api/prefs.
+    const s = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+    if ('homeAirport' in s || 'homeAirline' in s) {
+      delete s.homeAirport; delete s.homeAirline;
+      localStorage.setItem(STORE_KEY, JSON.stringify(s));
+    }
   } catch {}
   forgetSeen();
 }
@@ -6410,7 +6417,7 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails, seats, on }) {
         <div className="nd-cells pk-cells">
           {left ? (
             <>
-              <span><i>{landed ? 'Arrived' : 'Arrives'}</i><b>{arrGate ? `Gate ${arrGate}` : '—'}</b>
+              <span><i>{landed ? 'Arrived' : 'Arrives'}</i><b>{arrGate ? `Gate ${arrGate}` : live && live.arrTerminal ? `Terminal ${live.arrTerminal}` : seg.arr}</b>
                 <GateWas was={gateWas(arrGate, seg.flight, seg.date, seg.arr, 'arr')} /></span>
               {landed ? <span><i>Bags</i><b>{belt ? `Belt ${belt}` : '—'}</b></span>
                 : <span><i>Lands</i><b>{tm(arrTime) || '—'}</b></span>}
@@ -11919,7 +11926,7 @@ function boardOf(r, c) {
 
   if (x.dep <= now) { // it has left
     const arrGate = live && live.arrGate;
-    const arrives = ['Arrives', arrGate ? `Gate ${arrGate}` : live && live.arrTerminal ? `Terminal ${live.arrTerminal}` : '—', gateWas(arrGate, s.flight, s.date, s.arr, 'arr')];
+    const arrives = ['Arrives', arrGate ? `Gate ${arrGate}` : live && live.arrTerminal ? `Terminal ${live.arrTerminal}` : s.arr, gateWas(arrGate, s.flight, s.date, s.arr, 'arr')];
     const news = String(st.label || '').replace(/^In the air(?: · )?/, '');
     const status = { text: news ? news[0].toUpperCase() + news.slice(1) : live ? 'On time' : 'In the air', tone: !news && live ? 'ok' : st.tone };
     if (r.ask) {
@@ -12121,6 +12128,19 @@ function BoardTop({ label, clock, status }) {
 }
 // Signing out (or the session ending) takes the unread number off Waypoint's Home Screen icon: the badge effect
 // lives in App, which is gone by then, and the service worker can't read the bell without a session.
+// Signing out: this browser stops getting the person's flight alerts and Requests notifications. Asked while the
+// session still works (afterwards the server can't tell whose they were); at most 2 seconds, so Sign out never waits long.
+async function forgetThisBrowser() {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration?.();
+    const sub = await reg?.pushManager?.getSubscription?.();
+    if (!sub?.endpoint) return;
+    await Promise.race([
+      fetch('/api/push/forget', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) }),
+      new Promise(r => setTimeout(r, 2000)),
+    ]);
+  } catch {}
+}
 function clearAppBadge() {
   if (IN_APP || !('clearAppBadge' in navigator)) return;
   try { Promise.resolve(navigator.clearAppBadge()).catch(() => {}); } catch {}
@@ -13946,6 +13966,7 @@ function Root() {
     return () => window.removeEventListener('wp-signed-out', out);
   }, []);
   const signOut = async () => {
+    await forgetThisBrowser();
     await fetch('/api/auth/signout', { method: 'POST' }).catch(() => {});
     try { localStorage.removeItem('wp.me'); } catch {}
     forgetGates();

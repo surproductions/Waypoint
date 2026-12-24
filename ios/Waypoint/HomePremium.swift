@@ -123,7 +123,8 @@ struct FlightPeekSheet: View {
             Rectangle().fill(Theme.boardLine).frame(height: 1).padding(.top, 18)
             HStack(alignment: .top, spacing: 8) {
                 if left {
-                    cell(landed ? "Arrived" : "Arrives", leg?.gates?.arrGate.map { "Gate \($0)" } ?? "—").copyOnTap(leg?.gates?.arrGate)
+                    cell(landed ? "Arrived" : "Arrives", leg?.gates?.arrGate.map { "Gate \($0)" } ?? leg?.gates?.arrTerminal.map { "Terminal \($0)" } ?? seg.arr)
+                        .copyOnTap(leg?.gates?.arrGate)
                     if landed {
                         cell("Bags", leg?.gates?.baggage.map { "Belt \($0)" } ?? "—")
                         cell("Landed", arrTime.map { Clock.show($0) } ?? "—")

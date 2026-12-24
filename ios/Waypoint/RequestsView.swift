@@ -282,6 +282,7 @@ private struct AskSheet: View {
                 }
                 if let message { Section { Text(message).foregroundStyle(Theme.warn) } }
             }
+            .wpForm()
             .scrollDismissesKeyboard(.interactively)
             .keyboardDone()
             .navigationTitle("Ask for loads")
@@ -356,6 +357,7 @@ private struct AnswerSheet: View {
                 }
                 if let message { Text(message).foregroundStyle(Theme.bad) }
             }
+            .wpForm()
             .scrollDismissesKeyboard(.interactively)
             .keyboardDone()
             .navigationTitle("Share loads")

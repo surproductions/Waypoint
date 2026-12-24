@@ -585,6 +585,7 @@ struct SelectDeleteSheet: View {
                 }
                 if let error { Text(error).foregroundStyle(Theme.bad) }
             }
+            .wpForm()
             .navigationTitle("Select flights to delete")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

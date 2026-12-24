@@ -622,6 +622,7 @@ private struct StayEditor: View {
                     }
                 }
             }
+            .wpForm()
             .navigationTitle(isNew ? "Save option" : "Edit")
             .navigationBarTitleDisplayMode(.inline)
             .scrollDismissesKeyboard(.interactively)

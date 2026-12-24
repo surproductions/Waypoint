@@ -412,6 +412,7 @@ struct OvernightCard: View {
     @State private var list: [Itin] = []
     @State private var message: String?
     @State private var added: Set<String> = []
+    @State private var adding = false
     @State private var airportName = ""
 
     static func shows(_ plan: Plan) -> Bool {
@@ -472,7 +473,8 @@ struct OvernightCard: View {
 
     private func row(_ it: Itin) -> some View {
         let first = it.legs.first, last = it.legs.last
-        let done = added.contains(it.id)
+        // Already one of the trip's plans (added here before Home reloaded, or by hand): no second copy.
+        let done = added.contains(it.id) || plan.options.contains { OptionSig.of($0) == OptionSig.of(it) }
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(it.legs.map(\.flight).joined(separator: " + ")).font(.wp(15.5, weight: .semibold))
@@ -481,7 +483,7 @@ struct OvernightCard: View {
             }
             Spacer(minLength: 6)
             Button(done ? "Added" : "Add as Plan \(nextLetter)") { Task { await add(it) } }
-                .buttonStyle(.wp).disabled(done || busy)
+                .buttonStyle(.wp).disabled(done || busy || adding)
         }
     }
 
@@ -499,11 +501,16 @@ struct OvernightCard: View {
     }
 
     private func add(_ it: Itin) async {
-        let segs = it.homeSegments
+        // A quick second tap ran two adds at once, and the plan went in twice.
+        guard !adding else { return }
+        adding = true
+        defer { adding = false }
+        let segs = it.homeSegments, sig = OptionSig.of(it)
         do {
             try await SyncEdit.trip(plan.key) { p in
                 var o = (p["options"] as? [[String: Any]]) ?? []
-                o.append(["segments": segs])
+                // Added from another screen or device meanwhile: leave the trip as it is (true keeps the trip).
+                if !o.contains(where: { OptionSig.of(raw: $0) == sig }) { o.append(["segments": segs]) }
                 p["options"] = o
                 return true
             }

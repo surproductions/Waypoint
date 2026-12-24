@@ -233,6 +233,7 @@ struct HelpView: View {
                     }
                 }
             }
+            .wpForm()
             .refreshable { await store.load(force: true) }
             .navigationTitle("Help")
             .navigationBarTitleDisplayMode(.inline)
@@ -392,6 +393,7 @@ struct SupportListView: View {
                 }
             }
         }
+        .wpForm()
         .navigationTitle("Contact support")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
@@ -526,6 +528,7 @@ struct SupportComposeView: View {
                 .disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).count < 3)
             }
         }
+        .wpForm()
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("New message")
         .navigationBarTitleDisplayMode(.inline)

@@ -159,12 +159,9 @@ struct FeedbackSheet: View {
 
     private var form: some View {
         Form {
-            Section("What kind?") {
-                Picker("What kind?", selection: $kind) {
-                    ForEach(SurveyChoices.kinds) { c in Text(c.label).tag(c.id) }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
+            Section {
+                WPPicker(title: "What kind?", selection: $kind, items: SurveyChoices.kinds.map { ($0.id, $0.label) })
+                    .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
             }
             Section {
                 TextField(question, text: $text, axis: .vertical).lineLimit(5...14)
@@ -179,6 +176,7 @@ struct FeedbackSheet: View {
                 .disabled(busy || !ready)
             }
         }
+        .wpForm()
         .scrollDismissesKeyboard(.interactively)
     }
 
@@ -310,6 +308,7 @@ struct SurveySheet: View {
                 .disabled(busy)
             }
         }
+        .wpForm()
         .scrollDismissesKeyboard(.interactively)
     }
 

@@ -1306,6 +1306,17 @@ app.post('/api/watch', wrap(async (req, res) => {
   res.json({ id: await alerts.upsert({ id, subscription: subscription?.endpoint ? subscription : null, plan, user: uid }) });
 }));
 
+// Signing out on a browser: before the session ends, that browser stops getting this person's notifications
+// (flight alerts and Requests). Called by the website's Sign out; the browser's subscription itself stays.
+app.post('/api/push/forget', wrap(async (req, res) => {
+  const uid = req.auth?.user?.id;
+  const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.slice(0, 1000) : '';
+  if (!uid) throw new HttpError('Please sign in.', 401);
+  if (!/^https:\/\//.test(endpoint)) throw new HttpError('Missing subscription.');
+  const [watches] = await Promise.all([alerts.forgetEndpoint(uid, endpoint), requests.forgetEndpoint(uid, endpoint)]);
+  res.json({ ok: true, watches });
+}));
+
 app.delete('/api/watch/:id', wrap(async (req, res) => {
   await alerts.remove(String(req.params.id));
   res.json({ ok: true });

@@ -837,3 +837,13 @@ enum TextScale {
         return (size * min(1.35, max(0.88, s))).rounded(.toNearestOrAwayFromZero)
     }
 }
+
+extension View {
+    /// A Form or List in the app's colours: the page colour behind the rows and a solid sheet (no grey system
+    /// background or Liquid Glass behind it).
+    func wpForm() -> some View {
+        scrollContentBackground(.hidden)
+            .background(Theme.background)
+            .presentationBackground(Theme.background)
+    }
+}

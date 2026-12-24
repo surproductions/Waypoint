@@ -781,6 +781,7 @@ private struct ShareLoadsSheet: View {
                 }
                 if let message { Text(message).foregroundStyle(Theme.bad) }
             }
+            .wpForm()
             .scrollDismissesKeyboard(.interactively)
             .keyboardDone()
             .navigationTitle("Share loads")

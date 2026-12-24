@@ -93,6 +93,7 @@ final class AppState: ObservableObject {
     var user: User? { if case .signedIn(let u) = phase { return u } else { return nil } }
 
     func check() async {
+        Task { await SignOutLater.finish() }
         #if DEBUG
         // Simulator screenshots (-wpShot <name>, .github/workflows/ios-shots.yml): the intro and sign-in signed out,
         // the signed-in app (demo-…) as a made-up person with made-up trips (Demo.swift).
@@ -187,7 +188,10 @@ final class AppState: ObservableObject {
         let d = UserDefaults.standard, key = "wp.owner"
         if let was = d.string(forKey: key), was != id {
             for k in ["wp.appWatches", "wp.flightAlerts", "wp.marks", "wp.lookedUp", "wp.recentFlights", "wp.recentRoutes",
-                      "wp.fbDraft", "wp.supportDraft", "wp.surveyLater", DayBoard.leadKey, Calm.key, "wp.autoLock", "wp.lockStarted", "wp.lockPlanned"] { d.removeObject(forKey: k) }
+                      "wp.fbDraft", "wp.supportDraft", "wp.surveyLater", DayBoard.leadKey, Calm.key, "wp.autoLock", "wp.lockStarted", "wp.lockPlanned",
+                      // The account's own home airport and usual airline come from /api/prefs; the previous person's
+                      // were saved onto a new account that had none yet.
+                      "wp.homeAirport", "wp.homeAirline"] { d.removeObject(forKey: k) }
             LeaveBy.shared.turnOff()
             Seen.shared.forget()
         }
@@ -199,7 +203,14 @@ final class AppState: ObservableObject {
         // person's notifications (and Lock Screen updates) to it.
         await Notifications.shared.forgetPhone()
         await LiveActivities.shared.endAll()
-        let _: Empty? = try? await API.shared.send("api/auth/signout")
+        let session = HTTPCookieStorage.shared.cookies(for: Config.server)?.first { $0.name == "wp_session" }?.value
+        do {
+            let _: Empty = try await API.shared.send("api/auth/signout")
+        } catch let e as APIError where e.status == 0 {
+            // No signal: the sign-in is gone from this iPhone, but the server would go on sending this person's
+            // notifications here. Finish it the next time Waypoint opens with a connection.
+            if let session { SignOutLater.keep(session: session, push: Notifications.shared.pushToken) }
+        } catch {}
         for c in HTTPCookieStorage.shared.cookies(for: Config.server) ?? [] { HTTPCookieStorage.shared.deleteCookie(c) }
         await WebCookies.clear()
         await endLocally()
@@ -352,7 +363,7 @@ struct RootView: View {
             if let id = a.userInfo?[CSSearchableItemActivityIdentifier] as? String, id.hasPrefix("/?") { app.open(id) }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { openIntent() }
+            if phase == .active { openIntent(); Task { await SignOutLater.finish() } }
             if phase == .active, app.user != nil {
                 Task { await LiveActivities.shared.refreshAll() }
                 WatchLink.shared.push(signedIn: true, name: app.user?.name)
@@ -435,5 +446,46 @@ extension RootView {
         case "track": app.open(link + "&track=1")
         default: app.open(link)
         }
+    }
+}
+
+
+/// Signing out with no signal: the old sign-in is kept here (and nowhere else) until the server has been told, so
+/// it stops sending that person's notifications to this iPhone and the session ends there too. Sent with its own
+/// cookie header on a session that keeps no cookies, so it never touches whoever is signed in now.
+enum SignOutLater {
+    private static let key = "wp.signOutLater"
+
+    static func keep(session: String, push: String?) {
+        var v: [String: String] = ["session": session]
+        if let push { v["push"] = push }
+        UserDefaults.standard.set(v, forKey: key)
+    }
+
+    private static let quiet: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpCookieStorage = nil
+        c.httpShouldSetCookies = false
+        c.timeoutIntervalForRequest = 20
+        return URLSession(configuration: c)
+    }()
+
+    @MainActor private static var running = false
+
+    @MainActor static func finish() async {
+        guard !running, let v = UserDefaults.standard.dictionary(forKey: key) as? [String: String],
+              let session = v["session"], !session.isEmpty else { return }
+        running = true
+        defer { running = false }
+        func ask(_ path: String, _ method: String) async -> Bool {
+            var req = URLRequest(url: API.shared.url(path))
+            req.httpMethod = method
+            req.setValue("wp_session=\(session)", forHTTPHeaderField: "Cookie")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            // Any answer counts (a session that already ended answers 401): only no connection keeps it for later.
+            return (try? await quiet.data(for: req)) != nil
+        }
+        if let push = v["push"], !push.isEmpty, !(await ask("api/apns/register/\(push)", "DELETE")) { return }
+        if await ask("api/auth/signout", "POST") { UserDefaults.standard.removeObject(forKey: key) }
     }
 }
