@@ -249,7 +249,7 @@ private struct HeaderGlyphShape: Shape {
 /// ✕ that closes a sheet, a page or a card: one look everywhere.
 struct CloseCircle: View {
     var body: some View {
-        Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(.primary)
+        Image(systemName: "xmark").font(.wp(14, weight: .bold)).foregroundStyle(.primary)
             .frame(width: 36, height: 36).background(Theme.sunken, in: Circle())
             .contentShape(Circle())
     }
@@ -258,7 +258,7 @@ struct CloseCircle: View {
 /// ⋯ inside a card or row (a plan, a commute, a flight in My flights): one look everywhere.
 struct MoreDots: View {
     var body: some View {
-        Image(systemName: "ellipsis").font(.system(size: 14, weight: .bold)).foregroundStyle(.primary)
+        Image(systemName: "ellipsis").font(.wp(14, weight: .bold)).foregroundStyle(.primary)
             .frame(width: 36, height: 30).background(Theme.sunken, in: .capsule)
             .contentShape(.rect)
     }
@@ -756,11 +756,11 @@ struct CardRow: View {
             HStack(spacing: 14) {
                 RowIcon(symbol: icon, danger: danger)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 16.5)).foregroundStyle(danger ? Theme.bad : Color.primary)
+                    Text(title).font(.wp(16.5)).foregroundStyle(danger ? Theme.bad : Color.primary)
                     if let detail { Text(detail).font(.footnote).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
                 }
                 Spacer(minLength: 8)
-                if let value { Text(value).font(.system(size: 16)).foregroundStyle(Theme.ink2).lineLimit(1) }
+                if let value { Text(value).font(.wp(16)).foregroundStyle(Theme.ink2).lineLimit(1) }
                 if chevron { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
             }
             .frame(minHeight: 44)
@@ -782,7 +782,7 @@ struct ToggleRow: View {
             RowIcon(symbol: icon)
             Toggle(isOn: $isOn) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 16.5))
+                    Text(title).font(.wp(16.5))
                     if let detail { Text(detail).font(.footnote).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
                 }
             }
@@ -818,4 +818,22 @@ private struct SwapIn: ViewModifier {
 
 extension View {
     func swapIn() -> some View { modifier(SwapIn()) }
+}
+
+// MARK: - Text that grows with the iPhone's setting
+
+extension Font {
+    /// A size that follows Settings → Display & Text Size → Larger Text (Dec 2026), up to 35% larger than drawn (the
+    /// website's cap), so the screens keep their shape; smaller settings shrink it a little. For the designed sizes
+    /// that used to be fixed (.system(size:)).
+    static func wp(_ size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        .system(size: TextScale.scaled(size), weight: weight, design: design)
+    }
+}
+
+enum TextScale {
+    static func scaled(_ size: CGFloat) -> CGFloat {
+        let s = UIFontMetrics.default.scaledValue(for: size) / size
+        return (size * min(1.35, max(0.88, s))).rounded(.toNearestOrAwayFromZero)
+    }
 }

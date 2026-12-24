@@ -65,7 +65,7 @@ struct ResultList: View, Equatable {
 
     private func heading(_ n: Int) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(back ? "The way back, \(n) way\(n == 1 ? "" : "s")" : "\(n) way\(n == 1 ? "" : "s")").font(.system(size: 18, weight: .semibold))
+            Text(back ? "The way back, \(n) way\(n == 1 ? "" : "s")" : "\(n) way\(n == 1 ? "" : "s")").font(.wp(18, weight: .semibold))
             if !back {
                 Text(sort == "chance" ? "Best chance first: seats someone saw, then Waypoint's guess." : "Tap one for the rest, + to add it to your trips.")
                     .font(.footnote).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
@@ -335,7 +335,7 @@ private struct AddToTripsButton: View {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: inTrips ? "checkmark" : "plus")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.wp(16, weight: .semibold))
                         .contentTransition(.symbolEffect(.replace))
                 }
             }

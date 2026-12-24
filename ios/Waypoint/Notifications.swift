@@ -154,7 +154,7 @@ struct NotificationPrompt: View {
         ScrollView {
             VStack(spacing: 18) {
                 Image(systemName: "bell.fill")
-                    .font(.system(size: 44)).foregroundStyle(Color.accentColor)
+                    .font(.wp(44)).foregroundStyle(Color.accentColor)
                     .padding(.top, 20)
                 Text("Turn on notifications?").font(.title2.weight(.bold))
                 VStack(alignment: .leading, spacing: 12) {

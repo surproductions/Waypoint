@@ -211,7 +211,7 @@ struct NightTag: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: "moon.stars").font(.system(size: 10, weight: .semibold))
+            Image(systemName: "moon.stars").font(.wp(10, weight: .semibold))
             Text(kind).font(.caption2.weight(.semibold))
         }
         .foregroundStyle(tint)

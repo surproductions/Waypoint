@@ -71,7 +71,7 @@ struct RoutesView: View {
             HeroScreen {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Routes").font(.system(size: 30, weight: .semibold))
+                        Text("Routes").font(.wp(30, weight: .semibold))
                         Text(homeCity.isEmpty ? "Find routes and connections" : "Every way from \(homeCity)").font(.subheadline).foregroundStyle(Theme.ink2)
                     }
                     Spacer()
@@ -189,14 +189,14 @@ struct RoutesView: View {
         Button { withAnimation(.wpSpring) { editing = true } } label: {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(clean(from)) to \(clean(to))").font(.system(size: 17, weight: .semibold))
-                    Text(foldWords).font(.system(size: 14.5)).foregroundStyle(Theme.ink2).monospacedDigit()
+                    Text("\(clean(from)) to \(clean(to))").font(.wp(17, weight: .semibold))
+                    Text(foldWords).font(.wp(14.5)).foregroundStyle(Theme.ink2).monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 if busy { ProgressView() }
-                else { Text("Edit").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.accentColor) }
+                else { Text("Edit").font(.wp(16, weight: .semibold)).foregroundStyle(Color.accentColor) }
             }
             .padding(.horizontal, 16).padding(.vertical, 13)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -425,7 +425,7 @@ struct RoutesView: View {
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: saved == nil ? "star" : "star.fill")
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.accentColor)
+                        .font(.wp(16, weight: .semibold)).foregroundStyle(Color.accentColor)
                         .frame(width: 36, height: 36).background(Color.accentColor.opacity(0.12), in: .rect(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(saved == nil ? "Save \(searchedFrom) → \(searchedTo) as a commute" : "\(searchedFrom) → \(searchedTo) is one of your commutes")
@@ -455,7 +455,7 @@ struct RoutesView: View {
                 lines(b.itineraries, stamp: backAnswer, dest: "", day: Day.iso.string(from: returnDate), to: asked?.from ?? "", fares: nil, back: true)
                     .padding(.top, 8)
             } else {
-                Text("No flights back that day").font(.system(size: 18, weight: .semibold)).padding(.horizontal, 4).padding(.top, 8)
+                Text("No flights back that day").font(.wp(18, weight: .semibold)).padding(.horizontal, 4).padding(.top, 8)
             }
         }
     }

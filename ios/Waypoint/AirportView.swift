@@ -84,14 +84,14 @@ struct AirportScreen: View {
     private var top: some View {
         HStack(alignment: .center, spacing: 10) {
             Button(action: onClose) {
-                Image(systemName: "xmark").font(.system(size: 17, weight: .semibold))
+                Image(systemName: "xmark").font(.wp(17, weight: .semibold))
                     .frame(width: 44, height: 44)
                     .background(Color.white.opacity(0.09), in: .circle)
             }
             .buttonStyle(PressStyle(scale: 0.92))
             .accessibilityLabel("Close")
             .padding(.leading, -8)
-            Text(title).font(.system(size: 16, weight: .semibold)).multilineTextAlignment(.center)
+            Text(title).font(.wp(16, weight: .semibold)).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity)
             Group {
@@ -114,7 +114,7 @@ struct AirportScreen: View {
         }()
         return Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(label).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.boardDim)
+                Text(label).font(.wp(15, weight: .medium)).foregroundStyle(Theme.boardDim)
                 if value.isEmpty {
                     Text("Not posted yet").font(.system(size: size, weight: .bold))
                         .fixedSize(horizontal: false, vertical: true)
@@ -123,7 +123,7 @@ struct AirportScreen: View {
                         .padding(.vertical, -size * 0.1)
                         .gateTick(value)
                 }
-                GateWas(was: gateWas, dim: Theme.boardDim, font: .system(size: 15, weight: .medium))
+                GateWas(was: gateWas, dim: Theme.boardDim, font: .wp(15, weight: .medium))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
@@ -170,7 +170,7 @@ struct AirportScreen: View {
         }()
         return HStack(spacing: 6) {
             if !quiet { Circle().fill(tone).frame(width: 7, height: 7) }
-            Text(card.status.text).font(.system(size: 16, weight: .semibold)).monospacedDigit().foregroundStyle(tone)
+            Text(card.status.text).font(.wp(16, weight: .semibold)).monospacedDigit().foregroundStyle(tone)
         }
     }
 
@@ -212,16 +212,16 @@ struct AirportScreen: View {
     private func backupRow(_ b: AirportBackup, _ short: Bool) -> some View {
         Button(action: onBackup) {
             HStack(spacing: 12) {
-                Text(b.letter).font(.system(size: 15, weight: .bold))
+                Text(b.letter).font(.wp(15, weight: .bold))
                     .frame(width: 28, height: 28)
                     .background(Color.white.opacity(0.12), in: .rect(cornerRadius: 7))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("If you don't get on").font(.system(size: 15)).foregroundStyle(Theme.boardDim)
-                    Text(b.line).font(.system(size: 17, weight: .semibold)).monospacedDigit()
+                    Text("If you don't get on").font(.wp(15)).foregroundStyle(Theme.boardDim)
+                    Text(b.line).font(.wp(17, weight: .semibold)).monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.boardDim)
+                Image(systemName: "chevron.right").font(.wp(13, weight: .semibold)).foregroundStyle(Theme.boardDim)
             }
             .padding(.vertical, short ? 9 : 13).padding(.horizontal, short ? 13 : 14)
             .background(Color.white.opacity(0.07), in: .rect(cornerRadius: 14))

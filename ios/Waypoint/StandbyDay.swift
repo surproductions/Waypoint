@@ -67,7 +67,7 @@ struct StandbyDayChart: View {
         let lo = max(0, (hs.first?.hour ?? 6) - 1), hi = min(24, (hs.last?.hour ?? 22) + 2)
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("How full the day looks").font(.system(size: 16, weight: .semibold))
+                Text("How full the day looks").font(.wp(16, weight: .semibold))
                 Text("Shorter is better. Waypoint's estimate by departure hour, not loads.").font(.footnote).foregroundStyle(Theme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }

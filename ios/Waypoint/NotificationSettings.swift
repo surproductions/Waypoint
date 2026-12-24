@@ -147,7 +147,7 @@ struct NotificationSettingsView: View {
                 HStack(spacing: 14) {
                     RowIcon(symbol: "bubble.left.and.bubble.right")
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Load requests").font(.system(size: 16.5)).foregroundStyle(.primary)
+                        Text("Load requests").font(.wp(16.5)).foregroundStyle(.primary)
                         Text(Self.choices.first { $0.0 == requests }?.1 ?? " ").font(.footnote).foregroundStyle(Theme.ink2)
                     }
                     Spacer(minLength: 8)
@@ -233,7 +233,7 @@ struct NotificationSettingsView: View {
                     DatePicker("From", selection: time(\.from), displayedComponents: .hourAndMinute)
                     DatePicker("To", selection: time(\.to), displayedComponents: .hourAndMinute)
                 }
-                .font(.system(size: 16.5))
+                .font(.wp(16.5))
                 .padding(.leading, RowIcon.textInset)
             }
             RowDivider()

@@ -38,7 +38,7 @@ struct MyMapView: View {
             HeroScreen {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("My map").font(.system(size: 30, weight: .semibold))
+                        Text("My map").font(.wp(30, weight: .semibold))
                         Text("Places you've been").font(.subheadline).foregroundStyle(Theme.ink2)
                     }
                     Spacer()

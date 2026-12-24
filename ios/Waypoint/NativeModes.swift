@@ -1535,7 +1535,7 @@ struct CostView: View {
                                 UISelectionFeedbackGenerator().selectionChanged()
                                 withAnimation(.wpSpring) { (l.from, l.to) = (l.to, l.from) }
                             } label: {
-                                Image(systemName: "arrow.left.arrow.right").font(.system(size: 15, weight: .semibold))
+                                Image(systemName: "arrow.left.arrow.right").font(.wp(15, weight: .semibold))
                                     .foregroundStyle(Color.accentColor)
                                     .frame(width: 40, height: 40)
                                     .background(Theme.sunken, in: .circle)

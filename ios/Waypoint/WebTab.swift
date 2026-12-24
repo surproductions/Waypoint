@@ -405,8 +405,8 @@ struct AskChat: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Ask Waypoint").font(.system(size: 20, weight: .bold))
-                    Text("Answers from Waypoint's flight data and shared loads").font(.system(size: 13)).foregroundStyle(Theme.ink2)
+                    Text("Ask Waypoint").font(.wp(20, weight: .bold))
+                    Text("Answers from Waypoint's flight data and shared loads").font(.wp(13)).foregroundStyle(Theme.ink2)
                 }
                 Spacer(minLength: 0)
                 Button(action: onClose) { CloseCircle() }.buttonStyle(PressStyle(scale: 0.9)).accessibilityLabel("Close")

@@ -746,7 +746,7 @@ struct HomeView: View {
                         a.append(WPAction("Show the welcome again", icon: "info.circle") { app.betaSheet = .welcome })
                         return a
                     }) {
-                        Text("BETA").font(.system(size: 10, weight: .bold)).tracking(0.9).foregroundStyle(Theme.ink2)
+                        Text("BETA").font(.wp(10, weight: .bold)).tracking(0.9).foregroundStyle(Theme.ink2)
                             .padding(.horizontal, 8).frame(height: 18)
                             .background(Theme.sunken, in: .capsule)
                     }
@@ -759,7 +759,7 @@ struct HomeView: View {
                 HeaderGlyph(.bell)
                     .overlay(alignment: .topTrailing) {
                         if unread > 0 {
-                            Text("\(min(unread, 99))").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                            Text("\(min(unread, 99))").font(.wp(10, weight: .bold)).foregroundStyle(.white)
                                 .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
                                 .background(Theme.bad, in: .capsule).offset(x: 3, y: -3)
                         }
@@ -950,7 +950,7 @@ struct HomeView: View {
 
     private func tripsHeader(_ title: String, tools: Bool) -> some View {
         HStack {
-            Text(title).font(.system(size: 22, weight: .semibold))
+            Text(title).font(.wp(22, weight: .semibold))
             Spacer()
             if tools {
                 // Details: every trip open, with each flight's full card, on one page.
@@ -981,7 +981,7 @@ struct HomeView: View {
         HStack(spacing: 8) {
             Button { withAnimation(.wpSpring) { showFlown.toggle() } } label: {
                 HStack(spacing: 8) {
-                    Text("Recently flown").font(.system(size: 22, weight: .semibold))
+                    Text("Recently flown").font(.wp(22, weight: .semibold))
                     Text("\(n)").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink2)
                         .padding(.horizontal, 8).frame(height: 22).background(Theme.sunken, in: .capsule)
                     Image(systemName: "chevron.down").font(.footnote.weight(.bold)).foregroundStyle(Theme.ink2)
@@ -1122,7 +1122,7 @@ private struct HomeHero: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Today").font(.system(size: 30, weight: .semibold)).tracking(-0.6)
+                Text("Today").font(.wp(30, weight: .semibold)).tracking(-0.6)
                 Text(subtitle).font(.subheadline).foregroundStyle(Theme.ink2)
             }
             .padding(.top, 12)
@@ -1172,7 +1172,7 @@ private struct HeroAction: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 13, weight: .semibold))
+                Image(systemName: icon).font(.wp(13, weight: .semibold))
                     // Colorful: the icon in its own colour (IconPaint), the words stay ink.
                     .foregroundStyle(main ? Color.white : IconPaint.tint(icon) ?? Color.primary)
                 Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
@@ -1295,7 +1295,7 @@ private struct TripSection: View {
                             }
                         }
                         Spacer(minLength: 6)
-                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(.primary)
+                        Image(systemName: "chevron.right").font(.wp(13, weight: .bold)).foregroundStyle(.primary)
                             .frame(width: 32, height: 32).background(Theme.sunken, in: Circle())
                             .accessibilityHidden(true)
                     }
@@ -1467,7 +1467,7 @@ private struct TripSection: View {
             return a
         }) {
             Group {
-                if busy { ProgressView() } else { Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold)) }
+                if busy { ProgressView() } else { Image(systemName: "ellipsis").font(.wp(15, weight: .bold)) }
             }
             .foregroundStyle(.primary)
             .frame(width: 48, height: 44)
@@ -1651,7 +1651,7 @@ private struct PlanTitle: View {
         let letter = String(UnicodeScalar(UInt8(65 + min(index, 25))))
         VStack(alignment: .leading, spacing: 5) {
             Text(count > 1 ? "Plan \(letter) · \(index == 0 ? "First choice" : "Backup")" : "Your flights")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.wp(15, weight: .semibold))
             if let s = option.segments.first(where: { !$0.seat().left }) { SeatTag(flight: s.seat()) }
         }
     }
@@ -1673,7 +1673,7 @@ struct SeatLegend: View {
                 Text("Waypoint's guess").fixedSize()
             }
         }
-        .font(.system(size: 13.5)).foregroundStyle(Theme.ink2)
+        .font(.wp(13.5)).foregroundStyle(Theme.ink2)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityHidden(true)
     }
@@ -1823,7 +1823,7 @@ private struct TripOptionRow: View {
     private func tile(quiet: Bool) -> some View {
         let main = index == 0 && !quiet
         return FlapText(String(UnicodeScalar(UInt8(65 + min(index, 25)))))
-            .font(.system(size: 14, weight: .semibold))
+            .font(.wp(14, weight: .semibold))
             .foregroundStyle(main ? Theme.background : Theme.ink2)
             .frame(width: 28, height: 28)
             .background {
@@ -1845,7 +1845,7 @@ private struct TripOptionRow: View {
                 Text(Clock.show(best)).font(.system(size: timeSize, weight: .semibold))
                     .strikethrough(missed).foregroundStyle(missed ? Theme.ink2 : Color.primary)
                 if let old = s.time, old != best, !gone, !missed {
-                    Text(Clock.show(old)).font(.system(size: 14)).strikethrough().foregroundStyle(Theme.ink2)
+                    Text(Clock.show(old)).font(.wp(14)).strikethrough().foregroundStyle(Theme.ink2)
                         .accessibilityLabel("was \(Clock.show(old))")
                 }
             }
@@ -1986,7 +1986,7 @@ struct InboxView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Notifications").font(.system(size: 30, weight: .semibold))
+                            Text("Notifications").font(.wp(30, weight: .semibold))
                             Text(subtitle).font(.subheadline).foregroundStyle(Theme.ink2)
                         }
                         Spacer()
@@ -1999,7 +1999,7 @@ struct InboxView: View {
                     }
                     if loaded && items.isEmpty {
                         VStack(spacing: 10) {
-                            Image(systemName: "bell").font(.system(size: 30)).foregroundStyle(.tertiary)
+                            Image(systemName: "bell").font(.wp(30)).foregroundStyle(.tertiary)
                             Text("You're all caught up").font(.headline)
                             Text("Answers to your requests and alerts about your flights show up here.")
                                 .font(.subheadline).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
@@ -2070,11 +2070,11 @@ struct InboxView: View {
         let look = Self.look(n)
         return Group {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: look.icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(look.tint)
+                Image(systemName: look.icon).font(.wp(16, weight: .semibold)).foregroundStyle(look.tint)
                     .frame(width: 38, height: 38).background(look.tint.opacity(0.14), in: .rect(cornerRadius: 11))
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(n.title).font(.system(size: 16, weight: n.read ? .medium : .semibold)).foregroundStyle(.primary).lineLimit(1)
+                        Text(n.title).font(.wp(16, weight: n.read ? .medium : .semibold)).foregroundStyle(.primary).lineLimit(1)
                         Spacer(minLength: 4)
                         Text(Self.ago(n.at)).font(.caption).foregroundStyle(.tertiary).monospacedDigit()
                         if !n.read { Circle().fill(Color.accentColor).frame(width: 8, height: 8) }
@@ -2232,7 +2232,7 @@ private struct TripAllSheet: View {
             moving = true
             Task { await run(); moving = false }
         } label: {
-            Image(systemName: icon).font(.system(size: 13, weight: .bold))
+            Image(systemName: icon).font(.wp(13, weight: .bold))
                 .frame(width: 38, height: 34)
                 .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.35))
         }
@@ -2253,7 +2253,7 @@ struct TripHeading: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if !codes.isEmpty {
-                Text(codes).font(.system(size: 11.5, weight: .bold)).tracking(1.4).foregroundStyle(Color.accentColor)
+                Text(codes).font(.wp(11.5, weight: .bold)).tracking(1.4).foregroundStyle(Color.accentColor)
             }
             Text("\(Text(from))  \(Text(Image(systemName: "airplane")).font(.system(size: size * 0.62, weight: .semibold)).foregroundStyle(Theme.ink2))  \(Text(to))")
                 .font(.system(size: size, weight: .bold))

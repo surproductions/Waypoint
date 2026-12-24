@@ -137,7 +137,7 @@ struct CommuteCard: View {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Commute" + (commute.label.isEmpty ? "" : " · \(commute.label)"))
-                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.accentColor)
+                        .font(.wp(14, weight: .semibold)).foregroundStyle(Color.accentColor)
                     TripHeading(from: cities[commute.from] ?? commute.from, to: cities[commute.to] ?? commute.to, codes: "", size: 19)
                     Text(day.map { "\($0.label) · next nonstop flights" } ?? commute.daysText)
                         .font(.subheadline).foregroundStyle(Theme.ink2)
@@ -199,7 +199,7 @@ struct CommuteCard: View {
             HStack(spacing: 12) {
                 AirlineLogo(code: l.airline ?? String(l.flight.prefix(2)), size: 26)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(l.flight).font(.system(size: 16, weight: .semibold))
+                    Text(l.flight).font(.wp(16, weight: .semibold))
                     Text("\(Clock.show(l.depTime)) → \(Clock.show(l.arrTime))").font(.subheadline).foregroundStyle(Theme.ink2)
                 }
                 Spacer(minLength: 6)
@@ -434,10 +434,10 @@ struct OvernightCard: View {
                 if opening && list.isEmpty && !busy { Task { await load() } }
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "moon.stars.fill").font(.system(size: 16)).foregroundStyle(Color.accentColor)
+                    Image(systemName: "moon.stars.fill").font(.wp(16)).foregroundStyle(Color.accentColor)
                         .frame(width: 34, height: 34).background(Color.accentColor.opacity(0.12), in: .circle)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("If tonight doesn't work out").font(.system(size: 16, weight: .semibold))
+                        Text("If tonight doesn't work out").font(.wp(16, weight: .semibold))
                         Text("Tomorrow's first flights, and a hotel near \(from)").font(.subheadline).foregroundStyle(Theme.ink2)
                     }
                     Spacer(minLength: 6)
@@ -475,7 +475,7 @@ struct OvernightCard: View {
         let done = added.contains(it.id)
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(it.legs.map(\.flight).joined(separator: " + ")).font(.system(size: 15.5, weight: .semibold))
+                Text(it.legs.map(\.flight).joined(separator: " + ")).font(.wp(15.5, weight: .semibold))
                 Text("\(first.map { Clock.show($0.depTime) } ?? "") → \(last.map { Clock.show($0.arrTime) } ?? "") · \(it.stops == 0 ? "Nonstop" : "\(it.stops) stop\(it.stops == 1 ? "" : "s")")")
                     .font(.subheadline).foregroundStyle(Theme.ink2)
             }
@@ -556,7 +556,7 @@ struct BagCheckNote: View {
     var body: some View {
         if soon, !dismissed, let why = reason, !(UserDefaults.standard.stringArray(forKey: Self.key) ?? []).contains(why.key) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "suitcase.fill").font(.system(size: 15)).foregroundStyle(Theme.ink2)
+                Image(systemName: "suitcase.fill").font(.wp(15)).foregroundStyle(Theme.ink2)
                     .frame(width: 32, height: 32).background(Theme.sunken, in: .circle)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Carry-on only?").font(.subheadline.weight(.semibold))

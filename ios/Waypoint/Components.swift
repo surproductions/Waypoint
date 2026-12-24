@@ -119,7 +119,7 @@ struct RouteEnd: View {
 
     var body: some View {
         VStack(alignment: trailing ? .trailing : .leading, spacing: 2) {
-            Text(code).font(.system(size: 34, weight: .bold, design: .rounded))
+            Text(code).font(.wp(34, weight: .bold, design: .rounded))
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if let light { DayGlyph(light: light).font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
                 FlapText((best ?? sched).map { Clock.show($0) } ?? "—")

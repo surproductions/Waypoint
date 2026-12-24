@@ -50,7 +50,7 @@ struct SettingsView: View {
             HeroScreen {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Settings").font(.system(size: 30, weight: .semibold))
+                        Text("Settings").font(.wp(30, weight: .semibold))
                         Text("Account and preferences").font(.subheadline).foregroundStyle(Theme.ink2)
                     }
                     Spacer()
@@ -187,7 +187,7 @@ struct SettingsView: View {
                 HStack(spacing: 14) {
                     Avatar(user: app.user, size: 52)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(app.user?.name ?? "Your account").font(.system(size: 18, weight: .semibold)).foregroundStyle(.primary)
+                        Text(app.user?.name ?? "Your account").font(.wp(18, weight: .semibold)).foregroundStyle(.primary)
                         Text("Account, sign-in and devices").font(.subheadline).foregroundStyle(Theme.ink2)
                     }
                     Spacer()
@@ -230,9 +230,9 @@ struct SettingsView: View {
                 Button(action: r.3) {
                     HStack(spacing: 14) {
                         RowIcon(symbol: r.0)
-                        Text(r.1).font(.system(size: 16.5)).foregroundStyle(.primary)
+                        Text(r.1).font(.wp(16.5)).foregroundStyle(.primary)
                         Spacer(minLength: 8)
-                        if !r.2.isEmpty { Text(r.2).font(.system(size: 16)).foregroundStyle(Theme.ink2).lineLimit(1) }
+                        if !r.2.isEmpty { Text(r.2).font(.wp(16)).foregroundStyle(Theme.ink2).lineLimit(1) }
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     }
                     .padding(.horizontal, 18).frame(minHeight: 54)

@@ -93,9 +93,9 @@ struct StayTotalCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Paid so far").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink2)
+                Text("Paid so far").font(.wp(14, weight: .medium)).foregroundStyle(Theme.ink2)
                 Spacer()
-                Text(StayTotals.money(totals.paid)).font(.system(size: 22, weight: .bold)).monospacedDigit().rollingNumber(totals.paid)
+                Text(StayTotals.money(totals.paid)).font(.wp(22, weight: .bold)).monospacedDigit().rollingNumber(totals.paid)
             }
             if totals.parts.count > 1 || (totals.parts.count == 1 && totals.chosen > 0) {
                 ForEach(totals.parts, id: \.kind) { p in
@@ -691,7 +691,7 @@ struct InAppBrowser: View {
                 Spacer(minLength: 0)
                 VStack(spacing: 1) {
                     HStack(spacing: 4) {
-                        Image(systemName: "lock.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                        Image(systemName: "lock.fill").font(.wp(10, weight: .semibold)).foregroundStyle(.secondary)
                         Text(BookingSites.name(page.url?.host ?? start.host)).font(.subheadline.weight(.semibold))
                     }
                     Text(page.title.isEmpty ? "Loading…" : PageClip.tidy(page.title)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -699,7 +699,7 @@ struct InAppBrowser: View {
                 .frame(maxWidth: 240)
                 Spacer(minLength: 0)
                 Button { page.web?.reload() } label: {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 36)
+                    Image(systemName: "arrow.clockwise").font(.wp(15, weight: .semibold)).frame(width: 36, height: 36)
                         .background(Theme.sunken, in: Circle())
                 }
                 .accessibilityLabel("Reload")
@@ -735,9 +735,9 @@ struct InAppBrowser: View {
             .animation(.wpSpring, value: page.booking?.ref)
 
             HStack(spacing: 18) {
-                Button { page.web?.goBack() } label: { Image(systemName: "chevron.backward").font(.system(size: 18, weight: .semibold)) }
+                Button { page.web?.goBack() } label: { Image(systemName: "chevron.backward").font(.wp(18, weight: .semibold)) }
                     .disabled(!page.canGoBack)
-                Button { page.web?.goForward() } label: { Image(systemName: "chevron.forward").font(.system(size: 18, weight: .semibold)) }
+                Button { page.web?.goForward() } label: { Image(systemName: "chevron.forward").font(.wp(18, weight: .semibold)) }
                     .disabled(!page.canGoForward)
                 Spacer()
                 Button {

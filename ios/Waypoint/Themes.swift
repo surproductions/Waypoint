@@ -96,6 +96,23 @@ private func dynamic(_ light: UIColor, _ dark: UIColor) -> UIColor {
     UIColor { $0.userInterfaceStyle == .dark ? dark : light }
 }
 private func pairUI(_ p: (UInt32, UInt32)) -> UIColor { dynamic(uiColor(p.0), uiColor(p.1)) }
+
+/// Increase Contrast (iPhone Settings → Accessibility → Display & Text Size), Dec 2026: greys move most of the way to the
+/// ink, lines and edges show. The website does the same with prefers-contrast: more.
+private func mix(_ a: UInt32, _ b: UInt32, _ t: CGFloat) -> UIColor {
+    func c(_ v: UInt32, _ s: UInt32) -> CGFloat { CGFloat((v >> s) & 255) / 255 }
+    return UIColor(red: c(a, 16) + (c(b, 16) - c(a, 16)) * t, green: c(a, 8) + (c(b, 8) - c(a, 8)) * t,
+                   blue: c(a, 0) + (c(b, 0) - c(a, 0)) * t, alpha: 1)
+}
+private let inkLight: UInt32 = 0x14161B, inkDark: UInt32 = 0xF2F3F5
+/// board: on the board, which is dark in both modes, so it moves towards the light ink in both.
+private func strong(_ p: (UInt32, UInt32), _ t: CGFloat, board: Bool = false) -> UIColor {
+    let normal = pairUI(p), light = mix(p.0, board ? inkDark : inkLight, t), dark = mix(p.1, inkDark, t)
+    return UIColor { tr in
+        guard tr.accessibilityContrast == .high else { return normal.resolvedColor(with: tr) }
+        return tr.userInterfaceStyle == .dark ? dark : light
+    }
+}
 private func pair(_ p: (UInt32, UInt32)) -> Color { Color(uiColor: pairUI(p)) }
 
 /// One theme's colours, each a light-mode and a dark-mode colour (they follow Appearance by themselves).
@@ -115,21 +132,25 @@ struct Palette {
          tileA: (top: Pair, bottom: Pair), tile: (top: Pair, bottom: Pair),
          icon: (ink: Pair, tile: Pair)? = nil, dock: DockStyle) {
         let pageUI = pairUI(page), segmentUI = pairUI(segment), boardUI = pairUI(board)
-        let ink2Color = pair(ink2), sunkenColor = pair(sunken)
+        let ink2Color = Color(uiColor: strong(ink2, 0.5)), sunkenColor = pair(sunken)
         self.pageUI = pageUI
         self.segmentUI = segmentUI
         self.boardUI = boardUI
         self.page = Color(uiColor: pageUI)
         self.card = pair(card)
         self.sunken = sunkenColor
-        self.line = pair(line)
-        // Cards have no outline in light mode and a thin one in dark mode (the line colour).
-        cardLine = Color(uiColor: dynamic(.clear, uiColor(line.1)))
+        self.line = Color(uiColor: strong(line, 0.35))
+        // Cards have no outline in light mode and a thin one in dark mode (the line colour); with Increase Contrast, both.
+        let lineHC = strong(line, 0.35), lineDark = uiColor(line.1)
+        cardLine = Color(uiColor: UIColor { t in
+            if t.accessibilityContrast == .high { return lineHC.resolvedColor(with: t) }
+            return t.userInterfaceStyle == .dark ? lineDark : .clear
+        })
         self.ink2 = ink2Color
         self.segment = Color(uiColor: segmentUI)
         self.board = Color(uiColor: boardUI)
-        self.boardLine = pair(boardLine)
-        self.boardDim = Color(uiColor: uiColor(boardDim))
+        self.boardLine = Color(uiColor: strong(boardLine, 0.3, board: true))
+        self.boardDim = Color(uiColor: strong((boardDim, boardDim), 0.45, board: true))
         // Cards float on a soft shadow in light mode; dark mode has none.
         self.shadow = Color(uiColor: dynamic(uiColor(shadow, 0.07), .clear))
         tileATop = pair(tileA.top)
@@ -373,7 +394,7 @@ private struct ThemeCard: View {
                     Text(look.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     Spacer(minLength: 0)
                     Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 17, weight: chosen ? .semibold : .regular))
+                        .font(.wp(17, weight: chosen ? .semibold : .regular))
                         .foregroundStyle(chosen ? Color.accentColor : Theme.line)
                 }
                 Text(look.blurb).font(.caption).foregroundStyle(Theme.ink2)

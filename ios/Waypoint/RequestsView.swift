@@ -32,7 +32,7 @@ struct RequestsView: View {
             HeroScreen {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Requests").font(.system(size: 30, weight: .semibold))
+                        Text("Requests").font(.wp(30, weight: .semibold))
                         Text("Ask for loads and share what you see").font(.subheadline).foregroundStyle(Theme.ink2)
                     }
                     Spacer()

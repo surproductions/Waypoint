@@ -475,7 +475,7 @@ struct SeenSheet: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("What did you see for \(flight.flight)?")
-                .font(.system(size: 19, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                .font(.wp(19, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 8)
             SeenStep(title: "Open seats", hint: (open ?? 0) < 0 ? "Oversold by \(-(open ?? 0))" : nil, value: $open, range: -99...500,
                      field: .open, focus: $focus)
@@ -536,7 +536,7 @@ private struct SeenStep: View {
             TextField("–", text: words)
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.center)
-                .font(.system(size: 20, weight: .semibold)).monospacedDigit()
+                .font(.wp(20, weight: .semibold)).monospacedDigit()
                 .focused(focus, equals: field)
                 .accessibilityLabel(title)
                 .frame(width: 54, height: 46)
@@ -567,7 +567,7 @@ private struct SeenStep: View {
 
     private func tile(_ icon: String, _ says: String, enabled: Bool, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Image(systemName: icon).font(.system(size: 16, weight: .semibold))
+            Image(systemName: icon).font(.wp(16, weight: .semibold))
                 .foregroundStyle(enabled ? Color.accentColor : Theme.ink2.opacity(0.4))
                 .frame(width: 46, height: 46)
                 .background(Theme.sunken, in: .rect(cornerRadius: 11, style: .continuous))

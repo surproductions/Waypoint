@@ -809,7 +809,7 @@ struct FlightExtras: View {
 
     private func chipFace(_ t: String, _ icon: String, on: Bool) -> some View {
         VStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 17, weight: .semibold))
+            Image(systemName: icon).font(.wp(17, weight: .semibold))
                 // Colorful: the icon in its own colour (IconPaint), the words stay ink.
                 .foregroundStyle(on ? Color.white : IconPaint.tint(icon) ?? Color.primary)
             Text(t).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
@@ -922,7 +922,7 @@ struct LivePrice: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Paid ticket price").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink2)
+                    Text("Paid ticket price").font(.wp(14, weight: .medium)).foregroundStyle(Theme.ink2)
                     Text(mine.map { "$\(Int($0))" } ?? "No price for \(flights.count > 1 ? "these flights" : "this flight")").font(.title3.weight(.bold))
                 }
                 Spacer()
@@ -1029,12 +1029,12 @@ struct PriceWatchesView: View {
                             HStack(spacing: 14) {
                                 RowIcon(symbol: "ticket")
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(w.title).font(.system(size: 16.5, weight: .semibold))
+                                    Text(w.title).font(.wp(16.5, weight: .semibold))
                                     Text(w.detail).font(.footnote).foregroundStyle(Theme.ink2)
                                 }
                                 Spacer(minLength: 8)
                                 Button { removing = w } label: {
-                                    Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(Theme.bad)
+                                    Image(systemName: "trash").font(.wp(15)).foregroundStyle(Theme.bad)
                                         .frame(width: 36, height: 36).background(Theme.sunken, in: .circle)
                                 }
                                 .buttonStyle(PressStyle(scale: 0.9))

@@ -155,7 +155,7 @@ struct FlightsStart: View {
                 AirlineLogo(code: m.s.airlineCode, size: 30)
                     .frame(width: 36, height: 36).background(Theme.sunken, in: .rect(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("\(m.s.flight), \(city(m.s.dep)) to \(city(m.s.arr))").font(.system(size: 16.5, weight: .semibold))
+                    Text("\(m.s.flight), \(city(m.s.dep)) to \(city(m.s.arr))").font(.wp(16.5, weight: .semibold))
                     Text([Day.label(m.s.date), (m.leg?.depBest ?? m.s.time).map { Clock.show($0) },
                           m.leg?.gates?.depGate.map { "gate\u{00A0}\($0)" }].compactMap { $0 }.joined(separator: ", "))
                         .font(.subheadline).monospacedDigit().foregroundStyle(Theme.ink2)
@@ -184,7 +184,7 @@ struct FlightsStart: View {
                             }
                             .font(.callout.weight(.semibold)).monospacedDigit()
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(city(f.arr)).font(.system(size: 16.5, weight: .semibold))
+                                Text(city(f.arr)).font(.wp(16.5, weight: .semibold))
                                 Text([f.flight, f.live?.gate.map { "gate\u{00A0}\($0)" }].compactMap { $0 }.joined(separator: ", "))
                                     .font(.subheadline).foregroundStyle(Theme.ink2)
                             }
@@ -241,7 +241,7 @@ struct ListTitle: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text).font(.system(size: 22, weight: .semibold)).padding(.top, 6)
+        Text(text).font(.wp(22, weight: .semibold)).padding(.top, 6)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
     }
@@ -286,7 +286,7 @@ struct UsualRoutesList: View {
                 Button { pick(r) } label: {
                     HStack(spacing: 14) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("\(cities[r.from] ?? r.from) to \(cities[r.to] ?? r.to)").font(.system(size: 16.5, weight: .semibold))
+                            Text("\(cities[r.from] ?? r.from) to \(cities[r.to] ?? r.to)").font(.wp(16.5, weight: .semibold))
                             Text([r.words, Day.label(r.date), r.stops == 0 ? "nonstop" : "up to \(r.stops == 3 ? "3+" : String(r.stops)) stop\(r.stops == 1 ? "" : "s")"].joined(separator: ", "))
                                 .font(.subheadline).foregroundStyle(Theme.ink2)
                         }

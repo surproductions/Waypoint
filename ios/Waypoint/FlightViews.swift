@@ -31,7 +31,7 @@ struct FlightsView: View {
             HeroScreen {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Flights").font(.system(size: 30, weight: .semibold))
+                        Text("Flights").font(.wp(30, weight: .semibold))
                         Text("Flights, departures and arrivals").font(.subheadline).foregroundStyle(Theme.ink2)
                     }
                     Spacer()
@@ -76,16 +76,16 @@ struct FlightsView: View {
     /// as a small chip; then "Looked up today".
     @ViewBuilder private var lookupPanel: some View {
                     HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium)).foregroundStyle(.tertiary)
+                        Image(systemName: "magnifyingglass").font(.wp(17, weight: .medium)).foregroundStyle(.tertiary)
                         TextField(queryHint, text: $query)
                             .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                            .font(.system(size: 17, weight: .medium))
+                            .font(.wp(17, weight: .medium))
                             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { queryWidth = $0 }
                             .submitLabel(.search)
                             .onSubmit(lookUp)
                         WPDateBox(title: "Date", date: $date, style: .chip)
                         Button(action: lookUp) {
-                            Image(systemName: "arrow.right").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+                            Image(systemName: "arrow.right").font(.wp(16, weight: .bold)).foregroundStyle(.white)
                                 .frame(width: 40, height: 40).background(Color.accentColor, in: .rect(cornerRadius: 10))
                         }
                         .disabled(cleaned.count < 3)
@@ -115,7 +115,7 @@ struct FlightsView: View {
                                             .frame(width: 36, height: 36).background(Theme.sunken, in: .rect(cornerRadius: 9))
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text([r.flight, r.dep.map { "\($0) → \(r.arr ?? "")" }].compactMap { $0 }.joined(separator: " · "))
-                                                .font(.system(size: 16.5, weight: .semibold))
+                                                .font(.wp(16.5, weight: .semibold))
                                             Text([r.date != Day.today ? Day.label(r.date) : nil, r.time.map { Clock.show($0) }, r.gate.map { "Gate \($0)" }].compactMap { $0 }.joined(separator: " · "))
                                                 .font(.subheadline).foregroundStyle(Theme.ink2)
                                         }

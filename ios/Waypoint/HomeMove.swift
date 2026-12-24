@@ -222,7 +222,7 @@ struct MovableOptionRow<Content: View>: View {
             if canLead {
                 Button { close(); onLead() } label: {
                     VStack(spacing: 3) {
-                        Image(systemName: "arrow.up.to.line").font(.system(size: 16, weight: .semibold))
+                        Image(systemName: "arrow.up.to.line").font(.wp(16, weight: .semibold))
                         Text("Plan A").font(.caption.weight(.semibold))
                     }
                     .foregroundStyle(.white)
@@ -236,7 +236,7 @@ struct MovableOptionRow<Content: View>: View {
             Spacer(minLength: 0)
             Button { close(); onRemove() } label: {
                 VStack(spacing: 3) {
-                    Image(systemName: "trash.fill").font(.system(size: 16, weight: .semibold))
+                    Image(systemName: "trash.fill").font(.wp(16, weight: .semibold))
                     Text("Remove").font(.caption.weight(.semibold))
                 }
                 .foregroundStyle(.white)

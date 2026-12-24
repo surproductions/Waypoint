@@ -28,13 +28,13 @@ import SwiftUI
 ///   demo-boards1…4 Home's board at each moment of a standby day, three to a picture (DemoBoardGallery below)
 ///   demo-profile   The profile menu dropped down over Home
 ///   demo-motion    For the video: the profile menu, Ask Waypoint and the bell open and close, then the tabs
-/// A theme's name and then "dark" may follow any of them: demo-home-colorful, demo-settings-midnight-dark.
+/// A theme's name, "dark", "big" (larger text) and "contrast" may follow any of them: demo-home-colorful-dark-big.
 enum Demo {
     /// The screen asked for, without the theme and dark-mode words.
     static var shot: String? {
         guard let s = raw else { return nil }
         var parts = s.split(separator: "-").map(String.init)
-        while parts.count > 2, let last = parts.last, Look(rawValue: last) != nil || last == "dark" { parts.removeLast() }
+        while parts.count > 2, let last = parts.last, Look(rawValue: last) != nil || ["dark", "big", "contrast"].contains(last) { parts.removeLast() }
         return parts.joined(separator: "-")
     }
     static var active: Bool { shot != nil }
@@ -44,7 +44,7 @@ enum Demo {
     }
     /// The theme the picture is in (Classic unless the name says another) and whether it's in dark mode.
     static var look: Look { raw?.split(separator: "-").compactMap { Look(rawValue: String($0)) }.last ?? .classic }
-    static var dark: Bool { raw?.hasSuffix("-dark") ?? false }
+    static var dark: Bool { raw?.split(separator: "-").contains("dark") ?? false }
     /// Opens the profile menu over Home, and scrolls Settings to the theme picker.
     static let openProfile = Notification.Name("wpDemoProfile")
     /// demo-motion: what to open or close ("profile", "profile-close", "ask", "bell"…).

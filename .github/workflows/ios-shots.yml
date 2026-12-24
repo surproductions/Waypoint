@@ -109,6 +109,9 @@ jobs:
             local READY; READY="$(xcrun simctl get_app_container "$U" app.waypoint.standby data)/tmp/shot-ready"
             for s in "$@"; do
               rm -f "$READY"
+              # "-big" in the name: the largest text before Accessibility sizes; "-contrast": Increase Contrast.
+              case "$s" in *-big*) xcrun simctl ui "$U" content_size extra-extra-extra-large ;; *) xcrun simctl ui "$U" content_size large ;; esac
+              case "$s" in *-contrast*) xcrun simctl ui "$U" increase_contrast enabled ;; *) xcrun simctl ui "$U" increase_contrast disabled ;; esac
               xcrun simctl launch --terminate-running-process "$U" app.waypoint.standby -wpShot "$s"
               # The app writes this file once the screen is as it should be (Demo.ready): a slow Mac needs longer.
               for i in $(seq 1 75); do [ -e "$READY" ] && break; sleep 1; done

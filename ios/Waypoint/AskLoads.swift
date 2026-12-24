@@ -162,7 +162,7 @@ struct PlanLetter: View {
     var body: some View {
         let main = letter == "A"
         Text(letter)
-            .font(.system(size: 14, weight: .semibold))
+            .font(.wp(14, weight: .semibold))
             .foregroundStyle(main ? Theme.background : Theme.ink2)
             .frame(width: 28, height: 28)
             .background {

@@ -70,7 +70,7 @@ struct FlightPeekSheet: View {
                 AirlineLogo(code: seg.airlineCode, size: 34)
                     .frame(width: 40, height: 40).background(.white.opacity(0.08), in: .rect(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(seg.flight).font(.system(size: 20, weight: .semibold)).copyOnTap(seg.flight)
+                    Text(seg.flight).font(.wp(20, weight: .semibold)).copyOnTap(seg.flight)
                     if !sub.isEmpty {
                         Text(sub.joined(separator: " · ")).font(.subheadline).monospacedDigit().foregroundStyle(dim)
                             .fixedSize(horizontal: false, vertical: true)
@@ -85,7 +85,7 @@ struct FlightPeekSheet: View {
             }
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(seg.dep).font(.system(size: 44, weight: .semibold))
+                    Text(seg.dep).font(.wp(44, weight: .semibold))
                     FlapText(depTime.map { Clock.show($0) } ?? " ").font(.subheadline).foregroundStyle(dim)
                 }
                 ArcLine().stroke(dim, style: StrokeStyle(lineWidth: 1.6, dash: [4, 5]))
@@ -93,9 +93,9 @@ struct FlightPeekSheet: View {
                     .overlay(alignment: .bottomLeading) { Circle().fill(SeatInk.board.ok).frame(width: 9, height: 9).padding(.bottom, 22).padding(.leading, 2) }
                     .overlay(alignment: .bottomTrailing) { Circle().fill(ink).frame(width: 9, height: 9).padding(.bottom, 22).padding(.trailing, 2) }
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text(seg.arr).font(.system(size: 44, weight: .semibold))
+                    Text(seg.arr).font(.wp(44, weight: .semibold))
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        if let night = seg.night { Image(systemName: "moon.stars").font(.system(size: 11, weight: .semibold)).accessibilityLabel(night) }
+                        if let night = seg.night { Image(systemName: "moon.stars").font(.wp(11, weight: .semibold)).accessibilityLabel(night) }
                         FlapText(arrTime.map { Clock.show($0) } ?? " ")
                         if plus > 0 { Text("+\(plus)").font(.caption2.weight(.bold)) }
                     }
@@ -170,8 +170,8 @@ struct FlightPeekSheet: View {
 
     private func cell(_ k: String, _ v: String, was: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(k).font(.system(size: 13, weight: .medium)).foregroundStyle(dim).lineLimit(1)
-            FlapText(v).font(.system(size: 18, weight: .semibold))
+            Text(k).font(.wp(13, weight: .medium)).foregroundStyle(dim).lineLimit(1)
+            FlapText(v).font(.wp(18, weight: .semibold))
             GateWas(was: was, dim: dim)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -249,13 +249,13 @@ struct CompactTrip: View {
         Button(action: onOpen) {
             HStack(spacing: 14) {
                 VStack(spacing: 2) {
-                    Text(month).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink2)
-                    Text(day).font(.system(size: 26, weight: .semibold)).monospacedDigit()
+                    Text(month).font(.wp(13, weight: .medium)).foregroundStyle(Theme.ink2)
+                    Text(day).font(.wp(26, weight: .semibold)).monospacedDigit()
                 }
                 .frame(minWidth: 40)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("\(cities[f?.dep ?? ""] ?? f?.dep ?? "") to \(cities[l?.arr ?? ""] ?? l?.arr ?? "")")
-                        .font(.system(size: 17, weight: .semibold)).lineLimit(2)
+                        .font(.wp(17, weight: .semibold)).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     // "DL600 · 11:00 PM · 1 option" on one line when it fits, else the count goes under it
                     // (never cut off with "…").
@@ -411,7 +411,7 @@ struct DockFlightBar: View {
             let text = line(leg: leg, flying: flying, cancelled: cancelled, lead: lead)
             Button(action: onOpen) {
                 HStack(spacing: 12) {
-                    Image(systemName: "airplane").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                    Image(systemName: "airplane").font(.wp(14, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 32, height: 32).background(Color.accentColor, in: .circle)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(seg.flight) · \(seg.dep) → \(seg.arr)").font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)

@@ -185,7 +185,7 @@ struct FeedbackSheet: View {
     private var done: some View {
         VStack(spacing: 12) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 60)).foregroundStyle(Theme.ok)
+                .font(.wp(60)).foregroundStyle(Theme.ok)
                 .symbolEffect(.bounce, value: sent)
             Text("Thank you!").font(.title2.weight(.bold))
             Text("Your message went to the admin. If you asked a question, they'll reply by email.")
@@ -332,7 +332,7 @@ struct SurveySheet: View {
 
     private var sentView: some View {
         VStack(spacing: 12) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 60)).foregroundStyle(Theme.ok)
+            Image(systemName: "checkmark.circle.fill").font(.wp(60)).foregroundStyle(Theme.ok)
             Text("Thanks, that really helps.").font(.title2.weight(.bold))
             Text("Your answers are in. You can change them any time while the survey is open.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
@@ -427,7 +427,7 @@ struct BetaWelcome: View {
     private func step(_ icon: String, _ title: String, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: icon)
-                .font(.system(size: 18, weight: .semibold))
+                .font(.wp(18, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 40, height: 40)
                 .background(Color.accentColor.opacity(0.12), in: .rect(cornerRadius: 12))

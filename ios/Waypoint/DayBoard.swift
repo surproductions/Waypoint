@@ -413,7 +413,7 @@ struct DayCardView: View {
             if let onAirport {
                 Button(action: onAirport) {
                     Label("At the airport? Keep this on screen", systemImage: "viewfinder")
-                        .font(.system(size: 15, weight: .medium)).foregroundStyle(Self.soft)
+                        .font(.wp(15, weight: .medium)).foregroundStyle(Self.soft)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .frame(maxWidth: .infinity, minHeight: 48)
@@ -630,7 +630,7 @@ private struct AirTrack: View {
                 ZStack(alignment: .topLeading) {
                     Capsule().fill(Theme.boardLine).frame(width: w, height: 3).position(x: w / 2, y: y)
                     Capsule().fill(SeatInk.board.you).frame(width: x, height: 3).position(x: x / 2, y: y)
-                    Image(systemName: "airplane").font(.system(size: 17, weight: .semibold))
+                    Image(systemName: "airplane").font(.wp(17, weight: .semibold))
                         .frame(width: 28, height: 22).background(Theme.board).position(x: x, y: y)
                 }
                 .animation(still ? nil : .easeInOut(duration: 1.2), value: at)
@@ -831,7 +831,7 @@ private struct DayLine: View {
         Circle().fill(gone ? Theme.card : Color.accentColor)
             .overlay { if gone { Circle().strokeBorder(Theme.ink2.opacity(0.7), lineWidth: 1.6) } }
             .overlay {
-                if let l = c.letter { Text(l).font(.system(size: 11, weight: .bold)).foregroundStyle(gone ? Theme.ink2 : Color.white) }
+                if let l = c.letter { Text(l).font(.wp(11, weight: .bold)).foregroundStyle(gone ? Theme.ink2 : Color.white) }
             }
             .frame(width: size, height: size)
             .position(x: CGFloat(x), y: Self.dots)
@@ -845,8 +845,8 @@ private struct DayLine: View {
     private func word(_ c: DayChance, at x: Double, gone: Bool) -> some View {
         Button { if let s = c.segs.first { onOpen(s) } } label: {
             VStack(spacing: 1) {
-                Text(DayRules.show(c.time)).font(.system(size: 14, weight: .semibold)).foregroundStyle(gone ? Theme.ink2 : Color.primary)
-                Text(c.segs.first?.flight ?? c.flight).font(.system(size: 13)).foregroundStyle(Theme.ink2)
+                Text(DayRules.show(c.time)).font(.wp(14, weight: .semibold)).foregroundStyle(gone ? Theme.ink2 : Color.primary)
+                Text(c.segs.first?.flight ?? c.flight).font(.wp(13)).foregroundStyle(Theme.ink2)
             }
             .strikethrough(gone).monospacedDigit().lineLimit(1).fixedSize()
             .frame(minWidth: 60, minHeight: 44, alignment: .top)

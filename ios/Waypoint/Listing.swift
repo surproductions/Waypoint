@@ -27,7 +27,7 @@ struct ListingChip: View {
                 Button { Task { await toggle() } } label: {
                     HStack(spacing: 10) {
                         Image(systemName: mine ? "checkmark.circle.fill" : "person.crop.circle.badge.plus")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.wp(18, weight: .semibold))
                             .foregroundStyle(mine ? (dark ? Color(red: 0.36, green: 0.82, blue: 0.56) : Theme.ok) : Color.accentColor)
                             .contentTransition(.symbolEffect(.replace))
                         VStack(alignment: .leading, spacing: 1) {

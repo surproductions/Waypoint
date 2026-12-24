@@ -71,15 +71,15 @@ private struct ClearedPass: View {
                 HStack {
                     HStack(spacing: 6) {
                         WaypointMark(size: 16)
-                        Text("WAYPOINT").font(.system(size: 12, weight: .bold)).kerning(2.4).foregroundStyle(IntroInk.ink)
+                        Text("WAYPOINT").font(.wp(12, weight: .bold)).kerning(2.4).foregroundStyle(IntroInk.ink)
                     }
                     Spacer()
-                    Text("Boarding pass").font(.system(size: 13, weight: .medium)).foregroundStyle(IntroInk.dim)
+                    Text("Boarding pass").font(.wp(13, weight: .medium)).foregroundStyle(IntroInk.dim)
                 }
                 HStack(alignment: .bottom) {
                     end("From", seg.dep, depCity)
                     Spacer(minLength: 8)
-                    Image(systemName: "airplane").font(.system(size: 15, weight: .semibold)).foregroundStyle(IntroInk.faint)
+                    Image(systemName: "airplane").font(.wp(15, weight: .semibold)).foregroundStyle(IntroInk.faint)
                         .padding(.bottom, 22)
                     Spacer(minLength: 8)
                     end("To", seg.arr, arrCity, trailing: true)
@@ -91,19 +91,19 @@ private struct ClearedPass: View {
                 .padding(.horizontal, 20)
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("Status").font(.system(size: 13, weight: .medium)).foregroundStyle(IntroInk.dim)
+                    Text("Status").font(.wp(13, weight: .medium)).foregroundStyle(IntroInk.dim)
                     HStack(spacing: 8) {
                         Circle().fill(cleared ? IntroInk.ok : IntroInk.gold).frame(width: 8, height: 8)
                             .pulseRing(cleared ? 1 : 0, color: IntroInk.ok)
                         FlapText(cleared ? "CLEARED" : "STANDBY")
-                            .font(.system(size: 22, weight: .bold, design: .monospaced))
+                            .font(.wp(22, weight: .bold, design: .monospaced))
                             .foregroundStyle(cleared ? IntroInk.ok : IntroInk.gold)
                     }
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 5) {
-                    Text("Flight").font(.system(size: 13, weight: .medium)).foregroundStyle(IntroInk.dim)
-                    Text(seg.flight).font(.system(size: 20, weight: .bold, design: .monospaced)).foregroundStyle(IntroInk.ink)
+                    Text("Flight").font(.wp(13, weight: .medium)).foregroundStyle(IntroInk.dim)
+                    Text(seg.flight).font(.wp(20, weight: .bold, design: .monospaced)).foregroundStyle(IntroInk.ink)
                 }
             }
             .padding(20)
@@ -143,8 +143,8 @@ private struct ClearedPass: View {
 
     private func end(_ label: String, _ code: String, _ city: String, trailing: Bool = false) -> some View {
         VStack(alignment: trailing ? .trailing : .leading, spacing: 3) {
-            Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(IntroInk.dim)
-            Text(code).font(.system(size: 30, weight: .bold, design: .monospaced)).foregroundStyle(IntroInk.ink)
+            Text(label).font(.wp(13, weight: .medium)).foregroundStyle(IntroInk.dim)
+            Text(code).font(.wp(30, weight: .bold, design: .monospaced)).foregroundStyle(IntroInk.ink)
             Text(city.isEmpty ? " " : city).font(.caption).foregroundStyle(IntroInk.dim).lineLimit(1)
         }
     }
@@ -272,8 +272,8 @@ private struct NextUpSheet: View {
 
     private func cell(_ k: String, _ v: String, was: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(k).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.boardDim).lineLimit(1)
-            FlapText(v).font(.system(size: 18, weight: .semibold))
+            Text(k).font(.wp(13, weight: .medium)).foregroundStyle(Theme.boardDim).lineLimit(1)
+            FlapText(v).font(.wp(18, weight: .semibold))
             GateWas(was: was, dim: Theme.boardDim)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -339,15 +339,15 @@ struct WelcomeCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Arrived · \(seg.flight)").font(.system(size: 14, weight: .medium))
+                        Text("Arrived · \(seg.flight)").font(.wp(14, weight: .medium))
                             .foregroundStyle(Theme.boardDim)
                         Text(athome ? "Welcome home" : "Welcome to \(city.isEmpty ? seg.arr : city)")
-                            .font(.system(size: 24, weight: .semibold)).tracking(-0.3)
+                            .font(.wp(24, weight: .semibold)).tracking(-0.3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
                     Button(action: onClose) {
-                        Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.boardDim)
+                        Image(systemName: "xmark").font(.wp(13, weight: .bold)).foregroundStyle(Theme.boardDim)
                             .frame(width: 32, height: 32).background(Color.white.opacity(0.08), in: Circle())
                     }
                     .buttonStyle(PressStyle(scale: 0.9))
@@ -382,8 +382,8 @@ struct WelcomeCard: View {
 
     private func cell(_ k: String, _ v: String, sub: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(k).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.boardDim).lineLimit(1)
-            FlapText(v).font(.system(size: 17, weight: .semibold))
+            Text(k).font(.wp(13, weight: .medium)).foregroundStyle(Theme.boardDim).lineLimit(1)
+            FlapText(v).font(.wp(17, weight: .semibold))
             if let sub, !sub.isEmpty {
                 Text(sub).font(.caption).foregroundStyle(Theme.boardDim).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)

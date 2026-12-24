@@ -49,7 +49,7 @@ struct WPActionSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 if title?.isEmpty == false || message?.isEmpty == false {
                     VStack(alignment: .leading, spacing: 5) {
-                        if let title, !title.isEmpty { Text(title).font(.system(size: 19, weight: .semibold)) }
+                        if let title, !title.isEmpty { Text(title).font(.wp(19, weight: .semibold)) }
                         if let message, !message.isEmpty { Text(message).font(.subheadline).foregroundStyle(Theme.ink2) }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -58,7 +58,7 @@ struct WPActionSheet: View {
                 ForEach(groups) { g in
                     VStack(alignment: .leading, spacing: 6) {
                         if let h = g.header {
-                            Text(h).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink2)
+                            Text(h).font(.wp(14, weight: .medium)).foregroundStyle(Theme.ink2)
                                 .padding(.horizontal, 4).padding(.top, 4)
                         }
                         VStack(spacing: 0) {
@@ -92,7 +92,7 @@ struct WPActionSheet: View {
         let tint = a.destructive ? Theme.bad : a.icon.flatMap(IconPaint.tint) ?? Color.accentColor
         return HStack(spacing: 14) {
             if let icon = a.icon {
-                Image(systemName: icon).font(.system(size: 17, weight: .medium)).foregroundStyle(tint).frame(width: 24)
+                Image(systemName: icon).font(.wp(17, weight: .medium)).foregroundStyle(tint).frame(width: 24)
             }
             Text(a.title).font(.body).foregroundStyle(a.destructive ? Theme.bad : .primary)
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -278,7 +278,7 @@ struct WPStepper: View {
 
     private func tile(_ icon: String, enabled: Bool, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Image(systemName: icon).font(.system(size: 15, weight: .bold))
+            Image(systemName: icon).font(.wp(15, weight: .bold))
                 .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
                 .frame(width: 44, height: 36)
                 .background(Theme.sunken, in: .rect(cornerRadius: 10, style: .continuous))
@@ -321,7 +321,7 @@ struct WPPromptSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(.system(size: 19, weight: .semibold))
+            Text(title).font(.wp(19, weight: .semibold))
             Text(message).font(.subheadline).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
             TextField(placeholder, text: $text)
                 .textInputAutocapitalization(.characters).autocorrectionDisabled()
@@ -392,7 +392,7 @@ struct WPDateBox: View {
         switch style {
         case .box:
             HStack(spacing: 9) {
-                Image(systemName: "calendar").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.ink2)
+                Image(systemName: "calendar").font(.wp(16, weight: .medium)).foregroundStyle(Theme.ink2)
                 Text(words).font(.body.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                 Spacer(minLength: 0)
             }
@@ -441,7 +441,7 @@ private struct WPDateSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Text(title).font(.system(size: 19, weight: .semibold))
+                    Text(title).font(.wp(19, weight: .semibold))
                     Spacer()
                     Button { dismiss() } label: { CloseCircle() }.buttonStyle(PressStyle(scale: 0.9)).accessibilityLabel("Close")
                 }
