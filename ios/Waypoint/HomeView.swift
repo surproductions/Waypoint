@@ -669,6 +669,16 @@ struct HomeView: View {
         }
         await LookAgain.plan(list)
         LeaveBy.shared.keep(Set(plans.flatMap(\.options).flatMap(\.segments).map { "\($0.flight)|\($0.date)" }))
+        await keepLock()
+    }
+
+    /// The next flight on the Lock Screen by itself (only while Waypoint is in front: iPhone allows starting one then).
+    private func keepLock() async {
+        guard loaded, UIApplication.shared.applicationState == .active else { return }
+        let s = nextFlight
+        var leg: Leg?
+        if let s { leg = await FlightCache.shared.peek(s.ref) ?? status[s.ref.id] }
+        await LiveActivities.shared.keep(s, leg: leg)
     }
 
     /// The flight you're waiting for or sitting in, for the dock's bar and "Get me home".
@@ -832,6 +842,7 @@ struct HomeView: View {
                     if w != welcome { withAnimation(.wpSpring) { welcome = w } }
                     let n = nextFlight
                     if app.nextSeg != n { app.nextSeg = n }
+                    await keepLock()
                     try? await Task.sleep(for: .seconds(60))
                 }
             }
@@ -899,6 +910,7 @@ struct HomeView: View {
                     await readStatus()
                     await writeWidget()
                     await planReminders()
+                    await LiveActivities.shared.followCache()
                 }
             }
             .sheet(item: $app.helpOpen) { start in HelpView(start: start) }
@@ -1694,7 +1706,7 @@ private struct TripOptionRow: View {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(300))
                     guard !Task.isCancelled else { return }
-                    await look()
+                    await look(soft: true)
                 }
             }
             .onChange(of: scenePhase) { _, phase in
@@ -1732,8 +1744,8 @@ private struct TripOptionRow: View {
     private func current(_ ms: Double) -> Segment? { option.segments.first { lands($0) > ms } ?? option.segments.last }
 
     /// A lookup for the flight that counts, in its live window only; the others keep what this session already knows.
-    private func look() async {
-        if let s = current(Date().timeIntervalSince1970 * 1000), s.inLiveWindow { _ = try? await FlightCache.shared.leg(s.ref) }
+    private func look(soft: Bool = false) async {
+        if let s = current(Date().timeIntervalSince1970 * 1000), s.inLiveWindow { _ = try? await FlightCache.shared.leg(s.ref, soft: soft) }
         await read()
     }
 
@@ -1922,7 +1934,7 @@ struct PlanFlightCard: View {
             // While Home is open, live flights refresh every 5 minutes (the cache keeps it to one lookup).
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(300))
-                if let l = try? await FlightCache.shared.leg(seg.ref) { leg = l }
+                if let l = try? await FlightCache.shared.leg(seg.ref, soft: true) { leg = l }
             }
         }
         // Coming back to the app: check straight away instead of waiting out the 5-minute timer, which

@@ -369,6 +369,12 @@ struct Leg: Decodable, Hashable {
     }
 
     var activityState: FlightAttributes.ContentState {
+        var s = activityBase
+        s.asOf = Date().timeIntervalSince1970 * 1000
+        return s
+    }
+
+    private var activityBase: FlightAttributes.ContentState {
         var s = FlightAttributes.ContentState(
             phase: phase == "diverted" ? "cancelled" : phase, statusText: statusText, delayMin: delayMin,
             depTime: Clock.show(depShown), arrTime: Clock.show(arrShown), depGate: gates?.depGate, arrGate: gates?.arrGate,
@@ -534,12 +540,16 @@ actor FlightCache {
     /// Home opens, the trip row, the board, the travel-day strip and the dock's flight bar all want the next flight.
     private var pending: [String: Task<FlightReply, Error>] = [:]
 
-    func reply(_ ref: FlightRef, fresh: Bool = false) async throws -> FlightReply {
+    /// soft: asked by a screen that's open, not by a tap. The server answers from a report it got in the last 10 minutes
+    /// when it has one (for anyone), so a page left open doesn't use up flight-data lookups or the person's daily ones.
+    func reply(_ ref: FlightRef, fresh: Bool = false, soft: Bool = false) async throws -> FlightReply {
         let k = "\(ref.flight)|\(ref.date)"
         if !fresh, let hit = store[k], Date().timeIntervalSince(hit.at) < 300 { return hit.reply }
         if let p = pending[k] { return try await p.value }
-        let t = Task { () async throws -> FlightReply in
-            try await API.shared.get("api/flight", ["flight": ref.flight, "date": ref.date])
+        var q = ["flight": ref.flight, "date": ref.date]
+        if soft && !fresh { q["bg"] = "1" }
+        let t = Task { [q] () async throws -> FlightReply in
+            try await API.shared.get("api/flight", q)
         }
         pending[k] = t
         do {
@@ -558,8 +568,8 @@ actor FlightCache {
         }
     }
 
-    func leg(_ ref: FlightRef, fresh: Bool = false) async throws -> Leg? {
-        let legs = try await reply(ref, fresh: fresh).allLegs
+    func leg(_ ref: FlightRef, fresh: Bool = false, soft: Bool = false) async throws -> Leg? {
+        let legs = try await reply(ref, fresh: fresh, soft: soft).allLegs
         return legs.first { $0.dep == ref.dep } ?? legs.first
     }
 

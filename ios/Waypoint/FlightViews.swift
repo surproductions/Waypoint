@@ -289,7 +289,7 @@ struct FlightDetailView: View {
                         .disabled(onTrips)
                     }
                     .padding(.top, 6)
-                    FlightExtras(ref: ref, leg: leg, tracking: tracking,
+                    FlightExtras(ref: ref, leg: leg, tracking: tracking, planned: live.plannedStart(ref),
                                  onTrack: { Task { await toggleTracking(leg) } },
                                  seatMap: seatMapAction(leg))
                 }

@@ -86,6 +86,8 @@ struct DayBoard: View {
     let onOpen: (FlightRef) -> Void
     /// A plan was added: Home reads its trips again.
     let changed: () async -> Void
+    /// Set: the board is the At the airport screen (AirportView.swift), and this closes it.
+    var onClose: (() -> Void)? = nil
 
     @EnvironmentObject private var app: AppState
     @AppStorage(DayBoard.leadKey) private var lead = 0
@@ -95,6 +97,9 @@ struct DayBoard: View {
     @State private var dayOf: DayFlights.Ask?
     @State private var adding = false
     @State private var error: String?
+    @State private var airport = false
+    /// At the airport: the reports it read itself, over the ones Home handed it when it opened.
+    @State private var own: [String: Leg] = [:]
 
     /// How long before departure you like to be at the airport, in minutes; 0 = 2 hours, 3 when going abroad.
     static let leadKey = "wp.airportLead"
@@ -105,11 +110,35 @@ struct DayBoard: View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
             content(ctx.date.timeIntervalSince1970 * 1000)
         }
+        .task { if onClose != nil { await readOwn() } }
+        .onReceive(NotificationCenter.default.publisher(for: .wpFlightCached)) { _ in
+            if onClose != nil { Task { await readOwn() } }
+        }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: Demo.openAirport)) { _ in if onClose == nil { airport = true } }
+        #endif
+        .fullScreenCover(isPresented: $airport) {
+            DayBoard(plans: plans, status: status, loaded: loaded, weather: weather,
+                     onOpen: { ref in airport = false; onOpen(ref) }, changed: changed, onClose: { airport = false })
+                .seenHost(1)
+        }
+    }
+
+    /// The reports Home handed over, with newer ones from the cache laid over them.
+    private var known: [String: Leg] { own.isEmpty ? status : status.merging(own) { _, b in b } }
+
+    private func readOwn() async {
+        var out: [String: Leg] = [:]
+        for s in plans.flatMap({ $0.options.flatMap(\.segments) }) {
+            if let l = await FlightCache.shared.peek(s.ref) { out[s.ref.id] = l }
+        }
+        if out != own { own = out }
     }
 
     @ViewBuilder private func content(_ now: Double) -> some View {
         // Marks and Seen are observed: Got on / Didn't get on and new numbers redraw it at once.
         let marks = Marks.all()
+        let status = known
         if let r = DayRules.followed(plans, status, marks, now) {
             let x = r.x
             let ask = question(r, x, now)
@@ -125,12 +154,20 @@ struct DayBoard: View {
                     LeaveBy.Trip(flight: x.s.flight, date: x.s.date, airport: x.s.dep, there: $0, dep: x.dep ?? 0, leaves: DayRules.show(x.time), offset: o)
                 }
             }
+            Group {
+            if let onClose {
+                // Another day, or nothing to wait for: the screen closes itself.
+                if b.kind == .early || b.kind == .before { Color.clear.onAppear(perform: onClose) }
+                else { airportScreen(b, r, x, seat: seat, clock: clock(b, x, off), now: now, onClose: onClose) }
+            } else {
             VStack(alignment: .leading, spacing: 12) {
                 DayCardView(card: b, words: "\(b.kind.rawValue)|\(DayRules.key(x.s))|\(b.big.prefix { !$0.isNumber })", spoken: spoken(b, r, seat),
                             clock: clock(b, x, off), seat: seat, got: r.on, from: x.s.dep, to: x.s.arr, adding: adding, error: error,
                             onOpen: { onOpen(b.seg.ref) }, onGot: { got(x.s) }, onNot: { notOn(x.s) },
                             onAdd: { a in Task { await add(a, to: r.plan) } }, onFind: find,
-                            leave: b.kind == .go && trip != nil && c.drive == nil ? LeaveBy.shared : nil)
+                            leave: b.kind == .go && trip != nil && c.drive == nil ? LeaveBy.shared : nil,
+                            onAirport: [.go, .late, .next, .gate].contains(b.kind) && (x.dep ?? .infinity) - now < 3 * 3600e3
+                                ? { Usage.track("home:airport"); airport = true } : nil)
                 // Every chance left today: while you wait for one (not once you're on, or already on your way).
                 if let day, let off, DayRules.date(now, off) == x.s.date, b.kind != .air, !r.on, !r.ask, r.k == 0,
                    chances.filter({ $0.gone == nil }).count > (day.failed ? 1 : 0) {
@@ -138,6 +175,8 @@ struct DayBoard: View {
                         .id("\(r.from)\(r.end)\(x.s.date)")
                         .transition(.opacity.combined(with: .offset(y: 10)))
                 }
+            }
+            }
             }
             .animation(.wpSpring, value: day?.loading)
             .task(id: ask) { await look(ask) }
@@ -147,9 +186,36 @@ struct DayBoard: View {
                 await lookUp(flights.flatMap { [$0.dep, $0.arr] })
                 await follow(flights)
             }
+        } else if let onClose {
+            Color.clear.onAppear(perform: onClose)
         } else {
             DayBoardEmpty(plans: plans, loaded: loaded) { onOpen($0.ref) }
         }
+    }
+
+    /// The board as the At the airport screen: the same card, drawn large.
+    private func airportScreen(_ b: DayCard, _ r: DayTrip, _ x: DayFlight, seat: SeatFlight, clock: BoardClock?, now: Double,
+                               onClose: @escaping () -> Void) -> some View {
+        let flying = b.kind == .air || (b.kind == .ask && (x.dep ?? .infinity) <= now)
+        let names = cities
+        let city = names[x.s.arr].flatMap { $0.isEmpty ? nil : $0 } ?? x.s.arr
+        let side = flying ? "arr" : "dep"
+        let gate = flying ? x.live?.arrGate : x.live?.gate
+        let terminal = flying ? x.live?.arrTerminal : x.live?.terminal
+        let label = gate != nil || terminal == nil ? (flying ? "Arrives at gate" : "Gate") : (flying ? "Arrives at terminal" : "Terminal")
+        let was = gate.flatMap { GateMemory.was($0, flight: x.s.flight, date: x.s.date, airport: flying ? x.s.arr : x.s.dep, side: side) }
+        let backup = DayRules.fallback(r, now).map { f in
+            AirportBackup(letter: f.letter,
+                          line: [f.flight, DayRules.show(f.x.time), f.x.live?.gate.map { "gate \($0)" } ?? ""].filter { !$0.isEmpty }.joined(separator: ", "),
+                          ref: f.x.s.ref)
+        }
+        return AirportScreen(card: b, words: "\(b.kind.rawValue)|\(DayRules.key(x.s))|\(b.big.prefix { !$0.isNumber })", spoken: spoken(b, r, seat),
+                             title: "\(x.s.flight) to \(city)", clock: clock, seat: seat, got: r.on, flying: flying,
+                             gateLabel: b.kind == .over ? nil : label, gate: gate ?? terminal, gateWas: gate == nil ? nil : was,
+                             backup: r.on ? nil : backup, adding: adding, error: error,
+                             onClose: onClose, onOpen: { onOpen(b.seg.ref) }, onGot: { got(x.s) }, onNot: { notOn(x.s) },
+                             onAdd: { a in Task { await add(a, to: r.plan) } }, onFind: { f in onClose(); find(f) },
+                             onBackup: { if let backup { onOpen(backup.ref) } })
     }
 
     /// The day's other flights: on the day itself while you're still waiting for one, or when nothing is left.
@@ -175,10 +241,12 @@ struct DayBoard: View {
     /// Fresh reports for the flights the board follows, every 5 minutes in their live window until they've landed. The
     /// trip's own row asks for the same ones; they share one lookup. Home hands the reports back as `status`.
     private func follow(_ flights: [Segment]) async {
+        var first = true
         while !Task.isCancelled {
             for s in flights where s.inLiveWindow {
-                if await FlightCache.shared.peek(s.ref)?.phase != "landed" { _ = try? await FlightCache.shared.leg(s.ref) }
+                if await FlightCache.shared.peek(s.ref)?.phase != "landed" { _ = try? await FlightCache.shared.leg(s.ref, soft: !first) }
             }
+            first = false
             try? await Task.sleep(for: .seconds(300))
         }
     }
@@ -298,6 +366,8 @@ struct DayCardView: View {
     let onFind: (DayCard.Find) -> Void
     /// "When should I leave?", offered on the day until the drive is known.
     let leave: LeaveBy?
+    /// "At the airport? Keep this on screen", within 3 hours of leaving.
+    var onAirport: (() -> Void)? = nil
 
     @State private var pressed = false
     @State private var narrow = false
@@ -339,6 +409,19 @@ struct DayCardView: View {
             if let error, card.add != nil {
                 Text(error).font(.footnote).foregroundStyle(SeatInk.board.bad).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 18).padding(.bottom, 14)
+            }
+            if let onAirport {
+                Button(action: onAirport) {
+                    Label("At the airport? Keep this on screen", systemImage: "viewfinder")
+                        .font(.system(size: 15, weight: .medium)).foregroundStyle(Self.soft)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 12))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(PressStyle(scale: 0.97))
+                .padding(.horizontal, 12).padding(.bottom, 12)
             }
         }
         .foregroundStyle(Theme.boardInk)
@@ -506,14 +589,16 @@ private struct BoardButtons<Content: View>: View {
     }
 }
 
-private struct BoardButton: View {
+struct BoardButton: View {
     let title: String
     var main = false
+    var height: CGFloat = 48
     let action: () -> Void
-    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 16
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat
 
-    init(_ title: String, main: Bool = false, action: @escaping () -> Void) {
-        self.title = title; self.main = main; self.action = action
+    init(_ title: String, main: Bool = false, height: CGFloat = 48, size: CGFloat = 16, action: @escaping () -> Void) {
+        self.title = title; self.main = main; self.height = height; self.action = action
+        _size = ScaledMetric(wrappedValue: size, relativeTo: .body)
     }
 
     var body: some View {
@@ -521,7 +606,7 @@ private struct BoardButton: View {
             Text(title).font(.system(size: size, weight: .semibold)).lineLimit(1)
                 .foregroundStyle(main ? SeatInk.rgb(0x14161B) : Theme.boardInk)
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 48)
+                .frame(maxWidth: .infinity, minHeight: height)
                 .background(main ? Theme.boardInk : SeatInk.rgb(0x2A2D35), in: .rect(cornerRadius: 12))
                 .contentShape(.rect)
         }

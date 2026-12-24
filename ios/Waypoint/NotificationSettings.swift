@@ -1,3 +1,4 @@
+import ActivityKit
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -10,6 +11,7 @@ struct NotificationSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("wp.autoAlerts") private var autoAlerts = true
+    @AppStorage(LiveActivities.autoKey) private var autoLock = true
     @State private var system: UNAuthorizationStatus = .notDetermined
     @State private var on = Notifications.shared.wanted
     @State private var message: String?
@@ -31,6 +33,15 @@ struct NotificationSettingsView: View {
 
     private var blocked: Bool { system == .denied }
     private var allowed: Bool { system == .authorized || system == .provisional || system == .ephemeral }
+
+    /// What the Lock Screen switch does, and what this copy of the app can do.
+    private var lockDetail: String {
+        if !ActivityAuthorizationInfo().areActivitiesEnabled {
+            return "Live Activities are off for Waypoint: iPhone Settings → Waypoint → Live Activities."
+        }
+        let base = "Your next flight shows there from 3 hours before it leaves until it lands."
+        return Notifications.shared.pushed ? base : base + " It updates each time you open Waypoint, and now and then in between."
+    }
 
     var body: some View {
         NavigationStack {
@@ -79,6 +90,12 @@ struct NotificationSettingsView: View {
             RowDivider()
             ToggleRow(icon: "airplane", title: "Alerts for every flight on Home",
                       detail: "For another flight, open it and tap Alert me.", isOn: $autoAlerts)
+            RowDivider()
+            ToggleRow(icon: "iphone", title: "On the Lock Screen by itself", detail: lockDetail, isOn: $autoLock)
+                .onChange(of: autoLock) { _, on in
+                    // Off: a card planned for later goes too (one already showing stays until you swipe it away).
+                    if !on { Task { await LiveActivities.shared.keep(nil, leg: nil) } }
+                }
         }
     }
 

@@ -754,6 +754,8 @@ struct FlightExtras: View {
     /// Lock Screen tracking, Add to Home and the seat map belong to the flight screen; it hands them in so all the
     /// small actions sit in one row of four (the rest under More) instead of a stack of wide buttons.
     var tracking = false
+    /// When a card planned by itself shows up on the Lock Screen (a tap starts it now).
+    var planned: Date? = nil
     var onTrack: (() -> Void)?
     var onAdd: (() -> Void)?
     var seatMap: (() -> Void)?
@@ -762,7 +764,8 @@ struct FlightExtras: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 if let onTrack, future {
-                    chip(tracking ? "Tracking" : "Lock Screen", tracking ? "iphone.badge.checkmark" : "iphone.badge.play", on: tracking, onTrack)
+                    chip(tracking ? "Tracking" : planned.map { "Starts \(Clock.show(Self.hm.string(from: $0)))" } ?? "Lock Screen",
+                         tracking ? "iphone.badge.checkmark" : "iphone.badge.play", on: tracking, onTrack)
                 }
                 if let onAdd { chip("Add to trips", "plus", onAdd) }
                 if future {
@@ -796,6 +799,13 @@ struct FlightExtras: View {
             alertOn = (UserDefaults.standard.dictionary(forKey: Self.alertsKey) as? [String: String])?[k] != nil
         }
     }
+
+    private static let hm: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm"
+        return f
+    }()
 
     private func chipFace(_ t: String, _ icon: String, on: Bool) -> some View {
         VStack(spacing: 5) {

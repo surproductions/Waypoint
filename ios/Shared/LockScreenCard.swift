@@ -23,6 +23,19 @@ private func pill(_ s: FlightAttributes.ContentState) -> String {
 struct LockScreenCard: View {
     let attrs: FlightAttributes
     let state: FlightAttributes.ContentState
+    /// iPhone says what's shown is out of date (no update since its stale date).
+    var stale = false
+
+    /// Says when what's shown isn't live: made from the timetable, or not updated for a while. Takes the place of the
+    /// tall seat row or the extra line, so the card stays inside 160 points.
+    private var note: Text? {
+        if state.ahead == true { return Text("Planned times. Open Waypoint for live ones.") }
+        guard stale else { return nil }
+        if let t = state.asOf, t > 0 {
+            return Text("As of \(Date(timeIntervalSince1970: t / 1000), style: .time). Open Waypoint for the latest.")
+        }
+        return Text("May be out of date. Open Waypoint for the latest.")
+    }
 
     var body: some View {
         Group {
@@ -49,7 +62,8 @@ struct LockScreenCard: View {
                 if let g = state.depGate { Text("Gate \(g)").lineLimit(1).fixedSize() }
             }
             .font(.system(size: 20, weight: .semibold))
-            ActivitySeats(state: state, tall: true)
+            ActivitySeats(state: state, tall: note == nil)
+            if let note { note.font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).lineLimit(1).minimumScaleFactor(0.8) }
         }
     }
 
@@ -84,7 +98,9 @@ struct LockScreenCard: View {
                 ActivityTime(best: state.arrTime, sched: state.arrSched, late: state.arrLate, dim: .white.opacity(0.9))
             }
             ActivityFacts(state: state).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
-            if let extra = state.extraLine {
+            if let note {
+                note.font(.caption2).foregroundStyle(.white.opacity(0.7)).lineLimit(1).minimumScaleFactor(0.8)
+            } else if let extra = state.extraLine {
                 Text(extra).font(.caption2).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
             }
         }

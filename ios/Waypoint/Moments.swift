@@ -18,6 +18,8 @@ final class HomeMoments {
     var cleared: Segment?
     /// "Didn't get on": the next backup, straight away.
     var missed: Missed?
+    /// The At the airport screen is open: it shows the CLEARED pass itself, over the cover.
+    var airport = false
 }
 
 /// Sits over Home: the CLEARED pass (with the dock out of the way) and the "Next up" sheet.
@@ -27,8 +29,20 @@ struct MomentsHost: View {
 
     var body: some View {
         @Bindable var m = HomeMoments.shared
+        ClearedOver(airport: false)
+        .onChange(of: m.cleared) { _, s in dock?.set(hidden: s != nil) }
+        .sheet(item: $m.missed) { x in NextUpSheet(missed: x, onOpen: onOpen) }
+    }
+}
+
+/// The CLEARED pass over whatever is on top: Home, or the At the airport screen while it's open (only one shows it).
+struct ClearedOver: View {
+    let airport: Bool
+
+    var body: some View {
+        let m = HomeMoments.shared
         ZStack {
-            if let s = m.cleared {
+            if m.airport == airport, let s = m.cleared {
                 Color.black.opacity(0.5).ignoresSafeArea()
                     .onTapGesture { HomeMoments.shared.cleared = nil }
                     .transition(.opacity)
@@ -38,8 +52,6 @@ struct MomentsHost: View {
             }
         }
         .animation(.wpSpring, value: m.cleared)
-        .onChange(of: m.cleared) { _, s in dock?.set(hidden: s != nil) }
-        .sheet(item: $m.missed) { x in NextUpSheet(missed: x, onOpen: onOpen) }
     }
 }
 

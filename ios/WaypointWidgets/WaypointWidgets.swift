@@ -15,7 +15,7 @@ struct WaypointWidgets: WidgetBundle {
 struct FlightLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FlightAttributes.self) { context in
-            ActivityRoot(attrs: context.attributes, state: context.state)
+            ActivityRoot(attrs: context.attributes, state: context.state, stale: context.isStale)
                 .activityBackgroundTint(Color.black.opacity(0.7))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
@@ -92,12 +92,13 @@ private struct ActivityRoot: View {
     @Environment(\.activityFamily) private var family
     let attrs: FlightAttributes
     let state: FlightAttributes.ContentState
+    var stale = false
 
     var body: some View {
         if family == .small {
             ActivitySmall(attrs: attrs, state: state)
         } else {
-            LockScreenCard(attrs: attrs, state: state)
+            LockScreenCard(attrs: attrs, state: state, stale: stale)
         }
     }
 }

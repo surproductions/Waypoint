@@ -10,6 +10,7 @@ import SwiftUI
 ///   demo-welcome   Home 25 minutes after a flight landed (the welcome card)
 ///   demo-cleared   "Got on": the boarding pass flips to CLEARED (kept open for the picture)
 ///   demo-missed    "Didn't get on": the next backup
+///   demo-airport   At the airport: the board as one big screen (the gate, the countdown, the backup)
 ///   demo-flight    The flight screen, with the gate change and the time difference
 ///   demo-widget    The next-flight widget's faces (DemoWidgetGallery below)
 ///   demo-lock      The Lock Screen's flight at each moment of the day (DemoLockGallery below)
@@ -57,6 +58,7 @@ enum Demo {
         """
     static let openPanel = Notification.Name("wpDemoPanel")
     static let openResult = Notification.Name("wpDemoResult")
+    static let openAirport = Notification.Name("wpDemoAirport")
 
     /// Tells the screenshot job that the picture can be taken: it waits for this file (a slow Mac needs longer).
     static func ready(after seconds: Double) async {
@@ -382,6 +384,8 @@ enum Demo {
                 scroll(shot == "demo-stop" ? 640 : 560)
             case "demo-requests":
                 app.tab = .requests
+            case "demo-airport":
+                NotificationCenter.default.post(name: openAirport, object: nil)
             case "demo-motion":
                 let say = { (what: String) in NotificationCenter.default.post(name: motion, object: what) }
                 for what in ["profile", "profile-close", "ask", "ask-close", "ask", "ask-close", "bell", "bell-close"] {
@@ -531,6 +535,11 @@ enum Demo {
                 $0.altFt = 34000; $0.speedMph = 520; $0.arrDelayMin = 25; $0.arrWeather = "71°F, sunny"
             },
             one("Landed", "landed", "Landed", leaves: -300) { $0.arrGate = "32"; $0.baggage = "4" },
+            one("Started by itself, planned times", "scheduled", "Scheduled", leaves: 175) { $0.ahead = true },
+            one("Not updated for a while", "scheduled", "On time", leaves: 95) { $0.seats = widgetSeats; $0.asOf = t - 50 * minute },
+            one("In the air, not updated", "enroute", "In the air", leaves: -80, delay: 25) {
+                $0.altFt = 34000; $0.speedMph = 520; $0.arrDelayMin = 25; $0.arrWeather = "71°F, sunny"; $0.asOf = t - 60 * minute
+            },
         ]
     }
 
@@ -551,7 +560,7 @@ struct DemoLockGallery: View {
             VStack(alignment: .leading, spacing: 9) {
                 ForEach(all) { it in
                     Text("\(it.id) (\(Int(heights[it.id] ?? 0)) points)").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.7))
-                    LockScreenCard(attrs: it.attrs, state: it.state)
+                    LockScreenCard(attrs: it.attrs, state: it.state, stale: it.state.asOf != nil)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[it.id] = $0 }
                         .background(.black.opacity(0.7), in: .rect(cornerRadius: 24))
                 }

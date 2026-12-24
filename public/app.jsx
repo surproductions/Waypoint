@@ -12272,9 +12272,9 @@ function HomeHero({ plans, status, marks, settings, onOpen, onAdd, onRoutes, onT
  * plan by itself. The phone stays awake while it's open (Screen Wake Lock; asked for again after switching back).
  * Opened from Home's board in the last 3 hours before a flight leaves. The iPhone app: AirportView.swift. */
 const AIRPORT_FROM = 3 * 3600e3;
-function useStayAwake() {
+function useStayAwake(on = true) {
   useEffect(() => {
-    if (!('wakeLock' in navigator)) return undefined;
+    if (!on || !('wakeLock' in navigator)) return undefined;
     let lock = null, over = false;
     const ask = () => {
       if (over || document.visibilityState !== 'visible') return;
@@ -12283,15 +12283,18 @@ function useStayAwake() {
     ask();
     document.addEventListener('visibilitychange', ask);
     return () => { over = true; document.removeEventListener('visibilitychange', ask); if (lock) lock.release().catch(() => {}); };
-  }, []);
+  }, [on]);
 }
 function AirportView({ b, s, x, on, seats, clock, back, city, onClose, onAnswer, onOpen, onAddBackup, onFind }) {
   useEscape(onClose);
-  useStayAwake();
   useEffect(() => { track('home:airport'); }, []);
   const { checkLoads } = React.useContext(LoadsCtx);
   const live = x.live || {};
   const flying = b.kind === 'air' || (b.kind === 'ask' && x.dep <= Date.now());
+  // Awake only while you wait; another day (or nothing left to wait for) closes it.
+  useStayAwake(!flying);
+  const away = b.kind === 'early' || b.kind === 'before';
+  useEffect(() => { if (away) onClose(); }, [away]);
   const gate = flying ? live.arrGate : live.gate;
   const terminal = flying ? live.arrTerminal : live.terminal;
   const was = gateWas(gate, s.flight, s.date, flying ? s.arr : s.dep, flying ? 'arr' : undefined);
@@ -12340,7 +12343,7 @@ function AirportView({ b, s, x, on, seats, clock, back, city, onClose, onAnswer,
               </div>
             </>
           )}
-          <p className="air-note">{'wakeLock' in navigator ? 'Your screen stays on while this is open.' : ''}</p>
+          <p className="air-note">{'wakeLock' in navigator && !flying && b.kind !== 'over' ? 'Your screen stays on while this is open.' : ''}</p>
         </div>
       </div>
     </div>,

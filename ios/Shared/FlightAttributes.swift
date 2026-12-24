@@ -36,6 +36,10 @@ struct FlightAttributes: ActivityAttributes {
         // shared (lib/seen.js pick), and whether you marked it Got on (set by the app only).
         var seats: SeatNumbers?
         var got: Bool?
+        // How old it is (Dec 2026): when this was looked up (ms since 1970), and whether it was made ahead of time from
+        // the timetable (a Lock Screen card that starts by itself before the app has a live report).
+        var asOf: Double?
+        var ahead: Bool?
     }
 
     var flight: String

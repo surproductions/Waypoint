@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         Notifications.shared.setUp()
         WatchLink.shared.start()
+        BackgroundRefresh.register()
         return true
     }
 
@@ -185,7 +186,7 @@ final class AppState: ObservableObject {
         let d = UserDefaults.standard, key = "wp.owner"
         if let was = d.string(forKey: key), was != id {
             for k in ["wp.appWatches", "wp.flightAlerts", "wp.marks", "wp.lookedUp", "wp.recentFlights", "wp.recentRoutes",
-                      "wp.fbDraft", "wp.supportDraft", "wp.surveyLater", DayBoard.leadKey, Calm.key] { d.removeObject(forKey: k) }
+                      "wp.fbDraft", "wp.supportDraft", "wp.surveyLater", DayBoard.leadKey, Calm.key, "wp.autoLock", "wp.lockStarted", "wp.lockPlanned"] { d.removeObject(forKey: k) }
             LeaveBy.shared.turnOff()
             Seen.shared.forget()
         }
@@ -347,7 +348,7 @@ struct RootView: View {
                 Task { await Seen.shared.refresh() }
             }
             // Feature counts go out before iPhone pauses the app.
-            if phase == .background { UsageQueue.shared.flush() }
+            if phase == .background { UsageQueue.shared.flush(); BackgroundRefresh.schedule() }
         }
     }
 }

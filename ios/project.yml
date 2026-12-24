@@ -37,7 +37,9 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        UIBackgroundModes: [remote-notification]
+        UIBackgroundModes: [remote-notification, fetch]
+        # Fresh status for the flights on the Lock Screen now and then (BackgroundRefresh.swift).
+        BGTaskSchedulerPermittedIdentifiers: [app.waypoint.standby.refresh]
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
         # 120 Hz on iPhones with ProMotion (13 Pro and later, 17, Air): without it iPhone keeps the app's own

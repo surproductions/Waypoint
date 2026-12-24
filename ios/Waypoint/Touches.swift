@@ -168,11 +168,12 @@ enum GateMemory {
 struct GateWas: View {
     let was: String?
     var dim: Color = .secondary
+    var font: Font = .caption2.weight(.medium)
 
     var body: some View {
         if let was {
             Text("was \(Text(was).strikethrough())")
-                .font(.caption2.weight(.medium)).foregroundStyle(dim)
+                .font(font).foregroundStyle(dim)
                 .lineLimit(1).fixedSize()
                 .accessibilityLabel("Gate changed from \(was)")
         }
