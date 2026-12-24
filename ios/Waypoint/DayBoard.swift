@@ -594,16 +594,15 @@ struct BoardButton: View {
     var main = false
     var height: CGFloat = 48
     let action: () -> Void
-    @ScaledMetric(relativeTo: .body) private var size: CGFloat
+    var size: CGFloat = 16
 
     init(_ title: String, main: Bool = false, height: CGFloat = 48, size: CGFloat = 16, action: @escaping () -> Void) {
-        self.title = title; self.main = main; self.height = height; self.action = action
-        _size = ScaledMetric(wrappedValue: size, relativeTo: .body)
+        self.title = title; self.main = main; self.height = height; self.size = size; self.action = action
     }
 
     var body: some View {
         Button(action: action) {
-            Text(title).font(.system(size: size, weight: .semibold)).lineLimit(1)
+            Text(title).font(.wp(size, weight: .semibold)).lineLimit(1)
                 .foregroundStyle(main ? SeatInk.rgb(0x14161B) : Theme.boardInk)
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: height)

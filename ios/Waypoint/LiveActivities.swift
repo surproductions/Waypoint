@@ -224,7 +224,7 @@ final class LiveActivities: ObservableObject {
             // A silent sound: it arrives without a buzz or a chime.
             let alert = AlertConfiguration(title: "\(s.flight) to \(s.arr)", body: "Your flight is on the Lock Screen.", sound: .named("quiet.wav"))
             let a = try Activity.request(attributes: attrs, content: content, pushType: nil, style: .standard,
-                                         alertConfiguration: alert, startDate: start)
+                                         alertConfiguration: alert, start: start)
             Planned.write(Planned(key: k, start: start, sig: sig))
             _ = a
         } catch {
