@@ -267,26 +267,10 @@ struct FlightDetailView: View {
                     if !leg.seat(ref).left { LateWhyNote(why: leg.why, swap: leg.swap).padding(.top, leg.why == nil && leg.swap == nil ? 0 : 4) }
                     // The two main actions, side by side: check loads (filled blue) and keep this flight as a
                     // trip on Home (blue tint, a tick once it's there).
-                    HStack(spacing: 10) {
-                        // Once it has left, standby is over.
-                        if !leg.seat(ref).left {
-                            CheckLoadsButton(flight: leg.seat(ref), height: 50, big: true) {
-                                note = TravelSite.note(leg.seat(ref))
-                                TravelSite.open(leg.seat(ref))
-                            }
-                        }
-                        Button { Task { await addToHome(leg) } } label: {
-                            Label(onTrips ? "In your trips" : "Add to trips", systemImage: onTrips ? "checkmark" : "plus")
-                                .font(.headline).lineLimit(1).minimumScaleFactor(0.85)
-                                .foregroundStyle(Color.accentColor)
-                                .padding(.horizontal, 12)
-                                .frame(maxWidth: .infinity).frame(height: 50)
-                                .background(Color.accentColor.opacity(0.14), in: .rect(cornerRadius: 12))
-                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1.5))
-                                .contentTransition(.symbolEffect(.replace))
-                        }
-                        .buttonStyle(PressStyle(scale: 0.97))
-                        .disabled(onTrips)
+                    // Side by side while both fit, one above the other with large text.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { mainButtons(leg) }
+                        VStack(spacing: 10) { mainButtons(leg) }
                     }
                     .padding(.top, 6)
                     FlightExtras(ref: ref, leg: leg, tracking: tracking, planned: live.plannedStart(ref),
@@ -295,6 +279,30 @@ struct FlightDetailView: View {
                 }
             }
         }
+    }
+
+    /// Check loads (filled blue) and Add to trips (blue tint, a tick once it's there).
+    @ViewBuilder
+    private func mainButtons(_ leg: Leg) -> some View {
+        // Once it has left, standby is over.
+        if !leg.seat(ref).left {
+            CheckLoadsButton(flight: leg.seat(ref), height: 50, big: true) {
+                note = TravelSite.note(leg.seat(ref))
+                TravelSite.open(leg.seat(ref))
+            }
+        }
+        Button { Task { await addToHome(leg) } } label: {
+            Label(onTrips ? "In your trips" : "Add to trips", systemImage: onTrips ? "checkmark" : "plus")
+                .font(.headline).lineLimit(1).minimumScaleFactor(0.85)
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity).frame(height: 50)
+                .background(Color.accentColor.opacity(0.14), in: .rect(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1.5))
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(PressStyle(scale: 0.97))
+        .disabled(onTrips)
     }
 
     /// Opens the seat map (future flights only), with a hint that open seats on a map aren't loads.
@@ -309,18 +317,39 @@ struct FlightDetailView: View {
     }
 
     private func gateRow(_ label: String, airport: String, terminal: String?, gate: String?, bags: String?) -> some View {
+        // One line while it fits; with large text the label goes above and the rest wraps, never splitting a word.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                Text(label).font(.caption.weight(.bold)).foregroundStyle(.secondary).fixedSize()
+                    .frame(minWidth: 60, alignment: .leading)
+                gateParts(airport: airport, side: label, terminal: terminal, gate: gate, bags: bags)
+                Spacer(minLength: 0)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(label).font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                FlowLayout(spacing: 6) { gateParts(airport: airport, side: label, terminal: terminal, gate: gate, bags: bags) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private func gateParts(airport: String, side: String, terminal: String?, gate: String?, bags: String?) -> some View {
         HStack(spacing: 6) {
-            Text(label).font(.caption.weight(.bold)).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
-            Text("Terminal").font(.subheadline).foregroundStyle(.secondary)
+            Text("Terminal").font(.subheadline).foregroundStyle(.secondary).fixedSize()
             GateChip(value: terminal)
-            Text("Gate").font(.subheadline).foregroundStyle(.secondary)
+        }
+        HStack(spacing: 6) {
+            Text("Gate").font(.subheadline).foregroundStyle(.secondary).fixedSize()
             GateChip(value: gate, strong: true).copyOnTap(gate).gateTick(gate)
-            GateWas(was: GateMemory.was(gate, flight: ref.flight, date: ref.date, airport: airport, side: label == "Departs" ? "dep" : "arr"))
-            if let bags {
-                Text("Bags").font(.subheadline).foregroundStyle(.secondary)
+            GateWas(was: GateMemory.was(gate, flight: ref.flight, date: ref.date, airport: airport, side: side == "Departs" ? "dep" : "arr"))
+                .fixedSize()
+        }
+        if let bags {
+            HStack(spacing: 6) {
+                Text("Bags").font(.subheadline).foregroundStyle(.secondary).fixedSize()
                 GateChip(value: bags, strong: true)
             }
-            Spacer(minLength: 0)
         }
     }
 

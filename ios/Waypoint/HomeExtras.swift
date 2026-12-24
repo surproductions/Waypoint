@@ -812,11 +812,13 @@ struct FlightExtras: View {
             Image(systemName: icon).font(.wp(17, weight: .semibold))
                 // Colorful: the icon in its own colour (IconPaint), the words stay ink.
                 .foregroundStyle(on ? Color.white : IconPaint.tint(icon) ?? Color.primary)
-            Text(t).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            // Two lines with large text ("Lock / Screen"), never cut off.
+            Text(t).font(.caption2.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)
+                .minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(on ? Color.white : Color.primary)
-        .padding(.horizontal, 8)
-        .frame(maxWidth: .infinity).frame(height: 56)
+        .padding(.horizontal, 6).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 56)
         .background(on ? Color.accentColor : Theme.sunken, in: .rect(cornerRadius: 12))
         .contentShape(.rect)
     }
