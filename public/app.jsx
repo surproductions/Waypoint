@@ -657,7 +657,8 @@ function pruneHttpCache(keep = 25) {
     items.slice(keep).forEach(([k]) => localStorage.removeItem(k));
   } catch {}
 }
-async function apiCached(path, params, settings, ttlMs) {
+// soft: a screen that's open asks again by itself, nobody tapped. The server may answer from a copy a few minutes old then.
+async function apiCached(path, params, settings, ttlMs, soft) {
   const clean = Object.entries(params || {}).filter(([, v]) => v !== '' && v != null);
   const id = `${HTTP_CACHE}${path}?${new URLSearchParams(clean)}${settings.hasAdb ? '&adb' : ''}`;
   let hit = null;
@@ -666,7 +667,7 @@ async function apiCached(path, params, settings, ttlMs) {
     if (hit && Date.now() - hit.t < ttlMs) return { ...hit.v, fromPhone: true };
   } catch {}
   let v;
-  try { v = await api(path, params); } catch (e) {
+  try { v = await api(path, soft ? { ...params, bg: '1' } : params); } catch (e) {
     // No signal: show the last copy this phone saw, however old, marked as saved.
     if (hit && (!navigator.onLine || /fetch|network|load failed/i.test(e.message))) return { ...hit.v, fromPhone: true, stale: hit.t };
     throw e;
@@ -6516,12 +6517,12 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
   };
 
   // Live status for one flight, read the same way as the flight screen (actual, then expected time).
-  async function liveFor(s, fresh) {
+  async function liveFor(s, fresh, soft) {
     try {
       const d = shareId
-        ? await api('/api/flight', { flight: s.flight, date: s.date }, '', 'GET', { 'X-Share-Id': shareId })
+        ? await api('/api/flight', { flight: s.flight, date: s.date, ...(soft ? { bg: '1' } : {}) }, '', 'GET', { 'X-Share-Id': shareId })
         : fresh ? await apiFresh('/api/flight', { flight: s.flight, date: s.date }, settings)
-          : await apiCached('/api/flight', { flight: s.flight, date: s.date }, settings, 5 * 60e3);
+          : await apiCached('/api/flight', { flight: s.flight, date: s.date }, settings, 5 * 60e3, soft);
       if (d.adbCheck?.found === false) return { missing: true };
       const e = d.legs.find(x => x.dep === s.dep) || d.legs[0];
       if (!e) return { missing: true };
@@ -6544,7 +6545,7 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
     }
   }
 
-  async function refresh(plan, fresh = true) {
+  async function refresh(plan, fresh = true, soft = false) {
     if (fresh) { setBusy(plan.key); track('home:refresh'); }
     const segs = plan.options.flatMap(o => o.segments)
       .filter(s => fresh || isLiveWindow(s));
@@ -6554,7 +6555,7 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
       const k = segKey(s);
       if (seen.has(k)) return;
       seen.add(k);
-      const v = await liveFor(s, fresh);
+      const v = await liveFor(s, fresh, soft);
       if (!fresh && (v.error || v.missing)) return; // quiet background update: keep what we had
       setStatus(prev => ({ ...prev, [k]: v }));
     }));
@@ -6577,13 +6578,14 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
   useEffect(() => {
     if (!active || !liveKey || (!settings.hasAirLabs && !settings.hasAdb && !shareId)) return undefined;
     let last = 0;
-    const run = () => { last = Date.now(); plans.forEach(p => refresh(p, false)); };
-    run();
-    const id = setInterval(run, 5 * 60e3);
+    const run = soft => { last = Date.now(); plans.forEach(p => refresh(p, false, soft)); };
+    run(false);
+    // By the timer: the alert check's copy will do (a page left open for hours, like At the airport, costs almost nothing).
+    const id = setInterval(() => run(true), 5 * 60e3);
     // Coming back to the page (switching back to Safari, unlocking the phone, or the Home Screen app
     // waking up): check straight away rather than waiting for the 5-minute timer, which a phone pauses
     // while the page is in the background.
-    const back = () => { if (document.visibilityState === 'visible' && Date.now() - last > 45e3) run(); };
+    const back = () => { if (document.visibilityState === 'visible' && Date.now() - last > 45e3) run(false); };
     document.addEventListener('visibilitychange', back);
     window.addEventListener('pageshow', back);
     window.addEventListener('focus', back);

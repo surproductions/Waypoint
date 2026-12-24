@@ -1949,8 +1949,50 @@ function airTimeFor(e) {
 const etaMemo = new Map();
 setInterval(() => { for (const [k, v] of etaMemo) if (Date.now() - v.at > 14 * 3600e3) etaMemo.delete(k); }, 3600e3).unref();
 
-async function liveRecords(flight, date, stats) {
-  const onDate = r => r && r.dep_iata && String(r.dep_time || '').slice(0, 10) === date;
+const liveOnDay = date => r => r && r.dep_iata && String(r.dep_time || '').slice(0, 10) === date;
+
+// The newest live report of this flight that a lookup or the 10-minute alert check saved in the last maxAge, or null.
+// What it doesn't know (one service has the gate, another the plane) comes from the other copies just as recent.
+async function savedLive(flight, date, maxAge) {
+  const onDate = liveOnDay(date);
+  const saved = [];
+  for (const k of [`alertflight:${flight}`, `flight:${flight}`]) {
+    const h = await peekCached(k, maxAge);
+    const lv = h && h.v && !Array.isArray(h.v) && h.v.dep_iata ? h.v : null;
+    if (onDate(lv)) saved.push({ t: h.t, recs: [lv] });
+  }
+  const faSaved = await peekCached(`fa:${flight}`, maxAge);
+  if (faSaved && Array.isArray(faSaved.v)) { const hits = faSaved.v.filter(onDate); if (hits.length) saved.push({ t: faSaved.t, recs: hits }); }
+  const adbSaved = await peekCached(`adbflight:${flight}:${date}`, maxAge);
+  if (adbSaved && Array.isArray(adbSaved.v)) {
+    const recs = adbSaved.v.filter(m => m.dep && m.schedDepDate === date).map(m => adbToLive(m, flight));
+    if (recs.length) saved.push({ t: adbSaved.t, recs });
+  }
+  if (!saved.length) return null;
+  saved.sort((a, b) => b.t - a.t);
+  const others = saved.slice(1).flatMap(s => s.recs);
+  const recs = saved[0].recs.map(r => {
+    const out = { ...r };
+    for (const o of others) {
+      if (o.dep_iata !== r.dep_iata || (o.arr_iata && r.arr_iata && o.arr_iata !== r.arr_iata)) continue;
+      for (const k of ['dep_gate', 'dep_terminal', 'arr_gate', 'arr_terminal', 'arr_baggage', 'reg_number', 'aircraft_icao']) {
+        if (out[k] == null || out[k] === '') { if (o[k] != null && o[k] !== '') out[k] = o[k]; }
+      }
+    }
+    return out;
+  });
+  return { t: saved[0].t, recs };
+}
+
+// soft: a screen that's open asks again by itself (&bg=1), nobody tapped. A copy up to 10 minutes old will do then: the
+// alert check has usually just made one, so a phone left open at the gate for hours costs next to nothing.
+const SOFT_AGE = 10.5 * 60e3;
+async function liveRecords(flight, date, stats, soft = false) {
+  const onDate = liveOnDay(date);
+  if (soft) {
+    const near = await savedLive(flight, date, SOFT_AGE);
+    if (near) return { records: near.recs, other: null };
+  }
   const fa = keys.get('flightaware');
   if (fa && await quota.available('fa')) {
     try {
@@ -1977,23 +2019,10 @@ async function liveRecords(flight, date, stats) {
   }
   // Nothing new could be asked for (lookups paused or no answer): use the newest copy the flight-alert check or an
   // earlier lookup saved in the last 45 minutes, so gates and delays still show. No extra requests.
-  const saved = [];
-  for (const k of [`alertflight:${flight}`, `flight:${flight}`]) {
-    const h = await peekCached(k, 45 * 60e3);
-    const lv = h && h.v && !Array.isArray(h.v) && h.v.dep_iata ? h.v : null;
-    if (onDate(lv)) saved.push({ t: h.t, recs: [lv] });
-  }
-  const faSaved = await peekCached(`fa:${flight}`, 45 * 60e3);
-  if (faSaved && Array.isArray(faSaved.v)) { const hits = faSaved.v.filter(onDate); if (hits.length) saved.push({ t: faSaved.t, recs: hits }); }
-  const adbSaved = await peekCached(`adbflight:${flight}:${date}`, 45 * 60e3);
-  if (adbSaved && Array.isArray(adbSaved.v)) {
-    const recs = adbSaved.v.filter(m => m.dep && m.schedDepDate === date).map(m => adbToLive(m, flight));
-    if (recs.length) saved.push({ t: adbSaved.t, recs });
-  }
-  if (saved.length) {
-    saved.sort((a, b) => b.t - a.t);
-    stats.savedLive = saved[0].t;
-    return { records: saved[0].recs, other };
+  const saved = await savedLive(flight, date, 45 * 60e3);
+  if (saved) {
+    stats.savedLive = saved.t;
+    return { records: saved.recs, other };
   }
   return { records: [], other };
 }
@@ -2007,6 +2036,7 @@ app.get('/api/flight', wrap(async (req, res) => {
   }
   const date = isoDate(req.query.date);
   const day0 = dayStart(date);
+  const soft = req.query.bg === '1'; // asked by a screen that's open, not by a tap (see liveRecords)
 
   if (!apiKey && !keys.get('flightaware') && !keys.get('adb')) {
     throw new HttpError("Flight data isn't set up yet. The admin needs to add a flight data key in Settings.", 503);
@@ -2014,7 +2044,7 @@ app.get('/api/flight', wrap(async (req, res) => {
   // The weekly schedule (AirLabs) is a nice-to-have here: if its limit is used up, live records alone will do.
   const [{ rows }, liveSet] = await Promise.all([
     apiKey ? getRoutes({ flight_iata: flight }, apiKey, stats).catch(e => { if (e.quota) return { rows: [] }; throw e; }) : { rows: [] },
-    liveRecords(flight, date, stats),
+    liveRecords(flight, date, stats, soft),
   ]);
   const lives = liveSet.records;
   // Another service answered, so the person doesn't need to hear that AirLabs is used up.
@@ -2125,7 +2155,7 @@ app.get('/api/flight', wrap(async (req, res) => {
   if (adbKey) {
     try {
       const st = { adb: 0 };
-      const actual = await cached(`adbflight:${flight}:${date}`, 10 * 60e3, noStats(),
+      const actual = await cached(`adbflight:${flight}:${date}`, (soft ? 20 : 10) * 60e3, noStats(),
         () => adb.flightOnDate(flight, date, adbKey, st));
       adbCheck = { found: actual.length > 0 };
       for (const e of entries) {
@@ -2147,7 +2177,7 @@ app.get('/api/flight', wrap(async (req, res) => {
         const reg = e.aircraft.reg;
         if (!reg || !e.depAbs) continue;
         try {
-          const legs = await cached(`adbreg:${reg}:${date}`, 10 * 60e3, noStats(),
+          const legs = await cached(`adbreg:${reg}:${date}`, (soft ? 20 : 10) * 60e3, noStats(),
             () => adb.flightsByReg(reg, date, adbKey, { adb: 0 }));
           const inbound = legs
             .filter(x => x.arr === e.dep && Number.isFinite(x.arrUtc) && x.arrUtc <= e.depAbs)
