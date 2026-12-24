@@ -47,7 +47,15 @@ jobs:
           sudo xcode-select -s "$XC"
           xcodebuild -version
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          # XcodeGen's own download first, tried again on a network hiccup (brew builds it from source on Intel Macs and
+          # has hung for an hour); brew only when the download doesn't work on this Mac
+          if curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip \
+             && unzip -q -o /tmp/xcodegen.zip -d /tmp/xg && /tmp/xg/xcodegen/bin/xcodegen --version; then
+            echo "/tmp/xg/xcodegen/bin" >> "$GITHUB_PATH"
+          else
+            HOMEBREW_NO_AUTO_UPDATE=1 perl -e 'alarm shift; exec @ARGV' 900 brew install xcodegen
+          fi
       - name: App icon from the website's icon (as in ios.yml; the icon set also has dark and tinted versions)
         run: |
           sips -s format jpeg public/icon-512.png --out /tmp/icon.jpg
