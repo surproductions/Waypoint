@@ -1431,6 +1431,47 @@ iPhone (often saved to the Home Screen).
   Help: travel-day (rewritten), chances-today, airport-time, why-late. Demo shots: demo-go, demo-late, demo-why,
   demo-result, demo-stop, demo-travel, demo-boards1…4 (every moment, three to a picture). Demo.ready writes tmp/shot-ready
   when a screen is as it should be, and ios-shots.yml waits for that file instead of a fixed time.
+- Everywhere you look, phase 3 (Dec 2026, .226; server, website, app, widgets; keep the pairs in step):
+  Calmer alerts: lib/calm.js (website) and Calm.swift (the app's own reminders) are the same rules: four levels (urgent =
+  time-sensitive: leaves within the hour and something changed, or cancelled within 4 h; normal; silent = passive: took
+  off, landed, most things in quiet hours; off = only in the bell, already read). prefs.alerts = { off: [flight, moves,
+  backup, trip, fare, news], quiet: { from, to }, tz }; the app's settings are NotificationSettings.swift (one place:
+  profile picture → Notifications); the website's Settings → Notifications. Words say "Notifications", not "Phone alerts".
+  Soft lookups: a screen left open asks again by itself with &bg=1 (website, app FlightCache.reply(soft:)); the server
+  answers those from savedLive copies up to 10.5 min old (SOFT_AGE), so a phone open at the gate costs next to nothing.
+  First pages: Flights opens on your own flights and what leaves home next (app FirstPages.swift FlightsStart, KeptLists
+  from HomeCache), Routes on "Your routes" (usualRoutes in app.jsx = RouteRules.swift: trips and the way back, recent
+  searches, commutes, flown twice+); no lookups. Undo: removing still asks first, then a bar offers Undo for a few seconds
+  (longer with VoiceOver; website toast, app Toast in Undo.swift; putBack / putBackTrips = RouteRules.swift's Undo, back
+  in its old place in the list as it is by then). Ask for loads on every plan of a trip at once (AskAllSheet, app
+  AskLoads.swift; loads:askAll).
+  At the airport: within 3 h of the flight (kinds go/late/next/gate), Home's board offers "At the airport? Keep this on
+  screen" → website AirportView, app AirportScreen (AirportView.swift, a fullScreenCover of DayBoard with onClose): the
+  gate huge (FlapText, was-gate), what to do now, seats, "If you don't get on" = DayRules.fallback, Check loads / Got on /
+  Didn't get on; the screen stays awake (isIdleTimerDisabled, website useStayAwake = Wake Lock) until the flight leaves;
+  closes itself when there's nothing left today. ClearedOver(airport:) shows the Got on pass over it. home:airport.
+  Lock Screen by itself (app LiveActivities.keep, from Home's planReminders and its 60 s loop): the next first choice
+  starts 3 h before (now if Waypoint is open then), else iOS 26's scheduled Activity.request(…startDate:) up to 48 h
+  ahead (moved out of quiet hours, at the latest 90 min before; Planned in wp.lockPlanned), once per flight
+  (wp.lockStarted, negative = started by itself); content = live state or ahead(s) ("Planned times"); staleDate 45 min →
+  "As of 2:10 PM" / "May be out of date" (ContentState asOf, ahead; LockScreenCard note). Switch: Notifications → "On the
+  Lock Screen by itself" (wp.autoLock). Updates: on each open, FlightCache reports (followCache) and BackgroundRefresh.swift
+  (BGAppRefreshTask app.waypoint.standby.refresh, fetch background mode; soft lookups). Server apns.updateActivities resends
+  unchanged content after 28 min so asOf moves. Flight screen chip: "Tracking" / "Starts 3:45 PM" / "Lock Screen".
+  activity:auto.
+  Siri and friends (app; Shared/OpenIntents.swift, Waypoint/Siri.swift): WillIGetOnIntent and NextFlightIntent answer
+  from NextFlights.mine() (the app's own copy of the widget's list, wp.nextApp, so it works without the App Group; no
+  lookups; SiriWords); OpenNextFlightIntent / CheckLoadsIntent / TrackNextFlightIntent open the app (IntentInbox →
+  RootView.openIntent → AppState.open with &loads=1 / &track=1). WaypointShortcuts (phrases need the app's name), Control
+  Center / Action button = NextFlightControl, CheckLoadsControl in the widget bundle; Spotlight = FlightSearch (Core
+  Spotlight, from Home's widget list, cleared on sign-out). Siri never says loads are real: only seats the person saw or
+  someone shared, else the guess.
+  Easy to read: app Font.wp(size, weight:) (Screen.swift) replaces fixed .system(size:) outside the intro/sign-in/splash:
+  grows with Larger Text up to 1.35×, shrinks to 0.88×; BoardButton and AirportScreen use @ScaledMetric. Increase Contrast:
+  Palette (Themes.swift strong()) moves ink2 50%, lines 35% and the board's greys toward the ink and shows card edges in
+  light mode; website prefers-contrast: more in styles.css and index.html fitText (.big-text). Demo shots take "-big" and
+  "-contrast" after the name (ios-shots.yml sets the simulator's text size and contrast). Help: at-the-airport, undo,
+  siri, larger-text; live-activity and phone-alerts rewritten.
 - Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
   inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or
   production); alerts.run calls updateActivities (la:all; liveActivityState in server.js from the cached

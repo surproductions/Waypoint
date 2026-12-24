@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.225';
+const APP_VERSION = '2026-10-03.226';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -6993,8 +6993,8 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
               <p className="hint">
                 "Update every flight now" (in More) checks every flight in this trip, about one lookup per flight; pulling down at the top of Home updates just the flights around now.
                 {p.share ? ' The family link updates when you change this plan.' : ''}
-                {p.watch ? ' Phone alerts are on for every flight in this trip: delays, gate changes and cancellations.' : ''}
-                {pushInfo && !pushInfo.ready ? ' Phone alerts need a one-time server setup (see the README).' : ''}
+                {p.watch ? ' Notifications are on for every flight in this trip: delays, gate changes and cancellations.' : ''}
+                {pushInfo && !pushInfo.ready ? ' Notifications need a one-time server setup (see the README).' : ''}
               </p>
             </div>
           )}
@@ -11118,7 +11118,7 @@ const HELP = [
   { k: ['appearance', 'settings', 'profile', 'dark', 'light', 'mode', 'theme', 'color', 'icon', 'sign', 'out'], a: 'Tap your profile picture at the top left for icon color, Appearance (System, Light, Dark), your home airport and airline, All settings, Help, and Sign out.' },
   { k: ['home', 'airport', 'default', 'airline', 'usual'], a: 'Set your home airport and usual airline from your profile picture (top left) → Your defaults. Routes and Flights start from them, and they\u2019re saved on your account.' },
   { k: ['offline', 'signal', 'internet', 'wifi'], a: 'Waypoint works without signal: your trips, gates, My flights and the map are saved on the phone and open offline. Live times update when you are back online.' },
-  { k: ['plan', 'b', 'backup', 'cancelled', 'misconnect'], a: 'When a flight on Home is cancelled, 30+ minutes late, will miss its connection or looks Heavy, a Plan B box appears on the trip with the next flights to your destination. Phone alerts also warn you about tight connections.' },
+  { k: ['plan', 'b', 'backup', 'cancelled', 'misconnect'], a: 'When a flight on Home is cancelled, 30+ minutes late, will miss its connection or looks Heavy, a Plan B box appears on the trip with the next flights to your destination. Notifications also warn you about tight connections.' },
   { k: ['checklist', 'list', 'reminder', 'remind'], a: 'Each trip on Home has a checklist (the trip\u2019s ••• → Checklist and travel companions): list for the flight, check in, dress code, passport for trips abroad, leave for the airport. Tick them off, add any to your calendar, or add your own.' },
   { k: ['companion', 'companions', 'together', 'friend', 'family'], a: 'Open the trip\u2019s ••• → Checklist and travel companions, tap "Send to a travel companion" and enter their Waypoint email. It lands in their bell and one tap adds it to their Home. Then "I got on" or "Didn\u2019t get on" tells everyone on the trip.' },
   { k: ['price', 'fare', 'watch', 'drop', 'cheap', 'ticket', 'paid'], a: 'Tap "Check ticket price" on a flight for today\u2019s Google Flights price for a paid ticket, then "Alert me if it drops" to watch it. Waypoint checks about once a day. Manage them in Settings → Ticket price alerts.' },
@@ -11129,7 +11129,7 @@ const HELP = [
   { k: ['lookups', 'limit', 'paused', 'quota', 'lookup'], a: 'Flight data is shared by everyone and has a monthly allowance. Each person gets a number of live lookups a day (searches, status, boards that need fresh data); results someone looked up recently are free. If the month\u2019s data runs out, live lookups pause until the 1st, but saved results and Home keep working. Settings shows your lookups left today.' },
   { k: ['face', 'faceid', 'touch', 'passkey', 'biometric'], a: 'Sign in with Face ID: open your profile icon → All settings → Your account → Turn on Face ID. After that, tap "Sign in with Face ID" on the sign-in screen instead of waiting for an email code. Your face never leaves your phone; email codes still work.' },
   { k: ['credits', 'claude', 'credit'], a: 'When the admin has turned on Claude, trip plans from Ask Waypoint use a few Claude credits each (1 credit is about 1 cent). Everyone (the admin too, if they set a limit) gets a monthly allowance; each plan tells you how many it used and how many are left, and Settings → Claude credits shows the total. When they run out, trip ideas come from the free built-in guide until the 1st of next month.' },
-  { k: ['alerts', 'notifications', 'notify', 'push'], a: 'Phone alerts are on automatically for every flight on Home (delays, gate changes, cancellations). Far from departure they’re checked every 30 minutes, then every 10 in the last 3 hours. For another flight, look it up in Flights and tap Alert me. For requests, choose Notify me in the Requests tab. On iPhone, add Waypoint to your Home Screen first.' },
+  { k: ['alerts', 'notifications', 'notify', 'push'], a: 'Notifications are on automatically for every flight on Home (delays, gate changes, cancellations). Far from departure they’re checked every 30 minutes, then every 10 in the last 3 hours. For another flight, look it up in Flights and tap Alert me. For requests, choose Notify me in the Requests tab. On iPhone, add Waypoint to your Home Screen first.' },
   { k: ['family', 'share', 'link'], a: 'On Home, open a trip\u2019s ••• and tap Share with family to copy a link that shows your flights and live times without signing in.' },
   { k: ['estimate', 'odds', 'standby', 'light', 'moderate', 'heavy'], a: 'Standby estimates (Light, Moderate, Heavy) are guesses from the day, time, season and plane size, not real loads. Real loads are only on your employee travel site, or shared by others in Requests.' },
   { k: ['travel', 'site', 'employee', 'check', 'loads'], a: 'Tap Check loads on a trip or a flight: Waypoint copies the flight number and opens your employee travel site, where you search the route and date. When you come back it asks what you saw (open seats, people ahead of you) and shows whether you\u2019d get on. Only you can see your numbers. Change which site opens in All settings → Employee travel site.' },
@@ -12967,7 +12967,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       if (!on) {
         if (plan.watch) await fetch(`/api/watch/${plan.watch.id}`, { method: 'DELETE' });
         setPlans(ps => ps.map(p => (p.key === plan.key ? { ...p, watch: null } : p)));
-        setToast('Phone alerts stopped for this plan.');
+        setToast('Notifications stopped for this plan.');
         return;
       }
       if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
@@ -12990,7 +12990,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       track('alerts:on');
       const t = await sendTest(sub);
       setToast(!info.ready ? 'Alerts are saved, but the server still needs its one-time alert setup (see the README).'
-        : t.ok ? 'Phone alerts on. A test notification is on its way.' : `Alerts saved, but the test failed: ${t.message}`);
+        : t.ok ? 'Notifications on. A test notification is on its way.' : `Alerts saved, but the test failed: ${t.message}`);
     } catch (e) {
       setToast(`Couldn't turn on alerts: ${e.message}`);
     }
@@ -13461,7 +13461,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
               if (!pushOk) { setToast('To get alerts on iPhone, add Waypoint to your Home Screen (Share → Add to Home Screen) and open it from there.'); return; }
               if (Notification.permission === 'denied') { setToast('Notifications are blocked. Turn them on in iPhone Settings → Notifications → Waypoint.'); return; }
               await askForAlerts();
-              if (Notification.permission === 'granted') { setNotifyAsked(n => n + 1); setToast('Phone alerts are on for every flight on Home.'); }
+              if (Notification.permission === 'granted') { setNotifyAsked(n => n + 1); setToast('Notifications are on for every flight on Home.'); }
             }}
             onOpenFlight={seg => transition(() => { setFlightRequest({ flight: seg.flight, date: seg.date, n: Date.now() }); setFlightMode('flight'); setTab('flight'); window.scrollTo(0, 0); }, lastTap, 'main.stage')}
             onGo={t => { setTab(t); if (t === 'flight') setFlightMode('flight'); window.scrollTo(0, 0); }}

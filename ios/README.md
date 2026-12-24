@@ -27,3 +27,15 @@ from `project.yml`; to open it on a Mac: `brew install xcodegen && cd ios && xco
 2. Make an APNs key (.p8) and set on Render: `APNS_KEY` (the file's text), `APNS_KEY_ID`, `APNS_TEAM_ID`,
    `APNS_BUNDLE_ID`. Then bell notifications reach iPhones and Live Activities update from the server.
 3. Add signing (certificate + profiles, or App Store Connect API key) to the workflow to upload to TestFlight.
+4. Optional: the **Time Sensitive Notifications** capability (entitlement
+   `com.apple.developer.usernotifications.time-sensitive`) on the app id and in `project.yml`'s entitlements. Waypoint
+   already marks the urgent ones (a flight leaving within the hour, a cancellation, the last call) as time-sensitive;
+   without the entitlement iPhone delivers them as normal notifications, so they don't break through a Focus. It is
+   left out of `project.yml` because an unsigned build with an entitlement it can't have may not install.
+
+## What works without the developer account
+The unsigned build (sideloaded) still gets: local reminders (Look again, Leave by), the Lock Screen card that starts by
+itself (scheduled with iOS 26's `Activity.request(…startDate:)`, no push needed), updates to it whenever Waypoint is
+open plus background refreshes now and then (`BackgroundRefresh.swift`, BGAppRefreshTask, iPhone decides when), Siri
+and Shortcuts (App Intents; App Shortcuts may not register inside LiveContainer), Control Center buttons and Spotlight.
+Without push, a card nobody updated for 45 minutes says "As of 2:10 PM".

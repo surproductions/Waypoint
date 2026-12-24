@@ -113,7 +113,7 @@ struct Choice: Identifiable {
 enum SurveyChoices {
     static let often = [Choice("daily", "Most days"), Choice("few", "A few times a week"), Choice("weekly", "About once a week"), Choice("less", "Less than that")]
     static let miss = [
-        Choice("backups", "Backups (Plan A, B, C)"), Choice("status", "Live flight status"), Choice("alerts", "Phone alerts"),
+        Choice("backups", "Backups (Plan A, B, C)"), Choice("status", "Live flight status"), Choice("alerts", "Notifications for flights"),
         Choice("loads", "Shared loads"), Choice("estimates", "Standby estimates"), Choice("family", "Family link"),
         Choice("stays", "Hotel & car"), Choice("cost", "Cost estimates"), Choice("log", "My flights"),
         Choice("anywhere", "Where can I go?"), Choice("app", "iPhone app and Watch"), Choice("pdf", "Trip PDF"),
