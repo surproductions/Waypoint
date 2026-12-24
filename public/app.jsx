@@ -10789,6 +10789,10 @@ function NoticeSettings({ settings, update, onTestAlerts, onGo }) {
   const alerts = settings.alerts || {};
   const off = alerts.off || [];
   const quiet = alerts.quiet || null;
+  // The newest settings for the quiet-hours boxes: each saves 0.7 s after its last change, and a save that started from
+  // the settings of that moment put back a From changed just before it.
+  const latest = React.useRef(alerts);
+  latest.current = alerts;
   // On this phone at once, then on the account; taken back when that didn't work.
   const save = (patch, body = patch) => {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, settings[k]]));
@@ -10796,13 +10800,14 @@ function NoticeSettings({ settings, update, onTestAlerts, onGo }) {
     update(patch);
     postJSON('/api/prefs', body, 'PUT').catch(e => { update(before); setFailed(`That wasn't saved. ${e.message}`); });
   };
-  const saveAlerts = next => save({ alerts: next }, { alerts: { off: next.off || [], quiet: next.quiet || null, tz: MY_TZ || undefined } });
+  const saveAlerts = next => { latest.current = next; save({ alerts: next }, { alerts: { off: next.off || [], quiet: next.quiet || null, tz: MY_TZ || undefined } }); };
   const isOn = kind => (kind === 'look' ? settings.lastCall !== false : !off.includes(kind));
   const set = (kind, v) => (kind === 'look' ? save({ lastCall: v }) : saveAlerts({ ...alerts, off: v ? off.filter(k => k !== kind) : [...off, kind] }));
   const setQuiet = q => {
     if (q && q.from === q.to) { setFailed('Quiet hours need two different times.'); return; }
-    saveAlerts({ ...alerts, quiet: q });
+    saveAlerts({ ...latest.current, quiet: q });
   };
+  const setQuietTime = (end, v) => { const now = latest.current.quiet; if (now) setQuiet({ ...now, [end]: v }); };
   return (
     <section className="panel notices">
       <h2>Notifications</h2>
@@ -10834,8 +10839,8 @@ function NoticeSettings({ settings, update, onTestAlerts, onGo }) {
       </ul>
       {quiet && (
         <div className="row">
-          <QuietTime label="From" value={quiet.from} onChange={v => setQuiet({ ...quiet, from: v })} />
-          <QuietTime label="To" value={quiet.to} onChange={v => setQuiet({ ...quiet, to: v })} />
+          <QuietTime label="From" value={quiet.from} onChange={v => setQuietTime('from', v)} />
+          <QuietTime label="To" value={quiet.to} onChange={v => setQuietTime('to', v)} />
         </div>
       )}
       {'setAppBadge' in navigator && (
@@ -12295,10 +12300,12 @@ const AIRPORT_FROM = 3 * 3600e3;
 function useStayAwake(on = true) {
   useEffect(() => {
     if (!on || !('wakeLock' in navigator)) return undefined;
-    let lock = null, over = false;
+    let lock = null, asking = false, over = false;
+    // One lock at a time: a second one taken while the first still held was never let go, and kept the screen on.
     const ask = () => {
-      if (over || document.visibilityState !== 'visible') return;
-      navigator.wakeLock.request('screen').then(l => { if (over) l.release().catch(() => {}); else lock = l; }).catch(() => {});
+      if (over || asking || (lock && !lock.released) || document.visibilityState !== 'visible') return;
+      asking = true;
+      navigator.wakeLock.request('screen').then(l => { if (over) l.release().catch(() => {}); else lock = l; }).catch(() => {}).finally(() => { asking = false; });
     };
     ask();
     document.addEventListener('visibilitychange', ask);
