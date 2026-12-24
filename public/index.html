@@ -71,6 +71,22 @@
       else root.removeAttribute('data-look');
       paintBars();
     };
+    // Words follow the iPhone's own text size (Settings → Display & Brightness → Text Size), up to a third larger; never
+    // smaller than Waypoint's own sizes. Safari tells it only through its system font. Read again when the page comes back.
+    window.fitText = function () {
+      var root = document.documentElement;
+      var ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+      if (!ios || !window.CSS || !CSS.supports('font', '-apple-system-body')) return;
+      var p = document.createElement('span');
+      p.style.cssText = 'font: -apple-system-body; -webkit-text-size-adjust: 100%; position: absolute; visibility: hidden;';
+      root.appendChild(p);
+      var by = Math.max(1, Math.min(1.35, (parseFloat(getComputedStyle(p).fontSize) || 17) / 17));
+      root.removeChild(p);
+      root.style.webkitTextSizeAdjust = by > 1 ? Math.round(by * 100) + '%' : '';
+      root.classList.toggle('big-text', by > 1.1);
+    };
+    try { window.fitText(); } catch (e) {}
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') window.fitText(); });
     try {
       var saved = JSON.parse(localStorage.getItem('waypoint.settings.v1') || '{}');
       window.applyLook(saved.look || 'classic');

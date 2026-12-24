@@ -106,7 +106,11 @@ struct ActivitySeats: View {
             } else if let n = state.seats {
                 let old = n.age(depAbs: state.depAbs), c = n.chance
                 SeatRow(seats: n, ink: ink, mini: !tall).opacity(old == 2 ? 0.45 : old == 1 ? 0.72 : 1)
-                line(ink.tone(c.tone), c.word, n.answer, "at \(Clock.at(n.at))")
+                // Where the whole answer doesn't fit, fewer words ("6 to spare"), never cut ones.
+                ViewThatFits(in: .horizontal) {
+                    line(ink.tone(c.tone), c.word, n.answer, "at \(Clock.at(n.at))")
+                    line(ink.tone(c.tone), c.word, n.ahead == nil || n.open < 0 ? n.answer : c.short.prefix(1).lowercased() + c.short.dropFirst(), "at \(Clock.at(n.at))")
+                }
             } else {
                 let g = SeatGuess(word: state.standby)
                 EstBars(guess: g, ink: ink, size: tall ? CGSize(width: 48, height: 12) : CGSize(width: 24, height: 9))

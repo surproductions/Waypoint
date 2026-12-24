@@ -675,11 +675,11 @@ private struct SharedLoadsPanel: View {
                         Text(c.label).font(.subheadline.weight(.bold)).foregroundStyle(c.color)
                     }
                 }
-                HStack(spacing: 8) {
-                    if let v = a.first { SeatChip(count: v, label: "First") }
-                    if let v = a.comfort { SeatChip(count: v, label: "Comfort+") }
-                    if let v = a.main { SeatChip(count: v, label: "Main") }
-                    if let v = a.standby { SeatChip(count: v, label: "Standby", tint: Theme.warn) }
+                FillRow(spacing: 8) {
+                    if let v = a.first { SeatChip(count: v, label: "First", fill: true) }
+                    if let v = a.comfort { SeatChip(count: v, label: "Comfort+", fill: true) }
+                    if let v = a.main { SeatChip(count: v, label: "Main", fill: true) }
+                    if let v = a.standby { SeatChip(count: v, label: "Standby", tint: Theme.warn, fill: true) }
                 }
                 if let n = a.note { Text(n).font(.subheadline) }
                 Text(fromText(a)).font(.footnote).foregroundStyle(Theme.ink2)

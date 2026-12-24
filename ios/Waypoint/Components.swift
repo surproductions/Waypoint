@@ -347,12 +347,15 @@ struct SeatChip: View {
     let count: Int?
     let label: String
     var tint: Color = .primary
+    /// In a FillRow: as wide as its share of the card (four tiles at their own width didn't fit an iPhone SE).
+    var fill = false
     var body: some View {
         VStack(spacing: 1) {
             Text(count.map(String.init) ?? "?").font(.title3.weight(.bold)).foregroundStyle(tint)
             Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
         }
-        .frame(minWidth: 64).padding(.vertical, 8).padding(.horizontal, 10)
+        .lineLimit(1).minimumScaleFactor(0.8)
+        .frame(minWidth: fill ? 0 : 64, maxWidth: fill ? .infinity : nil).padding(.vertical, 8).padding(.horizontal, fill ? 8 : 10)
         .background(Color.secondary.opacity(0.12), in: .rect(cornerRadius: 12))
     }
 }

@@ -256,6 +256,32 @@ function usePersisted(key, initial) {
   return [value, setValue];
 }
 
+/* ---------- Undo (Dec 2026) ----------
+ * Taking something out of a list still asks first. After that "Removed DL1234. Undo" stays for a few seconds (Toast), and
+ * Undo puts back exactly that, at its old place, into the list as it is by then: whatever changed in between stays.
+ * was = the list before, left = what stayed, now = the list at the moment of the tap. The iPhone app: Undo.swift. */
+function putBack(now, was, left, id) {
+  const out = now.slice();
+  const count = (list, k) => list.filter(y => id(y) === k).length;
+  was.forEach((x, i) => {
+    const k = id(x), stayed = count(left, k);
+    // Still there (maybe changed: a trip that lost one plan), or already put back.
+    if (left.includes(x) || stayed >= count(was, k) || count(out, k) > stayed) return;
+    out.splice(Math.min(i, out.length), 0, x);
+  });
+  return out;
+}
+const optSig = o => o.segments.map(s => `${s.flight}|${s.date}`).join('>');
+// Trips: whole ones (their phone alerts are set up again), and plans taken out of a trip that stayed.
+function putBackTrips(now, was, left) {
+  const gone = was.filter(p => !left.some(q => q.key === p.key));
+  const back = putBack(now, was.map(p => (gone.includes(p) ? { ...p, watch: null } : p)), left, p => p.key);
+  return back.map(p => {
+    const a = was.find(q => q.key === p.key), b = left.find(q => q.key === p.key);
+    return a && b && a.options !== b.options ? { ...p, options: putBack(p.options, a.options, b.options, optSig) } : p;
+  });
+}
+
 // Runs an effect when a value changes, but not on first render.
 function useOnChange(fn, deps) {
   const first = React.useRef(true);
@@ -1552,20 +1578,57 @@ function saveRecentRoute(item) {
   try { localStorage.setItem(RECENT_ROUTES, JSON.stringify(list)); } catch (e) {}
   return list;
 }
-function RecentRoutes({ list, onPick }) {
+// Routes opens with the ones you use (Dec 2026): trips on Home and their way back, what you searched for lately, commutes
+// (made in the iPhone app) and what you fly often. Nothing is looked up until one is tapped. Each { from, to, date, stops, why }.
+// The iPhone app's UsualRoutes (RouteRules.swift) is this step for step; keep the two in step.
+function usualRoutes({ plans, recent, commutes, flown, today, now }) {
+  const out = [];
+  const add = (from, to, date, stops, why) => {
+    if (!from || !to || from === to || out.some(r => r.from === from && r.to === to)) return;
+    out.push({ from, to, date: date > today ? date : today, stops, why });
+  };
+  // A trip counts by its first plan that's still to leave.
+  const ahead = s => s && (s.depAbs ? s.depAbs > now : s.date >= today);
+  const trips = plans.map(p => (p.options.find(o => ahead(o.segments[0])) || { segments: [] }).segments)
+    .filter(s => s.length).map(s => ({ a: s[0], b: s[s.length - 1], n: s.length }))
+    .sort((x, y) => (x.a.date < y.a.date ? -1 : x.a.date > y.a.date ? 1 : 0));
+  for (const t of trips.slice(0, 3)) {
+    add(t.a.dep, t.b.arr, t.a.date, Math.min(t.n - 1, 3), 'trip');
+    // The way back, unless a trip already leaves from there.
+    if (!plans.some(p => p.options.some(o => o.segments[0] && o.segments[0].dep === t.b.arr))) add(t.b.arr, t.a.dep, t.b.arrDate || t.b.date, Math.min(t.n - 1, 3), 'back');
+  }
+  for (const r of recent.slice(0, 4)) add(r.from, r.to, r.depart, r.stops || 0, 'recent');
+  for (const c of commutes) add(c.from, c.to, nextOn(c.days, today), 0, 'commute');
+  const often = new Map();
+  for (const f of flown) if (f.dep && f.arr) { const k = `${f.dep}|${f.arr}`; often.set(k, (often.get(k) || 0) + 1); }
+  for (const [k, n] of [...often.entries()].filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))) add(k.slice(0, 3), k.slice(4), today, 0, `flown${n}`);
+  return out.slice(0, 6);
+}
+// The first of these weekdays (0 = Sunday) from today on; no days = today.
+function nextOn(days, today) {
+  if (!days || !days.length) return today;
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(`${today}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + i);
+    if (days.includes(d.getUTCDay())) return d.toISOString().slice(0, 10);
+  }
+  return today;
+}
+const usualWhy = why => (why === 'trip' ? 'On Home' : why === 'back' ? 'The way back' : why === 'commute' ? 'Your commute'
+  : why.startsWith('flown') ? `Flown ${why.slice(5)} times` : 'Searched lately');
+function UsualRoutes({ list, onPick }) {
   const ap = useAirports(list.flatMap(r => [r.from, r.to]));
   const city = c => (ap[c] && ap[c].city) || c;
   return (
     <section className="recent-routes">
-      <h2 className="sec-title">Recent</h2>
+      <h2 className="sec-title">Your routes</h2>
       <ul className="list-panel">
         {list.map(r => (
           <li key={r.from + r.to}>
             <button type="button" className="lp-row" onClick={() => onPick(r)}>
-              <svg className="lp-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
               <span className="lp-main">
                 <b>{city(r.from)} to {city(r.to)}</b>
-                <small>{[r.stops ? `Up to ${r.stops === 3 ? '3+' : r.stops} stop${r.stops === 1 ? '' : 's'}` : 'Nonstop', r.depart > todayISO() ? dayLabel(r.depart) : 'Today'].join(' · ')}</small>
+                <small>{[usualWhy(r.why), dayLabel(r.date), r.stops ? `up to ${r.stops === 3 ? '3+' : r.stops} stop${r.stops === 1 ? '' : 's'}` : 'nonstop'].join(', ')}</small>
               </span>
               <svg className="lp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
             </button>
@@ -1576,7 +1639,7 @@ function RecentRoutes({ list, onPick }) {
   );
 }
 
-function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan, onPrefillRequest, costRequest }) {
+function RoutesTab({ settings, plans, flown, onOpenFlight, onLoads, request, onAddPlan, inPlan, onPrefillRequest, costRequest }) {
   const [mode, setMode] = usePersisted('r.mode', 'routes');
   // A link (the iPhone app's Routes switch) can pick Anywhere, Cost or Shared loads.
   useEffect(() => {
@@ -1594,6 +1657,8 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
   const [stops, setStops] = usePersisted('r.stops', [0]);
   const [moreOpen, setMoreOpen] = useState(false);
   const [recentRoutes, setRecentRoutes] = useState(loadRecentRoutes);
+  const usual = useMemo(() => usualRoutes({ plans, recent: recentRoutes, commutes: settings.commutes || [], flown, today: todayISO(), now: Date.now() }),
+    [plans, recentRoutes, settings.commutes, flown]);
   const [airline, setAirline] = usePersisted('r.airline', settings.homeAirline || '');
   const [sort, setSort] = usePersisted('r.sort', 'depart');
   // Follow the defaults when they change in Settings.
@@ -1840,9 +1905,9 @@ function RoutesTab({ settings, onOpenFlight, onLoads, request, onAddPlan, inPlan
           {state.status === 'loading' ? 'Searching…' : 'Search flights'}
         </button>
       </form>
-      {state.status !== 'done' && state.status !== 'loading' && recentRoutes.length > 0 && (
-        <RecentRoutes list={recentRoutes} onPick={r => {
-          setFrom(r.from); setTo(r.to); setDepart(r.depart >= todayISO() ? r.depart : todayISO());
+      {state.status !== 'done' && state.status !== 'loading' && usual.length > 0 && (
+        <UsualRoutes list={usual} onPick={r => {
+          setFrom(r.from); setTo(r.to); setDepart(r.date);
           setStops(Array.from({ length: (r.stops || 0) + 1 }, (_, i) => i)); setRoundTrip(false); setAutoSearch(Date.now());
         }} />
       )}
@@ -1957,7 +2022,8 @@ const TIME_WINDOWS = [
 ];
 
 // Departures (dir 'dep') or arrivals (dir 'arr') at one airport, same layout.
-function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep' }) {
+// ask { dir, n }: open with today's board at the home airport, straight away.
+function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, ask, dir = 'dep' }) {
   const arriving = dir === 'arr';
   const P = arriving ? 'a.' : 'd.';
   const word = arriving ? 'arrival' : 'departure';
@@ -1976,23 +2042,29 @@ function DeparturesTab({ settings, onOpenFlight, onLoads, onExplore, dir = 'dep'
   const [view, setView] = usePersisted(P + 'view', 'time');
   const [showEarlier, setShowEarlier] = useState(false);
 
-  async function load(e) {
-    e.preventDefault();
-    if (airport.length !== 3) {
+  async function load(e, want) {
+    if (e) e.preventDefault();
+    const q = want || { airport, airline, date, after, before };
+    if (q.airport.length !== 3) {
       setState({ status: 'error', message: 'Enter a 3-letter airport code, like ATL.' });
       return;
     }
     setState({ status: 'loading' });
     track(arriving ? 'board:arr' : 'board:dep');
     try {
-      const data = await apiCached(arriving ? '/api/arrivals' : '/api/departures',
-        { airport, airline, date, after, before, maxAgeDays: settings.maxAgeDays }, settings, 10 * 60e3);
-      setState({ status: 'done', data, query: { airport, airline, date, after, before } });
+      const data = await apiCached(arriving ? '/api/arrivals' : '/api/departures', { ...q, maxAgeDays: settings.maxAgeDays }, settings, 10 * 60e3);
+      setState({ status: 'done', data, query: q });
       setShowEarlier(false);
     } catch (err) {
       setState({ status: 'error', message: err.message });
     }
   }
+  useOnChange(() => {
+    if (!ask || ask.dir !== dir || !settings.homeAirport) return;
+    const q = { airport: settings.homeAirport, airline: settings.homeAirline || '', date: todayISO(), after: '', before: '' };
+    setAirport(q.airport); setAirline(q.airline); setDate(q.date); setAfter(''); setBefore(''); setFilter('');
+    load(null, q);
+  }, [ask]);
 
   const groups = useMemo(() => {
     if (state.status !== 'done') return [];
@@ -2318,9 +2390,39 @@ window.addEventListener('keydown', e => {
   const top = escapeStack[escapeStack.length - 1];
   if (top.current) { e.preventDefault(); top.current(); }
 });
+// The same layers take the focus: VoiceOver and keyboards move into the sheet that opened (unless it already put the
+// cursor in one of its boxes), and back to the button that opened it when it closes.
+const TYPED_IN = /^(INPUT|TEXTAREA|SELECT)$/;
+function useLayerFocus(open) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const from = document.activeElement;
+    const t = setTimeout(() => {
+      const all = document.querySelectorAll('[role="dialog"]:not([data-seen]), [role="alertdialog"]:not([data-seen])');
+      const d = all[all.length - 1];
+      if (!d) return;
+      d.setAttribute('data-seen', '');
+      if (d.contains(document.activeElement)) return;
+      d.tabIndex = -1;
+      d.focus({ preventScroll: true });
+    }, 60);
+    return () => {
+      clearTimeout(t);
+      const now = document.activeElement;
+      if (from && from !== document.body && from.isConnected && !TYPED_IN.test(from.tagName) && (!now || now === document.body)) from.focus({ preventScroll: true });
+      // The button that asked can go with what it deleted: then the sheet underneath, not the top of the page.
+      setTimeout(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        const under = [...document.querySelectorAll('[role="dialog"]')].pop();
+        if (under) { under.tabIndex = -1; under.focus({ preventScroll: true }); }
+      }, 300);
+    };
+  }, [open]);
+}
 function useEscape(onClose, open = true) {
   const ref = React.useRef(onClose);
   ref.current = onClose;
+  useLayerFocus(open);
   useEffect(() => {
     if (!open) return undefined;
     escapeStack.push(ref);
@@ -2434,6 +2536,33 @@ function useLongPress(cb) {
     // Swallow the tap that ends a long press so it doesn't also open the flight.
     onClickCapture: e => { if (fired.current) { e.stopPropagation(); e.preventDefault(); fired.current = false; } },
   };
+}
+
+/* ---------- the short message above the dock ----------
+ * toast: words, or { text, undo, back }: then an Undo button too, a little longer on screen, and it waits while a finger,
+ * the pointer or the keyboard is on it. On the page itself (a portal), so it also shows over an open sheet; the box
+ * around it is always there, since a screen reader only speaks what changes inside one it already knows. */
+function Toast({ toast, onDone }) {
+  const [held, setHeld] = useState(false);
+  const { text, undo, back } = toast && typeof toast === 'object' ? toast : { text: toast };
+  useEffect(() => { setHeld(false); }, [toast]);
+  useEffect(() => {
+    if (!text || held) return undefined;
+    const t = setTimeout(() => onDone(''), undo ? 7000 : 5000);
+    return () => clearTimeout(t);
+  }, [toast, held]);
+  const hold = undo ? { onPointerEnter: () => setHeld(true), onPointerLeave: () => setHeld(false), onFocus: () => setHeld(true), onBlur: () => setHeld(false) } : {};
+  return ReactDOM.createPortal(
+    <div role="status">
+      {text && (
+        <div className={undo ? 'toast has-undo' : 'toast'} {...hold}>
+          <span>{text}</span>
+          {undo && <button type="button" data-haptic onClick={() => { track('undo'); undo(); onDone(back || ''); }}>Undo</button>}
+        </div>
+      )}
+    </div>,
+    document.body,
+  );
 }
 
 function ConfirmHost() {
@@ -3849,7 +3978,9 @@ function FlightLog({ settings, flown, setFlown, onToast }) {
   };
   const remove = async f => {
     if (!await askConfirm(`Remove ${f.flight} ${f.dep}→${f.arr} on ${fmtDay(f.date)} from My flights?`)) return;
+    const left = flown.filter(x => flownId(x) !== flownId(f));
     setFlown(list => list.filter(x => flownId(x) !== flownId(f)));
+    onToast({ text: `Removed ${f.flight} from My flights.`, back: `${f.flight} is back in My flights.`, undo: () => setFlown(list => putBack(list, flown, left, flownId)) });
   };
   const find = async e => {
     e.preventDefault();
@@ -4300,6 +4431,7 @@ function OneLineChips({ sig, children }) {
 }
 
 function PlacesTab({ settings, active, onExplore, savedTrips = [], onRemoveTrip, onPlan }) {
+  const { toast } = React.useContext(LoadsCtx);
   usePlaces();
   const [visited, setVisited] = usePersisted('visited', []);
   const [view, setView] = usePersisted('map.view', 'mine');
@@ -4330,7 +4462,9 @@ function PlacesTab({ settings, active, onExplore, savedTrips = [], onRemoveTrip,
   };
   const remove = async v => {
     if (!await askConfirm(`Remove ${v.city} (${v.code}) from your map?`)) return;
+    const left = visited.filter(x => x.code !== v.code);
     setVisited(vs => vs.filter(x => x.code !== v.code));
+    toast({ text: `Removed ${v.city} from your map.`, back: `${v.city} is back on your map.`, undo: () => setVisited(vs => putBack(vs, visited, left, x => x.code)) });
   };
   const countries = [...new Set(visited.map(v => v.country).filter(Boolean))];
   const farthest = homeRow && visited.length
@@ -4734,7 +4868,90 @@ function useFitText(ref, options) {
   return pick;
 }
 
-function FlightTab({ settings, request, onLoads, onTravelSite, onAddPlan, inPlan, onFlew, isFlown, hasAlerts, onFlightAlerts }) {
+// Flights opens with your own flights and what leaves from home next (Dec 2026), not an empty page. No lookups here: your
+// flights show what Home last heard, and the departures are this phone's copy of the board, with its time, when it has
+// one from today; else one tap opens the board.
+function flightsAhead(plans, status, now) {
+  const seen = new Set();
+  return plans.flatMap(p => p.options.flatMap(o => o.segments)).filter(s => !seen.has(segKey(s)) && seen.add(segKey(s)))
+    .map(s => {
+      const live = liveOfSeg(status, s);
+      const dep = segLeavesAt(s, live) || Date.parse(`${s.date}T23:59:00Z`);
+      return { s, live, dep, lands: segLandsAt(s, live) || dep + 864e5 };
+    })
+    .filter(x => x.lands > now).sort((a, b) => a.dep - b.dep).slice(0, 5);
+}
+function FlightsStart({ plans, status, settings, onOpen, onBoard }) {
+  useLiveClock();
+  const now = Date.now();
+  const mine = flightsAhead(plans, status, now);
+  const home = settings.homeAirport;
+  const airline = settings.homeAirline || '';
+  // The board DeparturesTab saved on this phone for the same airport, airline and day (any time of day).
+  const saved = home ? peekCached('/api/departures', { airport: home, airline, date: todayISO(), after: '', before: '', maxAgeDays: settings.maxAgeDays }, settings) : null;
+  const next = saved ? (saved.v.flights || []).map(x => ({ x, at: (x.depAbs || 0) + ((x.live && x.live.delayed) || 0) * 60e3 }))
+    .filter(y => y.at > now && !/cancel/i.test(String((y.x.live && y.x.live.status) || ''))).sort((a, b) => a.at - b.at).slice(0, 4) : [];
+  const ap = useAirports([home, ...mine.flatMap(({ s }) => [s.dep, s.arr]), ...next.map(y => y.x.arr)].filter(Boolean));
+  const city = c => (ap[c] && ap[c].city) || c;
+  return (
+    <>
+      {mine.length > 0 && (
+        <section className="recent-flights">
+          <h2 className="sec-title">Your flights</h2>
+          <ul className="list-panel">
+            {mine.map(({ s, live }) => {
+              const st = live ? flightStatus({ status: live.status, depAbs: live.depAbs || s.depAbs, arrAbs: live.arrAbs || s.arrAbs, depDelay: live.delay, arrDelay: live.arrDelay, live: true, schedArrAbs: live.schedArrAbs })
+                : flightStatus({ depAbs: s.depAbs, arrAbs: s.arrAbs });
+              const said = /^(Scheduled|On time)$/.test(st.label) ? '' : st.label;
+              return (
+                <li key={segKey(s)}>
+                  <button type="button" className="lp-row" onClick={() => onOpen(s)}>
+                    <AirlineLogo code={s.flight.slice(0, 2)} size={30} />
+                    <span className="lp-main">
+                      <b>{s.flight}, {city(s.dep)} to {city(s.arr)}</b>
+                      <small>{[dayLabel(s.date), tm((live && live.est) || s.time), live && live.gate && `gate\u00a0${live.gate}`].filter(Boolean).join(', ')}</small>
+                      {said && <span className={`tp-status t-${st.tone}`}>{said}</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      {home && (
+        <section className="recent-flights">
+          <h2 className="sec-title">{next.length ? `Leaving ${city(home)} next` : `At ${city(home)}`}</h2>
+          {next.length > 0 && (
+            <>
+              <ul className="list-panel">
+                {next.map(({ x }) => (
+                  <li key={x.flight + x.depTime}>
+                    <button type="button" className="lp-row" onClick={() => onOpen({ flight: x.flight.replace(/\s/g, ''), date: x.depDate || todayISO() })}>
+                      <span className="lp-time">{tm((x.live && (x.live.actual || x.live.estimated)) || x.depTime)}</span>
+                      <span className="lp-main">
+                        <b>{city(x.arr)}</b>
+                        <small>{[x.flight, x.live && x.live.gate && `gate\u00a0${x.live.gate}`].filter(Boolean).join(', ')}</small>
+                      </span>
+                      <svg className="lp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <p className="hint">As this phone saw it {ago(saved.t)}.</p>
+            </>
+          )}
+          <div className="actions fill">
+            <button type="button" className="secondary" data-haptic onClick={() => onBoard('dep')}>{next.length ? 'All departures' : 'Departures'}</button>
+            <button type="button" className="secondary" data-haptic onClick={() => onBoard('arr')}>Arrivals</button>
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
+function FlightTab({ settings, plans, homeStatus, onBoard, request, onLoads, onTravelSite, onAddPlan, inPlan, onFlew, isFlown, hasAlerts, onFlightAlerts }) {
   const [airline, setAirline] = usePersisted('f.airline', settings.homeAirline || 'DL');
   const [number, setNumber] = usePersisted('f.number', '');
   const [date, setDate] = usePersisted('f.date', todayISO());
@@ -4829,6 +5046,14 @@ function FlightTab({ settings, request, onLoads, onTravelSite, onAddPlan, inPlan
           </button>
         </label>
       </form>
+      {state.status !== 'done' && state.status !== 'loading' && (
+        <FlightsStart plans={plans} status={homeStatus} settings={settings} onBoard={onBoard} onOpen={s => {
+          const m = /^([A-Z0-9]{2})(\d{1,4}[A-Z]?)$/.exec(s.flight);
+          if (!m) return;
+          setAirline(m[1]); setNumber(m[2]); setDate(s.date); setQuery(s.flight);
+          load(m[1], m[2], s.date, true);
+        }} />
+      )}
       {state.status !== 'done' && state.status !== 'loading' && recent.length > 0 && (
         <section className="recent-flights">
           <h2 className="sec-title">Looked up today</h2>
@@ -6154,8 +6379,8 @@ function FlightPeek({ seg, st, onClose, onLoads, onDetails, seats, on }) {
   const arrGate = live && live.arrGate;
   const belt = live && live.baggage;
   const plane = (live && (live.aircraftName || live.aircraft)) || seg.aircraftName || seg.aircraft || '';
-  const sub = [plane, flying ? (arrAbs ? `Lands in ${fmtDur(Math.max(1, Math.round((arrAbs - now) / 60000)))}` : 'In the air')
-    : boardAt && boardAt > now ? `Boards in ${fmtDur(Math.max(1, Math.round((boardAt - now) / 60000)))}` : boardAt && depAbs > now ? 'Boarding now' : ''].filter(Boolean).join(' · ');
+  // In the air the pill and the cells below say it already ("Lands in 2h 23m"), so only the plane.
+  const sub = [plane, flying ? '' : boardAt && boardAt > now ? `Boards in ${fmtDur(Math.max(1, Math.round((boardAt - now) / 60000)))}` : boardAt && depAbs > now ? 'Boarding now' : ''].filter(Boolean).join(' · ');
   const airline = seg.airline || seg.flight.slice(0, 2);
   const plus = segsPlus([seg]);
   const night = segsNight([seg]);
@@ -6232,6 +6457,8 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
   }, [status, plans]);
   const [busy, setBusy] = useState('');
   const [staysFor, setStaysFor] = useState(''); // trip whose hotel/car sheet is open
+  const [askFor, setAskFor] = useState(''); // trip whose "Ask for loads" sheet is open
+  const { ask: askOne } = React.useContext(LoadsCtx);
 
   const move = (pi, oi, d) => setPlans(ps => ps.map((p, i) => {
     if (i !== pi) return p;
@@ -6243,17 +6470,27 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
   }));
   const optId = (p, o) => `${p.key}|${o.segments.map(segKey).join('>')}`;
   const flightsIn = o => o.segments.map(x => x.flight).join(' + ');
+  // Out of the list, with a few seconds to change your mind. The list as it is after the question, since it may have
+  // changed while that was open (an update from another device).
+  const nowPlans = React.useRef(plans);
+  nowPlans.current = plans;
+  const takeOut = (fn, text, back) => {
+    const was = nowPlans.current;
+    const left = fn(was);
+    setPlans(fn);
+    if (onToast) onToast({ text, back, undo: () => setPlans(ps => putBackTrips(ps, was, left)) });
+  };
   const removeOption = async (pi, oi) => {
     const o = plans[pi].options[oi];
     if (!await askConfirm(`Remove ${flightsIn(o)} from your trips?`)) return;
-    setPlans(ps => ps
-      .map((p, i) => (i === pi ? { ...p, options: p.options.filter((_, k) => k !== oi) } : p))
-      .filter(p => p.options.length));
+    takeOut(ps => ps
+      .map(p => (p.key === plans[pi].key ? { ...p, options: p.options.filter(x => x !== o) } : p))
+      .filter(p => p.options.length), `Removed ${flightsIn(o)} from your trips.`, `${flightsIn(o)} ${o.segments.length > 1 ? 'are' : 'is'} back.`);
   };
   const removePlan = async pi => {
-    const n = plans[pi].options.length;
-    if (!await askConfirm(`Delete the whole trip "${plans[pi].title}"${n > 1 ? ` and its ${n} flight options` : ''}?`)) return;
-    setPlans(ps => ps.filter((_, i) => i !== pi));
+    const { key, title, options: { length: n } } = plans[pi];
+    if (!await askConfirm(`Delete the whole trip "${title}"${n > 1 ? ` and its ${n} flight options` : ''}?`)) return;
+    takeOut(ps => ps.filter(p => p.key !== key), `Deleted ${title}.`, `${title} is back.`);
   };
 
   // Select several flights (or everything) and delete them at once.
@@ -6271,9 +6508,10 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
     const n = allIds.filter(id => picked.has(id)).length;
     if (!n) return;
     const everything = n === allIds.length;
-    if (!await askConfirm(everything ? `Delete all ${n} flight option${n === 1 ? '' : 's'} from your trips? This can't be undone.`
-      : `Delete ${n} selected flight option${n === 1 ? '' : 's'}? This can't be undone.`)) return;
-    setPlans(ps => ps.map(p => ({ ...p, options: p.options.filter(o => !picked.has(optId(p, o))) })).filter(p => p.options.length));
+    if (!await askConfirm(everything ? `Delete all ${n} flight option${n === 1 ? '' : 's'} from your trips?`
+      : `Delete ${n} selected flight option${n === 1 ? '' : 's'}?`)) return;
+    takeOut(ps => ps.map(p => ({ ...p, options: p.options.filter(o => !picked.has(optId(p, o))) })).filter(p => p.options.length),
+      `Deleted ${n} flight option${n === 1 ? '' : 's'}.`, `${n === 1 ? 'It is' : 'They are'} back.`);
     stopSelecting();
   };
 
@@ -6723,6 +6961,8 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
                     <button type="button" className="secondary tp-more" aria-label={`More for the ${w ? `${w.dep} to ${w.arr}` : ''} trip`}
                       onClick={() => askActions(p.title, [
                         { label: p.share ? 'Copy family link' : 'Share with family', run: () => onShare(p) },
+                        askable(p).length > 0 && { label: askable(p).length > 1 ? 'Ask for loads on every plan' : 'Ask for loads',
+                          run: () => (askable(p).length > 1 ? setAskFor(p.key) : askOne(askable(p)[0].s)) },
                         { label: 'Loads and standby for these flights', run: () => onLoads({ segments: p.options[0].segments }) },
                         { label: busy === p.key ? 'Updating…' : 'Update every flight now', run: () => refresh(p) },
                         onCost && { label: 'Estimate non-rev cost', run: () => onCost(p) },
@@ -6738,9 +6978,11 @@ function PlanTab({ settings, plans, setPlans, marks, onMark, onToast, onLoads, o
             )}
           </div>
           </>}
+          {askFor === p.key && <AskAllSheet plan={p} onClose={() => setAskFor('')} />}
           {staysFor === p.key && (
             <TripStaysSheet plan={p} onClose={() => setStaysFor('')}
-              onChange={np => setPlans(ps => ps.map(x => (x.key === p.key ? np : x)))} />
+              onChange={np => setPlans(ps => ps.map(x => (x.key === p.key ? np : x)))}
+              onUndo={fn => setPlans(ps => ps.map(x => (x.key === p.key ? fn(x) : x)))} />
           )}
           {!readOnly && !selecting && more === p.key && (
             <div className="trip-more">
@@ -7079,6 +7321,77 @@ function RequestsTab({ settings, account, onRenamed, active, onOpenTravelNet, on
       </div>
       <p className="hint">Everyone signed in to Waypoint can see requests and answers. They're deleted the day after the flight.</p>
     </>
+  );
+}
+
+/* ---------- ask for loads on every plan at once (Dec 2026) ----------
+ * Trip ••• → Ask for loads on every plan: the trip's flights that are still to leave, ticked unless someone already
+ * shared loads for them or asked. One question with one notification (POST /api/requests/batch), not one per flight. */
+const ASK_MAX = 8;
+const askable = plan => {
+  const seen = new Set();
+  return plan.options.flatMap((o, i) => o.segments.map(s => ({ s, letter: String.fromCharCode(65 + i) })))
+    .filter(({ s }) => (s.depAbs || Date.parse(`${s.date}T23:59:00Z`)) > Date.now() && !seen.has(seatKey(s)) && seen.add(seatKey(s)));
+};
+function AskAllSheet({ plan, onClose }) {
+  useEscape(onClose);
+  const { askMany } = React.useContext(LoadsCtx);
+  const feed = useLoadsFeed();
+  const all = askable(plan);
+  const ap = useAirports(all.flatMap(({ s }) => [s.dep, s.arr]));
+  const city = c => (ap[c] && ap[c].city) || c;
+  const [picked, setPicked] = useState({}); // what was tapped; the rest follow the feed
+  const [note, setNote] = useState('');
+  const [st, setSt] = useState({});
+  const known = ({ s }) => {
+    const r = loadsFor(feed, s);
+    const a = r && latestAnswer(r);
+    return a ? `Loads shared ${ago(a.at)}` : r ? (r.mine ? 'You already asked' : 'Someone already asked') : '';
+  };
+  const on = x => (seatKey(x.s) in picked ? picked[seatKey(x.s)] : !known(x));
+  const chosen = all.filter(on);
+  const send = async e => {
+    e.preventDefault();
+    setSt({ busy: true });
+    try { await askMany(chosen.map(x => x.s), note); onClose(); } catch (err) { setSt({ error: err.message }); }
+  };
+  return ReactDOM.createPortal(
+    <div className="ask-backdrop" onClick={onClose}>
+      <form className="ask-box ask-all" role="dialog" aria-modal="true" aria-labelledby="ask-all-title" onClick={e => e.stopPropagation()} onSubmit={send}>
+        <h2 id="ask-all-title" className="ask-title">Ask for loads</h2>
+        <p className="ask-detail">Everyone on Waypoint sees this, and whoever looks them up can answer.</p>
+        <ul className="sw-list">
+          {all.map(x => {
+            const told = known(x);
+            return (
+              <li key={seatKey(x.s)}>
+                <label className="sw-row">
+                  <span className="tp-idx" aria-label={`Plan ${x.letter}`}>{x.letter}</span>
+                  <span className="sw-main">
+                    <b>{x.s.flight}, {[dayLabel(x.s.date), x.s.time && tm(x.s.time)].filter(Boolean).join(', ')}</b>
+                    <small>{city(x.s.dep)} to {city(x.s.arr)}{told && <><br />{told}</>}</small>
+                  </span>
+                  <input type="checkbox" data-haptic checked={on(x)} onChange={e => setPicked({ ...picked, [seatKey(x.s)]: e.target.checked })} />
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+        <label className="field">
+          <span>Anything to add? (optional)</span>
+          <input value={note} maxLength={200} onChange={e => setNote(e.target.value)} placeholder="Two of us, any cabin" />
+        </label>
+        {st.error && <div className="error" role="alert">{st.error}</div>}
+        {chosen.length > ASK_MAX && <p className="hint">Pick {ASK_MAX} at most.</p>}
+        <div className="ask-actions">
+          <button type="button" className="ask-cancel" onClick={onClose}>Not now</button>
+          <button type="submit" className="ask-ok" data-haptic disabled={!chosen.length || chosen.length > ASK_MAX || st.busy}>
+            {st.busy ? 'Asking…' : chosen.length > 1 ? `Ask for ${chosen.length} flights` : 'Ask'}
+          </button>
+        </div>
+      </form>
+    </div>,
+    document.body,
   );
 }
 
@@ -7461,7 +7774,7 @@ function SeenSheet({ seg, onClose, toast }) {
  * Everyone signed in sees the same feed; it's fetched once a minute at most and
  * shared by every screen. Loads are what people typed from their travel site.
  */
-const LoadsCtx = React.createContext({ ask: () => {}, toast: () => {}, openRequests: () => {}, openFlight: () => {}, addToPlan: () => {}, checkLoads: () => {}, enterSeen: () => {} });
+const LoadsCtx = React.createContext({ ask: () => {}, askMany: () => {}, toast: () => {}, openRequests: () => {}, openFlight: () => {}, addToPlan: () => {}, checkLoads: () => {}, enterSeen: () => {} });
 const loadsFeed = { t: 0, data: null, p: null, failed: false, subs: new Set() };
 function refreshLoads(force) {
   if (!force && loadsFeed.p) return loadsFeed.p;
@@ -8657,8 +8970,10 @@ function nameFromLink(link) {
 }
 const STAY_STATUS = { idea: 'Idea', chosen: 'Chosen', booked: 'Booked' };
 
-function TripStaysSheet({ plan, onChange, onClose }) {
+// onUndo(fn): changes the trip as it is by then (Undo can be tapped after the sheet has closed).
+function TripStaysSheet({ plan, onChange, onUndo, onClose }) {
   useEscape(onClose);
+  const { toast } = React.useContext(LoadsCtx);
   const ends = tripEnds(plan);
   const stays = plan.stays || [];
   const ap = useAirports(ends ? [ends.arr] : []);
@@ -8676,7 +8991,10 @@ function TripStaysSheet({ plan, onChange, onClose }) {
   const put = st => { track('home:stay-saved'); save(stays.some(x => x.id === st.id) ? stays.map(x => (x.id === st.id ? st : x)) : [...stays, st]); setEdit(null); };
   const remove = async st => {
     if (!await askConfirm(`Delete ${st.name || 'this option'}? ${st.status === 'booked' ? 'This only removes it from Waypoint. To cancel the booking itself, cancel it on the booking site first.' : 'It is removed from this trip.'}`, { ok: 'Delete', danger: true })) return;
-    save(stays.filter(x => x.id !== st.id));
+    const left = stays.filter(x => x.id !== st.id);
+    save(left);
+    const name = st.name || 'That option';
+    toast({ text: `Deleted ${st.name || 'the option'}.`, back: `${name} is back.`, undo: () => onUndo(cur => ({ ...cur, stays: putBack(cur.stays || [], stays, left, x => x.id) })) });
   };
   // The one hotel (or car) linked to the trip: choosing one puts the others of that kind back to ideas.
   const choose = st => save(stays.map(x => (x.id === st.id ? { ...x, status: x.status === 'booked' ? 'booked' : 'chosen' }
@@ -10399,7 +10717,7 @@ function SettingsIndex({ settings, account, active, onSignOut, onHelp }) {
         <ul className="list-panel">
           {row('moon', 'Appearance', theme, () => jump('Appearance'))}
           {row('palette', 'Theme', lookName(settings.look), () => jump('Appearance'))}
-          {row('bell', 'Notifications', settings.autoAlerts === false ? 'Off' : 'On', () => jump('Phone alerts'))}
+          {row('bell', 'Notifications', settings.autoAlerts === false ? 'Off' : 'On', () => jump('Notifications'))}
           {row('plane', 'Travel preferences', travel, () => jump('Defaults'))}
           {row('clock', 'Time format', settings.clock === '24' ? '24-hour' : '12-hour', () => jump('Appearance'))}
         </ul>
@@ -10419,11 +10737,121 @@ function SettingsIndex({ settings, account, active, onSignOut, onHelp }) {
   );
 }
 
-function SettingsTab({ settings, update, active, onTestAlerts, account, admin, onRenamed, onSignOut, onKeysChanged, beta, onFeedback, onSurvey, onHelp, supportFocus }) {
+/* ---------- which notifications arrive, and quiet hours (Dec 2026) ----------
+ * One switch for each kind, the same ones as the iPhone app (Calm.swift). They're saved on the account (PUT /api/prefs:
+ * alerts, lastCall, badge), so they count on every device, and lib/calm.js decides how loudly each one arrives. What is
+ * switched off still goes in the bell, already read. */
+const NOTICE_KINDS = [
+  ['flight', 'Delays, gates and cancellations', 'And when the airline puts a smaller or bigger plane on it.'],
+  ['backup', 'When to switch to a backup', 'Your first choice is cancelled or too late, or a connection gets tight.'],
+  ['moves', 'Took off and landed', 'These always come without a sound.'],
+  ['look', 'Reminders to check loads', 'The day before, 3 hours before and about 45 minutes before your first choice leaves. Not when you just looked.'],
+  ['trip', 'Travel companions', 'Someone shares a trip with you, or tells you they got on.'],
+  ['fare', 'Ticket price drops', 'For the prices you watch.'],
+  ['news', 'News from Waypoint', ''],
+];
+const QUIET_HOURS = { from: '22:00', to: '07:00' };
+const MY_TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } })();
+const ON_A_PHONE = /iPhone|iPod|Android.+Mobile/.test(navigator.userAgent);
+
+function SwitchRow({ title, hint, on, onChange }) {
+  return (
+    <label className="sw-row">
+      <span className="sw-main"><b>{title}</b>{hint && <small>{hint}</small>}</span>
+      <input type="checkbox" role="switch" className="sw" data-haptic checked={on} onChange={e => onChange(e.target.checked)} />
+    </label>
+  );
+}
+// A time that is saved a moment after the last change: iPhone's wheel changes it at every step.
+function QuietTime({ label, value, onChange }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => { setDraft(value); }, [value]);
+  useEffect(() => {
+    if (!draft || draft === value) return undefined;
+    const t = setTimeout(() => onChange(draft), 700);
+    return () => clearTimeout(t);
+  }, [draft]);
+  return <label className="field"><span>{label}</span><input type="time" value={draft} onChange={e => setDraft(e.target.value)} /></label>;
+}
+
+function NoticeSettings({ settings, update, onTestAlerts, onGo }) {
+  const [tested, setTested] = useState('');
+  const [failed, setFailed] = useState('');
+  const alerts = settings.alerts || {};
+  const off = alerts.off || [];
+  const quiet = alerts.quiet || null;
+  // On this phone at once, then on the account; taken back when that didn't work.
+  const save = (patch, body = patch) => {
+    const before = Object.fromEntries(Object.keys(patch).map(k => [k, settings[k]]));
+    setFailed('');
+    update(patch);
+    postJSON('/api/prefs', body, 'PUT').catch(e => { update(before); setFailed(`That wasn't saved. ${e.message}`); });
+  };
+  const saveAlerts = next => save({ alerts: next }, { alerts: { off: next.off || [], quiet: next.quiet || null, tz: MY_TZ || undefined } });
+  const isOn = kind => (kind === 'look' ? settings.lastCall !== false : !off.includes(kind));
+  const set = (kind, v) => (kind === 'look' ? save({ lastCall: v }) : saveAlerts({ ...alerts, off: v ? off.filter(k => k !== kind) : [...off, kind] }));
+  const setQuiet = q => {
+    if (q && q.from === q.to) { setFailed('Quiet hours need two different times.'); return; }
+    saveAlerts({ ...alerts, quiet: q });
+  };
+  return (
+    <section className="panel notices">
+      <h2>Notifications</h2>
+      <ul className="sw-list">
+        <li><SwitchRow title="Alerts for every flight on Home" hint="For another flight, look it up in Flights and tap Alert me."
+          on={settings.autoAlerts !== false} onChange={v => update({ autoAlerts: v })} /></li>
+      </ul>
+      <h3 id="sw-kinds">What you hear about</h3>
+      <ul className="sw-list" aria-labelledby="sw-kinds">
+        {NOTICE_KINDS.map(([kind, title, hint]) => (
+          <li key={kind}><SwitchRow title={title} hint={hint} on={isOn(kind)} onChange={v => set(kind, v)} /></li>
+        ))}
+        <li>
+          <button type="button" className="sw-row" onClick={() => {
+            onGo('/?tab=requests');
+            setTimeout(() => document.querySelector('.notify-row')?.scrollIntoView({ block: 'center', behavior: motionOK() ? 'smooth' : 'auto' }), 350);
+          }}>
+            <span className="sw-main"><b>Load requests</b><small>Choose under Notify me in Requests.</small></span>
+            <svg className="lp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+        </li>
+      </ul>
+      <h3 id="sw-how">How they arrive</h3>
+      <ul className="sw-list" aria-labelledby="sw-how">
+        <li><SwitchRow title="Quiet hours" hint={quiet
+          ? `No sound from ${tm(quiet.from)} to ${tm(quiet.to)}. A cancelled flight and news about a flight that leaves within 4 hours still ring.`
+          : 'Hours when notifications arrive without a sound.'}
+          on={Boolean(quiet)} onChange={v => setQuiet(v ? QUIET_HOURS : null)} /></li>
+      </ul>
+      {quiet && (
+        <div className="row">
+          <QuietTime label="From" value={quiet.from} onChange={v => setQuiet({ ...quiet, from: v })} />
+          <QuietTime label="To" value={quiet.to} onChange={v => setQuiet({ ...quiet, to: v })} />
+        </div>
+      )}
+      {'setAppBadge' in navigator && (
+        <ul className="sw-list more" aria-labelledby="sw-how">
+          <li><SwitchRow title="Number on the app icon" hint="How many notifications you haven't read, when Waypoint is on your Home Screen."
+            on={settings.badge !== false} onChange={v => save({ badge: v })} /></li>
+        </ul>
+      )}
+      <p className="meta-line" role="status">{failed}</p>
+      <p className="hint">What you switch off still goes in the bell. The test checks this phone, your permission and the server, then sends one.</p>
+      <div className="actions fill">
+        <button type="button" className="secondary" disabled={tested === 'Checking…'}
+          onClick={async () => { setTested('Checking…'); setTested(await onTestAlerts()); }}>
+          Send a test notification
+        </button>
+      </div>
+      {tested && <p className="meta-line">{tested}</p>}
+    </section>
+  );
+}
+
+function SettingsTab({ settings, update, active, onTestAlerts, account, admin, onRenamed, onSignOut, onKeysChanged, beta, onFeedback, onSurvey, onHelp, onGo, supportFocus }) {
   const [cacheMsg, setCacheMsg] = useState('');
   const [serverVersion, setServerVersion] = useState('');
   const [usage, setUsage] = useState(null);
-  const [alertMsg, setAlertMsg] = useState('');
   useEffect(() => {
     if (!admin || !active) return;
     api('/api/admin/usage', {}).then(setUsage).catch(() => setUsage({ airlabs: null, adb: null, sharedCache: false }));
@@ -10524,38 +10952,11 @@ function SettingsTab({ settings, update, active, onTestAlerts, account, admin, o
 
       {IN_APP ? (
         <section className="panel">
-          <h2>Phone alerts</h2>
+          <h2>Notifications</h2>
           <p>In the iPhone app, notifications are set in the app itself: tap your profile picture on Home → Notifications to turn them on or off and send a test.</p>
         </section>
-      ) : <section className="panel">
-        <h2>Phone alerts</h2>
-        <label className="check">
-          <input type="checkbox" checked={settings.autoAlerts !== false} onChange={e => update({ autoAlerts: e.target.checked })} />
-          <span>Alerts for every flight on Home (delays, gate changes, cancellations)</span>
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={settings.lastCall !== false}
-            onChange={e => { const v = e.target.checked; update({ lastCall: v }); postJSON('/api/prefs', { lastCall: v }, 'PUT').catch(() => {}); }} />
-          <span>Reminders to check loads: the day before, 3 hours before and about 45 minutes before your first choice leaves</span>
-        </label>
-        {'setAppBadge' in navigator && (
-          <label className="check">
-            <input type="checkbox" checked={settings.badge !== false}
-              onChange={e => { const v = e.target.checked; update({ badge: v }); postJSON('/api/prefs', { badge: v }, 'PUT').catch(() => {}); }} />
-            <span>Number on the app icon: how many notifications you haven't read (when Waypoint is on your Home Screen)</span>
-          </label>
-        )}
-        <p className="hint">For a flight that isn't on Home, look it up in Flights and tap Alert me. If your first choice is cancelled, late or will miss its connection, the alert also says which backup to try.</p>
-        <p>The test checks this phone, your notification permission and the server, then sends a test notification.</p>
-        <div className="actions">
-          <button type="button" className="secondary" disabled={alertMsg === 'Checking…'}
-            onClick={async () => { setAlertMsg('Checking…'); setAlertMsg(await onTestAlerts()); }}>
-            Send test notification
-          </button>
-        </div>
-        {alertMsg && <p className="meta-line">{alertMsg}</p>}
-      </section>}
-      {/* Right under Phone alerts, where the Settings list's Notifications row lands (the app has it under Notifications too). */}
+      ) : <NoticeSettings settings={settings} update={update} onTestAlerts={onTestAlerts} onGo={onGo} />}
+      {/* Right under Notifications, where the Settings list's row lands (the app has it under Notifications too). */}
       <PriceWatches settings={settings} />
 
       <FlightDataLimits admin={admin} active={active} usage={usage} />
@@ -11755,8 +12156,10 @@ function HomeHero({ plans, status, marks, settings, onOpen, onAdd, onRoutes, onT
   const day = useDayFlights(s && (r.over || (travelDay && !r.on && r.k === 0 && x.dep > now)) ? { from, to: end, date: s.date, airline: code } : null, settings);
   const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   const sub = `${today}${plans.length ? ` · ${plans.length} trip${plans.length === 1 ? '' : 's'}` : ''}`;
+  const [airport, setAirport] = useState(false); // the "At the airport" screen is open
   let board = null;
   let line = null;
+  let view = null;
   if (r) {
     const seats = seatsFor(s, seen, feed);
     const chances = chancesOf(r, day, marks, now, from);
@@ -11805,7 +12208,20 @@ function HomeHero({ plans, status, marks, settings, onOpen, onAdd, onRoutes, onT
             <button type="button" className={b.add ? '' : 'go'} data-haptic onClick={() => onFind(b.find)}>{b.add ? 'Other flights' : 'Find other flights'}</button>
           </div>
         )}
+        {['go', 'late', 'next', 'gate'].includes(b.kind) && x.dep - now < AIRPORT_FROM && (
+          <button type="button" className="nd-air" data-haptic onClick={() => setAirport(true)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            At the airport? Keep this on screen
+          </button>
+        )}
       </div>
+    );
+    if (airport) view = (
+      <AirportView b={b} s={s} x={x} on={r.on} seats={seats} clock={clock} city={city} back={r.over ? null : fallback(r, now)}
+        onClose={() => setAirport(false)} onAnswer={answer}
+        onOpen={q => { setAirport(false); onOpen(q); }}
+        onAddBackup={() => onAddBackup(r.plan.key, b.add.segs, b.add.letter)}
+        onFind={() => { setAirport(false); onFind(b.find); }} />
     );
     // Every chance left today: while you wait for one (not once you're on, or already on your way).
     const more = chances.filter(q => !q.gone).length;
@@ -11837,6 +12253,7 @@ function HomeHero({ plans, status, marks, settings, onOpen, onAdd, onRoutes, onT
     <div className="hero-body">
       <div className="hero-title"><h1>Today</h1><p>{sub}</p></div>
       {board}
+      {view}
       {line}
       <div className="hero-actions">
         <button type="button" className="hero-act main" data-haptic onClick={onAdd}><Icon name="plus" />Add flight</button>
@@ -11844,6 +12261,88 @@ function HomeHero({ plans, status, marks, settings, onOpen, onAdd, onRoutes, onT
         <button type="button" className="hero-act" data-haptic aria-expanded={tipsOpen} onClick={onTips}><Icon name="info" />Tips</button>
       </div>
     </div>
+  );
+}
+
+/* ---------- At the airport (Dec 2026) ----------
+ * One screen to leave open at the gate: the gate in very large type, the board's countdown and words (boardOf, the same
+ * as Home), the seats, the plan after this one, and Got on / Didn't get on. After "Didn't get on" it goes on to the next
+ * plan by itself. The phone stays awake while it's open (Screen Wake Lock; asked for again after switching back).
+ * Opened from Home's board in the last 3 hours before a flight leaves. The iPhone app: AirportView.swift. */
+const AIRPORT_FROM = 3 * 3600e3;
+function useStayAwake() {
+  useEffect(() => {
+    if (!('wakeLock' in navigator)) return undefined;
+    let lock = null, over = false;
+    const ask = () => {
+      if (over || document.visibilityState !== 'visible') return;
+      navigator.wakeLock.request('screen').then(l => { if (over) l.release().catch(() => {}); else lock = l; }).catch(() => {});
+    };
+    ask();
+    document.addEventListener('visibilitychange', ask);
+    return () => { over = true; document.removeEventListener('visibilitychange', ask); if (lock) lock.release().catch(() => {}); };
+  }, []);
+}
+function AirportView({ b, s, x, on, seats, clock, back, city, onClose, onAnswer, onOpen, onAddBackup, onFind }) {
+  useEscape(onClose);
+  useStayAwake();
+  useEffect(() => { track('home:airport'); }, []);
+  const { checkLoads } = React.useContext(LoadsCtx);
+  const live = x.live || {};
+  const flying = b.kind === 'air' || (b.kind === 'ask' && x.dep <= Date.now());
+  const gate = flying ? live.arrGate : live.gate;
+  const terminal = flying ? live.arrTerminal : live.terminal;
+  const was = gateWas(gate, s.flight, s.date, flying ? s.arr : s.dep, flying ? 'arr' : undefined);
+  return ReactDOM.createPortal(
+    <div className="air-view" role="dialog" aria-modal="true" aria-labelledby="air-title">
+      <div className="air-in">
+        <header className="air-top">
+          <button type="button" className="air-x" aria-label="Close" onClick={onClose}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+          </button>
+          <h2 id="air-title">{b.seg.flight} to {city(b.seg.arr) || b.seg.arr}</h2>
+          <span>{clock}</span>
+        </header>
+        {b.kind !== 'over' && (
+          <button type="button" className="air-gate" onClick={() => onOpen(s)} aria-label={`${gate ? `Gate ${gate}` : terminal ? `Terminal ${terminal}, no gate yet` : 'No gate yet'}. Opens the flight.`}>
+            <i>{gate ? (flying ? 'Arrives at gate' : 'Gate') : terminal ? (flying ? 'Arrives at terminal' : 'Terminal') : 'Gate'}</i>
+            <b className={gate || terminal ? '' : 'none'}>{gate || terminal || 'Not posted yet'}</b>
+            {was ? <GateWas was={was} /> : null}
+          </button>
+        )}
+        <div className="air-say" role="status">
+          <b>{b.big}{b.tail && <> <Tick v={b.tail} /></>}{b.plus > 0 && <sup>+{b.plus}</sup>}</b>
+          {b.text && <p>{b.text}</p>}
+          <span className={`nd-status t-${b.status.tone}`}>{b.status.text}</span>
+        </div>
+        {b.line && <div className="air-seats"><SeatLine seg={s} seats={seats} on={on} depAbs={x.dep} board plain={b.line === 'plain'} /></div>}
+        <div className="air-foot">
+          {back && !on && !flying && (
+            <button type="button" className="air-next" onClick={() => onOpen(back.x.s)}>
+              <span className="tp-idx">{back.letter}</span>
+              <span><small>If you don't get on</small><b>{back.flight}, {tm(back.x.time)}{back.x.live && back.x.live.gate ? `, gate\u00a0${back.x.live.gate}` : ''}</b></span>
+              <svg className="lp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            </button>
+          )}
+          {b.kind === 'over' ? (
+            <div className="nd-acts">
+              {b.add && <button type="button" className="go" data-haptic onClick={onAddBackup}>Add as Plan {b.add.letter}</button>}
+              <button type="button" className={b.add ? '' : 'go'} data-haptic onClick={onFind}>{b.add ? 'Other flights' : 'Find other flights'}</button>
+            </div>
+          ) : b.kind === 'air' ? null : on ? null : (
+            <>
+              {!flying && <CheckLoads seg={s} onClick={() => checkLoads(s)} />}
+              <div className="nd-acts">
+                <button type="button" className={b.ask ? 'go' : ''} data-haptic onClick={onAnswer('on')}>Got on</button>
+                <button type="button" data-haptic onClick={onAnswer('off')}>Didn't get on</button>
+              </div>
+            </>
+          )}
+          <p className="air-note">{'wakeLock' in navigator ? 'Your screen stays on while this is open.' : ''}</p>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -12236,11 +12735,12 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [homeInfo, setHomeInfo] = useState(false);
   const [homeStatus, setHomeStatus] = useState({});
+  const [boardAsk, setBoardAsk] = useState(null); // { dir, n }: Flights' first page asked for today's board at home
   const [quickAdd, setQuickAdd] = useState(false);
   const [assistOpen, setAssistOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const notes = useInbox();
-  // The red number of unread notifications on Waypoint's Home Screen icon (Settings → Phone alerts; saved on the
+  // The red number of unread notifications on Waypoint's Home Screen icon (Settings → Notifications; saved on the
   // account too, so the service worker sets it when a push arrives). The iPhone app keeps its own.
   useEffect(() => {
     if (IN_APP || !('setAppBadge' in navigator)) return;
@@ -12294,12 +12794,6 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     if (tab !== 'help' && tab !== 'settings') backTab.current = tab;
     setTab('help'); setHelpRequest({ ...req, n: Date.now() }); window.scrollTo(0, 0);
   };
-
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(''), 5000);
-    return () => clearTimeout(t);
-  }, [toast]);
 
   // Coming back from Delta's tool: scroll to the flight you were checking.
   useEffect(() => {
@@ -12753,6 +13247,11 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       if (typeof p.badge === 'boolean') patch.badge = p.badge;
       // How long before a flight they like to be at the airport.
       patch.airportLead = p.airportLead || 0;
+      // Commutes are made in the iPhone app; Routes lists them under Your routes.
+      patch.commutes = Array.isArray(p.commutes) ? p.commutes : [];
+      // Which notifications arrive, and quiet hours. Those go by the clock of the phone, so a phone in a new time zone says so.
+      patch.alerts = p.alerts || null;
+      if (p.alerts?.quiet && ON_A_PHONE && !IN_APP && MY_TZ && p.alerts.tz !== MY_TZ) postJSON('/api/prefs', { alerts: { tz: MY_TZ } }, 'PUT').catch(() => {});
       const missing = {};
       if (p.homeAirport === undefined && stored.homeAirport) missing.homeAirport = stored.homeAirport;
       if (p.homeAirline === undefined && stored.homeAirline !== undefined) missing.homeAirline = stored.homeAirline || '';
@@ -12801,8 +13300,21 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
     const id = segs.map(s => s.flight).join('>');
     return plans.some(p => p.key.endsWith(segs[0].date) && p.options.some(o => o.segments.map(s => s.flight).join('>') === id));
   };
+  // Every plan of a trip in one question (AskAllSheet shows what went wrong when nothing was asked).
+  const askLoadsMany = async (segs, note) => {
+    track('loads:askAll');
+    const d = await reqApi(settings, 'POST', '/batch', { note,
+      flights: segs.map(s => ({ flight: s.flight, airline: s.airline, dep: s.dep, arr: s.arr, date: s.date, time: s.time, depAbs: s.depAbs, sig: s.sig })) });
+    const n = d.added + d.existed;
+    setToast([d.added ? `Asked for loads on ${n > 1 ? `${n} flights` : d.requests[0].flight}. Answers show in Requests.`
+      : `Someone already asked about ${n > 1 ? 'these' : d.requests[0].flight}. See Requests.`,
+      ...d.failed.map(f => (f.message.includes(f.flight) ? f.message : `${f.flight}: ${f.message}`))].join(' '));
+    setRequestsKey(Date.now());
+    refreshLoads(true);
+  };
   const loadsActions = {
     ask: seg => askLoads(seg).then(() => refreshLoads(true)),
+    askMany: askLoadsMany,
     toast: setToast,
     openRequests: () => { setTab('requests'); setRequestsKey(Date.now()); window.scrollTo(0, 0); },
     openFlight,
@@ -12920,7 +13432,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
               : "Flight searches aren't set up yet. The admin needs to add the flight data key."}
           </div>
         )}
-        <div className="pane" hidden={tab !== 'routes'}><RoutesTab settings={settings} onOpenFlight={openFlight} onLoads={openTrip} request={routesRequest} costRequest={costRequest}
+        <div className="pane" hidden={tab !== 'routes'}><RoutesTab settings={settings} plans={plans} flown={flown} onOpenFlight={openFlight} onLoads={openTrip} request={routesRequest} costRequest={costRequest}
           onAddPlan={addToPlan} inPlan={inPlan} onPrefillRequest={prefillRequest} /></div>
 
         <div className="pane" hidden={tab !== 'flight'}>
@@ -12929,11 +13441,12 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
               <button type="button" key={v} role="tab" aria-selected={flightMode === v} onClick={() => setFlightMode(v)}>{l}</button>
             ))}
           </div>
-          <div className="pane" hidden={flightMode !== 'flight'}><FlightTab settings={settings} request={flightRequest} onLoads={openTrip} onTravelSite={openTravelNet} onAddPlan={addToPlan} inPlan={inPlan}
+          <div className="pane" hidden={flightMode !== 'flight'}><FlightTab settings={settings} plans={plans} homeStatus={homeStatus} request={flightRequest}
+            onBoard={dir => { setFlightMode(dir); setBoardAsk({ dir, n: Date.now() }); window.scrollTo(0, 0); }} onLoads={openTrip} onTravelSite={openTravelNet} onAddPlan={addToPlan} inPlan={inPlan}
             onFlew={logFlights} isFlown={isFlown} hasAlerts={hasAlerts} onFlightAlerts={toggleFlightAlerts} /></div>
           <div className="pane" hidden={flightMode !== 'log'}><FlightLog settings={settings} flown={flown} setFlown={setFlown} onToast={setToast} /></div>
-          <div className="pane" hidden={flightMode !== 'dep'}><DeparturesTab dir="dep" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
-          <div className="pane" hidden={flightMode !== 'arr'}><DeparturesTab dir="arr" settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
+          <div className="pane" hidden={flightMode !== 'dep'}><DeparturesTab dir="dep" ask={boardAsk} settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
+          <div className="pane" hidden={flightMode !== 'arr'}><DeparturesTab dir="arr" ask={boardAsk} settings={settings} onOpenFlight={openFlight} onLoads={openTrip} onExplore={openExplore} /></div>
         </div>
         <div className="pane" hidden={tab !== 'plan'}>
           <PlanTab settings={settings} plans={plans} setPlans={setPlans} marks={marks} onMark={setMark} onToast={setToast} onLoads={openTrip} onTravelSite={openTravelNet} onShare={shareNow}
@@ -12950,7 +13463,13 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
             onAlerts={toggleAlerts} pushInfo={pushInfo} />
         </div>
         <div className="pane" hidden={tab !== 'map'}><PlacesTab settings={settings} active={tab === 'map'} onExplore={openExplore}
-          savedTrips={savedTrips} onRemoveTrip={async id => { if (await askConfirm('Delete this saved itinerary?', { ok: 'Delete', danger: true })) setSavedTrips(l => l.filter(x => x.id !== id)); }}
+          savedTrips={savedTrips} onRemoveTrip={async id => {
+            if (!await askConfirm('Delete this saved itinerary?', { ok: 'Delete', danger: true })) return;
+            const city = (savedTrips.find(x => x.id === id) || {}).city || 'saved';
+            const left = savedTrips.filter(x => x.id !== id);
+            setSavedTrips(l => l.filter(x => x.id !== id));
+            setToast({ text: `Deleted your ${city} itinerary.`, back: `Your ${city} itinerary is back.`, undo: () => setSavedTrips(l => putBack(l, savedTrips, left, x => x.id)) });
+          }}
           onPlan={() => { setAssistOpen(true); }} /></div>
         <div className="pane" hidden={tab !== 'requests'}>
           <RequestsTab settings={settings} account={account} onRenamed={onRenamed} active={tab === 'requests'} onOpenTravelNet={openTravelNet} onAsk={askLoads}
@@ -12963,7 +13482,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
           <SettingsTab settings={settings} update={update} active={tab === 'settings'} onTestAlerts={testAlerts}
           account={account} admin={admin} onRenamed={onRenamed} onSignOut={onSignOut} onKeysChanged={onKeysChanged}
           beta={beta} onFeedback={() => setFeedbackOpen(true)} onSurvey={() => setSurveyOpen(true)}
-          onHelp={openHelp} supportFocus={supportFocus} /></div>
+          onHelp={openHelp} onGo={goUrl} supportFocus={supportFocus} /></div>
         <div className="pane" hidden={tab !== 'help'}>
           <HelpTab active={tab === 'help'} request={helpRequest} onGo={goUrl}
             onBack={() => { setTab(backTab.current || 'plan'); window.scrollTo(0, 0); }} /></div>
@@ -12979,7 +13498,7 @@ function App({ account: initialAccount, admin, keys: initialKeys, onSignOut }) {
       )}
       </MarksContext.Provider>
       {seenFor && <SeenSheet key={seatKey(seenFor)} seg={seenFor} onClose={() => setSeenFor(null)} toast={setToast} />}
-      {toast && <div className="toast" role="status">{toast}</div>}
+      <Toast toast={toast} onDone={setToast} />
       <HomeScreenGuide open={a2hs} onClose={closeA2hs} />
       </LoadsCtx.Provider>
       <Dock tabs={TABS.filter(t => !t.hidden)} tab={tab} onTab={setTab} plans={plans} status={homeStatus} marks={marks}

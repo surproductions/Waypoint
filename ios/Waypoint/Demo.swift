@@ -338,6 +338,20 @@ enum Demo {
         if shot == "demo-go" { LeaveBy.shared.stage(40, to: "ATL") }
     }
 
+    /// Scrolls the page on screen down, for a picture of what's further down.
+    @MainActor static func scroll(_ y: CGFloat) {
+        func find(_ v: UIView) -> UIScrollView? {
+            if v.isHidden || v.alpha < 0.1 { return nil }
+            if let s = v as? UIScrollView, s.window != nil, s.bounds.height > 300, s.contentSize.height > s.bounds.height { return s }
+            for s in v.subviews.reversed() { if let f = find(s) { return f } }
+            return nil
+        }
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard let window, let s = find(window) else { return }
+        let most = s.contentSize.height + s.adjustedContentInset.bottom - s.bounds.height
+        s.setContentOffset(CGPoint(x: 0, y: min(y, max(0, most))), animated: false)
+    }
+
     /// A few seconds after Home is up: the moment the picture is of.
     @MainActor static func stage(_ app: AppState) {
         guard let shot else { return }
@@ -364,6 +378,8 @@ enum Demo {
                 if shot == "demo-routes" { break }
                 try? await Task.sleep(for: .seconds(4))
                 NotificationCenter.default.post(name: openResult, object: shot == "demo-stop" ? "DL5120-DL200" : "DL342")
+                try? await Task.sleep(for: .seconds(0.8))
+                scroll(shot == "demo-stop" ? 640 : 560)
             case "demo-requests":
                 app.tab = .requests
             case "demo-motion":

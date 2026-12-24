@@ -32,6 +32,8 @@ const places = require('./lib/places');
 const airportSites = require('./lib/airportsites');
 const fares = require('./lib/fares');
 const span = require('./lib/span');
+const calm = require('./lib/calm');
+const dayText = require('./lib/day');
 const alerts = require('./lib/alerts');
 const requests = require('./lib/requests');
 const accounts = require('./lib/accounts');
@@ -255,7 +257,7 @@ app.put('/api/prefs', wrap(async (req, res) => {
   if (!req.auth) throw new HttpError('Please sign in.', 401);
   const b = req.body || {};
   try {
-    res.json(await prefs.set(req.auth.user.id, { clock: b.clock, homeAirport: b.homeAirport, homeAirline: b.homeAirline, lastCall: b.lastCall, commutes: b.commutes, badge: b.badge, airportLead: b.airportLead }));
+    res.json(await prefs.set(req.auth.user.id, { clock: b.clock, homeAirport: b.homeAirport, homeAirline: b.homeAirline, lastCall: b.lastCall, commutes: b.commutes, badge: b.badge, airportLead: b.airportLead, alerts: b.alerts }));
   } catch (e) { throw new HttpError(e.message, e.status || 400); }
 }));
 
@@ -331,16 +333,19 @@ app.post('/api/survey', wrap(async (req, res) => {
 }));
 
 // Website notifications (Web Push) to people's browsers: the subscriptions they made for Requests and for flight
-// alerts, each address once. (iPhone app users get Apple push from their bell instead.)
-async function webPushTo(userIds, payload) {
+// alerts, each address once. (iPhone app users get Apple push from their bell instead.) kind: which switch in their
+// notification settings it belongs to (lib/calm.js), if any.
+async function webPushTo(userIds, payload, kind = null) {
   const rq = await requests.pushSubs().catch(() => ({}));
   const watchSubs = await alerts.subsByUser().catch(() => new Map());
   let pushed = 0;
   for (const id of userIds) {
+    const level = calm.level({ kind }, (await prefs.peek(id)).alerts);
+    if (level === 'off') continue;
     const subs = [rq[id], ...(watchSubs.get(id) || [])].filter(Boolean)
       .filter((x, i, all) => all.findIndex(y => y.endpoint === x.endpoint) === i);
     for (const sub of subs) {
-      const r = await alerts.send(sub, payload).catch(() => null);
+      const r = await alerts.send(sub, payload, level).catch(() => null);
       if (r?.ok) pushed++;
     }
   }
@@ -486,7 +491,7 @@ app.post('/api/admin/broadcast', wrap(async (req, res) => {
   noticesToday.n++;
   // The bell (which also reaches their iPhones through Apple push), then each browser that allowed notifications.
   for (const u of targets) await inbox.add(u.id, { title, body, url }, 'news').catch(() => {});
-  const pushed = await webPushTo(targets.map(u => u.id), { title, body, url, tag: `wp-news-${Date.now()}` });
+  const pushed = await webPushTo(targets.map(u => u.id), { title, body, url, tag: `wp-news-${Date.now()}` }, 'news');
   if (b.to !== 'me') await beta.logBroadcast({ title, body, link: b.link || 'none', to: b.to === 'all' ? 'all' : targets.length, people: targets.length, pushed });
   res.json({ ok: true, people: targets.length, pushed, broadcasts: await beta.broadcasts() });
 }));
@@ -1451,8 +1456,9 @@ const member = async req => req.auth.user;
 // Push to people; forget phones whose registration has expired.
 const pushAll = list => Promise.all((list || []).map(async n => {
   if (!n.subscription?.endpoint) return; // the iPhone app: Apple push goes out from the bell instead
-  const r = await alerts.send(n.subscription, await prefs.apply(n.member, n.payload));
-  if (r.gone) await requests.dropPush(n.member);
+  const level = calm.level(null, (await prefs.peek(n.member)).alerts); // silent in their quiet hours
+  const r = await alerts.send(n.subscription, await prefs.apply(n.member, n.payload), level);
+  if (r.gone) await requests.dropSub(n.member);
 })).catch(() => {});
 // When a flight's notifications should leave the bell: 2 hours after it lands. Landing comes from the
 // real arrival time when known, else departure (local time at the airport) plus flying time by distance.
@@ -1485,7 +1491,7 @@ function flightEndsAt(f) {
 // File notifications in each person's bell (whether or not their phone gets a push).
 const fileAll = (list, flight) => {
   const expires = flightEndsAt(flight);
-  return Promise.all((list || []).map(n => inbox.add(n.member, n.payload, n.kind, expires))).catch(() => {});
+  return Promise.all((list || []).map(n => inbox.add(n.member, n.payload, n.kind, expires, { ring: n.ring !== false }))).catch(() => {});
 };
 // The finder is open to anyone, so cap searches per address to protect the AirLabs quota.
 const searches = new Map();
@@ -1609,6 +1615,32 @@ app.post('/api/requests', wrap(async (req, res) => {
   await Promise.all([pushAll(out.notify), fileAll(out.inbox, out.request)]);
   res.json({ request: out.request, existed: Boolean(out.existed) });
 }));
+// Every plan of a trip at once: one request per flight, one notification for all of them. A flight that isn't on the
+// schedule (or has left) doesn't hold up the rest.
+app.post('/api/requests/batch', wrap(async (req, res) => {
+  const me = await member(req);
+  const list = Array.isArray(req.body?.flights) ? req.body.flights.slice(0, 8) : [];
+  if (!list.length) throw new HttpError('Choose at least one flight.');
+  const good = [], failed = [];
+  for (const b of list) {
+    const flight = String(b?.flight || '').slice(0, 8);
+    if (Number(b?.depAbs) && Number(b.depAbs) < Date.now() - 30 * 60e3) { failed.push({ flight, message: `${flight} has already left.` }); continue; }
+    try {
+      const f = await verifiedFlight(req, b || {});
+      good.push({ ...f, airline: b.airline || f.airline || f.flight.slice(0, 2) });
+    } catch (e) {
+      if (!(e instanceof HttpError) || !e.status || e.status >= 429) throw e;
+      failed.push({ flight, message: e.message });
+    }
+  }
+  if (!good.length) throw new HttpError(failed[0].message);
+  const out = await requests.askMany(me, good, req.body?.note);
+  if (!out.added && !out.existed) throw new HttpError(out.refused[0].why);
+  // The bell keeps it until the last of these flights is over.
+  const last = out.requests.reduce((a, b) => ((flightEndsAt(b) || 0) > (flightEndsAt(a) || 0) ? b : a));
+  await Promise.all([pushAll(out.notify), fileAll(out.inbox, last)]);
+  res.json({ added: out.added, existed: out.existed, failed: [...failed, ...out.refused.map(x => ({ flight: x.flight, message: x.why }))], requests: out.requests });
+}));
 app.post('/api/requests/loads', wrap(async (req, res) => {
   const me = await member(req);
   const b = req.body || {};
@@ -1710,7 +1742,7 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
       if (w) st.why = { text: w.text, late: w.late, kind: w.kind, hold: w.hold };
     }
     return st;
-  }, (userId, payload, f) => inbox.add(userId, payload, 'alert', flightEndsAt(f)),
+  }, (userId, payload, f, note) => inbox.add(userId, payload, 'alert', flightEndsAt(f), note),
   (userId, f) => seen.forFlight(userId, f.flight, f.date, f.dep));
   // Once a day: seat numbers whose flight is over are deleted (lib/seen.js).
   const day = new Date().toISOString().slice(0, 10);
@@ -1726,11 +1758,11 @@ app.get('/api/alerts/run', wrap(async (req, res) => {
       async (uid, w, price, before) => {
         const payload = {
           title: `Price drop: ${w.flights.join(' + ') || `${w.dep}-${w.arr}`} now $${price}`,
-          body: `${w.dep} to ${w.arr} on ${w.date}${before != null ? `, down from $${before}` : ''}${w.target && price <= w.target ? ' (at or under your target)' : ''}.`,
+          body: `${w.dep} to ${w.arr} on ${dayText(w.date)}${before != null ? `, down from $${before}` : ''}${w.target && price <= w.target ? ' (at or under your target)' : ''}.`,
           url: '/?tab=plan', tag: `fare-${w.id}`,
         };
-        await inbox.add(uid, payload, 'fare');
-        if (w.sub) await alerts.send(w.sub, await prefs.apply(uid, payload)).catch(() => {});
+        const level = await inbox.add(uid, payload, 'fare');
+        if (w.sub && level !== 'off') await alerts.send(w.sub, await prefs.apply(uid, payload), level).catch(() => {});
       },
     ).catch(e => ({ error: e.message }));
   }

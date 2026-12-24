@@ -83,7 +83,7 @@ struct StandbyDayChart: View {
             .chartYScale(domain: 0...3)
             .chartXAxis {
                 AxisMarks(values: Array(stride(from: (lo + 2) / 3 * 3, through: hi, by: 3))) { v in
-                    AxisValueLabel { if let h = v.as(Int.self) { Text(Self.hourText(h % 24)) } }
+                    AxisValueLabel(anchor: .top) { if let h = v.as(Int.self) { Text(Self.hourText(h % 24)) } }
                         .foregroundStyle(Theme.ink2)
                 }
             }

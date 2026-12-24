@@ -62,8 +62,8 @@ struct FlightPeekSheet: View {
         let boards: String = cancelled ? "—" : depTime.flatMap { boardsTime($0, lead) } ?? "—"
         var sub: [String] = []
         if let p = leg?.aircraft?.name ?? leg?.aircraft?.type { sub.append(p) }
-        if cancelled {} else if flying, let a = arrAbs { sub.append("Lands in \(Clock.span(max(1, (a - now) / 60000)))") }
-        else if let b = boardAt, b > now { sub.append("Boards in \(Clock.span(max(1, (b - now) / 60000)))") }
+        // In the air the pill and the cells below say it already ("Lands in 2h 23m"), so only the plane.
+        if cancelled || flying {} else if let b = boardAt, b > now { sub.append("Boards in \(Clock.span(max(1, (b - now) / 60000)))") }
         else if let d = depAbs, d > now { sub.append("Boarding now") }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {

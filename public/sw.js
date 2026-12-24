@@ -58,6 +58,7 @@ self.addEventListener('push', event => {
     self.registration.showNotification(data.title || 'Waypoint', {
       body: data.body || '',
       tag: data.tag,
+      silent: data.silent === true, // took off, landed, quiet hours (lib/calm.js)
       data: { url: data.url || '/' },
     }),
     updateBadge(),
