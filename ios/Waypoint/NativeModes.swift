@@ -239,7 +239,7 @@ struct BoardView: View {
             guard start && reply == nil else { return }
             // Under 10 minutes old: the copy Flights' first page was showing, without asking again.
             if !arriving, let copy = await HomeBoard.shared.load(HomeBoard.key(homeCode, homeAirline)), copy.at.timeIntervalSinceNow > -600 {
-                reply = copy.reply; asked = (airport, airline, iso)
+                reply = copy.reply; asked = (airport, airline, Day.iso.string(from: date))
             } else { await load() }
         }
         // Follow Settings when the home airport or usual airline changes.
