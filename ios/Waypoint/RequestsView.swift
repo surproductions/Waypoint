@@ -75,6 +75,8 @@ struct RequestsView: View {
             }
             // Pull down for the plane, like Home (not the system spinner).
             .pullToRefresh { await load() }
+            // Asked from a trip on Home (AskLoads.swift): it's in the list at once.
+            .onReceive(NotificationCenter.default.publisher(for: .wpAsked)) { _ in Task { await load() } }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: FlightRef.self) { FlightDetailView(ref: $0) }
             .task {

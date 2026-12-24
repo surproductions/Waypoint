@@ -47,6 +47,8 @@ struct RoutesView: View {
     @State private var back: SearchReply?
     @State private var moreOpen = false
     @State private var cityNames: [String: String] = [:]
+    /// The first page's list: the routes you're likely to look for.
+    @State private var usual: [UsualRoutes.Route] = []
     // The last search, for "Save as a commute".
     @State private var searchedFrom = ""
     @State private var searchedTo = ""
@@ -97,7 +99,7 @@ struct RoutesView: View {
                     case "loads": SharedLoadsView { path.append($0) }
                     default:
                         if folded { foldedForm.transition(.opacity) } else { form.transition(.opacity) }
-                        recentList
+                        yourRoutes
                         if let note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4) }
                         if let error { Text(error).font(.subheadline).foregroundStyle(Theme.bad).padding(.horizontal, 4) }
                         results
@@ -122,7 +124,10 @@ struct RoutesView: View {
                 takeRoute(app.openRoute)
                 // Back from Home or a flight screen (trips may have been added or removed there): keep the ticks true.
                 if !outs.isEmpty { Task { await loadInTrips() } }
+                if reply == nil { Task { await readUsual() } }
             }
+            .onChange(of: commutes.list) { _, _ in if reply == nil { Task { await readUsual() } } }
+            .onReceive(NotificationCenter.default.publisher(for: .wpRestored)) { _ in if reply == nil { Task { await readUsual() } } }
             .onChange(of: app.openRoute) { _, r in takeRoute(r) }
             // Follow Settings: a new home airport fills From, a new usual airline fills Airline.
             .onChange(of: homeCode) { _, c in if c.count == 3 { from = c.uppercased() } }
@@ -311,43 +316,32 @@ struct RoutesView: View {
         }
     }
 
-    /// Recent searches on this iPhone (the mock-up's "Recent"); tap one to search it again.
-    @ViewBuilder private var recentList: some View {
-        let list = RecentRoutes.load()
-        if reply == nil && !busy && !list.isEmpty {
-            Text("Recent").font(.system(size: 22, weight: .semibold)).padding(.top, 6)
-            VStack(spacing: 0) {
-                ForEach(Array(list.enumerated()), id: \.element.key) { i, r in
-                    if i > 0 { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 50) }
-                    Button {
-                        from = r.from; to = r.to; stops = Set(0...max(0, min(3, r.stops)))
-                        if r.date >= Day.today, let d = Day.iso.date(from: r.date) { date = d } else { date = Date() }
-                        Task { await search() }
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: "clock").font(.system(size: 18)).foregroundStyle(.tertiary)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("\(cityNames[r.from] ?? r.from) to \(cityNames[r.to] ?? r.to)").font(.system(size: 16.5, weight: .semibold)).lineLimit(1)
-                                Text("\(r.stops == 0 ? "Nonstop" : "Up to \(r.stops == 3 ? "3+" : String(r.stops)) stop\(r.stops == 1 ? "" : "s")") · \(Day.label(max(r.date, Day.today)))")
-                                    .font(.subheadline).foregroundStyle(Theme.ink2)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 13)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                }
+    /// Before a search: the routes you're likely to look for (RouteRules.swift). A tap searches one.
+    @ViewBuilder private var yourRoutes: some View {
+        if reply == nil && !busy && !usual.isEmpty {
+            UsualRoutesList(list: usual, cities: cityNames) { r in
+                from = r.from; to = r.to; stops = Set(0...max(0, min(3, r.stops))); roundTrip = false
+                date = Day.iso.date(from: r.date) ?? Date()
+                Task { await search() }
             }
-            .background(Theme.card, in: .rect(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.cardLine))
-            .shadow(color: Theme.shadow, radius: 8, y: 3)
-            .task(id: list.map(\.key).joined()) {
-                for c in Set(list.flatMap { [$0.from, $0.to] }) where cityNames[c] == nil {
-                    if let a = await Airports.shared.get(c), !a.city.isEmpty { cityNames[c] = a.city }
-                }
-            }
+        }
+    }
+
+    /// From what this iPhone has already: the trips on Home, the last searches, your commutes, My flights.
+    private func readUsual() async {
+        let kept = await KeptLists.read(app.user?.id)
+        func seg(_ s: Segment) -> UsualRoutes.Seg {
+            UsualRoutes.Seg(dep: s.dep, arr: s.arr, date: s.date, arrDate: s.plusDays > 0 ? DayRules.add(s.plusDays, to: s.date) : nil,
+                            depAbs: DayRules.known(s.depAbs))
+        }
+        let next = UsualRoutes.list(
+            plans: kept.plans.map { p in p.options.map { o in o.segments.map(seg) } },
+            recent: RecentRoutes.load().map { .init(from: $0.from, to: $0.to, date: $0.date, stops: $0.stops) },
+            commutes: commutes.list.map { .init(from: $0.from, to: $0.to, days: $0.days) },
+            flown: kept.flown, today: Day.today, now: Date().timeIntervalSince1970 * 1000)
+        if next != usual { usual = next }
+        for c in Set(next.flatMap { [$0.from, $0.to] }) where cityNames[c] == nil {
+            if let a = await Airports.shared.get(c), !a.city.isEmpty { cityNames[c] = a.city }
         }
     }
 

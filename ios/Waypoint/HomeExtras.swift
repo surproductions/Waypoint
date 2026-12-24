@@ -36,11 +36,18 @@ enum SyncEdit {
             if NSArray(array: v).isEqual(to: now.v) { return v }
             do {
                 let _: Empty = try await API.shared.send("api/sync/\(name)", method: "PUT", body: ["v": v, "base": now.at])
+                await HomeCache.put(name, v, for: AppState.uid)
                 return v
             } catch let e as APIError where e.status == 409 && tries < 3 {
                 tries += 1
             }
         }
+    }
+    /// For taking something out: the list as it was and as it is now, which is what Undo needs (Toast.removed).
+    static func take(_ name: String, _ edit: (inout [[String: Any]]) throws -> Void) async throws -> (was: [[String: Any]], left: [[String: Any]]) {
+        var was: [[String: Any]] = []
+        let left = try await change(name) { v in was = v; try edit(&v) }
+        return (was, left)
     }
     /// Change one trip on Home. Return false from `change` to delete the trip.
     static func trip(_ key: String, _ change: (inout [String: Any]) -> Bool) async throws {
@@ -618,7 +625,7 @@ struct SelectDeleteSheet: View {
 
     private func delete() async {
         do {
-            try await SyncEdit.change("plans") { raw in
+            let r = try await SyncEdit.take("plans") { raw in
                 for p in plans {
                     guard let i = raw.firstIndex(where: { ($0["key"] as? String) == p.key }) else { continue }
                     if picked.contains(p.key) { raw.remove(at: i); continue }
@@ -630,6 +637,9 @@ struct SelectDeleteSheet: View {
                 }
             }
             Haptic.removed()
+            func options(_ list: [[String: Any]]) -> Int { list.reduce(0) { $0 + (($1["options"] as? [Any])?.count ?? 0) } }
+            let n = options(r.was) - options(r.left)
+            Toast.shared.removedTrips("Deleted \(n) flight option\(n == 1 ? "" : "s").", back: "\(n == 1 ? "It is" : "They are") back.", was: r.was, left: r.left)
             await changed()
             dismiss()
         } catch { self.error = error.localizedDescription }
@@ -1187,15 +1197,23 @@ struct SavedTripsView: View {
         .navigationTitle("Saved trips")
         .navigationBarTitleDisplayMode(.inline)
         .task { list = (try? await SyncEdit.list("itineraries")) ?? []; loaded = true }
+        .onReceive(NotificationCenter.default.publisher(for: .wpRestored)) { n in
+            guard n.object as? String == "itineraries" else { return }
+            Task { if let v = try? await SyncEdit.list("itineraries") { list = v } }
+        }
         .wpActions(item: $deleting, title: { _ in "Delete this saved trip?" }) { d in
             [WPAction("Delete", icon: "trash", destructive: true) {
                 let id = d["id"] as? String
                 let before = list
+                let city = d["city"] as? String ?? "saved"
                 list.removeAll { ($0["id"] as? String) == id }
                 Task {
                     // Not saved (no connection): it comes back, instead of only looking deleted.
-                    do { try await SyncEdit.change("itineraries") { l in l.removeAll { ($0["id"] as? String) == id } } }
-                    catch { list = before }
+                    do {
+                        let r = try await SyncEdit.take("itineraries") { l in l.removeAll { ($0["id"] as? String) == id } }
+                        Toast.shared.removed("Deleted your \(city) itinerary.", back: "Your \(city) itinerary is back.", "itineraries",
+                                             was: r.was, left: r.left) { $0["id"] as? String ?? "" }
+                    } catch { list = before }
                 }
                 Haptic.removed()
             }]

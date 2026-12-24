@@ -129,7 +129,7 @@ struct BoardFlight: Decodable, Hashable {
     }
 }
 
-private struct BoardReply: Decodable {
+struct BoardReply: Decodable {
     let flights: [BoardFlight]
     let provider: String?
     let live, truncated, freeCap: Bool
@@ -174,6 +174,8 @@ private func boardStatus(_ f: BoardFlight, arriving: Bool) -> FlightStatus {
 
 struct BoardView: View {
     let arriving: Bool
+    /// Opened from Flights' first page: today's board at home comes up by itself.
+    var start = false
     let open: (FlightRef) -> Void
     @AppStorage("wp.homeAirport") private var homeCode = ""
     @AppStorage("wp.homeAirline") private var homeAirline = ""
@@ -233,6 +235,13 @@ struct BoardView: View {
             if airport.isEmpty { airport = homeCode.isEmpty ? "ATL" : homeCode }
             if airline.isEmpty && reply == nil { airline = homeAirline.isEmpty ? "DL" : homeAirline }
         }
+        .task {
+            guard start && reply == nil else { return }
+            // Under 10 minutes old: the copy Flights' first page was showing, without asking again.
+            if !arriving, let copy = await HomeBoard.shared.load(HomeBoard.key(homeCode, homeAirline)), copy.at.timeIntervalSinceNow > -600 {
+                reply = copy.reply; asked = (airport, airline, iso)
+            } else { await load() }
+        }
         // Follow Settings when the home airport or usual airline changes.
         .onChange(of: homeCode) { _, c in if c.count == 3 { airport = c } }
         .onChange(of: homeAirline) { _, a in if !a.isEmpty { airline = a } }
@@ -255,11 +264,25 @@ struct BoardView: View {
         var q = ["airport": airport, "airline": airline, "date": iso]
         if !a.isEmpty { q["after"] = a }
         if !b.isEmpty { q["before"] = b }
+        // Today's whole board at home: kept for Flights' first page ("Leaving Atlanta next").
+        let mine = !arriving && a.isEmpty && b.isEmpty && iso == Day.today && airport == homeCode.uppercased()
+            && airline == HomeBoard.airline(homeAirline)
+        let key = HomeBoard.key(homeCode, homeAirline)
         do {
-            let r: BoardReply = try await API.shared.get(arriving ? "api/arrivals" : "api/departures", q)
+            let data = try await API.shared.getData(arriving ? "api/arrivals" : "api/departures", q)
+            guard let r = try? JSONDecoder().decode(BoardReply.self, from: data) else {
+                throw APIError(message: "Waypoint sent something the app didn't understand. Try again, or update the app.", status: 200)
+            }
             withAnimation(.wpSpring) { reply = r; asked = (airport, airline, iso); showEarlier = false }
             if let n = r.quotaNotice { error = n }
-        } catch { self.error = error.localizedDescription }
+            if mine && r.quotaNotice == nil { await HomeBoard.shared.save(data, r, key: key) }
+        } catch {
+            // No connection: today's board at home as this iPhone last saw it, saying how old it is.
+            if mine, let old = await HomeBoard.shared.load(key) {
+                withAnimation(.wpSpring) { reply = old.reply; asked = (airport, airline, iso) }
+                self.error = "\(error.localizedDescription) This is the board as this iPhone saw it \(Clock.ago(old.at.timeIntervalSince1970 * 1000))."
+            } else { self.error = error.localizedDescription }
+        }
     }
 
     private func timeOf(_ f: BoardFlight) -> String { arriving ? f.arrTime : f.depTime }
@@ -545,10 +568,9 @@ struct MyFlightsView: View {
         }
         .task { await load() }
         .wpActions(item: $removing, title: { "Remove \(s($0, "flight")) \(s($0, "dep")) → \(s($0, "arr")) on \(Day.pretty(s($0, "date"))) from My flights?" }) { r in
-            [WPAction("Remove", icon: "trash", destructive: true) {
-                let k = id(r); Haptic.removed(); Task { _ = await edit { list in list.removeAll { id($0) == k } } }
-            }]
+            [WPAction("Remove", icon: "trash", destructive: true) { Task { await remove(r) } }]
         }
+        .onReceive(NotificationCenter.default.publisher(for: .wpRestored)) { n in if n.object as? String == "flown" { Task { await load() } } }
     }
 
     private func stat(_ v: String, _ l: String) -> some View {
@@ -750,6 +772,14 @@ struct MyFlightsView: View {
             note = error.localizedDescription
             return false
         }
+    }
+
+    private func remove(_ r: [String: Any]) async {
+        let k = id(r), name = s(r, "flight")
+        Haptic.removed()
+        var was: [[String: Any]] = []
+        guard await edit({ list in was = list; list.removeAll { id($0) == k } }) else { return }
+        Toast.shared.removed("Removed \(name) from My flights.", back: "\(name) is back in My flights.", "flown", was: was, left: flown) { id($0) }
     }
 
     /// Same entry as the website's flownFromLeg (aircraft and tail kept).

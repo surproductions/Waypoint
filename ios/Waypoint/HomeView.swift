@@ -75,6 +75,8 @@ struct MainView: View {
                 tabs.tab = .flights
             }
         }
+        // "Removed DL1234 from your trips. Undo", above the dock.
+        .toastHost(0, room: keyboardUp ? 8 : barSeg == nil ? 74 : 132)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             withAnimation(.easeOut(duration: 0.2)) { keyboardUp = true }
         }
@@ -819,6 +821,7 @@ struct HomeView: View {
             // Pull down: a little plane flies along the line, then fresh live status (HeroScreen's PullToRefresh).
             .pullToRefresh { await refresh() }
             .task { await load() }
+            .onReceive(NotificationCenter.default.publisher(for: .wpRestored)) { n in if n.object as? String == "plans" { Task { await load() } } }
             .task { await commutes.load() }
             // The welcome card after landing: checked when the trips change and once a minute while Home is open. The
             // board moves on to the following flight once the shown one lands, even if nothing else redraws Home.
@@ -1223,6 +1226,7 @@ private struct TripSection: View {
     @State private var trouble: PlanTrouble?
     @State private var showAll = false
     @State private var tools = false
+    @State private var asking = false
     @State private var pending: Pending?
     @State private var error: String?
     @State private var sharing: ShareItems?
@@ -1363,6 +1367,7 @@ private struct TripSection: View {
         }
         .sheet(item: $sharing) { s in ActivityView(items: s.items).presentationDetents([.medium, .large]) }
         .sheet(isPresented: $tools) { TripMoreSheet(plan: plan, changed: changed) }
+        .sheet(isPresented: $asking) { AskLoadsSheet(plan: plan) }
         .sheet(isPresented: $showAll) {
             TripAllSheet(plan: plan, from: fromCity, to: toCity, codes: codes, subtitle: subtitle(Date()), weather: weatherFor,
                          move: { i, to in await moveOption(i, to: to) }) { ref in
@@ -1424,7 +1429,11 @@ private struct TripSection: View {
 
     private var tripMenu: some View {
         WPMenu(cityHeading, actions: {
-            var a: [WPAction] = [
+            let flights = AskLoadsSheet.rows(plan).count
+            var a: [WPAction] = flights == 0 ? [] : [
+                WPAction(flights > 1 ? "Ask for loads on every plan" : "Ask for loads", icon: "bubble.left.and.bubble.right") { asking = true },
+            ]
+            a += [
                 WPAction("Share with family", icon: "person.2.fill") { Task { await shareLink() } },
                 WPAction("Save as PDF", icon: "doc.richtext") { Task { await sharePDF() } },
                 WPAction("Estimate non-rev cost", icon: "dollarsign.circle") { estimateCost() },
@@ -1583,7 +1592,7 @@ private struct TripSection: View {
     /// Changes the synced Home list (the same one the website uses), keeping fields the app doesn't know.
     private func remove(_ p: Pending) async {
         do {
-            try await SyncEdit.change("plans") { plans in
+            let r = try await SyncEdit.take("plans") { plans in
                 guard let i = plans.firstIndex(where: { ($0["key"] as? String) == plan.key }) else { return }
                 if let o = p.option, plan.options.indices.contains(o) {
                     // Only this option (its flights on its days): the same flight on another day stays.
@@ -1597,6 +1606,13 @@ private struct TripSection: View {
             }
             error = nil
             Haptic.removed()
+            if let o = p.option, plan.options.indices.contains(o) {
+                let name = label(plan.options[o])
+                Toast.shared.removedTrips("Removed \(name) from your trips.", back: "\(name) \(plan.options[o].segments.count > 1 ? "are" : "is") back.",
+                                          was: r.was, left: r.left)
+            } else {
+                Toast.shared.removedTrips("Deleted your \(cityHeading) trip.", back: "Your \(cityHeading) trip is back.", was: r.was, left: r.left)
+            }
             await changed()
         } catch { self.error = error.localizedDescription }
     }
@@ -2259,6 +2275,18 @@ enum HomeCache {
 
     static func load(for uid: String) -> Data? {
         file(uid).flatMap { try? Data(contentsOf: $0) }
+    }
+
+    /// A list this iPhone just saved (SyncEdit): what reads the kept copy (the first pages of Routes and Flights, a
+    /// reminder's link) is right before Home asks the server again. Not on the main thread.
+    static func put(_ name: String, _ v: [[String: Any]], for uid: String?) async {
+        guard let uid, let data = load(for: uid), var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        var lists = root["lists"] as? [String: Any] ?? [:]
+        var entry = lists[name] as? [String: Any] ?? [:]
+        entry["v"] = v
+        lists[name] = entry
+        root["lists"] = lists
+        if let d = try? JSONSerialization.data(withJSONObject: root) { save(d, for: uid) }
     }
 
     /// A flight as it's saved in one of the trips, without asking the server.

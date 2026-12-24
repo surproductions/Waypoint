@@ -202,6 +202,11 @@ struct TripStays: View {
         .padding(14)
         .background(Theme.card, in: .rect(cornerRadius: 20))
         .task(id: plan.key) { stays = (try? await HomeSync.stays(plan.key)) ?? [] }
+        // A deleted option put back after the sheet was closed.
+        .onReceive(NotificationCenter.default.publisher(for: .wpRestored)) { n in
+            guard n.object as? String == "plans", !open else { return }
+            Task { if let v = try? await HomeSync.stays(plan.key) { stays = v } }
+        }
         .sheet(isPresented: $open, onDismiss: { Task { stays = (try? await HomeSync.stays(plan.key)) ?? [] } }) {
             StaysSheet(plan: plan)
         }
@@ -311,6 +316,8 @@ struct StaysSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }.sharedBackgroundVisibility(.hidden) }
             .task { await load() }
+            .onReceive(NotificationCenter.default.publisher(for: .wpRestored)) { n in if n.object as? String == "plans" { Task { await load() } } }
+            .toastHost(1)
             .fullScreenCover(item: Binding(get: { browsing.map { BrowserTarget(url: $0) } }, set: { browsing = $0?.url })) { t in
                 InAppBrowser(start: t.url) { clip in
                     browsing = nil
@@ -500,7 +507,17 @@ struct StaysSheet: View {
     }
 
     private func remove(_ s: Stay) async {
-        if await save(stays.filter { $0.id != s.id }) { message = "Deleted."; Haptic.removed() }
+        let was = stays.map(\.dict), rest = stays.filter { $0.id != s.id }
+        guard await save(rest) else { return }
+        message = nil
+        Haptic.removed()
+        let left = rest.map(\.dict), key = plan.key
+        Toast.shared.show("Deleted \(s.name.isEmpty ? "the option" : s.name).") {
+            let now = try await HomeSync.stays(key).map(\.dict)
+            try await HomeSync.saveStays(key, PutBack.list(now, was: was, left: left) { $0["id"] as? String ?? "" }.compactMap { Stay($0) })
+            NotificationCenter.default.post(name: .wpRestored, object: "plans")
+            return "\(s.name.isEmpty ? "That option" : s.name) is back."
+        }
     }
 }
 

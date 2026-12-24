@@ -132,6 +132,8 @@ final class AppState: ObservableObject {
     private static var remembered: User? {
         UserDefaults.standard.data(forKey: meKey).flatMap { try? JSONDecoder().decode(User.self, from: $0) }
     }
+    /// Whose lists are kept here (HomeCache).
+    static var uid: String? { remembered?.id }
     private static func remember(_ u: User?) {
         if let u, let data = try? JSONEncoder().encode(u) { UserDefaults.standard.set(data, forKey: meKey) }
         else { UserDefaults.standard.removeObject(forKey: meKey) }
@@ -214,6 +216,8 @@ final class AppState: ObservableObject {
         AskWeb.shared.forget()
         LiveLandings.shared.clear()
         DayFlights.shared.forget()
+        await HomeBoard.shared.forget()
+        Toast.shared.forget()
         LeaveBy.shared.forget()
         Seen.shared.forget()
         Task { await LoadsFeed.shared.forget() }

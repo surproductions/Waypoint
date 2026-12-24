@@ -11,6 +11,8 @@ struct FlightsView: View {
     @State private var date = Date()
     @AppStorage("wp.recentFlights") private var recentRaw = ""
     @State private var mode = "flight"
+    /// Departures / Arrivals on the first page: that board comes up by itself, for home and today.
+    @State private var boardNow = false
     @State private var queryWidth: CGFloat = 0
 
     /// The longest hint that fits the box (the date chip leaves it narrow, and "Flight number, like DL1234" was cut
@@ -40,11 +42,11 @@ struct FlightsView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     // Same switch as the website; every view opens right here, under it.
                     ModeSwitch(items: [("flight", "Flight"), ("dep", "Departures"), ("arr", "Arrivals"), ("log", "My flights")],
-                               selected: mode) { m in mode = m }
+                               selected: mode) { m in boardNow = false; mode = m }
                     VStack(alignment: .leading, spacing: 18) {
                         switch mode {
-                        case "dep": BoardView(arriving: false) { path.append($0) }
-                        case "arr": BoardView(arriving: true) { path.append($0) }
+                        case "dep": BoardView(arriving: false, start: boardNow) { path.append($0) }
+                        case "arr": BoardView(arriving: true, start: boardNow) { path.append($0) }
                         case "log": MyFlightsView { path.append($0) }
                         default: lookupPanel
                         }
@@ -95,10 +97,12 @@ struct FlightsView: View {
                     .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line))
                     .shadow(color: Theme.shadow, radius: 6, y: 2)
 
+                    FlightsStart(open: { path.append($0) }, onBoard: { boardNow = true; mode = $0 })
+
                     let items = recentTick >= 0 ? RecentFlights.load() : []
                     if !items.isEmpty {
-                        Text("Looked up today").font(.system(size: 22, weight: .semibold)).padding(.top, 8)
-                        VStack(spacing: 0) {
+                        ListTitle("Looked up today")
+                        ListCard {
                             ForEach(Array(items.enumerated()), id: \.element.key) { i, r in
                                 if i > 0 { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 62) }
                                 Button {
@@ -111,10 +115,11 @@ struct FlightsView: View {
                                             .frame(width: 36, height: 36).background(Theme.sunken, in: .rect(cornerRadius: 9))
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text([r.flight, r.dep.map { "\($0) → \(r.arr ?? "")" }].compactMap { $0 }.joined(separator: " · "))
-                                                .font(.system(size: 16.5, weight: .semibold)).lineLimit(1)
+                                                .font(.system(size: 16.5, weight: .semibold))
                                             Text([r.date != Day.today ? Day.label(r.date) : nil, r.time.map { Clock.show($0) }, r.gate.map { "Gate \($0)" }].compactMap { $0 }.joined(separator: " · "))
-                                                .font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1)
+                                                .font(.subheadline).foregroundStyle(Theme.ink2)
                                         }
+                                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                         Spacer(minLength: 6)
                                         if let label = r.label {
                                             HStack(spacing: 6) {
@@ -130,9 +135,6 @@ struct FlightsView: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        .background(Theme.card, in: .rect(cornerRadius: 18))
-                        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.cardLine))
-                        .shadow(color: Theme.shadow, radius: 8, y: 3)
                     }
     }
 

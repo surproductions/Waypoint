@@ -83,6 +83,7 @@ struct MyMapView: View {
             .task { await load() }
             // Pull down for the plane, like Home (not the system spinner).
             .pullToRefresh { await load() }
+            .onReceive(NotificationCenter.default.publisher(for: .wpRestored)) { n in if n.object as? String == "visited" { Task { await load() } } }
             .onChange(of: homeCode) { _, _ in Task { await loadHome() } }
             .navigationDestination(item: $mapPage) { page in
                 switch page {
@@ -307,7 +308,12 @@ struct MyMapView: View {
 
     private func remove(_ code: String) async {
         if selected == code { selected = nil }
-        _ = await edit { list in list.removeAll { ($0["code"] as? String) == code } }
+        let city = places.first { $0.code == code }?.city ?? code
+        var was: [[String: Any]] = []
+        guard await edit({ list in was = list; list.removeAll { ($0["code"] as? String) == code } }) else { return }
+        note = nil
+        Haptic.removed()
+        Toast.shared.removed("Removed \(city) from your map.", back: "\(city) is back on your map.", "visited", was: was, left: visited) { $0["code"] as? String ?? "" }
     }
 
     /// Changes the list on the page at once and in the account's newest copy (SyncEdit.change); when that can't be
