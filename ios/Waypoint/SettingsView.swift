@@ -5,7 +5,8 @@ import SwiftUI
 /// stay on the website's Settings page, one tap away. Choices made here are also handed to the website pages
 /// inside the app (WebTab copies them into the site's saved settings before each page loads).
 struct SettingsView: View {
-    @AppStorage("wp.autoAlerts") private var autoAlerts = true
+    /// Notifications are on for this iPhone (Notifications.shared.wanted).
+    @AppStorage("wp.notify") private var notify = true
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
     @AppStorage("wp.theme") private var theme = "system"
@@ -71,11 +72,8 @@ struct SettingsView: View {
                     if shows("help") { help.id("help") }
                     if shows("notifications") {
                     Panel(title: "Notifications") {
-                        CardRow(icon: "bell", title: "Notifications on this iPhone") { showNotifications = true }
-                        RowDivider()
-                        ToggleRow(icon: "airplane", title: "Alerts for flights on Home",
-                                  detail: "Delays, gate changes and cancellations. For any other flight, open it and tap Alert me.",
-                                  isOn: $autoAlerts)
+                        CardRow(icon: "bell", title: "What you hear about",
+                                detail: "Alerts for flights on Home, a switch for each kind, quiet hours and a test") { showNotifications = true }
                         RowDivider()
                         NavigationLink { PriceWatchesView() } label: {
                             CardRow(icon: "ticket", title: "Ticket price alerts",
@@ -151,7 +149,7 @@ struct SettingsView: View {
         "travel": "travel home airport airline usual employee site loads leave by when to be drive time location maps",
         "commutes": "commute commuting route routes regular days",
         "help": "help feedback support survey privacy",
-        "notifications": "notifications alerts phone push ticket price watches fare drop last call backup",
+        "notifications": "notifications alerts phone push ticket price watches fare drop last call backup quiet hours silent sound badge number icon delays gates reminders",
         "connections": "connections search stops layover saver",
         "counts": "lookups today credits counts limits",
         "devices": "devices signed in sign out iphone",
@@ -207,7 +205,7 @@ struct SettingsView: View {
             group([
                 ("moon", "Appearance", ["light": "Light", "dark": "Dark"][theme] ?? "Automatic", { jump("appearance", proxy) }),
                 ("paintpalette", "Theme", Look.current.name, { jump("appearance", proxy) }),
-                ("bell", "Notifications", autoAlerts ? "On" : "Off", { jump("notifications", proxy) }),
+                ("bell", "Notifications", notify ? "On" : "Off", { jump("notifications", proxy) }),
                 ("airplane", "Travel preferences", travelValue, { jump("travel", proxy) }),
                 ("clock", "Time format", clock == "24" ? "24-hour" : "12-hour", { jump("appearance", proxy) }),
             ])

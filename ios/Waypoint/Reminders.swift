@@ -101,7 +101,7 @@ enum LookAgain {
         UserDefaults.standard.set(told, forKey: toldKey)
 
         // Nothing changed since the last time: nothing to hand to iPhone again.
-        let plans = out.map { "\($0.id)@\(Int($0.at / 60000)) \($0.content.title) \($0.content.body)" }
+        let plans = out.map { "\($0.id)@\(Int($0.at / 60000)) \($0.content.title) \($0.content.body) \($0.content.interruptionLevel.rawValue)" }
         let flights = list.map { "\($0.flight)|\($0.date)|\(Int($0.lookedAt ?? 0))" }
         let sig = (plans + flights).joined(separator: "\n")
         if sig == done { return }
@@ -185,7 +185,10 @@ enum LookAgain {
             c.title = "Last call: check loads for \(f.flight)"
             c.body = "\(way) leaves\(leaves). Take a last look at the loads on your employee travel site\(backup)."
         }
-        c.sound = .default
+        // In quiet hours only the last call rings; that one shows through a Focus too, where iPhone allows it.
+        let loud = Calm.mine.level(.init(leaves: f.depAbs, reminder: m.id), at: at)
+        c.sound = loud == .silent ? nil : .default
+        c.interruptionLevel = loud == .urgent ? .timeSensitive : loud == .silent ? .passive : .active
         c.categoryIdentifier = "WP_FLIGHT"
         c.threadIdentifier = "\(f.flight)|\(f.date)"
         // Tapping it opens the flight and the employee travel site, with the flight number copied (AppState.open).

@@ -458,10 +458,10 @@ struct TripMoreSheet: View {
                         }
                     }
 
-                    Panel(title: "Phone alerts") {
+                    Panel(title: "Notifications") {
                         Toggle("Alerts for every flight on Home", isOn: $autoAlerts)
                             .onChange(of: autoAlerts) { _, _ in Task { await changed() } }
-                        Text("Delays, gate changes, cancellations and tight connections, as notifications on this iPhone. Turn notifications on in your profile → Notifications.")
+                        Text("Delays, gate changes, cancellations and tight connections, as notifications on this iPhone. What you hear about, and quiet hours: profile picture → Notifications.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     if let msg { Text(msg).font(.footnote).foregroundStyle(.secondary) }

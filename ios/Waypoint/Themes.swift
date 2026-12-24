@@ -267,6 +267,15 @@ enum IconPaint {
         "square.and.arrow.up": ("square.and.arrow.up", blue),
         "xmark.circle": ("xmark", gray),
         "iphone.slash": ("iphone.slash", indigo),
+        // Profile picture → Notifications.
+        "clock.badge.exclamationmark": ("clock.badge.exclamationmark.fill", red),
+        "arrow.triangle.branch": ("arrow.triangle.branch", purple),
+        "airplane.departure": ("airplane.departure", orange),
+        "person.2": ("person.2.fill", teal),
+        "megaphone": ("megaphone.fill", indigo),
+        "bubble.left.and.bubble.right": ("bubble.left.and.bubble.right.fill", purple),
+        "app.badge": ("app.badge.fill", red),
+        "car": ("car.fill", blue),
     ]
 
     /// The white symbol and the tile colour for a Settings icon.

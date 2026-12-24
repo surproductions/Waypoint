@@ -150,12 +150,14 @@ final class AppState: ObservableObject {
         Task { await Notifications.shared.registerIfAllowed() }
         // Time format saved on the account (set on the website or another device).
         Task {
-            struct Prefs: Decodable { let clock: String?; let homeAirport: String?; let homeAirline: String?; let badge: Bool?; let lastCall: Bool?; let airportLead: Int? }
+            struct Prefs: Decodable {
+                let clock: String?; let homeAirport: String?; let homeAirline: String?; let badge: Bool?; let lastCall: Bool?; let airportLead: Int?
+                let alerts: Calm.Saved?
+            }
             guard let p: Prefs = try? await API.shared.get("api/prefs") else { return }
             let d = UserDefaults.standard
-            // The number on the app icon (on unless turned off here, on the website or another iPhone).
-            if (p.badge ?? true) != AppBadge.on { d.set(p.badge ?? true, forKey: AppBadge.key); await AppBadge.refresh() }
-            if (p.lastCall ?? true) != LookAgain.on { d.set(p.lastCall ?? true, forKey: LookAgain.onKey); await LookAgain.again() }
+            // What you hear about, quiet hours, the number on the app icon (set here, on the website or another iPhone).
+            await AccountPrefs.take(lastCall: p.lastCall, badge: p.badge, alerts: p.alerts)
             // When you like to be at the airport (0 = 2 hours before, 3 when going abroad).
             if d.integer(forKey: DayBoard.leadKey) != p.airportLead ?? 0 { d.set(p.airportLead ?? 0, forKey: DayBoard.leadKey) }
             if let c = p.clock, ["12", "24"].contains(c), d.string(forKey: Clock.key) != c {
@@ -181,7 +183,7 @@ final class AppState: ObservableObject {
         let d = UserDefaults.standard, key = "wp.owner"
         if let was = d.string(forKey: key), was != id {
             for k in ["wp.appWatches", "wp.flightAlerts", "wp.marks", "wp.lookedUp", "wp.recentFlights", "wp.recentRoutes",
-                      "wp.fbDraft", "wp.supportDraft", "wp.surveyLater", DayBoard.leadKey] { d.removeObject(forKey: k) }
+                      "wp.fbDraft", "wp.supportDraft", "wp.surveyLater", DayBoard.leadKey, Calm.key] { d.removeObject(forKey: k) }
             LeaveBy.shared.turnOff()
             Seen.shared.forget()
         }

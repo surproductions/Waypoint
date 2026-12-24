@@ -67,7 +67,7 @@ struct RequestsView: View {
                     }
 
                     if let f = feed {
-                        NotifyPicker(mode: f.notify) { mode in Task { await setNotify(mode) } }
+                        NotifyPicker(mode: f.notifyNow) { mode in Task { await setNotify(mode) } }
                     }
                     Text("Loads are typed in by people from their employee travel site. Requests and answers are deleted the day after the flight.")
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
@@ -398,11 +398,16 @@ private struct AnswerSheet: View {
 
 struct RqFeed: Decodable {
     let notify: String
+    /// "Notify me" was picked. Until then the app rings for answers: they go in the bell, and what's in the bell comes as a
+    /// notification.
+    let chosen: Bool
     let requests: [RqItem]
-    enum CodingKeys: String, CodingKey { case notify, requests }
+    var notifyNow: String { chosen ? notify : "answers" }
+    enum CodingKeys: String, CodingKey { case notify, chosen, requests }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         notify = c.str(.notify) ?? "off"
+        chosen = (try? c.decode(Bool.self, forKey: .chosen)) ?? true
         requests = ((try? c.decode([Lossy<RqItem>].self, forKey: .requests)) ?? []).compactMap(\.value)
     }
 }

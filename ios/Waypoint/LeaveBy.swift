@@ -268,6 +268,8 @@ final class LeaveBy: NSObject, CLLocationManagerDelegate {
         c.title = "Leave by \(Clock.show(DayRules.clock(go, t.offset))) for \(t.flight)"
         c.body = "About \(DayRules.span(Double(minutes) * 60000)) by car to \(t.airport). \(t.flight) leaves at \(t.leaves). Open Waypoint for the traffic now."
         c.sound = .default
+        // Asked for, and about the next quarter of an hour: quiet hours don't hold it back.
+        c.interruptionLevel = .timeSensitive
         c.threadIdentifier = "\(t.flight)|\(t.date)"
         c.userInfo = ["url": "/?tab=plan"]
         try? await center.add(UNNotificationRequest(identifier: Self.note, content: c, trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)))
