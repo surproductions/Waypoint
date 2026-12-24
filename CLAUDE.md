@@ -1451,7 +1451,7 @@ iPhone (often saved to the Home Screen).
   Didn't get on; the screen stays awake (isIdleTimerDisabled, website useStayAwake = Wake Lock) until the flight leaves;
   closes itself when there's nothing left today. ClearedOver(airport:) shows the Got on pass over it. home:airport.
   Lock Screen by itself (app LiveActivities.keep, from Home's planReminders and its 60 s loop): the next first choice
-  starts 3 h before (now if Waypoint is open then), else iOS 26's scheduled Activity.request(…startDate:) up to 48 h
+  starts 3 h before (now if Waypoint is open then), else iOS 26's scheduled Activity.request(…start:) up to 48 h
   ahead (moved out of quiet hours, at the latest 90 min before; Planned in wp.lockPlanned), once per flight
   (wp.lockStarted, negative = started by itself); content = live state or ahead(s) ("Planned times"); staleDate 45 min →
   "As of 2:10 PM" / "May be out of date" (ContentState asOf, ahead; LockScreenCard note). Switch: Notifications → "On the

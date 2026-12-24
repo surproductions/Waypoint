@@ -35,7 +35,7 @@ from `project.yml`; to open it on a Mac: `brew install xcodegen && cd ios && xco
 
 ## What works without the developer account
 The unsigned build (sideloaded) still gets: local reminders (Look again, Leave by), the Lock Screen card that starts by
-itself (scheduled with iOS 26's `Activity.request(…startDate:)`, no push needed), updates to it whenever Waypoint is
+itself (scheduled with iOS 26's `Activity.request(…start:)`, no push needed), updates to it whenever Waypoint is
 open plus background refreshes now and then (`BackgroundRefresh.swift`, BGAppRefreshTask, iPhone decides when), Siri
 and Shortcuts (App Intents; App Shortcuts may not register inside LiveContainer), Control Center buttons and Spotlight.
 Without push, a card nobody updated for 45 minutes says "As of 2:10 PM".
