@@ -22,8 +22,35 @@ enum SyncEdit {
             throw APIError(message: "Waypoint sent something the app didn't understand. Try again.")
         }
         let entry = lists[name] as? [String: Any]
-        return ((entry?["v"] as? [[String: Any]]) ?? [], (entry?["at"] as? NSNumber)?.doubleValue ?? 0)
+        return (tidy(name, entry?["v"]), (entry?["at"] as? NSNumber)?.doubleValue ?? 0)
     }
+
+    /// The entries of a saved list, anything that isn't one left out; for trips also inside each trip (its plans, their
+    /// flights, stays, companions, own checklist items). One odd item (a null, say) made `as? [[String: Any]]` fail for
+    /// the whole list, so it read as empty and the next change saved over everything in it (Dec 2026).
+    static func tidy(_ name: String, _ v: Any?) -> [[String: Any]] {
+        let list = objects(v) ?? []
+        guard name == "plans" else { return list }
+        return list.map { p in
+            var p = p
+            if let opts = objects(p["options"]) {
+                p["options"] = opts.map { o in
+                    var o = o
+                    if let segs = objects(o["segments"]) { o["segments"] = segs }
+                    return o
+                }
+            }
+            for k in ["stays", "companions"] { if let l = objects(p[k]) { p[k] = l } }
+            if var c = p["checklist"] as? [String: Any], let l = objects(c["custom"]) { c["custom"] = l; p["checklist"] = c }
+            return p
+        }
+    }
+    /// One list from a GET /api/sync reply, tidied; nil when the reply doesn't have it.
+    static func items(_ raw: Any?, _ name: String) -> [[String: Any]]? {
+        guard let v = ((((raw as? [String: Any])?["lists"] as? [String: Any])?[name] as? [String: Any])?["v"]) as? [Any] else { return nil }
+        return tidy(name, v)
+    }
+    private static func objects(_ v: Any?) -> [[String: Any]]? { (v as? [Any]).map { $0.compactMap { $0 as? [String: Any] } } }
 
     /// Returns the list as saved. `edit` may run more than once.
     @discardableResult
@@ -717,7 +744,11 @@ struct SharedTripSheet: View {
     private func add() async {
         guard var p = plan else { return }
         do {
-            let key = p["key"] as? String ?? UUID().uuidString
+            // A trip's key is "first airport|last airport|first date" (the website sorts trips by the date at its end).
+            let segs = ((p["options"] as? [[String: Any]])?.first?["segments"] as? [[String: Any]]) ?? []
+            let made = [segs.first?["dep"], segs.last?["arr"], segs.first?["date"]].compactMap { $0 as? String }
+            let given = (p["key"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let key = given ?? (made.count == 3 ? made.joined(separator: "|") : UUID().uuidString)
             p["key"] = key
             let trip = p
             try await SyncEdit.change("plans") { plans in

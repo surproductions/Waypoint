@@ -126,7 +126,7 @@ struct StayTotalCard: View {
 enum HomeSync {
     static func plans() async throws -> [[String: Any]] {
         let raw = try await API.shared.json("api/sync", ["have": ""]) as? [String: Any]
-        return (((raw?["lists"] as? [String: Any])?["plans"] as? [String: Any])?["v"] as? [[String: Any]]) ?? []
+        return SyncEdit.items(raw, "plans") ?? []
     }
 
     static func stays(_ key: String) async throws -> [Stay] {
@@ -232,6 +232,8 @@ struct StaysSheet: View {
     /// The next trip on Home that leaves from where this one lands (the way back): its day ends the hotel
     /// and car dates, its time sets the car's drop-off.
     @State private var back: (date: String, time: String?)?
+    /// The hotel / car dates worked out from the trip (landing day to the way back), put back when Flight is left.
+    @State private var stayDates: (from: Date, to: Date)?
     @State private var browsing: URL?
     @State private var signOutAsk = false
     @State private var saving: Stay?
@@ -316,6 +318,11 @@ struct StaysSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }.sharedBackgroundVisibility(.hidden) }
             .task { await load() }
+            // A paid flight goes on the trip's first day, a hotel or car from the landing day (the website's rule).
+            .onChange(of: kind) { was, now in
+                if now == .flight, let d = departure.flatMap({ Day.iso.date(from: $0.date) }) { from = d }
+                else if was == .flight, let s = stayDates { from = s.from; to = s.to }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .wpRestored)) { n in if n.object as? String == "plans" { Task { await load() } } }
             .toastHost(1)
             .fullScreenCover(item: Binding(get: { browsing.map { BrowserTarget(url: $0) } }, set: { browsing = $0?.url })) { t in
@@ -349,7 +356,7 @@ struct StaysSheet: View {
         stays = (try? await HomeSync.stays(plan.key)) ?? []
         // Dates from the trip: arrive on the last flight's day, 3 nights by default (a paid flight: the
         // trip's own day).
-        if let a = arrival, let d = Day.iso.date(from: a.date) {
+        if let a = arrivalDay, let d = Day.iso.date(from: a) {
             from = d; to = d.addingTimeInterval(Double(UserDefaults.standard.object(forKey: "wp.s.nights") as? Int ?? 3) * 86400)
         }
         if let a = arrival { city = (await Airports.shared.get(a.arr))?.city ?? a.arr }
@@ -359,7 +366,7 @@ struct StaysSheet: View {
             for p in raw where (p["key"] as? String) != plan.key {
                 guard let opt = (p["options"] as? [[String: Any]])?.first,
                       let seg = (opt["segments"] as? [[String: Any]])?.first,
-                      (seg["dep"] as? String) == a.arr, let d = seg["date"] as? String, d >= a.date else { continue }
+                      (seg["dep"] as? String) == a.arr, let d = seg["date"] as? String, d >= (arrivalDay ?? a.date) else { continue }
                 if best == nil || d < best!.date { best = (d, seg["time"] as? String) }
             }
             if let best, let d = Day.iso.date(from: best.date), d > from {
@@ -367,16 +374,32 @@ struct StaysSheet: View {
                 to = d
             }
         }
+        stayDates = (from, to)
+        if kind == .flight, let d = departure.flatMap({ Day.iso.date(from: $0.date) }) { from = d }
     }
 
-    /// "HH:MM" plus minutes, rounded to the half hour (up, or down for a negative shift) → Expedia's "1030AM".
-    private func carTime(_ hhmm: String?, shift: Int, fallback: String = "1000AM") -> String {
-        guard let t = hhmm, t.count >= 5, let h = Int(t.prefix(2)), let m = Int(t.dropFirst(3).prefix(2)) else { return fallback }
+    /// The day the trip's last flight lands, where it lands ("yyyy-MM-dd"): a red-eye leaving at 11 PM lands the next
+    /// day, so the hotel and the car start then (they started the day before, Dec 2026). From the landing time, like the
+    /// "+1" on flight cards (Segment.arrivalDay); else the flight's own date.
+    private var arrivalDay: String? {
+        guard let a = arrival else { return nil }
+        guard let n = a.arrivalDay else { return a.date }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date(timeIntervalSince1970: Double(n) * 86400))
+    }
+
+    /// "HH:MM" plus minutes, rounded to the half hour (up, or down for a negative shift) → Expedia's "1030AM", and the
+    /// days that moves it: landing at 11:30 PM picks up at 12:30 AM the next day, a 1 AM flight back drops off at 11 PM
+    /// the day before (both were squeezed into the same day).
+    private func carTime(_ hhmm: String?, shift: Int, fallback: String = "1000AM") -> (time: String, days: Int) {
+        guard let t = hhmm, t.count >= 5, let h = Int(t.prefix(2)), let m = Int(t.dropFirst(3).prefix(2)) else { return (fallback, 0) }
         var mins = h * 60 + m + shift
         mins = shift >= 0 ? Int((Double(mins) / 30).rounded(.up)) * 30 : Int((Double(mins) / 30).rounded(.down)) * 30
-        mins = min(max(mins, 0), 23 * 60 + 30)
+        let days = Int((Double(mins) / 1440).rounded(.down))
+        mins -= days * 1440
         let hh = mins / 60, mm = mins % 60
-        return String(format: "%02d%02d%@", hh % 12 == 0 ? 12 : hh % 12, mm, hh < 12 ? "AM" : "PM")
+        return (String(format: "%02d%02d%@", hh % 12 == 0 ? 12 : hh % 12, mm, hh < 12 ? "AM" : "PM"), days)
     }
 
     /// Booking.com hotel search for the trip's city and dates.
@@ -416,13 +439,14 @@ struct StaysSheet: View {
             return c.url
         }
         let us = DateFormatter(); us.locale = Locale(identifier: "en_US_POSIX"); us.dateFormat = "MM/dd/yyyy"
+        let pick = carTime(arrival?.arrTime, shift: 45), drop = carTime(back?.time, shift: -120)
         var c = URLComponents(string: "https://www.expedia.com/carsearch")!
         c.queryItems = [
             .init(name: "locn", value: code), .init(name: "loc2", value: code),
-            .init(name: "date1", value: us.string(from: from)), .init(name: "date2", value: us.string(from: to)),
             // Pick up about 45 minutes after landing; drop off 2 hours before the flight back.
-            .init(name: "time1", value: carTime(arrival?.arrTime, shift: 45)),
-            .init(name: "time2", value: carTime(back?.time, shift: -120)),
+            .init(name: "date1", value: us.string(from: from.addingTimeInterval(Double(pick.days) * 86400))),
+            .init(name: "date2", value: us.string(from: to.addingTimeInterval(Double(drop.days) * 86400))),
+            .init(name: "time1", value: pick.time), .init(name: "time2", value: drop.time),
         ]
         return c.url
     }
@@ -926,16 +950,23 @@ struct PageClip {
         return nil
     }
 
-    /// "$1,234.56 total" → 1234.56 (the biggest amount when several are selected, i.e. the total).
+    /// "$1,234.56 total" → 1234.56: the biggest dollar amount (when several are selected, that's the total). A number
+    /// without $ or USD counts only when it's all there is ("412.37", a price a page publishes without its sign):
+    /// selected text with a date or a room number in it read "Jan 11, 2027" as $2,027 (Dec 2026).
     static func money(_ text: String) -> Double? {
-        guard !text.isEmpty, let re = try? NSRegularExpression(pattern: #"(?:US\$|\$|USD\s?)?\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?"#) else { return nil }
+        guard !text.isEmpty else { return nil }
+        let num = #"(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?"#
         let ns = text as NSString
-        let values = re.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m -> Double? in
-            let whole = ns.substring(with: m.range(at: 1)).replacingOccurrences(of: ",", with: "")
-            let cents = m.range(at: 2).location == NSNotFound ? "" : "." + ns.substring(with: m.range(at: 2))
-            return Double(whole + cents)
-        }.filter { $0 > 0 && $0 < 100_000 }
-        return values.max()
+        func amounts(_ pattern: String) -> [Double] {
+            guard let re = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return [] }
+            return re.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m -> Double? in
+                let whole = ns.substring(with: m.range(at: 1)).replacingOccurrences(of: ",", with: "")
+                let cents = m.range(at: 2).location == NSNotFound ? "" : "." + ns.substring(with: m.range(at: 2))
+                return Double(whole + cents)
+            }.filter { $0 > 0 && $0 < 100_000 }
+        }
+        let marked = amounts(#"(?:US\$|\$|USD)\s?"# + num) + amounts(num + #"\s?(?:USD|dollars)\b"#)
+        return marked.max() ?? amounts(#"^\s*"# + num + #"\s*$"#).first
     }
 
     /// Page titles that name the step, not the hotel / car / flight.
@@ -1018,15 +1049,17 @@ struct PageClip {
         hawaiian: 'HA', 'air france': 'AF', klm: 'KL', 'virgin atlantic': 'VS', 'british airways': 'BA', lufthansa: 'LH', aeromexico: 'AM',
         'korean air': 'KE', westjet: 'WS', 'air canada': 'AC', emirates: 'EK', 'qatar airways': 'QR', etihad: 'EY', latam: 'LA', 'sun country': 'SY', allegiant: 'G4' };
       var CODES = /^(DL|AA|UA|WN|AS|B6|NK|F9|HA|AF|KL|VS|BA|LH|AM|KE|WS|AC|EK|QR|EY|LA|SY|G4|9E|OO|YX|MQ|OH|QX|IB|AZ|LX|TK|NH|JL|CX|SQ|QF|VA|CM|AV|SV)$/;
-      var fl = [];
+      var seen = [];
       var mCode, reCode = /\b([A-Z0-9]{2}) ?(\d{1,4})\b/g;
-      while ((mCode = reCode.exec(text)) && fl.length < 4) { if (CODES.test(mCode[1]) && /[A-Z]/.test(mCode[1])) { var f1 = mCode[1] + mCode[2]; if (fl.indexOf(f1) < 0) fl.push(f1); } }
+      while ((mCode = reCode.exec(text))) { if (CODES.test(mCode[1]) && /[A-Z]/.test(mCode[1])) seen.push({ at: mCode.index, f: mCode[1] + mCode[2] }); }
       var reName = /\b(Delta|American|United|Southwest|Alaska|JetBlue|Spirit|Frontier|Hawaiian|Air France|KLM|Virgin Atlantic|British Airways|Lufthansa|Aeromexico|Korean Air|WestJet|Air Canada|Emirates|Qatar Airways|Etihad|LATAM|Sun Country|Allegiant)(?: Air ?Lines| Airlines| Airways)?(?: flight)? (\d{1,4})\b/g, mName;
-      while ((mName = reName.exec(text)) && fl.length < 4) {
-        var f2 = AIR[mName[1].toLowerCase()] + mName[2];
-        if (fl.indexOf(f2) < 0) fl.push(f2);
+      while ((mName = reName.exec(text))) {
+        seen.push({ at: mName.index, f: AIR[mName[1].toLowerCase()] + mName[2] });
         if (!out.airline) out.airline = mName[1];
       }
+      // In the page's order, so a connection's first flight comes first ("Delta 1234" then "DL 56"), each once.
+      var fl = [];
+      seen.sort(function (a, b) { return a.at - b.at; }).forEach(function (x) { if (fl.length < 4 && fl.indexOf(x.f) < 0) fl.push(x.f); });
       if (fl.length) out.flights = fl;
       // Rental company and pick-up place.
       var vendor = text.match(/\b(Hertz|Avis|Enterprise|Budget|National|Alamo|Sixt|Thrifty|Dollar|Fox Rent A Car|Payless|Advantage|Europcar|Zipcar|Turo)\b/);
@@ -1057,15 +1090,25 @@ struct PageClip {
       out.details = picks.slice(0, 4).join(' · ');
       var c = text.match(/(?:free cancell?ation|fully refundable|cancel for free)\s+(?:until|before|by)\s+([^\n.(]{4,40})/i);
       if (c) out.cancel = c[1].trim();
-      // A finished booking: the confirmation / itinerary number and the dates it shows.
-      var refRe = /(?:itinerary|confirmation|booking|reservation|record locator)\s*(?:number|no\.?|code|#)?\s*(?:is)?\s*[:#]?\s*([A-Z0-9][A-Z0-9 .\-]{4,22}[A-Z0-9])/i;
-      for (var r = 0; r < lines.length && !out.ref; r++) {
-        var mr = lines[r].match(refRe);
-        var cand = mr ? mr[1] : null;
-        if (!cand && /^(itinerary|confirmation|booking|reservation)\s*(number|no\.?|code|#)\s*:?$/i.test(lines[r])) cand = lines[r + 1];
-        if (cand && /\d/.test(cand) && cand.replace(/[^A-Z0-9]/gi, '').length >= 5 && !/\$/.test(cand)) out.ref = cand.trim().slice(0, 24);
+      // A finished booking: the confirmation / itinerary number and the dates it shows. The number is capitals and
+      // digits ("7301 2245 8899", "HX8K2P"): words after the label ("Reservation for 2 days", "Reservation details for 2
+      // guests" on a checkout page) aren't one (Dec 2026).
+      var refLabel = /\b(?:itinerary|confirmation|booking|reservation|record locator)\s*(?:number|no\.?|code|id|#)?\s*(?:is)?\s*[:#]?\s*/gi;
+      var refCode = /^[A-Z0-9][A-Z0-9 .\-]{4,22}[A-Z0-9]/;
+      function refOf(s) {
+        var c = s ? s.match(refCode) : null;
+        if (!c || /\$/.test(s)) return null;
+        var v = c[0].replace(/\s+[A-Z]$/, '');
+        return /\d/.test(v) && v.replace(/[^A-Z0-9]/g, '').length >= 5 ? v.slice(0, 24) : null;
       }
-      out.confirmed = !!out.ref && /(booking (is )?confirmed|reservation (is )?confirmed|you'?re all set|your (trip|booking|reservation|stay) is (booked|confirmed)|thanks?(,| for| you)[^\n]{0,40}book|booking complete|confirmation email|is confirmed)/i.test(text.slice(0, 20000));
+      for (var r = 0; r < lines.length && !out.ref; r++) {
+        var lm; refLabel.lastIndex = 0;
+        while (!out.ref && (lm = refLabel.exec(lines[r]))) out.ref = refOf(lines[r].slice(refLabel.lastIndex));
+        if (!out.ref && /^(itinerary|confirmation|booking|reservation)\s*(number|no\.?|code|id|#)\s*:?$/i.test(lines[r])) out.ref = refOf(lines[r + 1]);
+      }
+      // Done, in so many words: "is confirmed", "you're all set", "thanks for booking", "we've sent your confirmation".
+      // A checkout page's "Confirmation email will be sent to you" isn't (it read as booked before paying).
+      out.confirmed = !!out.ref && /(\b(booking|reservation|trip|stay|rental|car|flight|itinerary)\b[^\n.]{0,30}\b(is|has been|was) (now )?confirmed|\b(booking|reservation) confirmed|you['’]?re all set|your (trip|booking|reservation|stay|car|flight) is (booked|confirmed)|thanks?(,| for| you)[^\n]{0,40}\bbook(ed|ing)\b|booking complete|(sent|emailed) (you )?(a |your )?confirmation|confirmation (email )?(has been|was) sent)/i.test(text.slice(0, 20000));
       var MON = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.? \d{1,2}(?:, \d{4})?/i;
       function dateAfter(re) {
         for (var k = 0; k < lines.length; k++) {

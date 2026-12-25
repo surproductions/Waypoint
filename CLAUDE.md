@@ -1491,6 +1491,47 @@ iPhone (often saved to the Home Screen).
   typed while a read was on its way are sent at once (Seen.sync); Siri says when you land once you're on and gone, and
   boarding in the departure airport's time; a Siri / Control Center request waits for the sign-in check at a cold start
   (onChange of app.user) and expires after 10 minutes (IntentInbox "what|time").
+- Eighth debugging round (Dec 2026, .228; server, website, app, watch), mostly things not tested before:
+  Dates: realDay() in server.js (a day that exists on the calendar: 2026-02-30 is refused) for isoDate, /api/anywhere and
+  /api/live-price; lib/listing.js and lib/farewatch.js refuse impossible days, price alerts also days before yesterday
+  ("That flight has already gone."), the Claude connector says "Not a real date on the calendar". Calendar files
+  (/api/ics): text escaped (also CR), lines folded at 75 bytes (icsFold), CRLF endings, starts over 10 years away
+  refused, notes 2,000 characters at most. Family links: keepShare keeps 300 copies at most, titles cleaned;
+  tripOptions(list, { max, perOption, flights }) in server.js cleans the options of /api/share and
+  /api/companions/send (fullSeg: flight, dep, arr and date as text; nothing left → "Nothing to send."), and a trip sent
+  to a companion without a key gets one from its flights ("ATL|LAX|2026-12-26").
+  One odd item no longer empties a synced list (the worst bug of the round): the app read a list with one null or number
+  in it as empty, and its next save wrote that over every trip, flight, place or itinerary. App: SyncEdit.items(raw,
+  name) / SyncEdit.tidy(name, v) (HomeExtras.swift; objects only, and for plans each trip's options → segments, stays,
+  companions and checklist.custom too) wherever a synced list is read (Home, Hotel & car, My map, My flights, Saved
+  trips, option order); Segment.complete (flight, dep, arr, date as text) and a trip key are required, like the website's
+  syncClean (checked equal on the same odd lists); SyncReply.plans drops trips with no options; OptionSig.of(raw:) skips
+  incomplete flights so every option can still be moved or removed. Website: syncClean also tidies a trip's stays,
+  companions and checklist items (a null stay stopped the Hotel & car sheet), and Oops (an error boundary) shows
+  "Something went wrong on this page … Your trips are still saved" with Reload instead of a blank page. Server: PUT
+  /api/sync/:list keeps only object entries. Watch: wList / wText (WatchStore.swift) skip odd items the same way.
+  Hotel & car: the dates start the day the last flight lands there (a red-eye that leaves at 11 PM lands the next day:
+  website tripEnds via arrDayNum, app StaysSheet.arrivalDay via Segment.arrivalDay), and the way back is looked for from
+  that day; the car's pick-up / drop-off past midnight moves the date too (carTime returns the days: landing 11:30 PM
+  → 12:30 AM the next day, a 1 AM flight back → 11 PM the day before; they were squeezed into the same day); a paid
+  flight goes on the trip's first day when Flight is picked (both sides). Save this option (PageClip): a price needs $,
+  US$, USD or "dollars" (a bare number only when it's all that was selected; "Jan 11, 2027" was read as $2,027); a
+  booking number is capitals and digits with at least one digit ("details for 2 guests" was one); "Booking found" needs
+  past-tense wording (booking is confirmed, you're all set, thanks for booking…), not a checkout page's "confirm";
+  flight numbers in the order the page shows them.
+  Invite codes: pasting the whole invite message or the link into the website's invite box works (inviteFrom, onPaste;
+  the box's 12 letters cut it to "YOU'RE INVIT"), the same steps as the app's cleanInvite: invite= (percent-decoded),
+  else a word like ABCD-EFGH, else 8 of the code letters (no I, L, O, 0 or 1, so WAYPOINT isn't one; codes without a
+  number were missed), words split at spaces and , ; : ( ) " ' . ! ? < > (checked equal on 20 pastes).
+  Trip planner (lib/tripplanner.js): quiet / not crowded / $ words, "mild" = 65–77°F, weather scored by how far off it
+  is, and when nothing in the guide matches the weather asked, `fit` says so ("…so here are the closest matches").
+  Ask Waypoint: everyday three-letter words aren't airport codes (EVERYDAY3), city nicknames (PLACE_NICKNAMES), codes
+  only as whole words, the last " to " splits a route, more help topics and how-to words. Help search: a title that
+  holds the question's words ranks first (website helpTitleBonus = app HelpStore.titleBonus, checked equal on 47
+  questions); the phone-alerts article explains the kinds and quiet hours. Landing page: the phone's banner (.lp-note)
+  is solid, sits above the title with Reduce Motion, and the title (.lp-route) fades while the banner is down.
+  Smaller: a commute whose next day is a week away says "Next Wednesday"; My flights → Year opens on a year that has
+  flights (app; the website ignores dates without a real year).
 - Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
   inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or
   production); alerts.run calls updateActivities (la:all; liveActivityState in server.js from the cached

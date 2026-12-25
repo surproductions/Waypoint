@@ -10,8 +10,12 @@ import UIKit
 /// flight numbers alone don't tell two options apart.
 enum OptionSig {
     static func of(_ o: TripOption) -> String { o.segments.map { "\($0.flight)@\($0.date)" }.joined(separator: ">") }
+    /// Only the flights the app shows (Segment.complete), so an option with an odd flight in it can still be found to
+    /// move or remove.
     static func of(raw o: [String: Any]) -> String {
-        ((o["segments"] as? [[String: Any]]) ?? []).map { "\($0["flight"] as? String ?? "")@\($0["date"] as? String ?? "")" }
+        ((o["segments"] as? [Any]) ?? []).compactMap { $0 as? [String: Any] }
+            .filter { s in ["flight", "dep", "arr", "date"].allSatisfy { !((s[$0] as? String) ?? "").isEmpty } }
+            .map { "\($0["flight"] as? String ?? "")@\($0["date"] as? String ?? "")" }
             .joined(separator: ">")
     }
     /// A Routes result as it would be once added (Itin.homeSegments' date is each flight's departure date).

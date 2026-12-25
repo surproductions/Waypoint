@@ -646,6 +646,9 @@ struct MyFlightsView: View {
     /// The website's Year in review: miles, hours, airports, countries, longest, busiest month, favorite plane.
     @ViewBuilder private var yearView: some View {
         let years = Array(Set(flown.compactMap { Int(s($0, "date").prefix(4)) })).sorted(by: >)
+        // A year with flights (the newest), like the website: on January 1 this year has none yet, and with only last
+        // year's flights there was no switch to go back to them.
+        let year = years.contains(self.year) ? self.year : (years.first ?? self.year)
         let list = flown.filter { s($0, "date").hasPrefix(String(year)) }
         let miles = list.reduce(0) { $0 + self.miles($1) }
         let hours = list.reduce(0.0) { $0 + ((($1["duration"] as? NSNumber)?.doubleValue) ?? Double(self.miles($1)) / 8 + 30) / 60 }
@@ -657,7 +660,7 @@ struct MyFlightsView: View {
         let planes = Dictionary(grouping: list.compactMap { plane($0) }) { $0 }
         let fav = planes.max { $0.value.count < $1.value.count }
         if years.count > 1 {
-            WPSegmented(selection: $year, items: years.map { ($0, String($0)) })
+            WPSegmented(selection: Binding(get: { year }, set: { self.year = $0 }), items: years.map { ($0, String($0)) })
         }
         Panel(title: "\(year) in review") {
             if list.isEmpty { Text("No flights saved for \(String(year)).").foregroundStyle(.secondary) } else {
@@ -736,8 +739,8 @@ struct MyFlightsView: View {
     // MARK: data
 
     private func load() async {
-        if let raw = try? await API.shared.json("api/sync", ["have": ""]) as? [String: Any],
-           let v = ((raw["lists"] as? [String: Any])?["flown"] as? [String: Any])?["v"] as? [[String: Any]] {
+        if let raw = try? await API.shared.json("api/sync", ["have": ""]),
+           let v = SyncEdit.items(raw, "flown") {
             // Only a real change: the same list again would redraw the page.
             if !NSArray(array: v).isEqual(to: flown) { flown = v }
             FlownMemory.list = v

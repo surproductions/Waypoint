@@ -83,6 +83,7 @@ final class HelpStore: ObservableObject {
     func search(_ q: String) -> [HelpArticle] {
         let ws = Self.words(q)
         guard !ws.isEmpty else { return [] }
+        let phrase = Self.phrase(q)
         var scored: [(article: HelpArticle, score: Int, all: Bool)] = []
         for a in articles {
             let fields: [(String, Int, Int)] = [(Self.norm(a.title), 8, 5), (Self.norm(a.keywords), 5, 3),
@@ -99,10 +100,24 @@ final class HelpStore: ObservableObject {
                 if s > 0 { hits += 1 }
                 score += s
             }
-            if score > 0 { scored.append((article: a, score: score, all: hits == ws.count)) }
+            if score > 0 { scored.append((article: a, score: score + Self.titleBonus(a.title, ws, phrase), all: hits == ws.count)) }
         }
         let full = scored.filter { $0.all }
         return Array((full.isEmpty ? scored : full).sorted { $0.score > $1.score }.prefix(25).map { $0.article })
+    }
+
+    /// The words of a text, lower case, joined by single spaces (the website's helpPhrase).
+    static func phrase(_ s: String) -> String {
+        norm(s).components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// A question that is an article's title finds it first: "my flights", "get me home" and "at the airport" lose
+    /// their small words in words(_:). The same rule as the website's helpTitleBonus.
+    static func titleBonus(_ title: String, _ ws: [String], _ phrase: String) -> Int {
+        let t = Self.phrase(title.replacingOccurrences(of: "\\([^)]*\\)", with: " ", options: .regularExpression))
+        if t.split(separator: " ").map(String.init).filter({ $0.count > 1 && !stop.contains($0) }).joined(separator: " ") == ws.joined(separator: " ") { return 15 }
+        guard phrase.contains(" "), " \(t) ".contains(" \(phrase) ") else { return 0 }
+        return t == phrase || t.hasPrefix(phrase + " ") ? 12 : 6
     }
 
     private static func startsWord(_ text: String, _ w: String) -> Bool {

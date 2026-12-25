@@ -248,9 +248,8 @@ struct MyMapView: View {
     /// rebuilding the same places and home a moment after the tab opened froze the page for a few frames, often just
     /// as it started to scroll).
     private func load() async {
-        if let raw = try? await API.shared.json("api/sync", ["have": ""]) as? [String: Any],
-           let lists = raw["lists"] as? [String: Any],
-           let v = (lists["visited"] as? [String: Any])?["v"] as? [[String: Any]],
+        if let raw = try? await API.shared.json("api/sync", ["have": ""]),
+           let v = SyncEdit.items(raw, "visited"),
            !(v as NSArray).isEqual(to: visited) {
             visited = v
         }

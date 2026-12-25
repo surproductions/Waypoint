@@ -508,19 +508,21 @@ struct AuthFlowView: View {
 
     /// An invite code from whatever was typed or pasted: the code itself, "abcd efgh", the invite link
     /// (…/?invite=ABCD-EFGH) or the whole invite message. Capitals and numbers only, 8 at most.
+    /// The website's inviteFrom does the same steps.
     static func cleanInvite(_ raw: String) -> String {
         var s = raw
         if let r = s.range(of: "invite=", options: .caseInsensitive) {
             s = String(s[r.upperBound...].prefix { !$0.isWhitespace && $0 != "&" && $0 != "#" })
+            s = s.removingPercentEncoding ?? s // "ABCD%2DEFGH" read as ABCD2DEF
         } else if s.count > 9 {
-            // A message: the word that looks like a code (ABCD-EFGH, or 8 capitals and numbers).
-            let words = s.split { $0.isWhitespace || ",;:()\"'.".contains($0) }
+            // A message: the word that looks like a code: ABCD-EFGH, or 8 of the letters and numbers codes are made
+            // of (no I, L, O, 0 or 1, so WAYPOINT isn't one; a code with no number in it was missed before).
+            let plain = { (c: Character) in c.isASCII && (c.isLetter || c.isNumber) }
+            let words = s.split { $0.isWhitespace || ",;:()\"'.!?<>".contains($0) }
             let code = words.first { w in
-                let parts = w.split(separator: "-")
-                return parts.count == 2 && parts.allSatisfy { $0.count == 4 && $0.allSatisfy { $0.isLetter || $0.isNumber } }
-            } ?? words.first { w in
-                w.count == 8 && w == w.uppercased() && w.allSatisfy { $0.isLetter || $0.isNumber } && w.contains { $0.isNumber }
-            }
+                let parts = w.split(separator: "-", omittingEmptySubsequences: false)
+                return parts.count == 2 && parts.allSatisfy { $0.count == 4 && $0.allSatisfy(plain) }
+            } ?? words.first { w in w.count == 8 && w.allSatisfy { "ABCDEFGHJKMNPQRSTUVWXYZ23456789".contains($0) } }
             if let code { s = String(code) }
         }
         return String(s.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(8))

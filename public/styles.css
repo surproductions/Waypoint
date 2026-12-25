@@ -2985,7 +2985,14 @@ html:has(#splash), html:has(#splash) body { background-color: #111318; }
    phone's notification covers the title under it cleanly. */
 .flight-search .fs-go { min-height: 40px; height: 40px; width: 40px; min-width: 40px; padding: 0; margin: 0; box-shadow: none; }
 .ph-send { border-radius: 12px; }
-.lp-note { background: rgba(28, 29, 34, .97); }
+/* Solid: at 97% the title under it still showed through. With Reduce Motion the banner never slides away, so it sits
+   above the greeting instead of over it (Dec 2026). */
+.lp-note { background: #1C1D22; -webkit-backdrop-filter: none; backdrop-filter: none; }
+@media (prefers-reduced-motion: reduce) { .lp-note { position: relative; top: auto; left: auto; right: auto; margin: -15% 0 6%; } }
+/* The title steps aside while the banner is down (it restarts with each step, like the banner): a letter's corner
+   peeked out under the banner's rounded edge. */
+@media (prefers-reduced-motion: no-preference) { .lp-route { animation: lp-under 3.2s var(--ease) both; } }
+@keyframes lp-under { 0%, 4% { opacity: 1; } 12%, 80% { opacity: 0; } 92%, 100% { opacity: 1; } }
 .notify-row { display: grid; gap: 8px; margin: 4px 0 14px; }
 .notify-row .segmented button { flex: 1 1 0; min-width: 0; white-space: nowrap; }
 .notify-row .hint { margin: 0; }

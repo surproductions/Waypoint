@@ -64,7 +64,7 @@ let pageLimit = Number(process.env.ROUTES_PAGE_LIMIT) || 500;
 const cache = new Map();
 const inflight = new Map();
 
-const VERSION = '2026-10-03.227';
+const VERSION = '2026-10-03.228';
 
 // Always revalidate app files so phones pick up new versions right away.
 const jsonBody = express.json({ limit: '200kb' });
@@ -100,7 +100,8 @@ async function sharedFlightAllowed(req) {
   if (req.method !== 'GET' || req.path !== '/flight' || !id) return false;
   const entry = shares.get(id) || await store.get('share:' + id);
   const flight = String(req.query.flight || '').toUpperCase();
-  return Boolean(entry?.plan?.options?.some(o => o.segments.some(s => s.flight === flight && s.date === req.query.date)));
+  const options = Array.isArray(entry?.plan?.options) ? entry.plan.options : [];
+  return options.some(o => Array.isArray(o?.segments) && o.segments.some(s => s?.flight === flight && s.date === req.query.date));
 }
 const PUBLIC_API = [/^\/version$/, /^\/auth\//, /^\/push\/key$/, /^\/alerts\/run$/, /^\/ics$/, /^\/logo\/[A-Z0-9]{2}$/, /^\/help$/, /^\/support\/public$/];
 app.use('/api', async (req, res, next) => {
@@ -675,9 +676,11 @@ function airlineCode(v) {
   if (!AIRLINE.test(s)) throw new HttpError('Airline needs a 2-character code, like DL.');
   return s;
 }
+// A real day on the calendar: JavaScript reads "2026-02-30" as March 2, so check it comes back the same.
+const realDay = s => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s;
 function isoDate(v) {
   const s = String(v || '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s))) throw new HttpError('Pick a valid date.');
+  if (!realDay(s)) throw new HttpError('Pick a valid date.');
   return s;
 }
 function num(v, def, min, max) {
@@ -1175,7 +1178,7 @@ app.get('/api/anywhere', wrap(async (req, res) => {
   const from = String(req.query.from || '').toUpperCase();
   const date = String(req.query.date || '');
   const airline = /^[A-Z0-9]{2}$/.test(String(req.query.airline || '').toUpperCase()) ? String(req.query.airline).toUpperCase() : '';
-  if (!/^[A-Z]{3}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError('Pick an airport and a date.');
+  if (!/^[A-Z]{3}$/.test(from) || !realDay(date)) throw new HttpError('Pick an airport and a date.');
   const stats = { calls: 0, cached: 0, adb: 0, truncated: false };
   const { flights, complete, source } = await anywhereFlights(from, date, airline, req, stats);
   const now = Date.now();
@@ -1246,9 +1249,27 @@ app.get('/api/trip-weather', wrap(async (req, res) => {
 /* ---------- share a plan with family (read-only) ---------- */
 const shares = new Map();
 const SHARE_TTL = 30 * 86400;
+// The newest 300 in memory; Upstash keeps them all (30 days).
+function keepShare(id, entry) {
+  shares.delete(id);
+  shares.set(id, entry);
+  while (shares.size > 300) shares.delete(shares.keys().next().value);
+}
+// The options of a trip someone shares or sends: only options with a list of flights (one without left the family's
+// page blank), each flight an object; `flights` can ask for each flight's number, airports and date too.
+const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
+const fullSeg = x => isObj(x) && ['flight', 'dep', 'arr', 'date'].every(k => typeof x[k] === 'string' && x[k].trim());
+function tripOptions(list, { max = 20, perOption = 12, flights = isObj } = {}) {
+  return (Array.isArray(list) ? list : [])
+    .filter(o => isObj(o) && Array.isArray(o.segments))
+    .map(o => ({ ...o, segments: o.segments.filter(flights).slice(0, perOption) }))
+    .filter(o => o.segments.length)
+    .slice(0, max);
+}
 app.post('/api/share', wrap(async (req, res) => {
   const plan = req.body?.plan;
-  if (!plan || !Array.isArray(plan.options)) throw new HttpError('Nothing to share.');
+  const options = tripOptions(plan?.options);
+  if (!options.length) throw new HttpError('Nothing to share.');
   let id = String(req.body.id || '');
   const editKey = String(req.body.editKey || '');
   if (id) {
@@ -1268,8 +1289,8 @@ app.post('/api/share', wrap(async (req, res) => {
       from: str(x.from, 10), to: str(x.to, 10), status: ['idea', 'chosen', 'booked'].includes(x.status) ? x.status : 'idea',
       ref: str(x.ref, 40), cancelBy: str(x.cancelBy, 10), note: str(x.note, 300), address: str(x.address, 200),
     }));
-  const entry = { plan: { title: plan.title, options: plan.options, stays }, editKey: key, updated: Date.now() };
-  shares.set(newId, entry);
+  const entry = { plan: { title: typeof plan.title === 'string' ? plan.title.slice(0, 120) : '', options, stays }, editKey: key, updated: Date.now() };
+  keepShare(newId, entry);
   await store.set('share:' + newId, entry, SHARE_TTL);
   res.json({ id: newId, editKey: key, persistent: store.enabled });
 }));
@@ -1370,7 +1391,7 @@ app.get('/api/live-price', wrap(async (req, res) => {
   const dep = String(req.query.dep || '').toUpperCase(), arr = String(req.query.arr || '').toUpperCase();
   const date = String(req.query.date || '');
   const flights = String(req.query.flights || '').split(',').map(f => f.trim().toUpperCase()).filter(f => /^[A-Z0-9]{2}\d{1,4}[A-Z]?$/.test(f)).slice(0, 4);
-  if (!/^[A-Z]{3}$/.test(dep) || !/^[A-Z]{3}$/.test(arr) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError('Missing route or date.');
+  if (!/^[A-Z]{3}$/.test(dep) || !/^[A-Z]{3}$/.test(arr) || !realDay(date)) throw new HttpError('Missing route or date.');
   const days = (Date.parse(date + 'T12:00:00Z') - Date.now()) / 86400e3;
   if (days < -1) throw new HttpError("That flight has already gone, so there's no price to check.");
   if (days > 330) throw new HttpError('Prices are only available up to about 11 months ahead.');
@@ -1392,12 +1413,17 @@ app.post('/api/companions/send', wrap(async (req, res) => {
   const me = req.auth.user;
   companionLimit(me.id);
   const plan = req.body?.plan;
-  if (!plan || !Array.isArray(plan.options) || !plan.options.length) throw new HttpError('Nothing to send.');
+  // Each flight needs its number, airports and date: the other person adds the trip to their Home as it is.
+  const options = tripOptions(plan?.options, { max: 6, perOption: 4, flights: fullSeg });
+  if (!options.length) throw new HttpError('Nothing to send.');
   const to = await accounts.findByEmail(req.body?.email);
   if (!to) throw new HttpError("No Waypoint account uses that email. Ask them for the personal email they sign in with.", 404);
   if (to.id === me.id) throw new HttpError("That's you.");
-  const clean = { key: String(plan.key || '').slice(0, 60), title: String(plan.title || 'A trip').slice(0, 80),
-    options: plan.options.slice(0, 6).map(o => ({ segments: (o.segments || []).slice(0, 4).map(({ watch, ...s }) => s) })) };
+  // A trip's key is "first airport|last airport|first date": without one the website drops the trip.
+  const segs = options[0].segments;
+  const madeKey = `${segs[0].dep}|${segs[segs.length - 1].arr}|${segs[0].date}`;
+  const clean = { key: (typeof plan.key === 'string' && plan.key.trim() ? plan.key : madeKey).slice(0, 60), title: String(plan.title || 'A trip').slice(0, 80),
+    options: options.map(o => ({ segments: o.segments.map(({ watch, ...s }) => s) })) };
   const id = crypto.randomBytes(9).toString('base64url');
   const rec = { from: { id: me.id, name: me.name }, to: to.id, plan: clean, at: Date.now() };
   sharedTrips.set(id, rec);
@@ -2401,13 +2427,28 @@ app.get('/api/admin/usage', wrap(async (req, res) => {
 }));
 
 // Calendar reminder (.ics). iPhone offers to add it to Calendar.
-const icsText = s => String(s || '').replace(/[\\;,]/g, m => '\\' + m).replace(/\r?\n/g, '\\n');
+// Calendar text: \ ; , escaped, any line break (also a lone \r) written as \n, other control characters dropped.
+const icsText = s => String(s || '').replace(/[\\;,]/g, m => '\\' + m).replace(/\r\n|\r|\n/g, '\\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
 const icsTime = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+// The calendar standard keeps lines to 75 bytes: longer ones go on after a line break and a space, never mid-character.
+function icsFold(line) {
+  const out = [];
+  let cur = '', bytes = 0;
+  for (const ch of line) {
+    const b = Buffer.byteLength(ch);
+    if (bytes + b > (out.length ? 74 : 75)) { out.push(cur); cur = ''; bytes = 0; }
+    cur += ch; bytes += b;
+  }
+  out.push(cur);
+  return out.join('\r\n ');
+}
 app.get('/api/ics', (req, res) => {
-  const start = Date.parse(req.query.start || '');
-  if (!Number.isFinite(start)) return res.status(400).send('Missing start time');
+  const start = Date.parse(String(req.query.start || ''));
+  // Within ten years either way (a date at the end of JavaScript's range broke the file and the page).
+  if (!Number.isFinite(start) || Math.abs(start - Date.now()) > 3650 * 864e5) return res.status(400).send('Missing start time');
   const minutes = num(req.query.minutes, 15, 5, 600);
   const title = String(req.query.title || 'Waypoint reminder').slice(0, 200);
+  const notes = String(req.query.notes || '').slice(0, 2000);
   const body = [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Waypoint//EN', 'BEGIN:VEVENT',
     `UID:${start}-${Math.random().toString(36).slice(2)}@waypoint`,
@@ -2415,10 +2456,10 @@ app.get('/api/ics', (req, res) => {
     `DTSTART:${icsTime(start)}`,
     `DTEND:${icsTime(start + minutes * 60000)}`,
     `SUMMARY:${icsText(title)}`,
-    `DESCRIPTION:${icsText(req.query.notes || '')}`,
+    `DESCRIPTION:${icsText(notes)}`,
     'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(title)}`, 'TRIGGER:PT0M', 'END:VALARM',
     'END:VEVENT', 'END:VCALENDAR',
-  ].join('\r\n');
+  ].map(icsFold).join('\r\n') + '\r\n';
   res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
   res.setHeader('Content-Disposition', 'inline; filename="waypoint-reminder.ics"');
   res.send(body);

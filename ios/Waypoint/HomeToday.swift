@@ -54,7 +54,9 @@ struct Commute: Identifiable, Hashable, Decodable {
             guard let d = cal.date(byAdding: .day, value: k, to: now) else { continue }
             guard days.contains(cal.component(.weekday, from: d) - 1) else { continue }
             if k == 0 && cal.component(.hour, from: now) >= 21 { continue }
-            return (Day.iso.string(from: d), k == 0 ? "Today" : k == 1 ? "Tomorrow" : d.formatted(.dateTime.weekday(.wide)))
+            // A week on is the same weekday as today (after 9 PM on a commute day): "Next Wednesday", not "Wednesday".
+            let wd = d.formatted(.dateTime.weekday(.wide))
+            return (Day.iso.string(from: d), k == 0 ? "Today" : k == 1 ? "Tomorrow" : k == 7 ? "Next \(wd)" : wd)
         }
         return nil
     }
@@ -171,7 +173,7 @@ struct CommuteCard: View {
                     app.openRoute = ["from": commute.from, "to": commute.to, "date": day.iso, "stops": "1"]
                     app.tab = .routes
                 } label: {
-                    Text("Every flight \(day.label == "Today" ? "today" : day.label == "Tomorrow" ? "tomorrow" : "on \(day.label)")")
+                    Text("Every flight \(day.label == "Today" ? "today" : day.label == "Tomorrow" ? "tomorrow" : day.label.hasPrefix("Next ") ? "next " + day.label.dropFirst(5) : "on \(day.label)")")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }

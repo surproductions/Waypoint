@@ -1,5 +1,5 @@
 const { useState, useMemo, useEffect } = React;
-const APP_VERSION = '2026-10-03.227';
+const APP_VERSION = '2026-10-03.228';
 const MarksContext = React.createContext({});
 
 /* ---------- settings storage ---------- */
@@ -79,9 +79,34 @@ const syncIdOf = {
   plans: p => p.key, flown: f => `${f.flight}|${f.date}|${f.dep}`, visited: v => v.code, itineraries: t => t.id,
 };
 const syncState = { user: null, applying: new Set(), mounted: {}, timers: {}, busy: false };
+// A synced list as the screens expect it, whatever another device or an older version saved: items that are objects
+// with an id; trips with at least one option, each with flights that have a flight number, airports and a date as text.
+// (One option without a list of flights blanked the whole page.) Both the website and the app always write those.
+function syncClean(k, v) {
+  if (!Array.isArray(v)) return [];
+  const obj = x => x && typeof x === 'object' && !Array.isArray(x);
+  const text = (x, fields) => fields.every(f => typeof x[f] === 'string' && x[f]);
+  const need = { plans: ['key'], flown: ['flight', 'date', 'dep', 'arr'], visited: ['code'], itineraries: ['id'] }[k] || [];
+  const items = v.filter(x => obj(x) && text(x, need));
+  if (k !== 'plans') return items;
+  const seg = s => obj(s) && text(s, ['flight', 'dep', 'arr', 'date']);
+  // A trip's own lists (stays, companions, checklist items) keep only entries, like the app's SyncEdit.tidy: one null
+  // in them stopped the Hotel & car sheet.
+  const entries = a => (a == null ? a : !Array.isArray(a) ? [] : a.every(obj) ? a : a.filter(obj));
+  return items.map(p => {
+    const options = (Array.isArray(p.options) ? p.options : [])
+      .filter(o => obj(o) && Array.isArray(o.segments))
+      .map(o => (o.segments.every(seg) ? o : { ...o, segments: o.segments.filter(seg) }))
+      .filter(o => o.segments.length);
+    let q = Array.isArray(p.options) && options.length === p.options.length && options.every((o, i) => o === p.options[i]) ? p : { ...p, options };
+    for (const k of ['stays', 'companions']) { const v = entries(q[k]); if (v !== q[k]) q = { ...q, [k]: v }; }
+    if (obj(q.checklist)) { const v = entries(q.checklist.custom); if (v !== q.checklist.custom) q = { ...q, checklist: { ...q.checklist, custom: v } }; }
+    return q;
+  }).filter(p => p.options.length);
+}
 const syncMeta = () => { try { return JSON.parse(localStorage.getItem(SYNC_META)) || {}; } catch { return {}; } };
 const syncSave = m => { try { localStorage.setItem(SYNC_META, JSON.stringify(m)); } catch {} };
-const syncRead = k => { try { const v = JSON.parse(localStorage.getItem(STATE_KEY + k)); return Array.isArray(v) ? v : []; } catch { return []; } };
+const syncRead = k => { try { return syncClean(k, JSON.parse(localStorage.getItem(STATE_KEY + k))); } catch { return []; } };
 function syncApply(k, v) {
   try { localStorage.setItem(STATE_KEY + k, JSON.stringify(v)); } catch {}
   if (syncState.mounted[k]) syncState.applying.add(k);
@@ -121,6 +146,7 @@ function syncMerge(k, server, local, base) {
 }
 // Another device's newer list, combined with what's on this one.
 function syncTake(k, srv, combine) {
+  srv = { ...srv, v: syncClean(k, srv.v) };
   const n = syncMeta();
   const local = syncRead(k);
   const v = combine ? syncMerge(k, srv.v, local, (n.base || {})[k]) : srv.v;
@@ -240,6 +266,7 @@ function usePersisted(key, initial) {
       const raw = localStorage.getItem(STATE_KEY + key);
       if (raw == null) return typeof initial === 'function' ? initial() : initial;
       const v = JSON.parse(raw);
+      if (SYNC_LISTS.includes(key)) return syncClean(key, v);
       // Never come back to a spinner; a search in flight is lost on reload.
       return v && v.status === 'loading' ? { status: 'idle' } : v;
     } catch {
@@ -3900,7 +3927,7 @@ function yearStats(flown, year) {
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 function YearInReview({ flown, onToast }) {
-  const years = [...new Set(flown.map(f => String(f.date).slice(0, 4)))].sort().reverse();
+  const years = [...new Set(flown.map(f => String(f.date).slice(0, 4)).filter(y => /^\d{4}$/.test(y)))].sort().reverse();
   const [year, setYear] = useState(years[0] || String(new Date().getFullYear()));
   const st = yearStats(flown, year);
   const city = c => places.airportBy.get(c)?.[1] || c;
@@ -8215,6 +8242,20 @@ const FaceIdGlyph = () => (
   </svg>
 );
 
+// An invite code from whatever was pasted: the code itself, the invite link (…/?invite=ABCD-EFGH) or the whole invite
+// message, shown as ABCD-EFGH (the app's SignInView.cleanInvite, same steps).
+function inviteFrom(raw) {
+  let s = String(raw || '');
+  const m = s.match(/invite=([^\s&#]*)/i);
+  if (m) { s = m[1]; try { s = decodeURIComponent(s); } catch {} }
+  else if (s.length > 9) {
+    const words = s.split(/[\s,;:()"'.!?<>]+/).filter(Boolean);
+    const code = words.find(w => /^[a-z0-9]{4}-[a-z0-9]{4}$/i.test(w)) || words.find(w => /^[ABCDEFGHJKMNPQRSTUVWXYZ2-9]{8}$/.test(w));
+    if (code) s = code;
+  }
+  const c = s.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  return c.length > 4 ? `${c.slice(0, 4)}-${c.slice(4)}` : c;
+}
 function SignIn({ setup, onSignedIn, onAbout, onHelp }) {
   const [step, setStep] = useState('email');
   const [email, setEmail] = useState(() => { try { return localStorage.getItem('waypoint.email') || ''; } catch { return ''; } });
@@ -8224,7 +8265,8 @@ function SignIn({ setup, onSignedIn, onAbout, onHelp }) {
   const [password, setPassword] = useState('');
   const [ticket, setTicket] = useState('');
   const [work, setWork] = useState('');
-  // Invite code for new accounts; an invite link (?invite=ABCD-EFGH) fills it in.
+  // Invite code for new accounts; an invite link (?invite=ABCD-EFGH) fills it in. A paste goes through inviteFrom, so the
+  // whole invite message or the link works too (the box's 12 letters cut a pasted message to "YOU'RE INVIT").
   const [invite, setInvite] = useState(() => { try { return new URLSearchParams(location.search).get('invite') || ''; } catch { return ''; } });
   const [signedIn, setSignedIn] = useState(null); // after an email sign-in: offer Face ID before going in
   const finish = d => {
@@ -8344,7 +8386,8 @@ function SignIn({ setup, onSignedIn, onAbout, onHelp }) {
         {step === 'invite' && (
           <form onSubmit={sendCode}>
             <input className="auth-input auth-invite" type="text" required autoComplete="off" autoCapitalize="characters" autoCorrect="off"
-              spellCheck="false" maxLength={12} value={invite} onChange={e => setInvite(e.target.value.toUpperCase())} placeholder="ABCD-EFGH" aria-label="Invite code" autoFocus />
+              spellCheck="false" maxLength={12} value={invite} onChange={e => setInvite(e.target.value.toUpperCase())}
+              onPaste={e => { const t = e.clipboardData?.getData('text'); if (t) { e.preventDefault(); setInvite(inviteFrom(t)); } }} placeholder="ABCD-EFGH" aria-label="Invite code" autoFocus />
             <button type="submit" className="auth-btn" disabled={busy || invite.replace(/[^A-Z0-9]/gi, '').length < 8}>{busy ? 'Sending…' : 'Continue'}</button>
             <button type="button" className="auth-link" onClick={() => { setStep('email'); setMsg(''); }}>Use a different email</button>
             <p className="auth-foot">Already have an account? Use the email you signed up with and you won't need a code.</p>
@@ -8949,7 +8992,11 @@ const usDate = iso => (iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice
 function tripEnds(plan) {
   const segs = plan.options[0]?.segments || [];
   const first = segs[0], last = segs[segs.length - 1];
-  return first && last ? { dep: first.dep, arr: last.arr, date: first.date, arrDate: last.arrDate || last.date } : null;
+  // The day it lands there (a red-eye leaving at 11 PM lands the next day): the saved landing date, else worked out from
+  // the landing time (arrDayNum), else its departure date.
+  const n = last ? arrDayNum(last) : null;
+  const arrDate = last && (last.arrDate || (n != null && Number.isFinite(n) ? new Date(n * 864e5).toISOString().slice(0, 10) : last.date));
+  return first && last ? { dep: first.dep, arr: last.arr, date: first.date, arrDate } : null;
 }
 function staySearchLinks(kind, ends, from, to, city) {
   if (!ends) return [];
@@ -9749,9 +9796,19 @@ const HELP_STOP = new Set(['the', 'a', 'an', 'to', 'of', 'and', 'or', 'in', 'on'
   'what', 'where', 'why', 'when', 'with', 'you', 'your', 'me', 'at', 'be', 'are', 'there', 'get', 'use', 'from', 'this', 'that']);
 // Words in the title count most, then the keywords, the section and the text. Every word has to match somewhere;
 // when no article has them all, the ones matching some come back instead. "alerts" also finds "alert".
+// A question that is an article's title finds it first. "my flights", "get me home" and "at the airport" lose their
+// small words above, so "my flights" put My flights fifth. Same rule in the app (HelpStore.titleBonus).
+const helpPhrase = s => helpNorm(s).replace(/[^a-z0-9]+/g, ' ').trim();
+function helpTitleBonus(title, words, phrase) {
+  const t = helpPhrase(String(title).replace(/\([^)]*\)/g, ' '));
+  if (t.split(' ').filter(w => w.length > 1 && !HELP_STOP.has(w)).join(' ') === words.join(' ')) return 15;
+  if (!phrase.includes(' ') || !` ${t} `.includes(` ${phrase} `)) return 0;
+  return t === phrase || t.startsWith(`${phrase} `) ? 12 : 6;
+}
 function searchHelp(help, q) {
   const words = helpNorm(q).split(/[^a-z0-9]+/).filter(w => w.length > 1 && !HELP_STOP.has(w));
   if (!help || !words.length) return [];
+  const phrase = helpPhrase(q);
   const secTitle = Object.fromEntries(help.sections.map(s => [s.id, helpNorm(s.title)]));
   const scored = help.articles.map(a => {
     const fields = [[helpNorm(a.title), 8, 5], [helpNorm(a.keywords), 5, 3], [secTitle[a.section] || '', 2, 2], [helpNorm(a.body), 2, 1]];
@@ -9766,6 +9823,7 @@ function searchHelp(help, q) {
       if (s) hits++;
       score += s;
     }
+    if (score) score += helpTitleBonus(a.title, words, phrase);
     return { a, score, all: hits === words.length };
   }).filter(x => x.score > 0);
   const full = scored.filter(x => x.all);
@@ -11117,7 +11175,7 @@ function TripIdea({ pick, home, saved, onSave, onFlights, onRemove, open: startO
  */
 const HELP = [
   { k: ['add', 'home', 'save', 'plan', 'trip'], a: 'To add a flight to your trips: tap Add flight at the top of Home and enter the flight number, tap + on a result in Routes, or tap Add to trips on a flight you looked up in Flights. A second flight for the same day and route becomes a backup.', tab: 'plan' },
-  { k: ['delete', 'remove', 'clear', 'deleting', 'removing'], a: 'On Home, press and hold a flight and tap Remove, or open the trip\u2019s ••• and tap Delete trip. To remove several at once, tap Edit next to Trips, pick them (or Select all) and tap Delete. Flights also leave Home by themselves 2 hours after they land.' },
+  { k: ['delete', 'remove', 'clear', 'deleting', 'removing', 'cancel', 'trip'], a: 'On Home, press and hold a flight and tap Remove, or open the trip\u2019s ••• and tap Delete trip. To remove several at once, tap Edit next to Trips, pick them (or Select all) and tap Delete. Flights also leave Home by themselves 2 hours after they land.' },
   { k: ['ask', 'request', 'loads', 'someone'], a: 'To ask for loads: open the Requests tab and use "Ask for loads" at the top. Find the flight by route or number, pick it, then ask. Anyone signed in can answer with what they see on their employee travel site.', tab: 'requests' },
   { k: ['share', 'answer', 'post', 'loads', 'give'], a: 'To share loads: tap "Share loads you saw" on a request in the Requests tab, or on a flight\'s loads. Shared loads are deleted the day after the flight.', tab: 'requests' },
   { k: ['shared', 'board', 'best', 'chance', 'green', 'yellow', 'red'], a: 'Routes → Shared loads lists every flight people have shared loads for. Green means 5+ more open seats than people on standby, yellow 0–4, red more people than seats.', tab: 'routes' },
@@ -11146,6 +11204,15 @@ const HELP = [
   { k: ['estimate', 'odds', 'standby', 'light', 'moderate', 'heavy'], a: 'Standby estimates (Light, Moderate, Heavy) are guesses from the day, time, season and plane size, not real loads. Real loads are only on your employee travel site, or shared by others in Requests.' },
   { k: ['travel', 'site', 'employee', 'check', 'loads'], a: 'Tap Check loads on a trip or a flight: Waypoint copies the flight number and opens your employee travel site, where you search the route and date. When you come back it asks what you saw (open seats, people ahead of you) and shows whether you\u2019d get on. Only you can see your numbers. Change which site opens in All settings → Employee travel site.' },
   { k: ['plan', 'trip', 'itinerary', 'vacation', 'ideas', 'saved'], a: 'Ask me to plan a trip, like "plan a trip somewhere sunny and not too busy with good food under $1500". I ask a few quick questions, suggest three places with a day-by-day plan, and you can save the one you like. Saved trips are in Map → Saved trips.', tab: 'map' },
+  { k: ['red eye', 'redeye', 'overnight', 'moon'], a: 'A red-eye leaves between 9 PM and 3 AM and lands the next morning after up to 8 hours in the air. Longer flights through the night are marked Overnight. Both get a small moon on flight cards, results and Home.' },
+  { k: ['time format', 'clock', '24 hour', '12 hour', 'military time'], a: 'Times show as 1:05 PM or 13:05: change it in your profile picture → All settings → Appearance → Time format. It\u2019s saved on your account, and notifications follow it.', tab: 'settings' },
+  { k: ['leave for the airport', 'be at the airport', 'get to the airport', 'how early', 'airport time', 'leave for', 'arrive at the airport'], a: 'On travel day Home\u2019s board says when to be at the airport ("Be there by 4:45 PM"): 2 hours before the flight, 3 going abroad. Change it in All settings → Defaults → Be at the airport. In the iPhone app, "When should I leave?" adds the drive there.' },
+  { k: ['late', 'why is', 'reason', 'holding'], a: 'When Waypoint knows why a flight is late, Home\u2019s board, the flight\u2019s screen and its notifications say so: the plane coming in late, a delay program at the airport, or the weather. If no reason is known, it says nothing rather than guess.' },
+  { k: ['got on', 'cleared', 'didn t get on', 'did not get on', 'bumped', 'made it'], a: 'Tell Home how it went: after a flight leaves, the board asks "Did you get on?". Tap Got on or Didn\u2019t get on, and Home follows the plan you\u2019re on (or shows the next one). Those taps stay on your phone.' },
+  { k: ['seat map', 'seats', 'seat', 'open seats'], a: 'Open seats and the standby list are on your employee travel site: tap Check loads, then tell Waypoint what you saw. "See the seat map" on a future flight shows the airline\u2019s paid seat map, which isn\u2019t loads.' },
+  { k: ['weather', 'rain', 'snow', 'storm', 'storms', 'forecast'], a: 'Home shows the weather where each flight lands, and a flight\u2019s screen (Flights tab) has the weather at both airports. Storms are flagged.' },
+  { k: ['help', 'support', 'contact', 'question'], a: 'Help has answers about every part of Waypoint, and you can write to support from there: profile picture → Help & support.', tab: 'help' },
+  { k: ['what are loads', 'loads mean', 'what is a load', 'load factor'], a: 'Loads are how full a flight is: open seats in each cabin and how many people are listed for standby. Only your employee travel site has them. Waypoint\u2019s Light, Moderate and Heavy are estimates, and Requests has loads other people shared.' },
   { k: ['price', 'fare', 'fares', 'cost'], a: 'Prices on Routes are recent fares from Aviasales and say "from" because yours could be higher. They\'re a guide only.' },
 ];
 // Short words that look like airline codes ("at 6", "on 5"); only count them typed as DL1234.
@@ -11196,25 +11263,45 @@ function parseFlight(t) {
   return null;
 }
 // Airports by code ("ATL") or city ("atlanta", "new york") after "from"/"to", or "ATL to JFK".
+const EVERYDAY3 = new Set('get add day can bus eat dad kid sit run the and for you all any out one two now see use say ask try way off new old big bag car pay buy fly job mom put set has had was are not but yes let got her him his its our own too why who how may did end few far fun hot low top win air'.split(' '));
+// What people call a city instead of its name.
+const PLACE_NICKNAMES = { la: 'LAX', sf: 'SFO', 'san fran': 'SFO', nyc: 'JFK', 'new york city': 'JFK', dc: 'DCA', 'washington dc': 'DCA', philly: 'PHL', nola: 'MSY', 'twin cities': 'MSP' };
+const wordsOf = v => norm(v).replace(/[\s\-/(),.'’]+/g, ' ').trim();
 function airportFrom(text) {
-  const raw = text.trim().replace(/[?.!,]+$/, '');
+  const raw = text.trim().replace(/[?.!,]+$/, '').replace(/\s+airport$/i, '').replace(/^the\s+/i, '');
   if (!raw) return null;
   const Q = raw.toUpperCase();
-  if (/^[A-Z]{3}$/.test(Q) && places.airportBy.has(Q)) return Q;
-  const top = searchPlaces('airport', raw, 1);
+  if (/^[A-Z]{3}$/.test(Q) && places.airportBy.has(Q) && !EVERYDAY3.has(raw)) return Q;
+  const t = wordsOf(raw);
+  if (PLACE_NICKNAMES[t] && places.airportBy.has(PLACE_NICKNAMES[t])) return PLACE_NICKNAMES[t];
+  // In a sentence the words must be whole words of the city or airport name: "to vegas" is Las Vegas and "to salt
+  // lake" Salt Lake City, but "going to rain" isn't Rainbow Lake (the boxes' type-ahead matches the start of a name).
+  // With two words or more the last may be cut short ("salt lake c").
+  const fits = name => {
+    const n = ` ${wordsOf(name)} `;
+    return n.includes(` ${t} `) || (t.includes(' ') && n.includes(` ${t}`));
+  };
+  const top = searchPlaces('airport', raw, 40).filter(r => fits(r[1]) || fits(r[2]));
   return top.length ? top[0][0] : null;
 }
 function parseRoute(t, home) {
-  const stop = '(?=\\s+(?:after|before|on|at|around|tomorrow|today|tonight|this|next|in|with|nonstop|direct|for|by|leaving|departing|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\b|[?.!,]|$)';
+  const stop = '(?=\\s+(?:to|after|before|on|at|around|tomorrow|today|tonight|this|next|in|with|nonstop|direct|for|by|leaving|departing|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\b|[?.!,]|$)';
   let m = t.match(new RegExp(`\\bfrom\\s+(.+?)\\s+to\\s+(.+?)${stop}`, 'i'));
   if (m) return { from: airportFrom(m[1]), to: airportFrom(m[2]) };
   m = t.match(/\b([A-Za-z]{3})\s*(?:to|-|→|>)\s*([A-Za-z]{3})\b/);
-  if (m) {
+  // "get to dad" is two airport codes too: an everyday word counts only typed in capitals.
+  if (m && !(EVERYDAY3.has(m[1]) || EVERYDAY3.has(m[2]))) {
     const a = m[1].toUpperCase(), b = m[2].toUpperCase();
     if (places.airportBy.has(a) && places.airportBy.has(b)) return { from: a, to: b };
   }
-  m = t.match(new RegExp(`\\bto\\s+(.+?)${stop}`, 'i'));
-  if (m && home) { const to = airportFrom(m[1]); if (to && to !== home) return { from: home, to }; }
+  // "I want to go to Rome": try each "to …" from the last one back.
+  if (home) {
+    for (const x of [...t.matchAll(/\bto\s+/gi)].reverse()) {
+      m = t.slice(x.index + x[0].length).match(new RegExp(`^(.+?)${stop}`, 'i'));
+      const to = m && airportFrom(m[1]);
+      if (to && to !== home) return { from: home, to };
+    }
+  }
   return null;
 }
 const hasWord = (t, words) => words.some(w => new RegExp(`\\b${w}\\b`, 'i').test(t));
@@ -11375,7 +11462,7 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
     ctx.current.planner = null;
     say({
       from: 'bot',
-      text: d.source === 'claude' ? (d.summary || 'Here are three ideas, planned with Claude:') : 'Here are three ideas that fit, from Waypoint’s travel guide:',
+      text: d.source === 'claude' ? (d.summary || 'Here are three ideas, planned with Claude:') : (d.fit || 'Here are three ideas that fit, from Waypoint’s travel guide:'),
       plan: { picks: d.picks, source: d.source, prefs: d.prefs },
       foot: [d.note || (d.source === 'claude' ? 'Planned by Claude. Check details before you go.'
         : 'Typical weather and seasons, not a forecast. Tap a place for its day-by-day plan.'), creditLine(d.credits)].filter(Boolean).join(' '),
@@ -11427,7 +11514,7 @@ function Assistant({ settings, onClose, onGo, onOpenFlight, onAddPlan, inPlan, o
     const wantsLoads = hasWord(lower, ['loads', 'load', 'seats', 'open seats', 'standby list', 'nonrev', 'non-rev', 'space']) && !hasWord(lower, ['how do i', 'how to', 'how can']);
     const wantsStatus = hasWord(lower, ['status', 'on time', 'delayed', 'delay', 'late', 'gate', 'where is', 'landed', 'departed', 'cancelled', 'canceled', 'tail', 'plane']);
     const wantsFlights = route && (hasWord(lower, ['next', 'flights', 'flight', 'first', 'last', 'latest', 'earliest', 'after', 'before', 'when', 'what', 'any', 'nonstop', 'direct']) || true);
-    const howTo = /\b(how|where|what is|what's|can i|do i|help|explain)\b/.test(lower);
+    const howTo = /\b(how|where|what is|what's|what are|what does|what do|mean|means|meaning|can i|do i|help|explain)\b/.test(lower);
 
     if (wantsLoads && !howTo) {
       if (!target) return say({ from: 'bot', text: 'Which flight? Say a flight number, like "loads for DL1034 tomorrow", or ask me for flights on a route first.' });
@@ -13657,7 +13744,7 @@ function LandingPhone() {
         <div className="lp-screen">
           <div key={`n${i}`} className="lp-note"><AppIcon size={30} /><span><b>{st.note[0]}</b>{st.note[1]}</span></div>
           <div className="lp-hello">Good morning, Sam</div>
-          <div className="lp-route">ATL <span>✈︎</span> LAX</div>
+          <div key={`r${i}`} className="lp-route">ATL <span>✈︎</span> LAX</div>
           <div className="lp-card">
             <div className="lp-card-top"><span className="lp-badge">DL</span><b>DL2235</b><span key={`p${i}`} className={`lp-pill ${st.pill[1]}`}>{st.pill[0]}</span></div>
             <div key={`l${i}`} className="lp-line">{st.line}</div>
@@ -13996,4 +14083,25 @@ function Root() {
 }
 
 const shareId = new URLSearchParams(location.search).get('share');
-ReactDOM.createRoot(document.getElementById('root')).render(<>{shareId ? <SharedView id={shareId} /> : <Root />}<ConfirmHost /><ActionsHost /></>);
+// The last safety net: a slip while drawing a screen shows a way back instead of a blank page.
+class Oops extends React.Component {
+  constructor(props) { super(props); this.state = { failed: false }; }
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(err) { console.error(err); window.hideSplash?.(); }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="app">
+        <main className="stage">
+          <section className="panel" role="alert">
+            <h2>Something went wrong on this page</h2>
+            <p className="meta-line">{this.props.shared ? 'Reload to try again.' : 'Your trips are still saved. Reload to try again.'}</p>
+            <div className="actions"><button type="button" className="primary" onClick={() => window.location.reload()}>Reload</button></div>
+          </section>
+        </main>
+      </div>
+    );
+  }
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<><Oops shared={Boolean(shareId)}>{shareId ? <SharedView id={shareId} /> : <Root />}</Oops><ConfirmHost /><ActionsHost /></>);

@@ -16,6 +16,8 @@ extension KeyedDecodingContainer {
         return nil
     }
     func bool(_ k: Key) -> Bool { (try? decodeIfPresent(Bool.self, forKey: k)) ?? false }
+    /// Text that was saved as text and isn't empty (str(_:) also turns numbers into text).
+    func text(_ k: Key) -> String? { (try? decodeIfPresent(String.self, forKey: k)).flatMap { $0.isEmpty ? nil : $0 } }
 }
 
 /// Decodes what it can and skips bad items instead of failing the whole list.
@@ -77,15 +79,20 @@ struct Segment: Decodable, Hashable {
     let arrAbs: Double?
     /// The plane it was added with, for the standby estimate until there's a live report.
     let aircraft: String?
+    /// Its number, airports and date were saved as text: the website drops a flight without them (syncClean in
+    /// app.jsx), so Home's list here leaves it out too (TripOption).
+    let complete: Bool
 
     enum CodingKeys: String, CodingKey { case flight, airline, dep, arr, date, time, arrTime, depAbs, arrAbs, aircraft }
     init(flight: String, airline: String?, dep: String, arr: String, date: String, time: String?, arrTime: String?,
          depAbs: Double?, arrAbs: Double?, aircraft: String?) {
         self.flight = flight; self.airline = airline; self.dep = dep; self.arr = arr; self.date = date
         self.time = time; self.arrTime = arrTime; self.depAbs = depAbs; self.arrAbs = arrAbs; self.aircraft = aircraft
+        complete = true
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        complete = [CodingKeys.flight, .dep, .arr, .date].allSatisfy { c.text($0) != nil }
         flight = c.str(.flight) ?? ""
         airline = c.str(.airline)
         dep = c.str(.dep) ?? ""
@@ -117,7 +124,7 @@ struct TripOption: Decodable, Hashable {
     enum CodingKeys: String, CodingKey { case segments }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        segments = ((try? c.decode([Lossy<Segment>].self, forKey: .segments)) ?? []).compactMap(\.value)
+        segments = ((try? c.decode([Lossy<Segment>].self, forKey: .segments)) ?? []).compactMap(\.value).filter(\.complete)
     }
 }
 
@@ -130,7 +137,10 @@ struct Plan: Decodable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey { case key, title, options }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        key = c.str(.key) ?? UUID().uuidString
+        // No key, no trip (the website's rule too): a made-up key changed on every read, so the trip could never be
+        // found again to move or remove it.
+        guard let k = c.text(.key) else { throw DecodingError.dataCorruptedError(forKey: .key, in: c, debugDescription: "A trip without a key") }
+        key = k
         title = c.str(.title)
         options = ((try? c.decode([Lossy<TripOption>].self, forKey: .options)) ?? []).compactMap(\.value)
             .filter { !$0.segments.isEmpty }
@@ -144,7 +154,8 @@ struct SyncReply: Decodable {
     struct Stored: Decodable { let v: [Lossy<Plan>]?; let at: Double? }
     struct Lists: Decodable { let plans: Stored? }
     let lists: Lists?
-    var plans: [Plan] { lists?.plans?.v?.compactMap(\.value) ?? [] }
+    /// Trips with at least one plan left (the website's rule too).
+    var plans: [Plan] { lists?.plans?.v?.compactMap(\.value).filter { !$0.options.isEmpty } ?? [] }
 }
 
 // MARK: - A flight (GET /api/flight)

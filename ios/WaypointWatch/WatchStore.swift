@@ -26,9 +26,9 @@ struct WFlight: Identifiable, Hashable {
     }
 
     init?(json: [String: Any]) {
-        guard let f = wStr(json["flight"]), let d = wStr(json["dep"]), let a = wStr(json["arr"]) else { return nil }
+        guard let f = wText(json["flight"]), let d = wText(json["dep"]), let a = wText(json["arr"]), let day = wText(json["date"]) else { return nil }
         flight = f; dep = d; arr = a
-        date = wStr(json["date"]) ?? ""
+        date = day
         time = wStr(json["time"])
         arrTime = wStr(json["arrTime"])
         depAbs = wNum(json["depAbs"])
@@ -56,13 +56,14 @@ struct WTrip: Identifiable, Hashable {
     let options: [WOption]
 
     init?(json: [String: Any]) {
-        let opts = (json["options"] as? [[String: Any]] ?? []).compactMap { o -> WOption? in
-            let segs = (o["segments"] as? [[String: Any]] ?? []).compactMap(WFlight.init(json:))
+        let opts = wList(json["options"]).compactMap { o -> WOption? in
+            let segs = wList(o["segments"]).compactMap(WFlight.init(json:))
             return segs.isEmpty ? nil : WOption(flights: segs)
         }
-        guard !opts.isEmpty else { return nil }
+        // Like the phone and the website: a trip needs its key.
+        guard !opts.isEmpty, let key = wText(json["key"]) else { return nil }
         options = opts
-        id = wStr(json["key"]) ?? opts[0].id
+        id = key
         title = wStr(json["title"]) ?? "\(opts[0].flights[0].dep) to \(opts[0].flights[opts[0].flights.count - 1].arr)"
     }
 }
@@ -124,6 +125,12 @@ func wStr(_ v: Any?) -> String? {
     if let n = v as? NSNumber { return n.stringValue }
     return nil
 }
+
+/// The objects in a JSON list, skipping anything else: `as? [[String: Any]]` fails for the whole list when one item
+/// is null or a number, and the watch then showed no trips at all and saved that over its offline copy.
+func wList(_ v: Any?) -> [[String: Any]] { (v as? [Any] ?? []).compactMap { $0 as? [String: Any] } }
+/// Text saved as text, not empty (the phone and the website drop a flight whose number, airports or date isn't).
+func wText(_ v: Any?) -> String? { (v as? String).flatMap { $0.isEmpty ? nil : $0 } }
 
 func wNum(_ v: Any?) -> Double? {
     if let n = v as? NSNumber { return n.doubleValue }
@@ -226,8 +233,8 @@ final class WatchStore: ObservableObject {
         name = defaults.string(forKey: "wp.name") ?? ""
         server = defaults.string(forKey: "wp.server") ?? "https://waypoint-025t.onrender.com"
         if let data = defaults.data(forKey: "wp.trips"),
-           let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-            trips = list.compactMap(WTrip.init(json:))
+           let list = try? JSONSerialization.jsonObject(with: data) {
+            trips = wList(list).compactMap(WTrip.init(json:))
         }
         if let data = defaults.data(forKey: "wp.live"), let saved = try? JSONDecoder().decode([String: WLive].self, from: data) {
             let cutoff = Date().addingTimeInterval(-2 * 86400)
@@ -300,7 +307,7 @@ final class WatchStore: ObservableObject {
         do {
             let raw = try await request("api/sync", ["have": ""]) as? [String: Any]
             let lists = raw?["lists"] as? [String: Any]
-            let plans = (lists?["plans"] as? [String: Any])?["v"] as? [[String: Any]] ?? []
+            let plans = wList((lists?["plans"] as? [String: Any])?["v"])
             trips = plans.compactMap(WTrip.init(json:))
             if let data = try? JSONSerialization.data(withJSONObject: plans) { defaults.set(data, forKey: "wp.trips") }
             self.error = nil
@@ -334,11 +341,12 @@ final class WatchStore: ObservableObject {
             }
             if out != mine { mine = out }
         }
-        if let r = try? await request("api/requests", [:]) as? [String: Any], let list = r["requests"] as? [[String: Any]] {
+        if let r = try? await request("api/requests", [:]) as? [String: Any], let items = r["requests"] as? [Any] {
+            let list = wList(items)
             var out: [String: SeatNumbers] = [:]
             for q in list {
                 guard let f = wStr(q["flight"]), let date = wStr(q["date"]), let dep = wStr(q["dep"]),
-                      let a = (q["answers"] as? [[String: Any]])?.last else { continue }
+                      let a = wList(q["answers"]).last else { continue }
                 let cabins = [a["first"], a["comfort"], a["main"]].compactMap { wNum($0) }
                 guard !cabins.isEmpty else { continue }
                 out["\(f)|\(date)|\(dep)"] = SeatNumbers(open: Int(cabins.reduce(0, +)), ahead: wNum(a["standby"]).map { Int($0) }, party: 0,
@@ -371,7 +379,7 @@ final class WatchStore: ObservableObject {
         guard !token.isEmpty else { return }
         do {
             let raw = try await request("api/flight", ["flight": f.flight, "date": f.date]) as? [String: Any]
-            let legs = raw?["legs"] as? [[String: Any]] ?? []
+            let legs = wList(raw?["legs"])
             if let leg = legs.first(where: { wStr($0["dep"]) == f.dep }) ?? legs.first {
                 live[f.key] = WLive(leg: leg)
                 saveLive()
