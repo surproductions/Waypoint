@@ -1532,6 +1532,9 @@ iPhone (often saved to the Home Screen).
   is solid, sits above the title with Reduce Motion, and the title (.lp-route) fades while the banner is down.
   Smaller: a commute whose next day is a week away says "Next Wednesday"; My flights → Year opens on a year that has
   flights (app; the website ignores dates without a real year).
+  .229: SyncEdit.items / tidy / objects are `nonisolated` (SyncEdit is @MainActor; HomeSync.plans isn't, and calling
+  them from it failed the iPhone build). The Linux checks only parse Swift, so they can't see actor rules: a plain
+  helper on a @MainActor type that other code calls must be marked nonisolated (or the caller must await it).
 - Server lib/apns.js (APNS_KEY .p8 text, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID; no-op without them):
   inbox.onAdd hook sends every bell notification to the person's iPhones (ap:<id>, max 10, sandbox or
   production); alerts.run calls updateActivities (la:all; liveActivityState in server.js from the cached

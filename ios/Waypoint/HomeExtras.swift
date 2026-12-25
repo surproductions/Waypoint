@@ -28,7 +28,7 @@ enum SyncEdit {
     /// The entries of a saved list, anything that isn't one left out; for trips also inside each trip (its plans, their
     /// flights, stays, companions, own checklist items). One odd item (a null, say) made `as? [[String: Any]]` fail for
     /// the whole list, so it read as empty and the next change saved over everything in it (Dec 2026).
-    static func tidy(_ name: String, _ v: Any?) -> [[String: Any]] {
+    nonisolated static func tidy(_ name: String, _ v: Any?) -> [[String: Any]] {
         let list = objects(v) ?? []
         guard name == "plans" else { return list }
         return list.map { p in
@@ -46,11 +46,11 @@ enum SyncEdit {
         }
     }
     /// One list from a GET /api/sync reply, tidied; nil when the reply doesn't have it.
-    static func items(_ raw: Any?, _ name: String) -> [[String: Any]]? {
+    nonisolated static func items(_ raw: Any?, _ name: String) -> [[String: Any]]? {
         guard let v = ((((raw as? [String: Any])?["lists"] as? [String: Any])?[name] as? [String: Any])?["v"]) as? [Any] else { return nil }
         return tidy(name, v)
     }
-    private static func objects(_ v: Any?) -> [[String: Any]]? { (v as? [Any]).map { $0.compactMap { $0 as? [String: Any] } } }
+    private nonisolated static func objects(_ v: Any?) -> [[String: Any]]? { (v as? [Any]).map { $0.compactMap { $0 as? [String: Any] } } }
 
     /// Returns the list as saved. `edit` may run more than once.
     @discardableResult
